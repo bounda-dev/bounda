@@ -828,6 +828,40 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       expect(many.get("c-1")).toHaveLength(4);
     });
 
+    it("keeps the moves that ended values under a key, each once and earliest first, for as long as it keeps the key", async () => {
+      const [first, second] = ["2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z"] as const;
+      const movesOf = async () =>
+        (await store.list("c-1")).map(({ key, endedMoves }) => [key.fingerprint, endedMoves]);
+      await store.add("c-1", D, stored("old"));
+      await store.add("c-1", "invoices", stored("other"));
+      await store.add("c-2", D, stored("old"));
+      for (const move of [second, first, second]) await store.noteEnded("c-1", "f-old", move);
+      // Of a key they do not hold.
+      await store.noteEnded("c-1", "f-none", first);
+      expect(await movesOf()).toEqual([
+        ["f-old", [first, second]],
+        ["f-other", undefined],
+      ]);
+      expect((await store.find("c-1", "f-old"))?.endedMoves).toEqual([first, second]);
+      expect((await store.find("c-2", "f-old"))?.endedMoves).toBeUndefined();
+      await store.supersede("c-1", stored("old"), superseding("new"));
+      await store.retain("c-1", "f-new", { since: AT, lastActiveAt: AT });
+      expect(await movesOf()).toEqual([
+        ["f-new", [first, second]],
+        ["f-other", undefined],
+      ]);
+      expect((await store.find("c-1", "f-old"))?.endedMoves).toEqual([first, second]);
+      expect(
+        (await store.listMany(["c-1"])).get("c-1")?.filter(({ endedMoves }) => endedMoves),
+      ).toHaveLength(2);
+      await store.remove("c-1", "f-new");
+      await store.add("c-1", D, stored("again"));
+      expect(await movesOf()).toEqual([
+        ["f-again", undefined],
+        ["f-other", undefined],
+      ]);
+    });
+
     it("never supersedes a key forgotten or replaced since it was read", async () => {
       await store.add("c-1", D, stored("old"));
       expect(

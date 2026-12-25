@@ -1,5 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
-import type { RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
+import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredDispatch } from "../../contracts/command.ts";
 import { CategoryAheadError, ValidationError } from "../../contracts/errors.ts";
@@ -99,11 +99,23 @@ const keptUntil = async (
 };
 
 /**
- * The person holds a key the intention does not name: given to them after it was written.
+ * The person holds a key the intention does not name, given to them after it was written, or one
+ * under which a move it does not name ended a value since.
  */
 export const STALE_INTENTION: "stale" = "stale";
 
 export type ForgetOutcome = Forgotten | HeldForgetting | typeof STALE_INTENTION;
+
+export interface EndedUnderFunction {
+  (keys: readonly Pick<HeldPersonalKey, "endedMoves">[]): readonly string[];
+}
+
+/**
+ * The moves that ended values under the keys, as an entry of the forgetting that takes them names
+ * them.
+ */
+export const endedUnder: EndedUnderFunction = (keys) =>
+  [...new Set(keys.flatMap(({ endedMoves = [] }) => endedMoves))].sort();
 
 export interface ForgetWithinFunction {
   (args: ForgetWithinArgs): Promise<ForgetOutcome>;
@@ -156,6 +168,15 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       (fingerprints === undefined || fingerprints.includes(key.fingerprint)),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
+  // A move ended a value under one of them after it was written: the ledger is to say so, and only an
+  // intention written now does, once the key is gone.
+  if (
+    !checked &&
+    fingerprints !== undefined &&
+    endedUnder(asked).some((acceptedAt) => !intention.endedMoves?.includes(acceptedAt))
+  ) {
+    return STALE_INTENTION;
+  }
   // Newer code declares the category, and may keep its key: nothing goes until that code runs.
   const ahead =
     scope.kind === "keys" ? undefined : asked.find(({ category }) => categories.ahead(category));

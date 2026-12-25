@@ -47,13 +47,16 @@ const heldOf = (row: Record<string, unknown>): HeldPersonalKey => ({
   key: keyOf(row),
   retainedSince: text(row.retained_since),
   lastActiveAt: text(row.last_active_at),
+  ...(row.ended_moves === null
+    ? {}
+    : { endedMoves: String(row.ended_moves).split(" ").sort(codePointOrder) }),
 });
 
-const HELD = `"category", "key", "fingerprint", "kid", "retained_since", "last_active_at"`;
+const HELD = `"category", "key", "fingerprint", "kid", "retained_since", "last_active_at", "ended_moves"`;
 
 // A superseded key `"s"` as `find` hands it out: with the category, retention and activity of the
 // key `"k"` in its place.
-const SUPERSEDED = `"k"."category", "s"."key", "s"."fingerprint", "s"."kid", "k"."retained_since", "k"."last_active_at", "k"."fingerprint" AS "successor"`;
+const SUPERSEDED = `"k"."category", "s"."key", "s"."fingerprint", "s"."kid", "k"."retained_since", "k"."last_active_at", "k"."ended_moves", "k"."fingerprint" AS "successor"`;
 
 const supersededOf = (row: Record<string, unknown>): HeldPersonalKey => ({
   ...heldOf(row),
@@ -257,6 +260,13 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
         [lastActiveAt, person, lastActiveAt],
       );
     },
+    // The times, apart by a space, which none holds.
+    noteEnded: async (person, fingerprint, acceptedAt) => {
+      await db.run(
+        `UPDATE ${table} SET "ended_moves" = CASE WHEN "ended_moves" IS NULL THEN ${p(1)} ELSE "ended_moves" || ' ' || ${p(2)} END WHERE "person" = ${p(3)} AND "fingerprint" = ${p(4)} AND ("ended_moves" IS NULL OR "ended_moves" NOT LIKE ${p(5)})`,
+        [acceptedAt, acceptedAt, person, fingerprint, `%${acceptedAt}%`],
+      );
+    },
     listDue: async ({ category, activeBefore, releasedBy, limit }) => {
       const conditions = [`"category" = ${p(1)}`, ACTIVE, unrestricted];
       const values: unknown[] = [category];
@@ -374,17 +384,18 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       );
       return Number(row?.count ?? 0);
     },
-    // The key's place, its retention, activity and the hold of its retention pass to the new key;
+    // The key's place, its retention, activity, the moves that ended values under it and the hold of
+    // its retention pass to the new key;
     // the rotation's hold does not, since the new key is wrapped under the version in force. Keys
     // the old one superseded follow it, so each superseded key names the key in its place now.
     supersede: async (person, from, to) => {
       const [old] = await db.all(
-        `DELETE FROM ${table} WHERE "person" = ${p(1)} AND "key" = ${p(2)} AND "fingerprint" = ${p(3)} RETURNING "category", "last_active_at", "retained_since", "forget_held_until", "forget_attempts"`,
+        `DELETE FROM ${table} WHERE "person" = ${p(1)} AND "key" = ${p(2)} AND "fingerprint" = ${p(3)} RETURNING "category", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves"`,
         [person, from.key, from.fingerprint],
       );
       if (old === undefined) return false;
       await db.run(
-        `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at", "retained_since", "forget_held_until", "forget_attempts") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)})`,
+        `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)})`,
         [
           person,
           old.category,
@@ -395,6 +406,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
           old.retained_since,
           old.forget_held_until,
           old.forget_attempts,
+          old.ended_moves,
         ],
       );
       await db.run(
@@ -470,6 +482,16 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       ).length,
   };
 };
+
+export interface EndedMovesStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+// Migration 24 of the storage tables, on both engines: the moves that ended values under each key,
+// `NULL` for one none did. SQLite has no `IF NOT EXISTS` there, so its caller runs it only on a table
+// without the column.
+export const endedMovesStatement: EndedMovesStatementFunction = (table, { name }) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"ended_moves" TEXT`;
 
 export interface SupersededKeysTableStatementsFunction {
   (table: string): readonly string[];

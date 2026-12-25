@@ -394,6 +394,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
   const discarded = cached<PersonalKey>();
   const sources = cached<HeldPersonalKey | null>();
   const following = cached<PersonalKey>();
+  const noted = cached<void>();
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
     forgettings(person, async () => {
@@ -540,6 +541,20 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     );
   };
 
+  // Told on the keys in the transaction that ends the value, so the entry of the forgetting that
+  // takes them tells a copy, once for all the values a move ended under one.
+  const noteEnded = async (
+    person: string,
+    held: readonly HeldPersonalKey[],
+    acceptedAt: string,
+  ): Promise<void> => {
+    for (const { key, successor = key.fingerprint } of held) {
+      await noted(JSON.stringify([person, successor, acceptedAt]), () =>
+        keys.noteEnded(person, successor, acceptedAt),
+      );
+    }
+  };
+
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
   // came after it. Made of several, it is kept when any was, and no longer than the first to end.
   const followed = async (
@@ -568,7 +583,10 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
       });
       if (forgotten) return thrownAway(person);
     }
-    if (await pastItsDays(person, category, held, before)) return thrownAway(person);
+    if (await pastItsDays(person, category, held, before)) {
+      await noteEnded(person, held, acceptedAt as string);
+      return thrownAway(person);
+    }
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []

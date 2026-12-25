@@ -130,6 +130,11 @@ export interface ForgetAgainEntry {
    */
   readonly fingerprints?: readonly string[];
   /**
+   * The moves that had ended values under those keys before the forgetting, which end the same
+   * values again.
+   */
+  readonly endedMoves?: readonly string[];
+  /**
    * The categories the forgetting asked for: `null`, or left out, for the person as a whole; none
    * for a forgetting of what an earlier one retained, which the retention ends again on its own.
    * Only those are forgotten again, never the person as a whole.
@@ -282,11 +287,12 @@ export interface DueKeysOfFunction {
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not forget them now. None
 // when all it reached is under the key of a category its field had left by then, as in a copy from
-// before the move, which the retention judges as if that key were of the category it covers.
+// before the move, which the retention judges as if that key were of the category it covers. What a
+// move had ended by then is due whatever the person's activity here: the database judged it.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
-    const { personId, eventId, reason, fingerprints } = entry;
+    const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
     const coverage = coverageOf(entry, categories, await keepingOf(stores, categories, asked));
     if (coverage === null) return null;
@@ -319,13 +325,14 @@ export const dueKeysOf: DueKeysOfFunction =
           if (takes(there) && (await isDue([there]))) ended.add(pair(there));
         }
       }
-      if (ended.size === 0) return null;
+      if (ended.size === 0 && endedMoves.length === 0) return null;
     }
     const reached = await reaches(
       stores,
       personId,
       asked,
       (key) => takes(key) && (reason !== "retention" || ended.has(pair(key))),
+      { moves: endedMoves, covers: takes },
     );
     return reached ? covered : null;
   };
@@ -394,7 +401,15 @@ export const forgetAgain: ForgetAgainFunction = async ({
   record,
   actor,
 }) => {
-  const { personId, eventId, forgottenAt, reason, fingerprints, categories: asked = null } = entry;
+  const {
+    personId,
+    eventId,
+    forgottenAt,
+    reason,
+    fingerprints,
+    endedMoves,
+    categories: asked = null,
+  } = entry;
   checkPersonId(personId, "forgetting again");
   const newer = entryAheadError(entry);
   if (newer !== null) throw newer;
@@ -428,6 +443,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
       eventId,
       forgottenAt,
       reason,
+      ...(endedMoves === undefined ? {} : { endedMoves }),
       ...actedBy(by),
     };
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
@@ -438,7 +454,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
   // intention of its own takes another that names a key given meanwhile, as `forget` does.
   for (;;) {
     const intention: ForgetIntention = complete
-      ? { eventId, forgottenAt, reason, fingerprints }
+      ? { eventId, forgottenAt, reason, fingerprints, endedMoves }
       : await intentions.intend({
           personId,
           reason: reason ?? "requested",
@@ -462,6 +478,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             personId,
             asked: forgottenAt,
             fingerprints,
+            endedMoves,
             covers: (key) => coveredBy(asScope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>

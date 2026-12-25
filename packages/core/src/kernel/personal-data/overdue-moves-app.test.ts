@@ -314,25 +314,17 @@ describe("a copy from before a move of a value past its days or not, on SQLite (
       }
     });
 
-    // A limit: nothing tells the copy what that walk ended, so it takes there what the walk found
-    // past its days, and keeps it until the move is accepted.
-    it("keeps in the copy, where that walk went, what the database ended as past its days then", async () => {
+    it("ends in both what was past its days then, with nothing left to move on", async () => {
       const { restored, ...both } = await told({ copiedAt: 3, stopped: 10, next: "contact" });
-      expect(both).toEqual({
-        live: { held: { address: null }, read: false },
-        copy: { held: { address: "census" }, read: true },
-        asks: [],
-      });
-      expect(await restored.asked()).toEqual(["census->contact"]);
-      await restored.app.stop();
+      const ended = { held: { address: null }, read: false };
+      expect(both).toEqual({ live: ended, copy: ended, asks: [] });
+      expect(await restored.asked()).toEqual([]);
     });
   });
 });
 
 describe("a copy from before a walk took a value elsewhere and back, on SQLite (node:sqlite)", () => {
-  // A limit: the copy holds the value where the field is again, so it judges it there, and keeps
-  // longer what the database ended where its walk had taken it, never less.
-  it("keeps what the database ended where that walk took it, though the field is back", async () => {
+  it("ends what the database ended where that walk took it, though the field is back", async () => {
     const { adapter, copy } = files();
     const clock = runningClock();
     const deploy = deployment(undefined, clock);
@@ -353,6 +345,6 @@ describe("a copy from before a walk took a value elsewhere and back, on SQLite (
     await live.app.stop();
     const restored = await deploy(before, address("census"));
     await restored.pass(0.01);
-    expect(await restored.held()).toEqual({ address: "census" });
+    expect(await restored.held()).toEqual({ address: null });
   });
 });

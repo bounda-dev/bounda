@@ -122,6 +122,9 @@ describe("an adapter of your own", () => {
     expectTypeOf<PersonalKeyStore["supersede"]>().parameters.toEqualTypeOf<
       [person: string, from: StoredPersonalKey, to: SupersedingKey]
     >();
+    expectTypeOf<PersonalKeyStore["noteEnded"]>().parameters.toEqualTypeOf<
+      [person: string, fingerprint: string, acceptedAt: string]
+    >();
     expectTypeOf<SubscriberFailureStore["reseal"]>().parameters.toEqualTypeOf<
       [subscriber: string, failure: ResealedSubscriberFailure]
     >();

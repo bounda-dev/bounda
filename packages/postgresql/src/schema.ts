@@ -353,6 +353,7 @@ export const latestStorageTablesStatements: LatestStorageTablesStatementsFunctio
     "retained_since" text,
     "forget_held_until" text,
     "forget_attempts" integer NOT NULL DEFAULT 0,
+    "ended_moves" text,
     PRIMARY KEY ("person", "fingerprint")
   )`,
   ...personalKeysIndexStatements(tables),

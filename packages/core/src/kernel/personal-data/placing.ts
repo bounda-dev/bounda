@@ -95,6 +95,8 @@ export interface AppliedAgain {
   readonly asked: string;
   // The keys it names, any when left out.
   readonly fingerprints?: readonly string[] | undefined;
+  // The moves that had ended values under those keys before it was asked for.
+  readonly endedMoves?: readonly string[] | undefined;
   covers(key: HeldPersonalKey): boolean;
   // Whether it reached one like the key when it was asked for, as what it left alone stayed.
   reached(key: HeldPersonalKey): boolean;
@@ -123,7 +125,16 @@ export interface ReachesFunction {
     personId: string,
     asked: string,
     covers: (key: HeldPersonalKey) => boolean,
+    ended?: EndedMoves,
   ): Promise<boolean>;
+}
+
+/**
+ * The moves that ended values under the keys a forgetting names, and what the forgetting covers.
+ */
+export interface EndedMoves {
+  readonly moves: readonly string[];
+  covers(key: HeldPersonalKey): boolean;
 }
 
 interface PlacedValue {
@@ -135,6 +146,8 @@ interface PlacedValue {
   readonly into: string;
   // Whether that is where the code marks the field.
   readonly own: boolean;
+  // Whether it is where a move that ended it took it from, which it never leaves.
+  readonly ended?: true;
   // Where the field was, the value's earlier names included.
   readonly history: AcceptedField;
   // The other fields the value gives that were elsewhere than where it goes.
@@ -236,13 +249,28 @@ interface PlacedInArgs {
   readonly sparing?: CoversValueFunction;
   // Whether the forgetting keeps what it reaches of the category.
   readonly keeps?: (category: string) => boolean;
+  // The moves that ended values under its keys, and whether it covers the value in the category one
+  // of them took it from.
+  readonly endedMoves?: readonly string[] | undefined;
+  readonly endedAt?: CoversValueFunction | undefined;
 }
 
 // The person's values a record holds of fields that moved, and where each belongs: where its field
 // was at `asked` for what was written by then, and where it is now for the rest.
 const placedIn = async (
   { categories }: Pick<PlacedValuesArgs, "categories">,
-  { declaration, person, record, asked, reached, open, sparing, keeps }: PlacedInArgs,
+  {
+    declaration,
+    person,
+    record,
+    asked,
+    reached,
+    open,
+    sparing,
+    keeps,
+    endedMoves = [],
+    endedAt,
+  }: PlacedInArgs,
 ): Promise<PlacedRecord | null> => {
   const { owner, marks, held, timestamp, position, schemaVersion } = record;
   const acceptedOfField = (field: string) => acceptedFieldOf(declaration, `${owner}:${field}`);
@@ -278,6 +306,27 @@ const placedIn = async (
     // A category the code no longer declares is no place to seal in.
     return then === from || (then !== undefined && categories.of(then)) ? then : marked;
   };
+  // Where the database had the value as one of the moves ended it, for a value that move took: from
+  // there the forgetting reaches it, though its field is in another category by then.
+  const endedIn = (value: SealedValue, accepted: AcceptedField): string | undefined => {
+    const { before = [] } = accepted;
+    for (const move of endedMoves) {
+      const place = [...before.slice(1), accepted].find(({ acceptedAt }) => acceptedAt === move);
+      if (before.length === 0 || place === undefined || timestamp >= move) continue;
+      const then = categoryAt({
+        field: accepted,
+        from: categoryOf(value),
+        written: timestamp,
+        position,
+        schemaVersion,
+        asked: new Date(Date.parse(move) - 1).toISOString(),
+        reached: () => false,
+      });
+      if (then === undefined || place.categories.includes(then)) continue;
+      if (categories.of(then) && endedAt?.(value, then)) return then;
+    }
+    return undefined;
+  };
   const fields = await fieldsOfValues({ record, person, open });
   // Where nothing tells the names one went by, each is taken by the one it is stored under.
   const told = fields.every(
@@ -297,11 +346,20 @@ const placedIn = async (
       through.length === 1 ? null : historyOf(through),
     ])) {
       if (history === null) continue;
-      const into = belongsIn(field, value, history);
-      const own = into === fieldCategory(marks, field);
+      const gone = endedIn(value, history);
+      const into = gone ?? belongsIn(field, value, history);
+      const own = gone === undefined && into === fieldCategory(marks, field);
       byStored.set(stored, [
         ...(byStored.get(stored) ?? []),
-        { field, stored, value, into, own, history },
+        {
+          field,
+          stored,
+          value,
+          into,
+          own,
+          history,
+          ...(gone === undefined ? {} : { ended: true as const }),
+        },
       ]);
     }
   }
@@ -360,7 +418,7 @@ export interface CreateReachesFunction {
 // value's field was then, `covers` telling whether it reached a key of that category.
 export const createReaches: CreateReachesFunction =
   ({ batchSize, wrapping, ...declared }) =>
-  async (stores, person, asked, covers) => {
+  async (stores, person, asked, covers, ended) => {
     const declaration = await stores.acceptedDeclaration.get();
     if (!hasMoved(declaration)) return false;
     const listed = await stores.personalKeys.list(person);
@@ -371,23 +429,34 @@ export const createReaches: CreateReachesFunction =
       if (record === null || record.timestamp > asked) return false;
       // One it found where the field no longer was, it moved to where it was.
       let found = false;
-      const covered = ({ $personal }: SealedValue, category: string): boolean => {
-        const key = held.get($personal.key);
-        return key !== undefined && covers({ ...key, category });
-      };
+      const over =
+        (takes: (key: HeldPersonalKey) => boolean): CoversValueFunction =>
+        ({ $personal }, category) => {
+          const key = held.get($personal.key);
+          return key !== undefined && takes({ ...key, category });
+        };
+      const covered = over(covers);
       const placed = await placedIn(declared, {
         declaration,
         person,
         record,
         asked,
         open,
+        endedMoves: ended?.moves,
+        endedAt: ended && over(ended.covers),
         reached: (value, category) => {
           const reaches = covered(value, category);
           found ||= reaches;
           return reaches;
         },
       });
-      return found || (placed?.values.some(({ value, into }) => covered(value, into)) ?? false);
+      return (
+        found ||
+        (placed?.values.some(
+          ({ value, into, ended: gone }) => gone === true || covered(value, into),
+        ) ??
+          false)
+      );
     };
     if (held.size === 0) return false;
     for (let after: number | null = 0; after !== null; ) {
@@ -469,6 +538,8 @@ interface Again {
   readonly kept: () => Promise<RetainKeyArgs>;
   // Whether it reached the value when it was asked for, had it been in the category.
   readonly reached: CoversValueFunction;
+  readonly endedMoves: readonly string[] | undefined;
+  readonly endedAt: CoversValueFunction;
   readonly keeps: (category: string) => boolean;
   // The keys of the person it found.
   readonly held: readonly HeldPersonalKey[];
@@ -601,6 +672,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         record,
         asked: again?.asked,
         reached: again?.reached,
+        endedMoves: again?.endedMoves,
+        endedAt: again?.endedAt,
         open,
         sparing,
         keeps,
@@ -613,8 +686,9 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       let thrownAway = false;
       const idOf = ({ field }: PlacedValue): string => `${placed.owner}:${field}`;
       for (const value of placed.values.filter(reached)) {
-        const { field, stored, into, own, beside = [] } = value;
-        if (then !== undefined && !own) tell(record, idOf(value), value, then.asked);
+        const { field, stored, into, own, ended, beside = [] } = value;
+        if (then !== undefined && !own && ended !== true)
+          tell(record, idOf(value), value, then.asked);
         // What else it gives waits for its operator there as well, unless the forgetting destroys it.
         for (const other of into === categoryOf(value.value) ? [] : beside) {
           const { categories } = acceptedFieldOf(declaration, idOf(other)) as AcceptedField;
@@ -877,7 +951,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       }
     },
     unwrap,
-    asOf: async (transaction, { personId, asked, fingerprints, covers, reached, kept }) => {
+    asOf: async (
+      transaction,
+      { personId, asked, fingerprints, endedMoves, covers, reached, kept },
+    ) => {
       const keys: string[] = [];
       let discarded = false;
       if (!hasMoved(await transaction.acceptedDeclaration.get())) {
@@ -891,15 +968,20 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           fingerprints?.includes(key.key.fingerprint) === false &&
           covers(key),
       );
+      const over =
+        (takes: (key: HeldPersonalKey) => boolean): CoversValueFunction =>
+        ({ $personal }, category) => {
+          const key = byFingerprint.get($personal.key);
+          return key !== undefined && takes({ ...key, category });
+        };
       const again: Again = {
         asked,
         since: await givenSince(transaction, personId, asked, given),
         own: new Map(),
         held,
-        reached: ({ $personal }, category) => {
-          const key = byFingerprint.get($personal.key);
-          return key !== undefined && reached({ ...key, category });
-        },
+        reached: over(reached),
+        endedMoves,
+        endedAt: over(covers),
         keeps: kept,
         kept: async () => ({
           since: clock.now().toISOString(),

@@ -54,6 +54,9 @@ const isCategories = (value: unknown): value is readonly string[] | null =>
 const isTime = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
 
+export const isTimes = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every(isTime);
+
 const isGround = (value: unknown): boolean =>
   RESTRICTION_GROUNDS.includes(value as (typeof RESTRICTION_GROUNDS)[number]);
 
@@ -208,6 +211,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
   const committed = fieldOf(parsed, "committed");
   const reached = fieldOf(parsed, "reached");
   const appliedAgain = fieldOf(parsed, "appliedAgain");
+  const endedMoves = fieldOf(parsed, "endedMoves");
   if (
     !isName(personId) ||
     !isName(eventId) ||
@@ -218,10 +222,11 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (actor !== undefined && !isName(actor)) ||
     (committed !== undefined && committed !== false) ||
     (reached !== undefined && !isReached(reached)) ||
-    (appliedAgain !== undefined && !isAppliedAgain(appliedAgain))
+    (appliedAgain !== undefined && !isAppliedAgain(appliedAgain)) ||
+    (endedMoves !== undefined && !isTimes(endedMoves))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, and "endedMoves" only as a list of times`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -271,6 +276,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
             ...(appliedAgain.committed === true ? { committed: true } : {}),
           },
         }),
+    ...(endedMoves === undefined ? {} : { endedMoves }),
   };
   return { line: number, tenant, entry };
 };

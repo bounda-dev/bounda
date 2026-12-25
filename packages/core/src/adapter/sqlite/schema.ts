@@ -373,7 +373,8 @@ export interface PersonalKeysTableStatementFunction {
 }
 
 // The keys as the third migration of the storage tables shapes them, under `table`, quoted: one per
-// person and category, named by its fingerprint.
+// person and category, named by its fingerprint. With the column the last migration adds to a table
+// created before.
 export const personalKeysTableStatement: PersonalKeysTableStatementFunction = (table) =>
   `CREATE TABLE ${table} (
     "person" TEXT NOT NULL,
@@ -387,6 +388,7 @@ export const personalKeysTableStatement: PersonalKeysTableStatementFunction = (t
     "retained_since" TEXT,
     "forget_held_until" TEXT,
     "forget_attempts" INTEGER NOT NULL DEFAULT 0,
+    "ended_moves" TEXT,
     PRIMARY KEY ("person", "fingerprint")
   )`;
 

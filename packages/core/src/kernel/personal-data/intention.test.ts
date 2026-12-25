@@ -151,6 +151,7 @@ describe("the intentions of forgetting", () => {
       forgottenAt: NOW.toISOString(),
       reason: "retention",
       fingerprints: ["f-1", "f-2"],
+      endedMoves: [],
     });
     expect(await intend("c-2", WHOLE)).toMatchObject({ eventId: "id-2", fingerprints: [] });
     expect(

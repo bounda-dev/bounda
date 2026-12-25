@@ -97,6 +97,7 @@ export {
   forgetLedgerCommittedStatement,
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
+  forgetLedgerEndedMovesStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
   forgetLedgerImplementationStatement,
@@ -181,6 +182,7 @@ export type {
 } from "./personal-key-store.ts";
 export {
   createSqlPersonalKeyStore,
+  endedMovesStatement,
   supersededKeysTableStatements,
 } from "./personal-key-store.ts";
 export type { SqlFragment } from "./query-builder.ts";

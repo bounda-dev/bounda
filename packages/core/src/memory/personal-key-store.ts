@@ -75,6 +75,7 @@ interface KeptPersonalKey extends StoredPersonalKey {
   readonly lastActiveAt: string | null;
   readonly retainedSince: string | null;
   readonly dueHold: Hold | null;
+  readonly endedMoves?: readonly string[];
 }
 
 // A key a reseal superseded, `key` and `kid` `null` once destroyed.
@@ -98,6 +99,7 @@ const held = (kept: KeptPersonalKey): HeldPersonalKey => ({
   key: stored(kept),
   retainedSince: kept.retainedSince,
   lastActiveAt: kept.lastActiveAt,
+  ...(kept.endedMoves === undefined ? {} : { endedMoves: kept.endedMoves }),
 });
 
 // Found under the fingerprint read, so only its text can have changed since.
@@ -307,6 +309,12 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
             update(kept, { lastActiveAt, dueHold: null });
           }
         }
+      },
+      noteEnded: async (person, fingerprint, acceptedAt) => {
+        const kept = keys.get(idOf(person, fingerprint));
+        if (kept === undefined) return;
+        const endedMoves = [...new Set([...(kept.endedMoves ?? []), acceptedAt])];
+        update(kept, { endedMoves: endedMoves.sort(codePointOrder) });
       },
       listDue: async ({ category, activeBefore, releasedBy, limit }) => {
         const before = activeBefore?.toISOString();

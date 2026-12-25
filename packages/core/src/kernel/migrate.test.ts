@@ -29,10 +29,10 @@ describe("migrateTables", { timeout: ON_DISK_TIMEOUT_MS }, () => {
       },
     };
     expect(await migrateTables({ config })).toEqual([
-      { database: "storage", scope: "storage", version: 23, latest: 23 },
+      { database: "storage", scope: "storage", version: 24, latest: 24 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
       { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
-      { database: "forgetLedger", scope: "forget-ledger", version: 19, latest: 19 },
+      { database: "forgetLedger", scope: "forget-ledger", version: 20, latest: 20 },
       { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(tablesIn(keys.db)).toEqual(["bounda_migrations", "bounda_tenant_keys"]);

@@ -3,6 +3,7 @@ import type { SchemaScopeName, SchemaVersion } from "@bounda-dev/core/adapter";
 import {
   acceptedDeclarationTableStatement,
   disclosuresTableStatement,
+  endedMovesStatement,
   eventMarksTableStatement,
   eventTypesTableStatement,
   fillEventTypesStatement,
@@ -15,6 +16,7 @@ import {
   forgetLedgerCommittedStatement,
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
+  forgetLedgerEndedMovesStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
   forgetLedgerImplementationStatement,
@@ -565,6 +567,10 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
     },
     { version: 22, migrate: (tx) => keepImplementations(tx, tables) },
     { version: 23, migrate: (tx) => declareImplementations(tx, tables) },
+    {
+      version: 24,
+      migrate: (tx) => tx.run(endedMovesStatement(tables.personalKeys, postgresqlDialect), []),
+    },
   ],
 });
 
@@ -727,6 +733,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
       migrate: (tx) => tx.run(forgetLedgerActorStatement(table, postgresqlDialect), []),
     },
     { version: 19, migrate: (tx) => tx.run(forgetLedgerImplementationStatement(table), []) },
+    {
+      version: 20,
+      migrate: (tx) => tx.run(forgetLedgerEndedMovesStatement(table, postgresqlDialect), []),
+    },
   ],
 });
 

@@ -27,7 +27,7 @@ import {
 import { actedBy } from "../shared/causation.ts";
 import { disclosureEntryId } from "../shared/idempotency-key.ts";
 import { appliedEntryOf, readCommitted } from "./applied-record.ts";
-import type { ForgetScope } from "./forget.ts";
+import { endedUnder, type ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import type { ValuePlacing } from "./placing.ts";
@@ -51,6 +51,10 @@ export interface ForgetIntention {
    * matches.
    */
   readonly fingerprints?: readonly string[] | undefined;
+  /**
+   * The moves that had ended values under those keys, as the entry names them.
+   */
+  readonly endedMoves?: readonly string[] | undefined;
 }
 
 // A restriction as it was asked, under the id and time its event has once it commits.
@@ -329,6 +333,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
       const held = covered.map(({ key }) => key.fingerprint);
       // With the keys a reseal replaced by them, which a copy restored from before it holds.
       const fingerprints = [...held, ...(await keys.predecessors(personId, held))];
+      const endedMoves = endedUnder(covered);
       await record({
         personId,
         categories: askedFor(scope, covered),
@@ -336,9 +341,10 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
         forgottenAt,
         reason,
         fingerprints,
+        ...(endedMoves.length === 0 ? {} : { endedMoves }),
         ...actedBy(actor),
       });
-      return { eventId, forgottenAt, reason, fingerprints };
+      return { eventId, forgottenAt, reason, fingerprints, endedMoves };
     },
     record,
     placing,

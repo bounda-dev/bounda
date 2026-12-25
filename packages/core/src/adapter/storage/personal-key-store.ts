@@ -34,6 +34,12 @@ export interface HeldPersonalKey {
    * reads with.
    */
   readonly successor?: string;
+  /**
+   * The moves of fields to another category that ended values sealed under the key, as `noteEnded`
+   * recorded them, each by when the database accepted it, as an ISO timestamp, earliest first. Left
+   * out while there is none.
+   */
+  readonly endedMoves?: readonly string[];
 }
 
 /**
@@ -255,6 +261,11 @@ export const namesPerson: NamesPersonFunction = (row, person, keep = []) =>
  * nor changes it. Called inside a transaction, with a new key: one the person already holds under
  * that fingerprint is left as it is, and the call rejects.
  *
+ * `noteEnded` records on a key the person holds that a field's move, accepted at `acceptedAt`, ended
+ * a value sealed under it, once however often it is told, and does nothing for a key they do not
+ * hold. The record goes on with the key when a forgetting retains it, passes to the key that
+ * supersedes it, and goes with it.
+ *
  * `listDue` lists, least recently active first, the keys of a category, in force or retained,
  * whose person is not restricted, and `holdDue` sets the hold of one of them, which only the
  * retention reads, while it still records `lastActiveAt`. `nextDueHoldEnd` answers the earliest
@@ -306,6 +317,7 @@ export interface PersonalKeyStore {
     args: RetainKeyArgs,
   ): Promise<void>;
   touch(person: string, lastActiveAt: string): Promise<void>;
+  noteEnded(person: string, fingerprint: string, acceptedAt: string): Promise<void>;
   listDue(args: ListDueArgs): Promise<readonly DueKey[]>;
   holdDue(person: string, fingerprint: string, lastActiveAt: string, hold: Hold): Promise<void>;
   nextDueHoldEnd(args: NextDueHoldEndArgs): Promise<Date | null>;

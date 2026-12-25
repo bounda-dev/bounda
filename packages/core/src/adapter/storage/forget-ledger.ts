@@ -156,6 +156,15 @@ export interface ForgetLedgerEntry {
    * by the reconciliation of a copy taken before then too, and pruned `keepFor` after its own time.
    */
   readonly appliedAgain?: ForgetLedgerAppliedAgain;
+  /**
+   * Present on a forgetting of keys under which values had already ended before it: when a field
+   * moves to another category, a value of it past its days by then is destroyed rather than moved.
+   * Each is the time, as `Date.prototype.toISOString` writes it, the database accepted one of those
+   * moves, and a database restored from before it ends the same values, whatever their field's
+   * category since. An entry without it is applied to what its keys seal where their fields were
+   * at `forgottenAt`, and to nothing else.
+   */
+  readonly endedMoves?: readonly string[];
 }
 
 /**
