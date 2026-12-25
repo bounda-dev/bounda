@@ -4,21 +4,26 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
-    name: Version or publish
+  version:
+    name: Version
     if: vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    # On this job and not on the workflow: a run waiting for the approval to publish would hold the
+    # group, and the version pull request would stop following main.
+    concurrency:
+      group: release-version
+      cancel-in-progress: false
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      publish-plan: ${{ steps.select.outputs.publish-plan-artifact-id }}
     steps:
       # Pushes made with GITHUB_TOKEN start no workflow, so the version pull request would get no
       # CI. A GitHub App's token pushes as the App, and CI runs on it like on any pull request.
@@ -36,12 +41,79 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
       - uses: ./.github/actions/setup
+      - id: select
+        uses: changesets/action/select-mode@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+      - if: steps.select.outputs.mode == 'version'
+        uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          registry-url: https://registry.npmjs.org
-      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
-        with:
-          version-script: pnpm changeset version
-          publish-script: pnpm release
+          script: pnpm changeset version
           commit-message: "chore: version packages"
           pr-title: "chore: version packages"
           github-token: ${{ steps.app.outputs.token || secrets.GITHUB_TOKEN }}
+
+  # Apart from the job that publishes: the build runs the code of every development dependency, and
+  # none of it may reach the permission to publish.
+  pack:
+    name: Pack
+    needs: version
+    if: needs.version.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      packages: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - id: pack
+        uses: changesets/action/pack@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          publish-plan-artifact-id: ${{ needs.version.outputs.publish-plan }}
+
+  # Waits for the approval the `npm` environment requires. npm accepts a publish only from this
+  # workflow in this environment, so renaming either breaks the release until npm is told.
+  publish:
+    name: Publish
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    # No concurrency group: one keeps a single job pending and cancels the rest, so a version merged
+    # behind an unapproved one could never be published.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Not the shared setup: it restores a cache other jobs write and runs install scripts, and
+      # this job can publish. It needs only the Changesets CLI, a dependency of the root.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 12.29.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+      - id: publish
+        uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          pack-dir-artifact-id: ${{ needs.pack.outputs.packages }}
+      # The action only warns when it cannot create a tag, and the GitHub release then creates it on
+      # main as it is after the wait, not on the commit that was published.
+      - if: steps.publish.outputs.published == 'true'
+        env:
+          PACKAGES: ${{ steps.publish.outputs.published-packages }}
+        run: |
+          jq -r '.[] | "\(.name)@\(.version)"' <<< "$PACKAGES" | while read -r tag; do
+            if [ "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" != "$GITHUB_SHA" ]; then
+              echo "::error::The tag $tag is not on the published commit, $GITHUB_SHA"
+              exit 1
+            fi
+          done
