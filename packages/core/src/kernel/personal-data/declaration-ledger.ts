@@ -192,6 +192,24 @@ export interface ReadDeclarationLedgerFunction {
   (args: ReadDeclarationLedgerArgs): Promise<DeclarationLedger>;
 }
 
+// Whether the walk of the place a field is in went further in the database the ledger was told
+// by than in this one, which left values behind there, or events in an older shape: as far with no
+// event left counts, and a field whose values are being brought from the ledger does not, since
+// that says where they go. A database tells the ledger only what it noted itself, so this one is a
+// copy taken while that walk ran.
+export const wentFurther = (
+  held: AcceptedField | undefined,
+  told: AcceptedField | undefined,
+): boolean => {
+  if (held === undefined || told?.acceptedAt !== held.acceptedAt) return false;
+  const { behind, skipped, brought, walked = 0 } = held;
+  if (brought !== undefined || (behind === undefined && skipped === undefined)) return false;
+  const there = told.walked ?? 0;
+  return (
+    there > walked || (there === walked && skipped !== undefined && told.skipped === undefined)
+  );
+};
+
 /**
  * When the latest of the declaration's categories was accepted, in milliseconds.
  */
@@ -328,6 +346,14 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
     record: async (declaration, committing) => {
       let at = latestOf(declaration);
       if (ledger === null || at <= inForce) return;
+      // What a copy taken mid-walk records never takes back how far the database's walk went.
+      const cut = Object.entries(declaration.fields ?? {})
+        .filter(([, { behind, skipped }]) => behind !== undefined || skipped !== undefined)
+        .map(([field]) => field);
+      const told =
+        cut.length === 0
+          ? new Map<string, AcceptedField>()
+          : await held.fields(cut, Object.keys(declaration.categories));
       while ((await ledger.readMark(begunAt(at))).length > 0) at += 1;
       const raisedAt = new Date(at).toISOString();
       await ledger.raiseMark(begunAt(at), { value: 1, raisedAt });
@@ -351,8 +377,10 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         for (const [index, earlier] of before.entries()) {
           await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
+        const further = wentFurther(accepted, told.get(field)) ? told.get(field) : undefined;
         for (const [index, each] of [...before, accepted].entries()) {
-          const { walked, skipped, ahead = [], unanswered, renamed, acceptedAt } = each;
+          const { ahead = [], unanswered, renamed, acceptedAt } = each;
+          const { walked, skipped } = each === accepted ? (further ?? each) : each;
           if (walked !== undefined) {
             await ledger.raiseMark(walkedAt(at, field, index), {
               value: walked,

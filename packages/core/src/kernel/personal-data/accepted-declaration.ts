@@ -28,6 +28,7 @@ import {
   latestOf,
   type ReadDeclarationLedgerArgs,
   readDeclarationLedger,
+  wentFurther,
 } from "./declaration-ledger.ts";
 import { COMMAND_FIELDS, STORED_AT } from "./field-categories.ts";
 import {
@@ -1054,23 +1055,6 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       throw new ForgetLedgerUnavailableError(error);
     }
   };
-  // Whether the database is a copy taken while the walk of the place the field is in ran, of a
-  // database that went on with it: it left values behind, or events in an older shape, and the
-  // ledger tells that walk went further, or as far with no event left, which the database it was
-  // taken from told only once it had noted as much itself. Not one that is bringing values from
-  // the ledger already, which says where they go.
-  const further = (
-    inCopy: AcceptedField | undefined,
-    listed: AcceptedField | undefined,
-  ): boolean => {
-    if (inCopy === undefined || listed?.acceptedAt !== inCopy.acceptedAt) return false;
-    const { behind, skipped, brought, walked = 0 } = inCopy;
-    if (brought !== undefined || (behind === undefined && skipped === undefined)) return false;
-    const told = listed.walked ?? 0;
-    return (
-      told > walked || (told === walked && skipped !== undefined && listed.skipped === undefined)
-    );
-  };
   let warnedOf = "";
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();
@@ -1098,12 +1082,15 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         )
       : await fromLedger(async () => {
           const cut = Object.entries(current?.fields ?? {})
-            .filter(([, { behind, skipped }]) => behind !== undefined || skipped !== undefined)
+            .filter(
+              ([id, { behind, skipped }]) =>
+                categories.fields.has(id) && (behind !== undefined || skipped !== undefined),
+            )
             .map(([id]) => id);
           if (cut.length === 0) return new Map<string, AcceptedField>();
           const told = await held.fields(cut, known);
           return new Map(
-            [...told].filter(([id, listed]) => further(current?.fields?.[id], listed)),
+            [...told].filter(([id, listed]) => wentFurther(current?.fields?.[id], listed)),
           );
         });
     const differs =
@@ -1139,7 +1126,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const inCopy = acceptedFieldOf(accepted, id);
           const former = inCopy ?? inheritedOf(accepted, categories, id);
           const told = sinceFields.get(id);
-          const midWalk = further(inCopy, told);
+          const midWalk = wentFurther(inCopy, told);
           const listed = taking || midWalk ? told : undefined;
           // Of a place the copy is in too, the copy knows more: how far its own walk went, unless
           // the database's went on.

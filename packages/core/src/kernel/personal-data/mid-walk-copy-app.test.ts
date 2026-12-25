@@ -21,9 +21,11 @@ const FIELD = "event:customer.Ordered:address";
 const CUSTOMERS = ["c-1", "c-2", "c-3"] as const;
 type Deployed = Awaited<ReturnType<ReturnType<typeof deployment>>>;
 
-const shapeIn = (category: Category): Shape => ({
-  fields: { email: "contact", address: category },
+const shapeIn = (category: Category, email: Category = "contact"): Shape => ({
+  fields: { email, address: category },
 });
+const shaped = (shape: Category | Shape): Shape =>
+  typeof shape === "string" ? shapeIn(shape) : shape;
 
 const fieldIn = async (adapter: Adapter): Promise<AcceptedField | undefined> =>
   (await (await adapter.createStorage()).acceptedDeclaration.get())?.fields?.[FIELD];
@@ -91,21 +93,21 @@ const ledgerStore = (dropping = false) => {
 
 // Three orders with the address in `from`, the field moved `to`, and a copy taken once the walk
 // of that move took the first order's, before the database finished it.
-const halfWay = async (from: Category, to: Category, ledger = ledgerStore()) => {
+const halfWay = async (from: Category | Shape, to: Category | Shape, ledger = ledgerStore()) => {
   const { adapter, copy } = files();
   const deploy = deployment(ledger.store);
-  const first = await deploy(adapter, shapeIn(from));
+  const first = await deploy(adapter, shaped(from));
   for (const customer of CUSTOMERS) await first.order(customer);
   await first.pass(0.01);
   const positions = await Promise.all(
     CUSTOMERS.map(async (customer) => (await first.ordered(customer)).position),
   );
   await first.app.stop();
-  const cut = await deploy(stoppingPast(adapter, positions[0] as number), shapeIn(to));
+  const cut = await deploy(stoppingPast(adapter, positions[0] as number), shaped(to));
   await cut.pass(0.01).catch(() => {});
   const before = copy("half-way");
   await cut.app.stop();
-  const live = await deploy(adapter, shapeIn(to));
+  const live = await deploy(adapter, shaped(to));
   await live.pass(0.01);
   await live.app.stop();
   return { adapter, before, deploy, positions, ledger };
@@ -232,6 +234,49 @@ describe("a copy taken while the last walk ran, which the database then finished
     expect(await on("before")).toEqual(live);
   });
 
+  const asking: Pick<Shape, "as"> = { as: { invoices: "receipts" } };
+  it.each([
+    [
+      "another field's move was deployed",
+      shapeIn("census", "invoices"),
+      shapeIn("census", "books"),
+      shapeIn("contact", "books"),
+      async () => {},
+    ],
+    [
+      "another category's change was accepted",
+      { ...shapeIn("census", "invoices"), ...asking },
+      { ...shapeIn("census", "invoices"), ...asking },
+      { ...shapeIn("contact", "invoices"), ...asking },
+      async ({ app }: Deployed) => app.acceptPersonalDataChanges(),
+    ],
+  ] as const)(
+    "holds and asks what the database does once %s before its field moves on",
+    async (_, to, other, next, happens) => {
+      const on = async (database: "adapter" | "before") => {
+        const { deploy, positions, ...databases } = await halfWay(
+          shapeIn("offers", "invoices"),
+          to,
+        );
+        // With its own walk cut again, as the ledger takes the change.
+        const changed = await deploy(
+          stoppingPast(databases[database], positions[0] as number),
+          other,
+        );
+        await changed.pass(0.01).catch(() => {});
+        await happens(changed);
+        await changed.app.stop();
+        const deployed = await deploy(databases[database], next);
+        await deployed.pass(0.01);
+        return followed(deployed);
+      };
+      const live = await on("adapter");
+      const held = { address: "census", read: true };
+      expect(live[1]).toMatchObject({ orders: [held, held, held], asks: ["census->contact"] });
+      expect(await on("before")).toEqual(live);
+    },
+  );
+
   it("takes its values from where it holds them, as before, under a ledger never told how far a walk went", async () => {
     const { before, deploy } = await halfWay("offers", "census", ledgerStore(true));
     const restored = await deploy(before, shapeIn("contact"));
@@ -256,6 +301,32 @@ describe("a copy taken while the last walk ran, which the database then finished
     await restored.app.stop();
     ledger.readSince();
     await (await deploy(before, shapeIn("census"))).app.stop();
+    expect(ledger.readSince()).toBe(0);
+  });
+
+  it("reads no mark of a name the code dropped while its walk was cut", async () => {
+    const ledger = ledgerStore();
+    const { adapter } = files();
+    const deploy = deployment(ledger.store);
+    const first = await deploy(adapter, shapeIn("offers"));
+    for (const customer of CUSTOMERS) await first.order(customer);
+    await first.pass(0.01);
+    const { position } = await first.ordered("c-1");
+    await first.app.stop();
+    const cut = await deploy(stoppingPast(adapter, position), shapeIn("census"));
+    await cut.pass(0.01).catch(() => {});
+    await cut.app.stop();
+    expect(await fieldIn(adapter)).toHaveProperty("behind");
+    const renamed: Shape = {
+      fields: { email: "contact", street: "census" },
+      upcast: ({ address, ...rest }) => ({ ...rest, street: address }),
+    };
+    const walking = await deploy(adapter, renamed);
+    await walking.pass(0.01);
+    await walking.app.stop();
+    ledger.readSince();
+    await (await deploy(adapter, renamed)).app.stop();
+    expect(await fieldIn(adapter)).toHaveProperty("behind");
     expect(ledger.readSince()).toBe(0);
   });
 });
