@@ -1055,16 +1055,22 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     }
   };
   // Whether the database is a copy taken while the walk of the place the field is in ran, of a
-  // database that went on with it: it left values behind and the ledger tells that walk went
-  // further, which the database it was taken from told only once it had noted as much itself. Not
-  // one that is bringing values from the ledger already, which says where they go.
-  const further = (inCopy: AcceptedField | undefined, listed: AcceptedField | undefined): boolean =>
-    inCopy !== undefined &&
-    listed !== undefined &&
-    listed.acceptedAt === inCopy.acceptedAt &&
-    inCopy.brought === undefined &&
-    (inCopy.behind !== undefined || inCopy.skipped !== undefined) &&
-    (listed.walked ?? 0) > (inCopy.walked ?? 0);
+  // database that went on with it: it left values behind, or events in an older shape, and the
+  // ledger tells that walk went further, or as far with no event left, which the database it was
+  // taken from told only once it had noted as much itself. Not one that is bringing values from
+  // the ledger already, which says where they go.
+  const further = (
+    inCopy: AcceptedField | undefined,
+    listed: AcceptedField | undefined,
+  ): boolean => {
+    if (inCopy === undefined || listed?.acceptedAt !== inCopy.acceptedAt) return false;
+    const { behind, skipped, brought, walked = 0 } = inCopy;
+    if (brought !== undefined || (behind === undefined && skipped === undefined)) return false;
+    const told = listed.walked ?? 0;
+    return (
+      told > walked || (told === walked && skipped !== undefined && listed.skipped === undefined)
+    );
+  };
   let warnedOf = "";
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();

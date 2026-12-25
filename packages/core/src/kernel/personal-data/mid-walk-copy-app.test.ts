@@ -195,6 +195,43 @@ describe("a copy taken while the last walk ran, which the database then finished
     expect(await on("before")).toEqual(live);
   });
 
+  it("holds and asks what the database does, taken once the walk had left events in an older shape it went through since", async () => {
+    const noted: Shape["upcast"] = (payload) => ({ ...payload, note: "n" });
+    // The address moves and its events take a new shape, while the email's move waits.
+    const next: Shape = {
+      fields: { email: "contact", address: "census", note: null },
+      upcast: noted,
+    };
+    const on = async (database: "adapter" | "before") => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, { fields: { email: "census", address: "offers" } });
+      await first.order();
+      await first.pass(0.01);
+      await first.app.stop();
+      const live = await deploy(adapter, next);
+      await live.pass(0.01);
+      // Recorded whole while the walk has yet to rewrite those events.
+      await live.app.acceptPersonalDataChanges();
+      expect(await fieldIn(adapter)).toHaveProperty("skipped");
+      const databases = { adapter, before: copy("left") };
+      await live.pass(0.01);
+      await live.pass(1);
+      expect(await fieldIn(adapter)).not.toHaveProperty("skipped");
+      await live.app.stop();
+      const deployed = await deploy(databases[database], {
+        ...next,
+        fields: { ...next.fields, address: "contact" },
+      });
+      await deployed.pass(0.01);
+      await deployed.pass(31);
+      return { read: await deployed.exports("the address"), asks: await deployed.asked() };
+    };
+    const live = await on("adapter");
+    expect(live).toEqual({ read: true, asks: ["census->contact"] });
+    expect(await on("before")).toEqual(live);
+  });
+
   it("takes its values from where it holds them, as before, under a ledger never told how far a walk went", async () => {
     const { before, deploy } = await halfWay("offers", "census", ledgerStore(true));
     const restored = await deploy(before, shapeIn("contact"));
@@ -231,6 +268,11 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
   const billed = (address: Category, as: Pick<Shape, "as"> = {}): Shape => ({
     fields: { email: "invoices", address },
     ...as,
+  });
+  // The address in a category under a new shape of its event, while the email's move waits.
+  const older = (address: Category): Shape => ({
+    fields: { email: "contact", address, note: null },
+    upcast: (payload) => ({ ...payload, note: "n" }),
   });
   // The database with two orders under `from`, and what stops its walk past the first.
   const ordered = async (from: Shape, ledger = ledgerStore()) => {
@@ -299,6 +341,18 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
       },
     ],
     [
+      "with events left in an older shape, as an acceptance told the ledger",
+      { fields: { email: "census", address: "offers" } },
+      older("census"),
+      older("contact"),
+      async ({ adapter, deploy }) => {
+        const left = await deploy(adapter, older("census"));
+        await left.pass(0.01);
+        await left.app.acceptPersonalDataChanges();
+        return left;
+      },
+    ],
+    [
       "as it came back to the first event for a move accepted since",
       shapeIn("census"),
       shapeIn("contact"),
@@ -339,7 +393,7 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
     await (await stopped(world)).app.stop();
     const held = await fieldIn(adapter);
     const told = await ledger.told();
-    expect(held?.behind).toBeDefined();
+    expect(held?.behind ?? held?.skipped).toBeDefined();
     if (told?.acceptedAt === held?.acceptedAt) {
       expect(told?.walked ?? 0).toBeLessThanOrEqual(held?.walked ?? 0);
     }
