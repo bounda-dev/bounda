@@ -52,6 +52,13 @@ const followed = async (deployed: Deployed) => {
   return steps;
 };
 
+// Under the code that marks the address in `contact`, once its first pass ran.
+const passed = async (deploy: ReturnType<typeof deployment>, database: Adapter) => {
+  const deployed = await deploy(database, shapeIn("contact"));
+  await deployed.pass(0.01);
+  return deployed;
+};
+
 // The ledger's store, with what it tells of the field, how often its marks of the field were read,
 // and no mark of how far a walk went while `dropping`, as code from before those marks.
 const ledgerStore = (dropping = false) => {
@@ -329,6 +336,45 @@ describe("a copy taken while the last walk ran, which the database then finished
     expect(await fieldIn(adapter)).toHaveProperty("behind");
     expect(ledger.readSince()).toBe(0);
   });
+});
+
+// A start with the code its database ran settles such a copy where the ledger has the field, its
+// values yet to be brought: stopped there, it is as one taken while that walk ran.
+describe("a copy from before the last move, first started with the code its database ran, on SQLite (node:sqlite)", () => {
+  it.each([
+    ["before its own walk began", false, false],
+    ["with its own walk half way", true, false],
+    ["before its own walk began, and restored a second time", false, true],
+    ["with its own walk half way, and restored a second time", true, true],
+  ] as const)(
+    "holds and asks what the database does under the next code, stopped %s",
+    async (_, walks, twice) => {
+      const on = async (database: "the database" | "the copy") => {
+        const { adapter, copy } = files();
+        const deploy = deployment();
+        const first = await deploy(adapter, shapeIn("offers"));
+        for (const customer of CUSTOMERS) await first.order(customer);
+        await first.pass(0.01);
+        const { position } = await first.ordered("c-1");
+        const copies = [copy("first"), copy("second")].slice(0, twice ? 2 : 1);
+        await first.app.stop();
+        const live = await deploy(adapter, shapeIn("census"));
+        await live.pass(0.01);
+        await live.app.stop();
+        if (database === "the database") return followed(await passed(deploy, adapter));
+        for (const restored of copies) {
+          const started = await deploy(stoppingPast(restored, position), shapeIn("census"));
+          if (walks) await started.pass(0.01).catch(() => {});
+          await started.app.stop();
+        }
+        return followed(await passed(deploy, copies.at(-1) as Adapter));
+      };
+      const live = await on("the database");
+      const held = { address: "census", read: true };
+      expect(live[0]).toMatchObject({ orders: [held, held, held], asks: ["census->contact"] });
+      expect(await on("the copy")).toEqual(live);
+    },
+  );
 });
 
 // The database tells the ledger how far a walk went only once it noted as much itself, and nothing
