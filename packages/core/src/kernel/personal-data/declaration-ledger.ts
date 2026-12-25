@@ -401,25 +401,35 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       const ended = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
         walkEnded(field),
       );
-      const told = await held.fields(
-        ended.map(([id]) => id),
-        [],
-      );
-      for (const [id, { acceptedAt, walked = 0 }] of ended) {
-        const known = told.get(id);
-        // Another place there, as one accepted since, is told by its own walk.
-        if (known?.acceptedAt !== acceptedAt) continue;
-        const place = known.before?.length ?? 0;
-        if ((known.walked ?? 0) < walked) {
-          await ledger.raiseMark(walkedAt(latest, id, place), {
+      for (const [id, { acceptedAt, walked = 0, before = [] }] of ended) {
+        // The mark of how far the walk of a place went is raised as of when that place was
+        // accepted: one there under the place's number says the ledger holds the same places
+        // before it, with no need to read them.
+        const [mark] = await ledger.readMark(walkedAt(latest, id, before.length));
+        const known =
+          mark?.raisedAt === acceptedAt
+            ? { place: before.length, walked: mark.value }
+            : await (async () => {
+                const told = (await held.fields([id], [])).get(id);
+                // Another place there, as one accepted since, is told by its own walk.
+                return told?.acceptedAt === acceptedAt
+                  ? { place: told.before?.length ?? 0, walked: told.walked ?? 0 }
+                  : undefined;
+              })();
+        if (known === undefined) continue;
+        if (known.walked < walked) {
+          await ledger.raiseMark(walkedAt(latest, id, known.place), {
             value: walked,
             raisedAt: acceptedAt,
           });
         }
         // What it had left in an older shape when the ledger took that change is left no longer.
-        if (known.skipped !== undefined) {
-          await ledger.raiseMark(skippedAt(latest, id, place, "first"), {
-            value: known.skipped.last + 1,
+        const [first] = await ledger.readMark(skippedAt(latest, id, known.place, "first"));
+        if (first === undefined) continue;
+        const [last] = await ledger.readMark(skippedAt(latest, id, known.place, "last"));
+        if (last !== undefined && first.value <= last.value) {
+          await ledger.raiseMark(skippedAt(latest, id, known.place, "first"), {
+            value: last.value + 1,
             raisedAt: acceptedAt,
           });
         }

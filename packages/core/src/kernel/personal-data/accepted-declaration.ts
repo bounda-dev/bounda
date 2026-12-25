@@ -205,38 +205,6 @@ export const categoryAt: CategoryAtFunction = ({
   }, start);
 };
 
-export interface LeftAtFunction {
-  (
-    args: Pick<CategoryAtArgs, "field" | "from" | "written" | "position" | "schemaVersion">,
-  ): string | undefined;
-}
-
-// When the database accepted the move whose walk took out of `from` a value a copy restored still
-// holds there: what that walk judged its days by. `undefined` when no walk did, or more than one,
-// as of a field that came back, since nothing tells which of them the copy is from before.
-export const leftAt: LeftAtFunction = ({ field, from, written, position, schemaVersion }) => {
-  const places = placesOf(field);
-  const first = Math.max(
-    places.findLastIndex(({ acceptedAt }) => acceptedAt <= written),
-    0,
-  );
-  const origin = places[first] as AcceptedFieldPlace;
-  const left: string[] = [];
-  places.slice(first + 1).reduce(
-    (category, next) => {
-      const into = markedIn(next);
-      if (category === undefined || into === undefined) return category;
-      if (next.categories.includes(category) || !walkedPast(next, position, schemaVersion)) {
-        return category;
-      }
-      if (category === from) left.push(next.acceptedAt);
-      return into;
-    },
-    origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0],
-  );
-  return left.length === 1 ? left[0] : undefined;
-};
-
 export interface ClearAtFunction {
   (field: AcceptedField, written: string, position: number, asked?: string): string | undefined;
 }

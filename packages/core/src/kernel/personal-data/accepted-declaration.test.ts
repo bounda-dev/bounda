@@ -24,7 +24,6 @@ import {
   createDeclarationAcceptance,
   fieldPlace,
   keepingOf,
-  leftAt,
   leftWaiting,
   waitingMovesOf,
   walkedAhead,
@@ -1026,40 +1025,6 @@ describe("a field moved to another category", () => {
     expect(where({ categories: ["a"], acceptedAt: days(2).now }, "a", 1, 3)).toBe("a");
   });
 
-  it("left a category when the database accepted the one move whose walk took a value out of it", () => {
-    // A walk went through position 5 in each place but the last, as in a copy yet to walk there.
-    const field = (...places: readonly (readonly [number, ...string[]])[]): AcceptedField => {
-      const [last, ...before] = places
-        .map(([day, ...held]) => ({ categories: held, acceptedAt: days(day).now }))
-        .reverse();
-      return {
-        ...(last as AcceptedField),
-        before: before.reverse().map((place, at) => (at === 0 ? place : { ...place, walked: 5 })),
-      };
-    };
-    const left = (of: AcceptedField, from: string, written = 1, position = 5) =>
-      leftAt({ field: of, from, written: days(written).now, position });
-    const moved = field([1, "a"], [2, "b"], [3, "c"], [4, "c", "d"]);
-    expect(left(moved, "a")).toBe(days(2).now);
-    expect(left(moved, "b")).toBe(days(3).now);
-    // No walk took it out of where it waits, nor out of where it never was.
-    expect(left(moved, "c")).toBeUndefined();
-    expect(left(moved, "d")).toBeUndefined();
-    // Past where that walk went, it is where it was.
-    expect(left(moved, "a", 1, 6)).toBeUndefined();
-    // Written once the field was there.
-    expect(left(moved, "b", 2)).toBe(days(3).now);
-    expect(left(moved, "a", 2)).toBeUndefined();
-    // Out of one it left twice, nothing tells which walk the copy is from before.
-    expect(left(field([1, "a"], [2, "b"], [3, "a"], [4, "b"], [5, "c"]), "a")).toBeUndefined();
-    // A move that waited took nothing with it.
-    expect(left(field([1, "a"], [2, "a", "b"], [3, "c"], [4, "d"]), "a")).toBe(days(3).now);
-    // Before anything is known of it, it was in what a move that waited left.
-    expect(left(field([2, "a", "b"], [3, "c"], [4, "d"]), "a")).toBe(days(3).now);
-    expect(left(field([2, "a", "b"], [3, "c"], [4, "d"]), "b")).toBeUndefined();
-    expect(left({ categories: ["a"], acceptedAt: days(2).now }, "a")).toBeUndefined();
-  });
-
   describe("whose walk ended", () => {
     type Database = Awaited<ReturnType<typeof opened>>;
     // The field in `audits` since day 1, its walk ended at position 7 as the database notes it; the
@@ -1195,6 +1160,43 @@ describe("a field moved to another category", () => {
       expect(raised).toEqual([]);
       const { behind: _, ...told } = later;
       expect(await toldBy(database.ledger)).toEqual(told);
+    });
+
+    it("tells it under the latest change the ledger holds, of a field still where that one has it", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration, field } = await ended(database);
+      // Another category's change, which the database never took.
+      await (await readDeclarationLedger(database)).record({
+        categories: {
+          ...declaration.categories,
+          orders: {
+            ...(declaration.categories.orders as AcceptedCategory),
+            acceptedAt: days(2).now,
+          },
+        },
+        fields: { [FIELD]: field },
+      });
+      expect((await readDeclarationLedger(database)).latest).toBe(Date.parse(days(2).now));
+      expect(await at(now, database, days(3)).walked(declaration)).toBe(true);
+      expect(await toldBy(database.ledger)).toEqual({ ...field, walked: 7 });
+    });
+
+    it("reads two marks of a field whose walk the ledger already tells of", async () => {
+      const database = await opened(["orders", "audits"]);
+      const { declaration } = await ended(database);
+      const read: string[] = [];
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        readMark: (name) => {
+          if (name.includes(FIELD)) read.push(name);
+          return database.ledger.readMark(name);
+        },
+      };
+      const acceptance = at(now, { ...database, ledger }, days(2));
+      await acceptance.walked(declaration);
+      read.length = 0;
+      await acceptance.walked(declaration);
+      expect(read).toHaveLength(2);
     });
 
     it("is told under the change the same reading recorded first", async () => {

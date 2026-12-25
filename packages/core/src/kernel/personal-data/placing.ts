@@ -18,7 +18,6 @@ import {
   categorySince,
   keepingUnder,
   keepsAsMuch,
-  leftAt,
   leftWaiting,
   waitingMovesOf,
 } from "./accepted-declaration.ts";
@@ -595,23 +594,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         behind.set(id, (behind.get(id) ?? new Set()).add(into));
       }
     };
-    // What the walk of the database a copy was taken from judged the days of a value by, as it
-    // took it out of where the copy holds it yet, whether the copy brings it there or moves it on.
-    const judgedAs = (
-      { timestamp, position, schemaVersion }: HeldRecord,
-      { value, history }: PlacedValue,
-    ): Pick<SealedBefore, "leftAt" | "ruleOf"> => {
-      const at = leftAt({
-        field: history,
-        from: categoryOf(value),
-        written: timestamp,
-        position,
-        schemaVersion,
-      });
-      return at === undefined
-        ? {}
-        : { leftAt: at, ruleOf: (name) => acceptedOf(declaration, name) };
-    };
     const put: PlacingIn["put"] = async (record, keyFor) => {
       const placed = await placedIn(declared, {
         declaration,
@@ -624,7 +606,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps,
       });
       if (placed === null) return null;
-      const sealedIn = sealedBeforeIn(transaction, () => placed.owner);
+      const before = sealedBeforeIn(transaction, () => placed.owner);
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       const sealing: FieldToSeal[] = [];
@@ -657,13 +639,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const opened = await open(value.value, record.places(stored));
         if (opened === null) continue;
         const from = [under];
-        const before = async (): Promise<SealedBefore | undefined> => {
-          const was = own
-            ? await sealedIn({ field, category: into, from })
-            : { from, acceptedAt: null };
-          return was && { ...was, ...judgedAs(record, value) };
-        };
-        const followed = there ? null : await keyFor(keys, into, await before());
+        const followed = there
+          ? null
+          : await keyFor(
+              keys,
+              into,
+              own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
+            );
         const apart =
           then !== undefined && (followed === null || followed.key.fingerprint === given);
         const chosen =
