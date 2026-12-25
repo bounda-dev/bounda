@@ -196,7 +196,9 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   from before both moves ends up where the database did: it first takes each value, those of
   scheduled commands and dead letters included, where the worker had brought it by then, as the
   forget ledger tells, and asks what the database asked, so what you had accepted is not asked again.
-  What a copy from before the field was marked at all holds in the clear is sealed there too.
+  What a copy from before the field was marked at all holds in the clear is sealed there too. The
+  ledger is told how far a walk went as it ends: one that is down then is told on a later pass,
+  which the app logs, and a copy restored meanwhile judges those values where it holds them.
 - **A category is held to what it declared before while values are on their way there.** Declare a shorter
   retention for `books` before the worker has brought it the values of `invoices`, or while their
   move waits, and it waits as a change of its own, for what `books` holds already too. The database

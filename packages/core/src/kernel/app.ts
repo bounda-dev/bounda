@@ -1746,6 +1746,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       recordsActivity,
       retentionDue,
       placing,
+      walkEnded: forgetLedger === null ? undefined : (declaration) => accepting.walked(declaration),
       config,
       clock,
       logger,

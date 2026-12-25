@@ -233,15 +233,18 @@ describe("a move of a value past its days, on SQLite (node:sqlite)", () => {
 describe("a copy from before a move of a value past its days or not, on SQLite (node:sqlite)", () => {
   // The address of c-1 in `offers`, a copy taken `copiedAt` days after the order, and a start,
   // `stopped` days after that, of code that marks it in `census`, whose walk `late` holds off
-  // until a start some days later. The copy is restored 30 days after with the same code.
+  // until a start some days later. The copy is restored 30 days after with the same code: that
+  // one, or the code that marks it in `next`, which the database started with first.
   const told = async ({
     copiedAt,
     stopped,
     late = false,
+    next = "census",
   }: {
     readonly copiedAt: number;
     readonly stopped: number;
     readonly late?: boolean;
+    readonly next?: Category;
   }) => {
     const { adapter, copy } = files();
     const clock = runningClock();
@@ -260,33 +263,68 @@ describe("a copy from before a move of a value past its days or not, on SQLite (
     }
     live = await deploy(adapter, address("census"));
     await live.pass(0.01);
+    if (next !== "census") {
+      await live.app.stop();
+      live = await deploy(adapter, address(next));
+      await live.pass(0.01);
+    }
     await live.pass(30);
     const seen = async ({ held, exports }: Deployed) => ({
       held: await held(),
       read: await exports("the address"),
     });
     const ofLive = await seen(live);
+    const asks = await live.asked();
     await live.app.stop();
-    const restored = await deploy(before, address("census"));
+    const restored = await deploy(before, address(next));
     await restored.pass(0.01);
-    return { live: ofLive, copy: await seen(restored) };
+    return { live: ofLive, copy: await seen(restored), asks, restored };
   };
 
   it("keeps in both what was within its days when the move was accepted, restored past them", async () => {
     const kept = { held: { address: "census" }, read: true };
-    expect(await told({ copiedAt: 3, stopped: 0 })).toEqual({ live: kept, copy: kept });
+    expect(await told({ copiedAt: 3, stopped: 0 })).toMatchObject({ live: kept, copy: kept });
   });
 
   it("ends in both what was past its days when the move was accepted", async () => {
     const ended = { held: { address: null }, read: false };
-    expect(await told({ copiedAt: 3, stopped: 10 })).toEqual({ live: ended, copy: ended });
+    expect(await told({ copiedAt: 3, stopped: 10 })).toMatchObject({ live: ended, copy: ended });
   });
 
   it("keeps in both what a walk reached only past its days, when the move was accepted within them", async () => {
     const kept = { held: { address: "census" }, read: true };
-    expect(await told({ copiedAt: 0.01, stopped: 3, late: true })).toEqual({
+    expect(await told({ copiedAt: 0.01, stopped: 3, late: true })).toMatchObject({
       live: kept,
       copy: kept,
+    });
+  });
+
+  // The copy takes them where the walk of the database did, as the forget ledger tells, and judges
+  // their days by when the database accepted that move, as that walk did.
+  describe("started with code that moves the field on, which waits", () => {
+    it("keeps in both what was within its days when the database accepted the move it walked", async () => {
+      const kept = { held: { address: "census" }, read: true };
+      const asks = ["census->contact"];
+      for (const history of [
+        { copiedAt: 3, stopped: 0 },
+        { copiedAt: 0.01, stopped: 3, late: true },
+      ]) {
+        const { restored, ...both } = await told({ ...history, next: "contact" });
+        expect(both).toEqual({ live: kept, copy: kept, asks });
+        expect(await restored.asked()).toEqual(asks);
+      }
+    });
+
+    it("ends in both what was past its days then, rather than keeping it where that walk went", async () => {
+      const ended = { held: { address: null }, read: false };
+      const { restored, ...both } = await told({ copiedAt: 3, stopped: 10, next: "contact" });
+      expect(both).toEqual({ live: ended, copy: ended, asks: [] });
+      await restored.pass(400);
+      expect(await restored.held()).toEqual({ address: null });
+      // A limit: the copy asked before its walk found them past their days, and asks of a move
+      // nothing waits for until its next start.
+      expect(await restored.asked()).toEqual(["census->contact"]);
+      await restored.app.stop();
     });
   });
 });

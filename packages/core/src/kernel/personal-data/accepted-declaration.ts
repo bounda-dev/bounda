@@ -205,6 +205,38 @@ export const categoryAt: CategoryAtFunction = ({
   }, start);
 };
 
+export interface LeftAtFunction {
+  (
+    args: Pick<CategoryAtArgs, "field" | "from" | "written" | "position" | "schemaVersion">,
+  ): string | undefined;
+}
+
+// When the database accepted the move whose walk took out of `from` a value a copy restored still
+// holds there: what that walk judged its days by. `undefined` when no walk did, or more than one,
+// as of a field that came back, since nothing tells which of them the copy is from before.
+export const leftAt: LeftAtFunction = ({ field, from, written, position, schemaVersion }) => {
+  const places = placesOf(field);
+  const first = Math.max(
+    places.findLastIndex(({ acceptedAt }) => acceptedAt <= written),
+    0,
+  );
+  const origin = places[first] as AcceptedFieldPlace;
+  const left: string[] = [];
+  places.slice(first + 1).reduce(
+    (category, next) => {
+      const into = markedIn(next);
+      if (category === undefined || into === undefined) return category;
+      if (next.categories.includes(category) || !walkedPast(next, position, schemaVersion)) {
+        return category;
+      }
+      if (category === from) left.push(next.acceptedAt);
+      return into;
+    },
+    origin.acceptedAt <= written ? markedIn(origin) : origin.categories[0],
+  );
+  return left.length === 1 ? left[0] : undefined;
+};
+
 export interface ClearAtFunction {
   (field: AcceptedField, written: string, position: number, asked?: string): string | undefined;
 }
@@ -814,6 +846,13 @@ export interface DeclarationAcceptance {
    * `changing` runs before the first write.
    */
   accept(changing?: () => void): Promise<readonly PersonalDataChange[]>;
+  /**
+   * Tells the forget ledger how far the walks of the declaration's fields that ended went, so a
+   * copy restored from before them takes its values where the database had brought them. Resolves
+   * to whether the ledger tells it now: not without a ledger, nor while the tenant's fence is not
+   * open, which hears nothing. Rejects when the ledger takes no read or write, nothing undone.
+   */
+  walked(declaration: AcceptedDeclaration): Promise<boolean>;
 }
 
 // The categories of the field where the database a copy was taken from may have what the copy holds
@@ -1306,6 +1345,11 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       }
     },
     changes: async () => changesIn(await storage.acceptedDeclaration.get()),
+    walked: async (declaration) => {
+      if (ledger === null || (await storage.fence.read()).state !== "open") return false;
+      await (await readDeclarationLedger({ ledger, formers })).walked(declaration);
+      return true;
+    },
     accept: async (changing) => {
       // Told before the ledger hears of it, which a fence may not cover.
       const fence = await storage.fence.read();

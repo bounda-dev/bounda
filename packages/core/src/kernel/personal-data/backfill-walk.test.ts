@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { PendingEvent } from "../../adapter/storage/event-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { SchemaAheadError } from "../../contracts/errors.ts";
@@ -169,6 +170,7 @@ interface WalkerArgs {
   // What the walk takes of the lease of its marks, the lease itself unless a test says otherwise.
   readonly leased?: (lease: Lease) => Lease;
   readonly sealedForGood?: () => void;
+  readonly walkEnded?: (declaration: AcceptedDeclaration) => Promise<boolean>;
 }
 
 const walker = ({
@@ -181,6 +183,7 @@ const walker = ({
   settle,
   leased = (lease) => lease,
   sealedForGood,
+  walkEnded,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
@@ -201,6 +204,7 @@ const walker = ({
     errorText: "omit",
     ...(settle === undefined ? {} : { settle }),
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
+    walkEnded,
   });
   return { backfill, clock };
 };
@@ -2778,6 +2782,148 @@ describe.each([
     await walk.backfill.sweep(walk.clock.now());
 
     expect(await rows(storage)).toMatchObject({ "m1:position": 3, "m1:rewrite": 2 });
+  });
+});
+
+describe("what the backfill tells the forget ledger of the walks that ended", () => {
+  const FIELD = "event:customer.CustomerRegistered:email";
+  // A declaration whose field's walk ended at `walked`, or is yet to with values left behind.
+  const declared = (walked: number, behind = false): AcceptedDeclaration => ({
+    categories: {},
+    fields: {
+      [FIELD]: {
+        categories: ["audits"],
+        acceptedAt: START.toISOString(),
+        walked,
+        ...(behind ? { behind: { orders: "audits" } } : {}),
+      },
+    },
+  });
+  const put = (storage: Storage, declaration: AcceptedDeclaration) =>
+    storage.transact((transaction) => transaction.acceptedDeclaration.put(declaration));
+  // A walk whose ledger answers each telling with the next of `answers`, then takes every one.
+  const telling = (storage: Storage, ...answers: readonly (boolean | Error)[]) => {
+    const heard: AcceptedDeclaration[] = [];
+    const { logs, logger } = recording();
+    const pending = [...answers];
+    const walk = (leased?: WalkerArgs["leased"]) =>
+      walker({
+        storage,
+        logger,
+        ...(leased === undefined ? {} : { leased }),
+        walkEnded: async (declaration) => {
+          heard.push(declaration);
+          const answer = pending.shift() ?? true;
+          if (answer instanceof Error) throw answer;
+          return answer;
+        },
+      }).backfill;
+    let at = START.getTime();
+    // One pass, a follow interval after the last.
+    const pass = async (backfill: ReturnType<typeof walk>) => {
+      await backfill.sweep(new Date(at));
+      at += BACKFILL_FOLLOW_INTERVAL_MS;
+    };
+    const errors = () => logs.filter(([level]) => level === "error");
+    return { heard, walk, pass, errors };
+  };
+
+  it("tells it nothing of a database none of whose walks ended, nor anything without one", async () => {
+    const storage = await memory().createStorage();
+    const { heard, walk, pass } = telling(storage);
+    const backfill = walk();
+    await pass(backfill);
+    await put(storage, declared(3, true));
+    await backfill.restored(false);
+    await pass(backfill);
+    expect((await backfill.status()).caughtUp).toBe(true);
+    expect(heard).toEqual([]);
+    await put(storage, declared(3));
+    const { backfill: without } = walker({ storage });
+    await without.sweep(START);
+    expect((await without.status()).caughtUp).toBe(true);
+  });
+
+  it("tells it once how far they went, and again only what another instance or a copy left untold", async () => {
+    const storage = await memory().createStorage();
+    await put(storage, declared(3));
+    const { heard, walk, pass } = telling(storage);
+    const backfill = walk();
+    await pass(backfill);
+    expect(heard).toEqual([declared(3)]);
+    await pass(backfill);
+    // Read again, the same walks need no telling.
+    await backfill.restored(false);
+    await pass(backfill);
+    expect(heard).toHaveLength(1);
+    // Noted by another instance, which stopped before it told the ledger: this one keeps the lease,
+    // and looks again only once the database went back.
+    await put(storage, declared(5));
+    await pass(backfill);
+    expect(heard).toHaveLength(1);
+    await backfill.restored(false);
+    await pass(backfill);
+    expect(heard).toEqual([declared(3), declared(5)]);
+    expect(await rows(storage)).not.toHaveProperty("m1:told");
+  });
+
+  it("looks again once another instance held the lease", async () => {
+    const storage = await memory().createStorage();
+    await put(storage, declared(3));
+    const { heard, walk, pass } = telling(storage);
+    let continued = true;
+    const backfill = walk((lease) => ({ ...lease, continued: () => continued }));
+    await pass(backfill);
+    await put(storage, declared(5));
+    await pass(backfill);
+    expect(heard).toEqual([declared(3)]);
+    continued = false;
+    await pass(backfill);
+    expect(heard).toEqual([declared(3), declared(5)]);
+    await pass(backfill);
+    expect(heard).toHaveLength(2);
+  });
+
+  it("tells a ledger that was down on each pass until it takes it, and logs it once", async () => {
+    const storage = await memory().createStorage();
+    await put(storage, declared(3));
+    const down = new Error("the ledger is down");
+    const { heard, walk, pass, errors } = telling(storage, down, down, true, down);
+    const backfill = walk();
+    await pass(backfill);
+    await pass(backfill);
+    expect((await backfill.status()).caughtUp).toBe(true);
+    expect(heard).toHaveLength(2);
+    expect(errors()).toEqual([
+      [
+        "error",
+        "the forget ledger did not take how far the walk of personal data went: until it does, a copy restored from before that walk judges its values where it holds them",
+        { error: down },
+      ],
+    ]);
+    await pass(backfill);
+    await pass(backfill);
+    expect(heard).toHaveLength(3);
+    // Down again for a walk that ended since: said again.
+    await put(storage, declared(5));
+    await backfill.restored(false);
+    await pass(backfill);
+    expect(errors()).toHaveLength(2);
+    await pass(backfill);
+    expect(heard).toEqual([declared(3), declared(3), declared(3), declared(5), declared(5)]);
+  });
+
+  it("tells it once the tenant's fence is open again, having logged nothing", async () => {
+    const storage = await memory().createStorage();
+    await put(storage, declared(3));
+    const { heard, walk, pass, errors } = telling(storage, false, false);
+    const backfill = walk();
+    await pass(backfill);
+    await pass(backfill);
+    await pass(backfill);
+    await pass(backfill);
+    expect(heard).toHaveLength(3);
+    expect(errors()).toEqual([]);
   });
 });
 

@@ -18,6 +18,7 @@ import {
   categorySince,
   keepingUnder,
   keepsAsMuch,
+  leftAt,
   leftWaiting,
   waitingMovesOf,
 } from "./accepted-declaration.ts";
@@ -594,6 +595,23 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         behind.set(id, (behind.get(id) ?? new Set()).add(into));
       }
     };
+    // What the walk of the database a copy was taken from judged the days of a value by, as it
+    // took it where the copy is yet to bring it.
+    const judgedAs = (
+      { timestamp, position, schemaVersion }: HeldRecord,
+      { value, history }: PlacedValue,
+    ): Pick<SealedBefore, "leftAt" | "ruleOf"> => {
+      const at = leftAt({
+        field: history,
+        from: categoryOf(value),
+        written: timestamp,
+        position,
+        schemaVersion,
+      });
+      return at === undefined
+        ? {}
+        : { leftAt: at, ruleOf: (name) => acceptedOf(declaration, name) };
+    };
     const put: PlacingIn["put"] = async (record, keyFor) => {
       const placed = await placedIn(declared, {
         declaration,
@@ -644,7 +662,9 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           : await keyFor(
               keys,
               into,
-              own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
+              own
+                ? await before({ field, category: into, from })
+                : { from, acceptedAt: null, ...judgedAs(record, value) },
             );
         const apart =
           then !== undefined && (followed === null || followed.key.fingerprint === given);

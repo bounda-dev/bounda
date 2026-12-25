@@ -1,3 +1,4 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
   AcceptedCategory,
   AcceptedDeclaration,
@@ -110,6 +111,28 @@ const decoded = (value: number): Rule => {
 
 type MarkStore = Pick<ForgetLedger, "readMark" | "raiseMark">;
 
+// Whether the walk that brings a field's values where it is reached the end, with none left on the
+// way: a field that never moved tells of no walk.
+const walkEnded = ({ walked, skipped, behind, brought }: AcceptedField): boolean =>
+  walked !== undefined && skipped === undefined && behind === undefined && brought === undefined;
+
+export interface EndedWalksFunction {
+  (declaration: AcceptedDeclaration | null): number;
+}
+
+/**
+ * A digest of how far the walks of the declaration's fields that ended went, `0` when none did:
+ * what tells a ledger that was told of them from one that has yet to be.
+ */
+export const endedWalks: EndedWalksFunction = (declaration) => {
+  const ended = Object.entries(declaration?.fields ?? {})
+    .filter(([, field]) => walkEnded(field))
+    .map(([id, { acceptedAt, walked }]) => [id, acceptedAt, walked] as const)
+    .sort(([one], [other]) => codePointOrder(one, other));
+  // Past zero, which stands for none.
+  return ended.length === 0 ? 0 : named(JSON.stringify(ended)) + 1;
+};
+
 export interface FormerDeclarationLedgersFunction {
   (): Promise<{
     readonly ledgers: readonly { readonly ledger: MarkStore }[];
@@ -142,6 +165,13 @@ export interface DeclarationLedger {
    * late.
    */
   record(declaration: AcceptedDeclaration): Promise<void>;
+  /**
+   * Tells the ledger in force how far the walks of the declaration's fields that ended went: the
+   * declaration whole when it holds none as late, and otherwise, under the latest it holds, of
+   * each field that is still where that one has it. A ledger that already tells as far takes no
+   * write.
+   */
+  walked(declaration: AcceptedDeclaration): Promise<void>;
 }
 
 export interface ReadDeclarationLedgerArgs {
@@ -191,7 +221,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
     }
   }
   const { store, at: latest } = last;
-  return {
+  const held: DeclarationLedger = {
     latest,
     rules: async (categories) => {
       const rules = new Map<string, AcceptedCategory>();
@@ -358,5 +388,28 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });
       inForce = at;
     },
+    walked: async (declaration) => {
+      if (ledger === null) return;
+      if (latestOf(declaration) > inForce) return held.record(declaration);
+      // `record` put one there since this was read.
+      if (latest !== inForce) return (await readDeclarationLedger({ ledger })).walked(declaration);
+      const ended = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
+        walkEnded(field),
+      );
+      const told = await held.fields(
+        ended.map(([id]) => id),
+        [],
+      );
+      for (const [id, { acceptedAt, walked = 0 }] of ended) {
+        const known = told.get(id);
+        // Another place there, as one accepted since, is told by its own walk.
+        if (known?.acceptedAt !== acceptedAt || (known.walked ?? 0) >= walked) continue;
+        await ledger.raiseMark(walkedAt(latest, id, known.before?.length ?? 0), {
+          value: walked,
+          raisedAt: acceptedAt,
+        });
+      }
+    },
   };
+  return held;
 };

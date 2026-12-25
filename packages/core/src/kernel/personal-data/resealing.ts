@@ -216,6 +216,12 @@ export interface SealedBefore {
    */
   readonly acceptedAt: string | null;
   /**
+   * For a value a copy restored takes where the walk of the database it was taken from had: when
+   * that database accepted the move that walk followed, by which its days are judged as that walk
+   * judged them.
+   */
+  readonly leftAt?: string;
+  /**
    * What the database accepted of that category, left out for one it knows nothing of. A forgetting
    * asked before the value was moved found no key of it there to keep, and names the category as
    * forgotten all the same.
@@ -507,8 +513,9 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     person: string,
     category: string,
     held: readonly HeldPersonalKey[],
-    { acceptedAt, ruleOf }: SealedBefore,
+    { acceptedAt: there, leftAt, ruleOf }: SealedBefore,
   ): Promise<boolean> => {
+    const acceptedAt = leftAt ?? there;
     if (
       due === undefined ||
       acceptedAt === null ||
