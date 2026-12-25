@@ -511,6 +511,16 @@ const ordersOf = async (adapter: Adapter) => {
     );
 };
 
+// A ledger that hands out no entry.
+const unread = (store: Adapter): Adapter => ({
+  ...store,
+  createForgetLedger: async (args) => ({
+    ...(await store.createForgetLedger(args)),
+    readLanded: async () => [],
+    read: async () => [],
+  }),
+});
+
 // A database whose process stops for good once `stop` is called.
 const stoppable = (adapter: Adapter) => {
   let stopped = false;
@@ -688,15 +698,7 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     expect(await ordersOf(adapter)).toEqual([["gone", "gone"]]);
     await live.app.stop();
     const entry = ledger.entries.find(({ endedMoves }) => endedMoves !== undefined);
-    const unread: Adapter = {
-      ...ledger.store,
-      createForgetLedger: async (args) => ({
-        ...(await ledger.store.createForgetLedger(args)),
-        readLanded: async () => [],
-        read: async () => [],
-      }),
-    };
-    const restored = await deploy(before, at("contact", "census"), unread);
+    const restored = await deploy(before, at("contact", "census"), unread(ledger.store));
     await restored.order();
     await restored.pass(TICK);
     await restored.app.applyAgain([entry as ForgetLedgerEntry]);
@@ -704,6 +706,48 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
       ["contact", "gone"],
       ["contact", "census"],
     ]);
+  });
+
+  // The forgetting of the phone puts both addresses in the copy under one key of `contact`, where
+  // they were then: the walk of the database ended the first there, and took the second on.
+  it("stays in a copy where one key seals both by the time the entry is applied", async () => {
+    const ledger = ledgerStore();
+    const { copy, adapter, deploy, stopped } = setup(ledger.store);
+    const at = (category: Category): Shape => ({ fields: { address: category, phone: "offers" } });
+    let live = await deploy(adapter, at("census"));
+    await live.order();
+    await live.order();
+    await live.pass(TICK);
+    const before = copy();
+    await live.app.stop();
+    live = await deploy(adapter, at("contact"));
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    await live.pass(TICK);
+    await live.forget("c-1", "offers");
+    await live.pass(TICK);
+    await live.app.stop();
+    stopped(400);
+    const cut = await deploy(stoppingPast(adapter, 1), at("census"));
+    await cut.pass(TICK).catch(() => {});
+    await cut.app.stop();
+    live = await deploy(adapter, at("census"));
+    await live.order();
+    await live.pass(TICK);
+    await live.pass(31);
+    await live.pass(TICK);
+    const [first, second] = await ordersOf(adapter);
+    expect([first, second]).toEqual([
+      ["gone", "gone"],
+      ["census", "gone"],
+    ]);
+    await live.app.stop();
+    const restored = await deploy(before, at("census"), unread(ledger.store));
+    await restored.order();
+    await restored.pass(TICK);
+    await restored.app.applyAgain(ledger.entries.filter(({ committed }) => committed === false));
+    await restored.pass(TICK);
+    expect((await ordersOf(before)).slice(0, 2)).toEqual([first, second]);
   });
 });
 

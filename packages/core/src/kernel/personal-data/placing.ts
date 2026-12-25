@@ -523,6 +523,7 @@ export interface CreateValuePlacingFunction {
 // What a forgetting applied again puts in place, across the pages of the person's events.
 interface Again {
   readonly asked: string;
+  readonly fingerprints: readonly string[] | undefined;
   // The keys in force it covers that were given to the person after it was asked for.
   readonly since: ReadonlyMap<string, string>;
   // The key of its own that takes their place, by category, once one is needed.
@@ -700,20 +701,24 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const given = then?.since.get(into);
         const under = value.value.$personal.key;
         const there = into === categoryOf(value.value);
-        if (there && (given === undefined || given !== under)) {
+        // Under a key the forgetting does not name, a value a move ended leaves it to what else it
+        // seals.
+        const alone = ended === true && again?.fingerprints?.includes(under) !== true;
+        if (there && !alone && (given === undefined || given !== under)) {
           if (then !== undefined) named.add(under);
           continue;
         }
         const opened = await open(value.value, record.places(stored));
         if (opened === null) continue;
         const from = [under];
-        const followed = there
-          ? null
-          : await keyFor(
-              keys,
-              into,
-              own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
-            );
+        const followed =
+          there || alone
+            ? null
+            : await keyFor(
+                keys,
+                into,
+                own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
+              );
         const apart =
           then !== undefined && (followed === null || followed.key.fingerprint === given);
         const chosen =
@@ -969,6 +974,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       );
       const again: Again = {
         asked,
+        fingerprints,
         since: await givenSince(transaction, personId, asked, given),
         own: new Map(),
         held,
