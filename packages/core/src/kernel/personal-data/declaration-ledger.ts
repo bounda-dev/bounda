@@ -163,14 +163,16 @@ export interface DeclarationLedger {
   renamed(): Promise<readonly string[]>;
   /**
    * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
-   * late.
+   * late. `committing` runs before the write that puts it in force: when this rejects without
+   * it, the ledger holds what it held.
    */
-  record(declaration: AcceptedDeclaration): Promise<void>;
+  record(declaration: AcceptedDeclaration, committing?: () => void): Promise<void>;
   /**
    * Tells the ledger in force how far the walks of the declaration's fields that ended went: the
-   * declaration whole when it holds none as late, and otherwise, under the latest it holds, of
-   * each field that is still where that one has it, with nothing left in an older shape. A ledger
-   * that already tells as much takes no write.
+   * declaration whole when it holds none as late. Otherwise, under the latest it holds, of each
+   * field that is still where that one has it, with nothing left in an older shape, and of the
+   * place a field has left there since, when the ledger already tells of that place's walk. A
+   * ledger that already tells as much takes no write.
    */
   walked(declaration: AcceptedDeclaration): Promise<void>;
 }
@@ -323,7 +325,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return read;
     },
-    record: async (declaration) => {
+    record: async (declaration, committing) => {
       let at = latestOf(declaration);
       if (ledger === null || at <= inForce) return;
       while ((await ledger.readMark(begunAt(at))).length > 0) at += 1;
@@ -390,6 +392,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           await ledger.raiseMark(nameAt(at, index, nth), { value, raisedAt });
         }
       }
+      committing?.();
       await ledger.raiseMark(CHANGES, { value: at, raisedAt });
       inForce = at;
     },

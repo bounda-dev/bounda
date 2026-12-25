@@ -1369,6 +1369,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       // A walk that ended since the declaration was read told the ledger under the change before
       // this one, which the ledger now takes as read then: whether the writes below take or not,
       // the ledger is told again of the walks that ended in what the database holds by then.
+      // Not one that refused the change, which holds what that walk told it.
       const tellEnded = async (): Promise<void> => {
         try {
           const now = ledger === null ? null : await storage.acceptedDeclaration.get();
@@ -1381,13 +1382,19 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       };
       let taken: readonly string[] = [];
       let movedNow: readonly string[] = [];
+      let mayHold = false;
       try {
         await recorded(() =>
-          held.record({
-            ...listed,
-            categories: { ...listed.categories, ...acceptingAt(at) },
-            fields: { ...listed.fields, ...movingAt(listed, at) },
-          }),
+          held.record(
+            {
+              ...listed,
+              categories: { ...listed.categories, ...acceptingAt(at) },
+              fields: { ...listed.fields, ...movingAt(listed, at) },
+            },
+            () => {
+              mayHold = true;
+            },
+          ),
         );
         // Only what was listed: a category that code keeping it for longer widened meanwhile, and a
         // field code marked in another category meanwhile, wait on. Accepted past what the ledger
@@ -1440,7 +1447,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         });
         await recordIn(held);
       } finally {
-        await tellEnded();
+        if (mayHold) await tellEnded();
       }
       const done = [
         ...[...waiting.values()].filter(({ category }) => taken.includes(category)),
