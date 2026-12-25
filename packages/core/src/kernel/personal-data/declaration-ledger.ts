@@ -121,8 +121,9 @@ export interface EndedWalksFunction {
 }
 
 /**
- * A digest of how far the walks of the declaration's fields that ended went, `0` when none did:
- * what tells a ledger that was told of them from one that has yet to be.
+ * A digest of how far the walks of the declaration's fields that ended went, and of when the
+ * declaration last changed, `0` when none ended: what a ledger was told of them holds while it is
+ * the same, as a change since may have been recorded without them.
  */
 export const endedWalks: EndedWalksFunction = (declaration) => {
   const ended = Object.entries(declaration?.fields ?? {})
@@ -130,7 +131,7 @@ export const endedWalks: EndedWalksFunction = (declaration) => {
     .map(([id, { acceptedAt, walked }]) => [id, acceptedAt, walked] as const)
     .sort(([one], [other]) => codePointOrder(one, other));
   // Past zero, which stands for none.
-  return ended.length === 0 ? 0 : named(JSON.stringify(ended)) + 1;
+  return ended.length === 0 ? 0 : named(JSON.stringify([latestOf(declaration), ended])) + 1;
 };
 
 export interface FormerDeclarationLedgersFunction {

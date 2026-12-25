@@ -1198,6 +1198,21 @@ describe("a field moved to another category", () => {
           [other]: { ...place, walked: 3 },
         }),
       ).not.toBe(both);
+      // The same walks, in a declaration that changed since.
+      expect(
+        endedWalks({
+          categories: {
+            orders: {
+              retention: null,
+              survivesRequest: false,
+              survivesObjection: false,
+              survivesTenant: false,
+              acceptedAt: days(3).now,
+            },
+          },
+          fields: { [FIELD]: { ...place, walked: 7 }, [other]: { ...place, walked: 3 } },
+        }),
+      ).not.toBe(both);
       expect(of({ [FIELD]: place })).toBe(0);
       expect(endedWalks(null)).toBe(0);
       expect(endedWalks({ categories: {} })).toBe(0);

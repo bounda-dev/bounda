@@ -456,11 +456,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     readonly through: number;
   } | null = null;
   const warnedUnread = new Set<string>();
-  // Whether the ledger may have yet to be told how far the walks that ended went: until this
-  // process finds it told, and again once a walk ends, another held the lease or the database went
-  // back. `told` is what it last found it told of them, kept by no row: a process that starts asks
-  // the ledger, which may be another than the last one did.
-  let owed = true;
+  // What this process last found the ledger told of the walks that ended, kept by no row: one that
+  // starts asks the ledger, which may be another than the last one did.
   let told = endedWalks(null);
   let refused = false;
 
@@ -485,10 +482,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // read again until a reading reseals nothing, so a row skipped once is met the next time.
   const take = async (at: number): Promise<boolean> => {
     const taken = await lease.take(at);
-    if (!(taken && lease.continued())) {
-      notedOwn = false;
-      owed = true;
-    }
+    if (!(taken && lease.continued())) notedOwn = false;
     return taken;
   };
 
@@ -755,28 +749,28 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
 
   // Tells the ledger how far the walks that ended went, after the database noted it, which stands
   // whatever the ledger does: one that was down, or a process that stopped between the two, is
-  // told on a later pass.
-  const tellEnded = async (): Promise<void> => {
-    if (walkEnded === undefined) return;
+  // told on a later pass. So is one that took a change of the declaration meanwhile, from an
+  // instance that had yet to read of the walk's end: what was told covers when it last changed.
+  // `seen` is the declaration as the pass read it, read anew unless it still says what was told.
+  const tellEnded = async (seen: AcceptedDeclaration | null, noted: boolean): Promise<void> => {
+    if (walkEnded === undefined || (!noted && endedWalks(seen) === told)) return;
     const declaration = await storage.acceptedDeclaration.get();
     const ended = endedWalks(declaration);
-    if (declaration !== null && ended !== told) {
-      try {
-        if (!(await walkEnded(declaration))) return;
-      } catch (error) {
-        if (!refused) {
-          logger.error(
-            "the forget ledger did not take how far the walk of personal data went: until it does, a copy restored from before that walk judges its values where it holds them",
-            { error },
-          );
-        }
-        refused = true;
-        return;
+    if (declaration === null || ended === told) return;
+    try {
+      if (!(await walkEnded(declaration))) return;
+    } catch (error) {
+      if (!refused) {
+        logger.error(
+          "the forget ledger did not take how far the walk of personal data went: until it does, a copy restored from before that walk judges its values where it holds them",
+          { error },
+        );
       }
-      told = ended;
+      refused = true;
+      return;
     }
+    told = ended;
     refused = false;
-    owed = false;
   };
 
   // Once the database accepted anything since it left values where they were, the walk goes back
@@ -1141,8 +1135,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
     if (caughtUp) {
-      if (await noteWalked(walkedHere, { through: walkedHere, left: [], ended: true })) owed = true;
-      if (owed) await tellEnded();
+      const noted = await noteWalked(walkedHere, { through: walkedHere, left: [], ended: true });
+      await tellEnded(declaration, noted);
     }
     restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
     await releaseHold();
@@ -1190,7 +1184,6 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       caughtUp = false;
       settled = false;
       notedOwn = false;
-      owed = true;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();
