@@ -30,7 +30,7 @@ import {
   walkedFields,
 } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
-import { endedWalks, readDeclarationLedger } from "./declaration-ledger.ts";
+import { endedWalks, readDeclarationLedger, wentFurther } from "./declaration-ledger.ts";
 import { inPlace, movedOn, movedTo, whereaboutsOf } from "./field-moves.ts";
 
 const START = "2026-03-01T00:00:00.000Z";
@@ -1325,6 +1325,144 @@ describe("a field moved to another category", () => {
       expect(of({ [FIELD]: place })).toBe(0);
       expect(endedWalks(null)).toBe(0);
       expect(endedWalks({ categories: {} })).toBe(0);
+    });
+  });
+
+  describe("whose walk was cut short, in a copy of a database that went on", () => {
+    const LEFT = { first: 2, last: 3, version: 1 };
+    const behind = { orders: "audits" };
+    // The field in `audits` since day 1, and a ledger told on day 2 what its database held of that
+    // place's walk; what the ledger tells went further than `held`, and the marks read to say so.
+    const toldOf = async (walk: Pick<AcceptedField, "walked" | "skipped">) => {
+      const database = await opened(["orders", "audits"]);
+      await at(marking("orders", "2y"), database).settle();
+      await at(marking("audits", "2y"), database, days(1)).settle();
+      const { behind: _, ...field } = (await fieldOf(database)) as AcceptedField;
+      const before = (await database.storage.acceptedDeclaration.get()) as AcceptedDeclaration;
+      const declaration: AcceptedDeclaration = {
+        ...before,
+        categories: {
+          ...before.categories,
+          orders: { ...(before.categories.orders as AcceptedCategory), acceptedAt: days(2).now },
+        },
+      };
+      await (await readDeclarationLedger(database)).record({
+        ...declaration,
+        fields: { [FIELD]: { ...field, ...walk } },
+      });
+      const read: string[] = [];
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        readMark: (name) => {
+          read.push(name);
+          return database.ledger.readMark(name);
+        },
+      };
+      const held = await readDeclarationLedger({ ledger });
+      return {
+        database,
+        declaration,
+        field,
+        further: async (inDatabase: Partial<AcceptedField>) => {
+          read.length = 0;
+          const told = await held.further({ [FIELD]: { ...field, ...inDatabase } });
+          return { told: told.get(FIELD), read: read.length };
+        },
+      };
+    };
+
+    it.each<
+      readonly [
+        string,
+        Pick<AcceptedField, "walked" | "skipped">,
+        Partial<AcceptedField>,
+        Pick<AcceptedField, "walked" | "skipped"> | undefined,
+        number,
+      ]
+    >([
+      ["further than it holds", { walked: 7 }, { walked: 3, behind }, { walked: 7 }, 4],
+      [
+        "further, with the events that walk left in an older shape",
+        { walked: 7, skipped: LEFT },
+        { walked: 3, behind },
+        { walked: 7, skipped: LEFT },
+        4,
+      ],
+      [
+        "as far with no event left in an older shape, where it holds some and nothing behind",
+        { walked: 7 },
+        { walked: 7, skipped: LEFT },
+        { walked: 7 },
+        4,
+      ],
+      ["as far, with values left behind alone", { walked: 7 }, { walked: 7, behind }, undefined, 1],
+      [
+        "as far, with the same events left in an older shape",
+        { walked: 7, skipped: LEFT },
+        { walked: 7, skipped: LEFT, behind },
+        undefined,
+        4,
+      ],
+      ["less far", { walked: 3 }, { walked: 7, behind }, undefined, 1],
+      [
+        "of no walk, where it holds events left before any",
+        {},
+        { skipped: LEFT, behind },
+        undefined,
+        1,
+      ],
+      [
+        "further, of a place accepted at another time",
+        { walked: 7 },
+        { walked: 3, behind, acceptedAt: days(3).now },
+        undefined,
+        1,
+      ],
+      [
+        "further, where its values are being brought",
+        { walked: 7 },
+        { walked: 3, behind, brought: { orders: ["audits"] } },
+        undefined,
+        0,
+      ],
+      ["further, where its own walk ended", { walked: 7 }, { walked: 3 }, undefined, 0],
+    ])("is told by the ledger %s", async (_, inLedger, inDatabase, told, read) => {
+      const { further } = await toldOf(inLedger);
+      expect(await further(inDatabase)).toEqual({ told, read });
+    });
+
+    it("takes a ledger told of no walk for one that went no further, whatever the database left in an older shape", async () => {
+      const { field } = await toldOf({});
+      const { acceptedAt } = field;
+      expect(wentFurther({ ...field, skipped: LEFT, behind }, { acceptedAt })).toBe(false);
+      expect(wentFurther({ ...field, walked: 7, skipped: LEFT }, { acceptedAt, walked: 7 })).toBe(
+        true,
+      );
+    });
+
+    it("leaves a start for the next when the ledger cannot say how far the walk went", async () => {
+      const { database, declaration, field } = await toldOf({ walked: 7 });
+      const cut = { ...field, walked: 3, behind };
+      await database.storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put({ ...declaration, fields: { [FIELD]: cut } }),
+      );
+      const { logger, entries } = createRecordingLogger();
+      const ledger: ForgetLedger = {
+        ...database.ledger,
+        readMark: (name) =>
+          name.includes(":walked:")
+            ? Promise.reject(new Error("the ledger is down"))
+            : database.ledger.readMark(name),
+      };
+      await at(marking("audits", "2y"), { ...database, ledger }, { ...days(3), logger }).settle();
+      expect(entries).toMatchObject([
+        {
+          level: "error",
+          message: expect.stringContaining("could not be read of the forget ledger"),
+          fields: { errorMessage: "the ledger is down" },
+        },
+      ]);
+      expect(await fieldOf(database)).toEqual(cut);
     });
   });
 

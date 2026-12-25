@@ -158,6 +158,14 @@ export interface DeclarationLedger {
     known: readonly string[],
   ): Promise<ReadonlyMap<string, AcceptedField>>;
   /**
+   * Of `fields` as a database holds them, how far the latest declaration they hold tells the walk
+   * of the place each is in went, for those it tells went further than the database holds: read
+   * of that place's own marks, where `fields` reads every place of a field.
+   */
+  further(
+    fields: Readonly<Record<string, AcceptedField>>,
+  ): Promise<ReadonlyMap<string, Pick<AcceptedFieldPlace, "walked" | "skipped">>>;
+  /**
    * The fields the code began to mark in place of others, in the latest declaration they hold.
    */
   renamed(): Promise<readonly string[]>;
@@ -192,21 +200,29 @@ export interface ReadDeclarationLedgerFunction {
   (args: ReadDeclarationLedgerArgs): Promise<DeclarationLedger>;
 }
 
+type WalkTold = Pick<AcceptedFieldPlace, "acceptedAt" | "walked" | "skipped">;
+
+// Whether the walk of the place a field is in left values behind there, or events in an older
+// shape. A field whose values are being brought from the ledger does not count, since that says
+// where they go.
+const cutShort = ({ behind, skipped, brought }: AcceptedField): boolean =>
+  brought === undefined && (behind !== undefined || skipped !== undefined);
+
 // Whether the walk of the place a field is in went further in the database the ledger was told
-// by than in this one, which left values behind there, or events in an older shape: as far with no
-// event left counts, and a field whose values are being brought from the ledger does not, since
-// that says where they go. A database tells the ledger only what it noted itself, so this one is a
-// copy taken while that walk ran.
+// by than in this one, which it was cut short in: as far with no event left counts. A database
+// tells the ledger only what it noted itself, so this one is a copy taken while that walk ran. A
+// ledger told of no walk there tells of none that went further: a walk that has yet to note how
+// far it went may already hold events left in an older shape.
 export const wentFurther = (
   held: AcceptedField | undefined,
-  told: AcceptedField | undefined,
+  told: WalkTold | undefined,
 ): boolean => {
-  if (held === undefined || told?.acceptedAt !== held.acceptedAt) return false;
-  const { behind, skipped, brought, walked = 0 } = held;
-  if (brought !== undefined || (behind === undefined && skipped === undefined)) return false;
+  if (held === undefined || told?.acceptedAt !== held.acceptedAt || !cutShort(held)) return false;
+  const { skipped, walked = 0 } = held;
   const there = told.walked ?? 0;
   return (
-    there > walked || (there === walked && skipped !== undefined && told.skipped === undefined)
+    there > walked ||
+    (there > 0 && there === walked && skipped !== undefined && told.skipped === undefined)
   );
 };
 
@@ -220,6 +236,25 @@ export const latestOf = (accepted: AcceptedDeclaration | null): number =>
       ({ acceptedAt }) => Date.parse(acceptedAt),
     ),
   );
+
+// What a store tells a place's walk left in an older shape. A walk that ended since left none: its
+// first is told past its last.
+const skippedIn = async (
+  store: MarkStore,
+  at: number,
+  field: string,
+  place: number,
+): Promise<AcceptedFieldPlace["skipped"]> => {
+  const [first, last, version] = await Promise.all(
+    SKIPPED.map(async (each) => (await store.readMark(skippedAt(at, field, place, each)))[0]),
+  );
+  return first === undefined ||
+    last === undefined ||
+    version === undefined ||
+    first.value > last.value
+    ? undefined
+    : { first: first.value, last: last.value, version: version.value };
+};
 
 const latestIn = async (store: MarkStore): Promise<number> =>
   (await store.readMark(CHANGES))[0]?.value ?? 0;
@@ -297,14 +332,8 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           store.readMark(unansweredAt(latest, field, nth)),
           store.readMark(renamedAt(latest, field, nth)),
         ]);
-        const [first, last, version] =
-          walked === undefined
-            ? []
-            : await Promise.all(
-                SKIPPED.map(
-                  async (each) => (await store.readMark(skippedAt(latest, field, nth, each)))[0],
-                ),
-              );
+        const skipped =
+          walked === undefined ? undefined : await skippedIn(store, latest, field, nth);
         const ahead: number[] = [];
         for (;;) {
           const [mark] = await store.readMark(aheadAt(latest, field, nth, ahead.length));
@@ -314,13 +343,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         return {
           ...place,
           ...(walked === undefined ? {} : { walked: walked.value }),
-          // A walk that ended since left none: its first is told past its last.
-          ...(first === undefined ||
-          last === undefined ||
-          version === undefined ||
-          first.value > last.value
-            ? {}
-            : { skipped: { first: first.value, last: last.value, version: version.value } }),
+          ...(skipped === undefined ? {} : { skipped }),
           ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
           ...(renamed === undefined ? {} : { renamed: renamed.raisedAt }),
@@ -343,17 +366,29 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return read;
     },
+    further: async (fields) => {
+      const further = new Map<string, Pick<AcceptedFieldPlace, "walked" | "skipped">>();
+      if (store === null || latest === 0) return further;
+      for (const [id, field] of Object.entries(fields)) {
+        if (!cutShort(field)) continue;
+        const { acceptedAt, before = [] } = field;
+        // The mark of how far the walk of a place went is raised as of when that place was
+        // accepted: one there under the place's number is of this place.
+        const [mark] = await store.readMark(walkedAt(latest, id, before.length));
+        if (mark?.raisedAt !== acceptedAt) continue;
+        // Whatever it left in an older shape, it went no further.
+        if (!wentFurther(field, { acceptedAt, walked: mark.value })) continue;
+        const skipped = await skippedIn(store, latest, id, before.length);
+        const told = { walked: mark.value, ...(skipped === undefined ? {} : { skipped }) };
+        if (wentFurther(field, { acceptedAt, ...told })) further.set(id, told);
+      }
+      return further;
+    },
     record: async (declaration, committing) => {
       let at = latestOf(declaration);
       if (ledger === null || at <= inForce) return;
       // What a copy taken mid-walk records never takes back how far the database's walk went.
-      const cut = Object.entries(declaration.fields ?? {})
-        .filter(([, { behind, skipped }]) => behind !== undefined || skipped !== undefined)
-        .map(([field]) => field);
-      const told =
-        cut.length === 0
-          ? new Map<string, AcceptedField>()
-          : await held.fields(cut, Object.keys(declaration.categories));
+      const told = await held.further(declaration.fields ?? {});
       while ((await ledger.readMark(begunAt(at))).length > 0) at += 1;
       const raisedAt = new Date(at).toISOString();
       await ledger.raiseMark(begunAt(at), { value: 1, raisedAt });
@@ -377,7 +412,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         for (const [index, earlier] of before.entries()) {
           await place(earlier, (nth) => placeAt(at, field, index, nth));
         }
-        const further = wentFurther(accepted, told.get(field)) ? told.get(field) : undefined;
+        const further = told.get(field);
         for (const [index, each] of [...before, accepted].entries()) {
           const { ahead = [], unanswered, renamed, acceptedAt } = each;
           const { walked, skipped } = each === accepted ? (further ?? each) : each;

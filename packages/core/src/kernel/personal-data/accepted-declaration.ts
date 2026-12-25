@@ -1081,14 +1081,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           ),
         )
       : await fromLedger(async () => {
-          const cut = Object.entries(current?.fields ?? {})
-            .filter(
-              ([id, { behind, skipped }]) =>
-                categories.fields.has(id) && (behind !== undefined || skipped !== undefined),
-            )
-            .map(([id]) => id);
-          if (cut.length === 0) return new Map<string, AcceptedField>();
-          const told = await held.fields(cut, known);
+          const further = await held.further(
+            Object.fromEntries(
+              Object.entries(current?.fields ?? {}).filter(([id]) => categories.fields.has(id)),
+            ),
+          );
+          if (further.size === 0) return new Map<string, AcceptedField>();
+          const told = await held.fields([...further.keys()], known);
           return new Map(
             [...told].filter(([id, listed]) => wentFurther(current?.fields?.[id], listed)),
           );

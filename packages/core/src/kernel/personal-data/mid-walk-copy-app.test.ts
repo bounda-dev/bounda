@@ -5,6 +5,7 @@ import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
 import {
+  address,
   CATEGORIES,
   type Category,
   deployment,
@@ -27,8 +28,11 @@ const shapeIn = (category: Category, email: Category = "contact"): Shape => ({
 const shaped = (shape: Category | Shape): Shape =>
   typeof shape === "string" ? shapeIn(shape) : shape;
 
+const declarationIn = async (adapter: Adapter) =>
+  (await adapter.createStorage()).acceptedDeclaration.get();
+
 const fieldIn = async (adapter: Adapter): Promise<AcceptedField | undefined> =>
-  (await (await adapter.createStorage()).acceptedDeclaration.get())?.fields?.[FIELD];
+  (await declarationIn(adapter))?.fields?.[FIELD];
 
 const seen = async ({ held, exports, asked }: Deployed) => ({
   orders: await Promise.all(
@@ -59,12 +63,12 @@ const passed = async (deploy: ReturnType<typeof deployment>, database: Adapter) 
   return deployed;
 };
 
-// The ledger's store, with what it tells of the field, how often its marks of the field were read,
-// and no mark of how far a walk went while `dropping`, as code from before those marks.
+// The ledger's store, with what it tells of the field, the marks of the fields read of it, and
+// no mark of how far a walk went while `dropping`, as code from before those marks.
 const ledgerStore = (dropping = false) => {
   const store = memory();
   let opened: ForgetLedger | undefined;
-  let reads = 0;
+  let reads: string[] = [];
   const over: Adapter = {
     ...store,
     createForgetLedger: async (args) => {
@@ -73,7 +77,8 @@ const ledgerStore = (dropping = false) => {
       return {
         ...ledger,
         readMark: (name) => {
-          if (name.includes(FIELD)) reads += 1;
+          const [, mark] = /^personal-data:declaration:\d+:(.+:event:.+)$/.exec(name) ?? [];
+          if (mark !== undefined) reads.push(mark);
           return ledger.readMark(name);
         },
         raiseMark: async (name, mark) => {
@@ -90,9 +95,9 @@ const ledgerStore = (dropping = false) => {
           await readDeclarationLedger({ ledger: opened as ForgetLedger })
         ).fields([FIELD], Object.keys(CATEGORIES))
       ).get(FIELD),
-    readSince: (): number => {
+    readSince: (): readonly string[] => {
       const since = reads;
-      reads = 0;
+      reads = [];
       return since;
     },
   };
@@ -293,22 +298,38 @@ describe("a copy taken while the last walk ran, which the database then finished
     });
   });
 
-  it("reads the ledger's marks of a field at a start only while its walk is cut half way", async () => {
+  it("reads of the ledger at a start how far the walk of the field went, and the field once that says it is a copy", async () => {
     const { adapter, before, deploy, positions, ledger } = await halfWay("offers", "census");
     ledger.readSince();
     // The database, whose walk ended.
     await (await deploy(adapter, shapeIn("census"))).app.stop();
-    expect(ledger.readSince()).toBe(0);
+    expect(ledger.readSince()).toEqual([]);
     const cut = await deploy(stoppingPast(before, positions[1] as number), shapeIn("census"));
-    expect(ledger.readSince()).toBeGreaterThan(0);
+    // Settled twice, as the start of a copy restored is.
+    const read = ledger.readSince();
+    const once = read.slice(0, read.length / 2);
+    expect(read.slice(read.length / 2)).toEqual(once);
+    expect(once.slice(0, 4)).toEqual([
+      `walked:${FIELD}:1`,
+      ...["first", "last", "version"].map((each) => `skipped:${FIELD}:1:${each}`),
+    ]);
+    expect(once.filter((mark) => !mark.includes(FIELD))).toEqual([]);
+    expect(once).toHaveLength(20);
+    // As long as its own walk is cut short of the database's.
+    await cut.pass(0.01).catch(() => {});
     await cut.app.stop();
+    ledger.readSince();
+    await (
+      await deploy(stoppingPast(before, positions[1] as number), shapeIn("census"))
+    ).app.stop();
+    expect(ledger.readSince()).toEqual(once);
     const restored = await deploy(before, shapeIn("census"));
     ledger.readSince();
     await restored.pass(0.01);
     await restored.app.stop();
     ledger.readSince();
     await (await deploy(before, shapeIn("census"))).app.stop();
-    expect(ledger.readSince()).toBe(0);
+    expect(ledger.readSince()).toEqual([]);
   });
 
   it("reads no mark of a name the code dropped while its walk was cut", async () => {
@@ -334,7 +355,7 @@ describe("a copy taken while the last walk ran, which the database then finished
     ledger.readSince();
     await (await deploy(adapter, renamed)).app.stop();
     expect(await fieldIn(adapter)).toHaveProperty("behind");
-    expect(ledger.readSince()).toBe(0);
+    expect(ledger.readSince()).toEqual([]);
   });
 });
 
@@ -375,6 +396,39 @@ describe("a copy from before the last move, first started with the code its data
       expect(await on("the copy")).toEqual(live);
     },
   );
+});
+
+// A copy that brings what the database's walks took on ends a walk of its own, which the ledger
+// is told of: a backup of it holds where its values go already, whatever that walk went through.
+describe("a backup of a restored copy, taken while it brought what the database's walk took on, on SQLite (node:sqlite)", () => {
+  it("holds and asks what that copy does once it ended its walk, under the next code", async () => {
+    const on = async (database: "the copy" | "its backup") => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const first = await deploy(adapter, address("offers"));
+      for (const customer of CUSTOMERS) await first.order(customer);
+      await first.pass(0.01);
+      const { position } = await first.ordered("c-1");
+      await first.app.stop();
+      // The database goes on in a file of its own: `adapter` is the copy from before its move.
+      const live = await deploy(copy("database"), address("census"));
+      await live.pass(0.01);
+      await live.app.stop();
+      const bringing = await deploy(stoppingPast(adapter, position), address("contact"));
+      await bringing.pass(0.01).catch(() => {});
+      const backup = copy("bringing");
+      await bringing.app.stop();
+      const ended = await deploy(adapter, address("contact"));
+      await ended.pass(0.01);
+      await ended.app.stop();
+      const deployed = await deploy(database === "the copy" ? adapter : backup, address("offers"));
+      await deployed.pass(0.01);
+      return followed(deployed);
+    };
+    const restored = await on("the copy");
+    expect(restored[0]).toMatchObject({ asks: ["census->offers"] });
+    expect(await on("its backup")).toEqual(restored);
+  });
 });
 
 // The database tells the ledger how far a walk went only once it noted as much itself, and nothing
@@ -505,21 +559,87 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
       },
     ],
   ])("is not taken for a copy when it starts again, %s", async (_, from, next, onward, stopped) => {
-    const world = await ordered(from);
-    const { adapter, deploy, ledger } = world;
-    await (await stopped(world)).app.stop();
-    const held = await fieldIn(adapter);
-    const told = await ledger.told();
+    // What it stores as it stops, once started again, and once started with the field moved on.
+    const lived = async (ledger = ledgerStore()) => {
+      const world = await ordered(from, ledger);
+      const { adapter, deploy } = world;
+      await (await stopped(world)).app.stop();
+      const stored = [await declarationIn(adapter)];
+      const told = await ledger.told();
+      for (const shape of [next, onward]) {
+        await (await deploy(adapter, shape)).app.stop();
+        stored.push(await declarationIn(adapter));
+      }
+      return { stored, told };
+    };
+    const { stored, told } = await lived();
+    const [held, again, moved] = stored.map((declaration) => declaration?.fields?.[FIELD]);
     expect(held?.behind ?? held?.skipped).toBeDefined();
     if (told?.acceptedAt === held?.acceptedAt) {
       expect(told?.walked ?? 0).toBeLessThanOrEqual(held?.walked ?? 0);
     }
-    await (await deploy(adapter, next)).app.stop();
-    expect(await fieldIn(adapter)).toEqual(held);
+    expect(again).toEqual(held);
     // Nor under code that moves the field on, where a copy would bring what the ledger tells.
-    await (await deploy(adapter, onward)).app.stop();
-    const moved = await fieldIn(adapter);
     expect(moved?.acceptedAt).not.toBe(held?.acceptedAt);
     expect(moved?.brought).toBeUndefined();
+    // All as under a ledger never told how far a walk went, which no database is a copy by.
+    expect(stored).toEqual((await lived(ledgerStore(true))).stored);
+  });
+
+  it("reads of the ledger one mark of a field whose walk is cut, at a start and at an acceptance", async () => {
+    const { cutting, deploy, ledger } = await ordered(billed("offers"));
+    const cut = await deploy(cutting, billed("census", asking));
+    await cut.pass(0.01).catch(() => {});
+    await cut.app.stop();
+    ledger.readSince();
+    const again = await deploy(cutting, billed("census", asking));
+    expect(ledger.readSince()).toEqual([`walked:${FIELD}:1`]);
+    await again.app.acceptPersonalDataChanges();
+    expect(ledger.readSince()).toEqual([`walked:${FIELD}:1`]);
+    await again.app.stop();
+    // Told as far as the database holds by that acceptance.
+    await (await deploy(cutting, billed("census", asking))).app.stop();
+    expect(ledger.readSince()).toEqual([`walked:${FIELD}:1`]);
+  });
+
+  // The field of a command that waits tells how far its walk went only at the end, and may hold
+  // events left in an older shape before.
+  it("is not taken for a copy when it starts again, with events left in an older shape before the walk of a waiting command's field told how far it went", async () => {
+    const REMINDED = "command:customer.Remind:address";
+    const noted = (reminding: Category): Shape => ({
+      fields: { address: "census", note: null },
+      upcast: (payload) => ({ ...payload, note: "n" }),
+      reminding,
+    });
+    const lived = async (ledger = ledgerStore()) => {
+      const { adapter } = files();
+      const deploy = deployment(ledger.store);
+      const first = await deploy(adapter, { fields: { address: "census" }, reminding: "offers" });
+      await first.order("c-1");
+      await first.order("c-2");
+      await (
+        first.app.commands as unknown as Record<string, (...args: object[]) => Promise<unknown>>
+      ).remind?.({ customerId: "c-1", address: "the address" }, { delay: "9000d" });
+      await first.pass(0.01);
+      await first.app.stop();
+      const walking = await deploy(adapter, noted("census"));
+      await walking.pass(0.0001);
+      await walking.app.stop();
+      const stored = [await declarationIn(adapter)];
+      for (const reminding of ["census", "contact"] as const) {
+        await (await deploy(adapter, noted(reminding))).app.stop();
+        stored.push(await declarationIn(adapter));
+      }
+      return stored;
+    };
+    const stored = await lived();
+    const [held, again, moved] = stored.map((declaration) => declaration?.fields?.[REMINDED]);
+    expect(held).toMatchObject({ behind: { offers: "census" } });
+    expect(held).toHaveProperty("skipped");
+    expect(held).not.toHaveProperty("walked");
+    expect(again).toEqual(held);
+    expect(moved?.before?.at(-1)).toHaveProperty("skipped", held?.skipped);
+    expect(moved?.brought).toBeUndefined();
+    expect(stored).toEqual(await lived(ledgerStore(true)));
   });
 });
