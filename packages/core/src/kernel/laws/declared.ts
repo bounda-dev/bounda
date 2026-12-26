@@ -6,7 +6,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { gdpr } from "./gdpr.ts";
 import type { Law } from "./law.ts";
 
-const BY_NAME: Readonly<Record<PrivacyLaw, Law>> = { gdpr };
+const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr };
 
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
   PRIVACY_LAWS.includes(name as PrivacyLaw);

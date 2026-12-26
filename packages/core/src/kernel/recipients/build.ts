@@ -4,12 +4,12 @@ import type {
   RecipientRename,
 } from "../../adapter/storage/recipient-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
+import type { AppLawStatements } from "../../modules/law-statements.ts";
 import { formerlyOf } from "../../modules/lineage.ts";
 import type { PortModules } from "../../modules/port.ts";
 import {
   COUNTRY_CODES,
   type CountryCode,
-  type GdprRecipient,
   RECIPIENT_HANDLERS,
   type RecipientDeclaration,
   type RecipientHandlerName,
@@ -17,7 +17,7 @@ import {
 } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { givenEachLaw } from "../laws/each-law.ts";
-import { type Law, underLaws } from "../laws/law.ts";
+import { type Law, statedUnder } from "../laws/law.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { CreatedPorts } from "../ports/ports.ts";
 
@@ -29,7 +29,7 @@ export interface ImplementationRecipient {
   readonly name: string;
   readonly country: CountryCode;
   // What each law the app declares says of it, as its lists read now.
-  readonly laws: { readonly gdpr: GdprRecipient };
+  readonly laws: AppLawStatements<"recipient">;
 }
 
 /**
@@ -255,7 +255,7 @@ export const implementationRecipients: ImplementationRecipientsFunction = ({
           implementation,
           name: name.trim(),
           country: where,
-          laws: underLaws(laws, (law) =>
+          laws: statedUnder<"recipient">(laws, (law) =>
             law.recipient({
               kind: kindUnder(law),
               country: where,

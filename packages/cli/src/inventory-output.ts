@@ -16,9 +16,10 @@ import type {
 import {
   type CategoryWords,
   LAW_PRINTERS,
-  type LawPrinter,
   type LawPrinters,
+  type LawWords,
   lawsTold,
+  lawWordsOf,
 } from "./law-output.ts";
 
 export interface FormatInventoryFunction {
@@ -30,12 +31,7 @@ export interface FormatInventoryFunction {
 // findings that keep its record from being complete. `alone` when it is the one record printed,
 // which then needs nothing to tell it from another.
 interface FormatUnderFunction {
-  <Law extends PrivacyLaw>(
-    inventory: PersonalDataInventory,
-    law: Law,
-    printer: LawPrinter<Law>,
-    alone: boolean,
-  ): string;
+  (inventory: PersonalDataInventory, law: PrivacyLaw, printer: LawWords, alone: boolean): string;
 }
 
 const KINDS: Readonly<Record<InventoryHolderKind, string>> = {
@@ -243,25 +239,24 @@ const byChoice = (
 ];
 
 // Each category with what a law says of it.
-const categoriesUnder = <Law extends PrivacyLaw>(
+const categoriesUnder = (
   { categories }: PersonalDataInventory,
-  law: Law,
-  printer: LawPrinter<Law>,
+  printer: LawWords,
 ): readonly ToldCategory[] =>
-  categories.map((category) => ({ category, words: printer.category(category.laws[law]) }));
+  categories.map((category) => ({ category, words: printer.category(category.laws) }));
 
 const findingsOf = ({ findings }: PersonalDataInventory, law: PrivacyLaw) =>
   findings.filter(({ askedBy }) => askedBy.includes(law));
 
 const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   const { headings } = printer;
-  const said = categoriesUnder(inventory, law, printer);
+  const said = categoriesUnder(inventory, printer);
   const recipientLine = (recipient: InventoryRecipient): string => {
-    const { kind, transfer } = printer.recipient(recipient.laws[law]);
+    const { kind, transfer } = printer.recipient(recipient.laws);
     return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${transfer}`}: ${recipient.categories.join(", ")}`;
   };
   const lines: string[] = [
-    `Personal data inventory (${printer.record(inventory.laws[law]).title})`,
+    `Personal data inventory (${printer.record(inventory.laws).title})`,
     "",
     "Categories",
   ];
@@ -288,7 +283,7 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   for (const decision of inventory.automatedDecisions) {
     const special = specialDecidedOn(decision, said);
     lines.push(
-      `  ${decision.name}  ${decision.profiling ? "profiling, " : ""}on ${printer.decision(decision.laws[law])}, from ${decision.categories.join(", ")}`,
+      `  ${decision.name}  ${decision.profiling ? "profiling, " : ""}on ${printer.decision(decision.laws)}, from ${decision.categories.join(", ")}`,
       `    logic: ${decision.logic}`,
       `    significance: ${decision.significance}`,
       `    consequences: ${decision.consequences}`,
@@ -304,7 +299,7 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
       lines.push(`    ${field.name}  ${categoryOf(field)}  ${SEALING[field.sealing]}`);
     }
     lines.push(
-      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws[law]))})`,
+      `    kept in: ${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws))})`,
     );
   }
   lines.push("", "Recipients");
@@ -315,7 +310,7 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
     lines.push(
-      `  ${record.name}  ${holdsOf(record, (reasons) => printer.withheld(inventory.laws[law], reasons))}; ${keptFor(record)} (${placed(record.where, record.location, printer.store(record.laws[law]))})`,
+      `  ${record.name}  ${holdsOf(record, (reasons) => printer.withheld(inventory.laws, reasons))}; ${keptFor(record)} (${placed(record.where, record.location, printer.store(record.laws))})`,
     );
   }
   lines.push("", "Keys", ...security(inventory).map((text) => `  ${text}`));
@@ -351,7 +346,7 @@ const underEach = (
 ): string => {
   const laws = lawsTold(inventory.laws);
   const one = <Law extends PrivacyLaw>(law: Law): string =>
-    format(inventory, law, printers[law], laws.length === 1);
+    format(inventory, law, lawWordsOf(law, printers[law]), laws.length === 1);
   return laws.map(one).join("\n\n");
 };
 
@@ -373,13 +368,13 @@ const table = (head: readonly string[], rows: readonly (readonly string[])[]): s
 
 const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone) => {
   const { headings, columns } = printer;
-  const { title, heading, opening } = printer.record(inventory.laws[law]);
-  const said = categoriesUnder(inventory, law, printer);
+  const { title, heading, opening } = printer.record(inventory.laws);
+  const said = categoriesUnder(inventory, printer);
   const recipientTable = (recipients: readonly InventoryRecipient[]): string[] =>
     table(
       ["Port", "Implementation", "Recipient", "Kind", "Country", "Transfer", "Categories"],
       recipients.map((recipient) => {
-        const { kind, transfer } = printer.recipient(recipient.laws[law]);
+        const { kind, transfer } = printer.recipient(recipient.laws);
         return [
           `\`${recipient.port}\``,
           `\`${recipient.implementation}\``,
@@ -452,7 +447,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
             decision.name,
             decision.categories.join(", "),
             decision.profiling ? "yes" : "no",
-            printer.decision(decision.laws[law]),
+            printer.decision(decision.laws),
             decision.logic,
             decision.significance,
             decision.consequences,
@@ -477,7 +472,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
             field === null ? "" : categoryOf(field),
             whose(holder),
             field === null ? "" : SEALING[field.sealing],
-            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws[law]))})`,
+            `${holder.stores.map((store) => STORES[store]).join(", ")} (${placed(holder.database, holder.location, printer.store(holder.laws))})`,
           ]),
         ),
       ),
@@ -499,9 +494,9 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
       ["Record", "Holds", "Kept", "Where"],
       inventory.records.map((record) => [
         record.name,
-        holdsOf(record, (reasons) => printer.withheld(inventory.laws[law], reasons)),
+        holdsOf(record, (reasons) => printer.withheld(inventory.laws, reasons)),
         keptFor(record),
-        placed(record.where, record.location, printer.store(record.laws[law])),
+        placed(record.where, record.location, printer.store(record.laws)),
       ]),
     ),
     "",

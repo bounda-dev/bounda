@@ -5,13 +5,8 @@ import { chosenImplementations } from "../../config/ports.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type {
-  GdprAutomatedDecision,
-  GdprCategory,
-  GdprRecord,
-  GdprStore,
-} from "../../modules/gdpr.ts";
 import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
+import type { AppLawStatements } from "../../modules/law-statements.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type {
   AutomatedDecision,
@@ -19,7 +14,7 @@ import type {
   SpecificPurpose,
 } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
-import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
+import type { CountryCode } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { type FieldsRecord, fieldBuilder } from "../../modules/view.ts";
 import type { AppLaws } from "../../register/index.ts";
@@ -30,9 +25,9 @@ import {
   type Law,
   type PlacedStore,
   saidUnder,
-  underLaws,
+  statedUnder,
 } from "../laws/law.ts";
-import { saidOfStore } from "../laws/store-safeguard.ts";
+import { storeStatements } from "../laws/store-statements.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { implementationRecipients } from "../recipients/build.ts";
@@ -113,7 +108,7 @@ export interface InventoryHolder {
   /**
    * What each law says of keeping them there: the transfer it is, `null` when it is none.
    */
-  readonly laws: { readonly gdpr: GdprStore };
+  readonly laws: AppLawStatements<"store">;
 }
 
 export interface InventoryCategory {
@@ -155,12 +150,12 @@ export interface InventoryCategory {
    * What each law says of it: under the GDPR its basis, its special and criminal data, and what
    * keeps it past a forgetting.
    */
-  readonly laws: { readonly gdpr: GdprCategory };
+  readonly laws: AppLawStatements<"category">;
 }
 
 export interface InventoryAutomatedDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
-  readonly laws: { readonly gdpr: GdprAutomatedDecision };
+  readonly laws: AppLawStatements<"decision">;
 }
 
 export interface InventoryRecipient {
@@ -183,7 +178,7 @@ export interface InventoryRecipient {
   /**
    * What each law says of it: who it is to the controller, and the transfer sending it data is.
    */
-  readonly laws: { readonly gdpr: GdprRecipient };
+  readonly laws: AppLawStatements<"recipient">;
   readonly categories: readonly string[];
 }
 
@@ -229,7 +224,7 @@ export interface InventoryRecord {
   /**
    * What each law says of keeping it there: the transfer it is, `null` when it is none.
    */
-  readonly laws: { readonly gdpr: GdprStore };
+  readonly laws: AppLawStatements<"store">;
   /**
    * How long an entry is kept, as configuration writes it, when a setting bounds it; `null`
    * otherwise.
@@ -318,7 +313,7 @@ export interface PersonalDataInventory {
    * that asks for it, and the one behind each reason an export holds a value back for. What a law
    * says of a category, a decision, a holder, a recipient or a record is in that one's own `laws`.
    */
-  readonly laws: { readonly gdpr: GdprRecord };
+  readonly laws: AppLawStatements<"record">;
   readonly categories: readonly InventoryCategory[];
   /**
    * The decisions `bounda.personal-data.ts` says the app makes about a person by automated means
@@ -425,7 +420,7 @@ const review = (
 interface KeptIn {
   readonly database: string;
   readonly location: DataLocation | null;
-  readonly laws: { readonly gdpr: GdprStore };
+  readonly laws: AppLawStatements<"store">;
 }
 
 // The laws a record is drawn under. What the app declares is read under all of them, as its start
@@ -439,11 +434,7 @@ const storeUnder = (
   { declared, asked }: RecordLaws,
   storage: PlacedStore,
   store: PlacedStore,
-): KeptIn["laws"] =>
-  saidUnder(
-    saidOfStore({ laws: declared, storage, store }, (law, own) => law.store(storage, own)),
-    asked,
-  );
+): KeptIn["laws"] => saidUnder(storeStatements({ laws: declared, storage, store }), asked);
 
 interface KeptInFunction {
   (config: ResolvedConfig, laws: RecordLaws, definition: AdapterDefinition): KeptIn;
@@ -911,7 +902,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {
     version: PERSONAL_DATA_INVENTORY_VERSION,
-    laws: underLaws(laws, ({ record, withheld }) => ({ article: record, withheld })),
+    laws: statedUnder<"record">(laws, ({ record }) => record),
     categories: categories.all.map((category) => ({
       name: category.name,
       retired: category.retired,
@@ -922,7 +913,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
       ports: returning.get(category.name) ?? [],
       retention: category.retention === null ? null : formatRetention(category.retention),
       fields: counts.get(category.name) ?? 0,
-      laws: underLaws(laws, (each) => each.category(category)),
+      laws: statedUnder<"category">(laws, (each) => each.category(category)),
     })),
     automatedDecisions: categories.decisions.map((decision) => decisionUnderLaws(laws, decision)),
     holders: collected.holders,

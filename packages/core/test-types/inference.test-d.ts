@@ -4,6 +4,7 @@ import type {
   AfterOptions,
   Registry as AnyRegistry,
   AppLag,
+  AppLawStatements,
   AppliedAgainCounts,
   ApplyAgainAccess,
   AppRegistry,
@@ -93,6 +94,7 @@ import type {
   GdprRecipientCategory,
   GdprRecord,
   GdprSpecialCategories,
+  GdprStore,
   GdprWithholding,
   HasPersonalFields,
   HostLogOfArgs,
@@ -106,6 +108,7 @@ import type {
   InventoryFinding,
   IsUnreadableFunction,
   KeyRotationStatus,
+  LawStatements,
   LegalBasis,
   LiftedRestriction,
   Logger,
@@ -1612,6 +1615,19 @@ describe("personal data", () => {
       }[]
     >();
     expectTypeOf<PersonalDataInventory["laws"]>().toEqualTypeOf<{ readonly gdpr: GdprRecord }>();
+    // What each law says is in its own types, which `laws` holds for the laws the app is under.
+    expectTypeOf<LawStatements>().toEqualTypeOf<{
+      readonly gdpr: {
+        readonly category: GdprCategory;
+        readonly decision: GdprAutomatedDecision;
+        readonly recipient: GdprRecipient;
+        readonly recipientCategory: GdprRecipientCategory;
+        readonly store: GdprStore;
+        readonly export: GdprExport;
+        readonly record: GdprRecord;
+      };
+    }>();
+    expectTypeOf<AppLawStatements<"store">>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
     expectTypeOf<GdprRecord>().toEqualTypeOf<{
       readonly article: string;
       readonly withheld: readonly GdprWithholding[];

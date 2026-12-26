@@ -1,17 +1,10 @@
 import type { DataLocation } from "../../modules/data-location.ts";
-import type {
-  ExportedRight,
-  GdprAutomatedDecision,
-  GdprCategory,
-  GdprRecipientCategory,
-  GdprStore,
-  GdprWithholding,
-} from "../../modules/gdpr.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
+import type { AppLawStatements, LawStatements, LawSubject } from "../../modules/law-statements.ts";
 import type { LawField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
-import type { CountryCode, GdprRecipient } from "../../modules/recipient.ts";
+import type { CountryCode } from "../../modules/recipient.ts";
 import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
 import type { InventoryFindingKind } from "../personal-data/inventory.ts";
 
@@ -58,7 +51,7 @@ export interface DecisionUnder<Ground> extends Omit<DeclaredDecision, "under"> {
   readonly ground: Ground;
 }
 
-export interface RightsArgs<Category = DeclaredPersonalCategory, Decision = DeclaredDecision> {
+export interface ExportArgs<Category = DeclaredPersonalCategory, Decision = DeclaredDecision> {
   readonly categories: {
     readonly all: readonly Category[];
     readonly declared: readonly Category[];
@@ -108,7 +101,7 @@ export interface KeptUnderLaw {
  * the one place that knows its articles, its vocabulary, what it admits in a declaration, what it
  * keeps past a forgetting, its territory and the countries it takes for adequate.
  */
-export interface LawReading<Values, Ground> {
+export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   // What it has a notion of among what a declaration may give one per law.
   readonly fields: readonly LawField[];
   // Its values of a category that declares none, as the default one.
@@ -128,8 +121,8 @@ export interface LawReading<Values, Ground> {
   readonly objectable: (category: CategoryUnder<Values>) => boolean;
   // Whether such an objection is weighed for it, so that it can be held while it is.
   readonly pendsObjection: (category: CategoryUnder<Values>) => boolean;
-  readonly category: (category: CategoryUnder<Values>) => GdprCategory;
-  readonly decision: (decision: DecisionUnder<Ground>) => GdprAutomatedDecision;
+  readonly category: (category: CategoryUnder<Values>) => LawStatements[Name]["category"];
+  readonly decision: (decision: DecisionUnder<Ground>) => LawStatements[Name]["decision"];
   // Whether sending data to a recipient in the country rests on a safeguard its declaration gives
   // the law: not within its territory, nor where it takes the country for adequate as a whole.
   readonly takesSafeguard: (country: CountryCode) => boolean;
@@ -138,11 +131,11 @@ export interface LawReading<Values, Ground> {
    * admit, a safeguard where it takes none, and none, or one it does not admit there, where it
    * takes one.
    */
-  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
+  readonly recipient: (args: ReadRecipientArgs) => LawStatements[Name]["recipient"];
   // `undefined` for a category the app no longer has.
   readonly recipientCategory: (
     category: CategoryUnder<Values> | undefined,
-  ) => GdprRecipientCategory;
+  ) => LawStatements[Name]["recipientCategory"];
   // Refuses, with `ConfigurationError`, a safeguard that is no word the law has for a store,
   // wherever the store is kept.
   readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
@@ -154,13 +147,12 @@ export interface LawReading<Values, Ground> {
   // data being where `storage` is.
   readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
   // What the law says of the store, given the safeguard the store gives it.
-  readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
-  readonly rights: (
-    args: RightsArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
-  ) => readonly ExportedRight[];
-  readonly withheld: readonly GdprWithholding[];
-  // The article that asks for the record of processing.
-  readonly record: string;
+  readonly store: (storage: PlacedStore, store: PlacedStore) => LawStatements[Name]["store"];
+  // What it says of the export of a person who has those categories and decisions.
+  readonly export: (
+    args: ExportArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
+  ) => LawStatements[Name]["export"];
+  readonly record: LawStatements[Name]["record"];
   readonly findings: readonly InventoryFindingKind[];
 }
 
@@ -168,8 +160,8 @@ export interface LawReading<Values, Ground> {
  * A law as the app is under it: what it says of a category and a decision as the app declares
  * them, of which it reads what the declaration gives under its own name.
  */
-export interface Law {
-  readonly name: PrivacyLaw;
+export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
+  readonly name: Name;
   readonly fields: readonly LawField[];
   readonly undeclared: unknown;
   readonly readCategory: (args: ReadCategoryArgs) => unknown;
@@ -178,32 +170,34 @@ export interface Law {
   readonly ends: (category: DeclaredPersonalCategory) => string | null;
   readonly objectable: (category: DeclaredPersonalCategory) => boolean;
   readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
-  readonly category: (category: DeclaredPersonalCategory) => GdprCategory;
-  readonly decision: (decision: DeclaredDecision) => GdprAutomatedDecision;
+  readonly category: (category: DeclaredPersonalCategory) => LawStatements[Name]["category"];
+  readonly decision: (decision: DeclaredDecision) => LawStatements[Name]["decision"];
   readonly takesSafeguard: (country: CountryCode) => boolean;
-  readonly recipient: (args: ReadRecipientArgs) => GdprRecipient;
+  readonly recipient: (args: ReadRecipientArgs) => LawStatements[Name]["recipient"];
   readonly recipientCategory: (
     category: DeclaredPersonalCategory | undefined,
-  ) => GdprRecipientCategory;
+  ) => LawStatements[Name]["recipientCategory"];
   readonly storeSafeguard: (args: ReadStoreSafeguardArgs) => void;
   readonly placement: (args: ReadPlacementArgs) => void;
   readonly keepsUnderSafeguard: (storage: DataLocation, location: DataLocation) => boolean;
-  readonly store: (storage: PlacedStore, store: PlacedStore) => GdprStore;
-  readonly rights: (args: RightsArgs) => readonly ExportedRight[];
-  readonly withheld: readonly GdprWithholding[];
-  readonly record: string;
+  readonly store: (storage: PlacedStore, store: PlacedStore) => LawStatements[Name]["store"];
+  readonly export: (args: ExportArgs) => LawStatements[Name]["export"];
+  readonly record: LawStatements[Name]["record"];
   readonly findings: readonly InventoryFindingKind[];
 }
 
 export interface LawOfFunction {
-  <Values, Ground>(name: string, reading: LawReading<Values, Ground>): Law;
+  <Name extends PrivacyLaw, Values, Ground>(
+    name: Name,
+    reading: LawReading<Name, Values, Ground>,
+  ): Law<Name>;
 }
 
 // The law of that name: each thing it is asked of a category or a decision, it reads as the
 // declaration gave it under its name.
-export const lawOf: LawOfFunction = <Values, Ground>(
-  name: string,
-  reading: LawReading<Values, Ground>,
+export const lawOf: LawOfFunction = <Name extends PrivacyLaw, Values, Ground>(
+  name: Name,
+  reading: LawReading<Name, Values, Ground>,
 ) => {
   const seen = ({ under, ...category }: DeclaredPersonalCategory): CategoryUnder<Values> => ({
     ...category,
@@ -215,7 +209,7 @@ export const lawOf: LawOfFunction = <Values, Ground>(
   });
   return {
     ...reading,
-    name: name as PrivacyLaw,
+    name,
     readDecision: ({ categories, ...args }) =>
       reading.readDecision({ ...args, categories: categories.map(seen) }),
     keeps: (category) => reading.keeps(seen(category)),
@@ -226,8 +220,8 @@ export const lawOf: LawOfFunction = <Values, Ground>(
     decision: (decision) => reading.decision(decided(decision)),
     recipientCategory: (category) =>
       reading.recipientCategory(category === undefined ? undefined : seen(category)),
-    rights: ({ categories, decisions }) =>
-      reading.rights({
+    export: ({ categories, decisions }) =>
+      reading.export({
         categories: { all: categories.all.map(seen), declared: categories.declared.map(seen) },
         decisions: decisions.map(decided),
       }),
@@ -247,6 +241,19 @@ export const underLaws: UnderLawsFunction = <Told>(
     readonly [Name in PrivacyLaw]: Told;
   };
 
+export interface StatedUnderFunction {
+  <Subject extends LawSubject>(
+    laws: readonly Law[],
+    state: <Name extends PrivacyLaw>(law: Law<Name>) => LawStatements[Name][Subject],
+  ): AppLawStatements<Subject>;
+}
+
+// As `underLaws`, of what each law says in its own types.
+export const statedUnder: StatedUnderFunction = <Subject extends LawSubject>(
+  laws: readonly Law[],
+  state: <Name extends PrivacyLaw>(law: Law<Name>) => LawStatements[Name][Subject],
+) => underLaws(laws, state) as AppLawStatements<Subject>;
+
 export interface SaidUnderFunction {
   <Said extends { readonly [Name in PrivacyLaw]?: unknown }>(
     said: Said,
@@ -263,7 +270,7 @@ export const saidUnder: SaidUnderFunction = (said, laws) => {
 };
 
 export interface ToldDecision extends Omit<DeclaredDecision, "under"> {
-  readonly laws: { readonly gdpr: GdprAutomatedDecision };
+  readonly laws: AppLawStatements<"decision">;
 }
 
 export interface DecisionUnderLawsFunction {
@@ -273,5 +280,5 @@ export interface DecisionUnderLawsFunction {
 // A decision as an export and the record tell it: what allows it is each law's to say.
 export const decisionUnderLaws: DecisionUnderLawsFunction = (laws, decision) => {
   const { under: _under, ...told } = decision;
-  return { ...told, laws: underLaws(laws, (law) => law.decision(decision)) };
+  return { ...told, laws: statedUnder<"decision">(laws, (law) => law.decision(decision)) };
 };

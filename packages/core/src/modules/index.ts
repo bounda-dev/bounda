@@ -146,6 +146,7 @@ export type { CheckGeneratedRegistryFunction } from "./generated.ts";
 export { checkGeneratedRegistry } from "./generated.ts";
 export type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 export { PRIVACY_LAWS } from "./law.ts";
+export type { AppLawStatements, LawStatements } from "./law-statements.ts";
 export type {
   LineageExport,
   LineageProblem,

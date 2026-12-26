@@ -2,14 +2,9 @@ import type { DeadLetterKind } from "../../adapter/storage/dead-letter-store.ts"
 import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts";
 import type { ExportAccess } from "../../modules/audit.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
-import type {
-  GdprAutomatedDecision,
-  GdprCategory,
-  GdprExport,
-  GdprStore,
-  WithholdingReason,
-} from "../../modules/gdpr.ts";
+import type { WithholdingReason } from "../../modules/gdpr.ts";
 import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
+import type { AppLawStatements } from "../../modules/law-statements.ts";
 import type {
   AutomatedDecision,
   PersonalDataSource,
@@ -133,7 +128,7 @@ export interface ExportedCategory {
    * it then, as `keptUntil`; `null` when it kept nothing.
    */
   readonly restrictedUntil: string | null;
-  readonly laws: { readonly gdpr: GdprCategory };
+  readonly laws: AppLawStatements<"category">;
 }
 
 /**
@@ -154,7 +149,7 @@ export interface ExportedStore {
    * What each law the app declares says of keeping it there: the transfer it is, `null` under a
    * law it is none for.
    */
-  readonly laws: { readonly gdpr: GdprStore };
+  readonly laws: AppLawStatements<"store">;
 }
 
 /**
@@ -165,7 +160,7 @@ export interface ExportedStore {
  */
 export interface ExportedAutomatedDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
-  readonly laws: { readonly gdpr: GdprAutomatedDecision };
+  readonly laws: AppLawStatements<"decision">;
 }
 
 /**
@@ -336,7 +331,7 @@ export interface PersonalDataExport {
    * rights, and the article behind each value a record's `withheld` names. What a law says of a
    * category, a decision, a recipient or a store is in that one's own `laws`.
    */
-  readonly laws: { readonly gdpr: GdprExport };
+  readonly laws: AppLawStatements<"export">;
   /**
    * Every category of the app, the default one included, by name.
    */

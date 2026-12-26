@@ -11,7 +11,7 @@ import type {
 import { isUnreadable } from "@bounda-dev/core";
 import { DEFAULT_PERSONAL_CATEGORY } from "@bounda-dev/core/adapter";
 import { formatPersonalDataChange } from "./declaration-output.ts";
-import { LAW_PRINTERS, type LawPrinters, lawsTold } from "./law-output.ts";
+import { LAW_PRINTERS, type LawPrinters, lawsTold, lawWordsOf } from "./law-output.ts";
 
 export interface FormatStatusArgs {
   readonly status: AppStatus;
@@ -291,7 +291,7 @@ const receiver = (
   if (recipient === null) return "nothing leaves the app through it";
   const { name, country, laws } = recipient;
   const said = <Law extends PrivacyLaw>(law: Law): readonly string[] => {
-    const { kind, transfer } = printers[law].recipient(laws[law]);
+    const { kind, transfer } = lawWordsOf(law, printers[law]).recipient(laws);
     return transfer === null ? [kind] : [kind, transfer];
   };
   const names = lawsTold(laws);

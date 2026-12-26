@@ -29,7 +29,7 @@ describe("lawsOf", () => {
 
   it("is what the file declares, each telling what it is asked by its name", () => {
     const laws = lawsOf({ laws: ["gdpr"] } as Pick<PersonalDataModule, "laws">);
-    expect(underLaws(laws, ({ record }) => record)).toEqual({ gdpr: "30" });
+    expect(underLaws(laws, ({ record }) => record.article)).toEqual({ gdpr: "30" });
   });
 });
 

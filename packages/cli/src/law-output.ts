@@ -1,9 +1,6 @@
 import {
-  type InventoryAutomatedDecision,
-  type InventoryCategory,
-  type InventoryHolder,
-  type InventoryRecipient,
-  type PersonalDataInventory,
+  type AppLawStatements,
+  type LawStatements,
   type PrivacyLaw,
   SPECIAL_CATEGORY_CONDITIONS,
 } from "@bounda-dev/core";
@@ -29,17 +26,14 @@ export interface LawPrinter<Law extends PrivacyLaw> {
   // The record the law asks for: as a title names it (`GDPR article 30`), and as the Markdown
   // document opens, its heading and the paragraph that says whose words it holds and what the law
   // leaves for others to add.
-  readonly record: (said: PersonalDataInventory["laws"][Law]) => {
+  readonly record: (said: LawStatements[Law]["record"]) => {
     readonly title: string;
     readonly heading: string;
     readonly opening: string;
   };
   // What holding a value back from an export for those reasons rests on.
-  readonly withheld: (
-    said: PersonalDataInventory["laws"][Law],
-    reasons: readonly string[],
-  ) => string;
-  readonly category: (said: InventoryCategory["laws"][Law]) => CategoryWords;
+  readonly withheld: (said: LawStatements[Law]["record"], reasons: readonly string[]) => string;
+  readonly category: (said: LawStatements[Law]["category"]) => CategoryWords;
   // What the Markdown table of categories calls what allows processing one and how long it is kept.
   readonly columns: { readonly basis: string; readonly retention: string };
   readonly headings: {
@@ -50,10 +44,10 @@ export interface LawPrinter<Law extends PrivacyLaw> {
     readonly decidedOn: Heading;
   };
   // The ground of an automated decision.
-  readonly decision: (said: InventoryAutomatedDecision["laws"][Law]) => string;
+  readonly decision: (said: LawStatements[Law]["decision"]) => string;
   // The transfer keeping a store where it is makes, `null` when it is none.
-  readonly store: (said: InventoryHolder["laws"][Law]) => string | null;
-  readonly recipient: (said: InventoryRecipient["laws"][Law]) => {
+  readonly store: (said: LawStatements[Law]["store"]) => string | null;
+  readonly recipient: (said: LawStatements[Law]["recipient"]) => {
     readonly kind: string;
     readonly transfer: string | null;
   };
@@ -68,7 +62,7 @@ export interface LawPrinter<Law extends PrivacyLaw> {
 // One per law Bounda admits: a law added to `PrivacyLaw` does not compile until it has its own.
 export type LawPrinters = { readonly [Law in PrivacyLaw]: LawPrinter<Law> };
 
-type Special = NonNullable<InventoryCategory["laws"]["gdpr"]["special"]>;
+type Special = NonNullable<LawStatements["gdpr"]["category"]["special"]>;
 
 // A condition with its point of article 9(2), from (a) to (j) in the order the article gives them.
 const conditionOf = ({ condition }: Special): string =>
@@ -130,3 +124,42 @@ export interface LawsToldFunction {
 
 // The laws something was told under, in the order the app declares them.
 export const lawsTold: LawsToldFunction = (laws) => Object.keys(laws) as PrivacyLaw[];
+
+type Printer = LawPrinter<PrivacyLaw>;
+
+// A law's printer as the record and the status hold it: handed the whole `laws` of each thing, it
+// writes what its own law says there.
+export interface LawWords
+  extends Pick<Printer, "columns" | "headings" | "noTransfer" | "complete"> {
+  readonly record: (laws: AppLawStatements<"record">) => ReturnType<Printer["record"]>;
+  readonly withheld: (laws: AppLawStatements<"record">, reasons: readonly string[]) => string;
+  readonly category: (laws: AppLawStatements<"category">) => CategoryWords;
+  readonly decision: (laws: AppLawStatements<"decision">) => string;
+  readonly store: (laws: AppLawStatements<"store">) => string | null;
+  readonly recipient: (laws: AppLawStatements<"recipient">) => ReturnType<Printer["recipient"]>;
+}
+
+export interface LawWordsOfFunction {
+  <Law extends PrivacyLaw>(law: Law, printer: LawPrinter<Law>): LawWords;
+}
+
+// The app a record tells of is not the project this package is compiled as, which registers no
+// laws: it may be under any that Bounda admits.
+export const lawWordsOf: LawWordsOfFunction = <Law extends PrivacyLaw>(
+  law: Law,
+  printer: LawPrinter<Law>,
+) => {
+  const own = <Subject extends keyof LawStatements[PrivacyLaw]>(
+    laws: AppLawStatements<Subject>,
+  ): LawStatements[Law][Subject] =>
+    (laws as Readonly<Record<string, unknown>>)[law] as LawStatements[Law][Subject];
+  return {
+    ...printer,
+    record: (laws) => printer.record(own<"record">(laws)),
+    withheld: (laws, reasons) => printer.withheld(own<"record">(laws), reasons),
+    category: (laws) => printer.category(own<"category">(laws)),
+    decision: (laws) => printer.decision(own<"decision">(laws)),
+    store: (laws) => printer.store(own<"store">(laws)),
+    recipient: (laws) => printer.recipient(own<"recipient">(laws)),
+  };
+};

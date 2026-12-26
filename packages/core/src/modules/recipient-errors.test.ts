@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const REPO = join(import.meta.dirname, "../../../..");
@@ -188,6 +188,10 @@ beforeAll(async () => {
       // Each error starts with where it is, the lines that go deeper indented under it.
       for (const error of (await compile(join(root, "tsconfig.json"))).trim().split(/\r?\n(?! )/)) {
         const [first = "", ...deeper] = error.split(/\r?\n/);
+        // Core's own sources, which the check brings with it, hold no statement of the second law.
+        if (/^[^(]+\(\d+,\d+\): error/.test(first) && !first.includes(basename(directory))) {
+          continue;
+        }
         const [, row, message = first] =
           /declared\.ts\((\d+),\d+\): error TS\d+: (.*)$/.exec(first) ?? [];
         const [, name = first] =
