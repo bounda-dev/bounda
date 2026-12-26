@@ -121,7 +121,7 @@ describe("bounda personal-data inventory", () => {
     const { stdout } = await cli(["personal-data", "--help"]);
     expect(stdout).toContain("describe the personal data the app processes");
     expect(stdout.replace(/\s+/g, " ")).toContain(
-      "print the record of processing activities (GDPR article 30) the modules and the configuration describe, and exit 1 while a field is not classified or looks personal unmarked",
+      "print the record of processing activities each law the app is under asks for, as the modules and the configuration describe them, and exit 1 while a field is not classified or looks personal unmarked",
     );
     const inventory = await cli(["personal-data", "inventory", "--help"]);
     expect(inventory.stdout).toContain("--json");
@@ -132,7 +132,7 @@ describe("bounda personal-data inventory", () => {
   it("prints the record for one of the laws the app declares", async () => {
     for (const format of [[], ["--json"], ["--markdown"]]) {
       const whole = await cli(["personal-data", "inventory", ...format]);
-      // The GDPR is the one law there is: its record is the whole one.
+      // The GDPR is the one law the app is under: its record is the whole one.
       expect(await cli(["personal-data", "inventory", "--law", "gdpr", ...format])).toEqual(whole);
     }
     const { stdout } = await cli(["personal-data", "inventory", "--law", "gdpr", "--json"]);

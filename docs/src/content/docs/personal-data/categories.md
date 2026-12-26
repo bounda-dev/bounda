@@ -129,7 +129,7 @@ exemption needs. Bounda reads the exemptions from the declaration:
 | `public-task` | 17(3)(b) | is on `public-task` |
 | `public-health` | 17(3)(c) | holds special data on `public-health`, or on `health-or-social-care` and [claims it](#purposes-and-exemptions) |
 | `archiving-research-or-statistics` | 17(3)(d) | is processed for a purpose of article 89(1) and [claims it](#purposes-and-exemptions) |
-| `legal-claims` | 17(3)(e) | holds special data on `legal-claims` |
+| `legal-claims` | 17(3)(e) | holds special data on `legal-claims`, or criminal data on it [under the UK GDPR](/reference/uk-gdpr/#criminal-data) |
 
 None applies on `consent`: withdrawing it leaves no basis to keep anything on (article 17(1)(b)).
 A category with an exemption keeps its key, [restricted](/personal-data/restricting/), and no longer in
@@ -147,9 +147,10 @@ rest.
 ## The laws the app is under
 
 `laws` names the privacy laws the app is under. A file without it does not compile, and the app
-refuses to start on one. `"gdpr"`, the General Data Protection Regulation, is the only one Bounda
-admits: a list with any other name, with none, or with one twice does not compile either. An app
-without `bounda.personal-data.ts` is under the GDPR.
+refuses to start on one. Bounda admits two: `"gdpr"`, the General Data Protection Regulation, and
+`"uk-gdpr"`, [the law of the United Kingdom](/reference/uk-gdpr/). A list with any other name, with none,
+or with one twice does not compile either. An app without `bounda.personal-data.ts` is under the GDPR.
+These guides give the GDPR's words, and that page what the UK GDPR has different.
 
 What the app declares is the app's, whatever the law: what a category holds, its purposes, sources
 and retention, a decision's logic, a recipient's name and country, where a store keeps its data. What
@@ -218,9 +219,10 @@ never alone nor under `otherwise`:
 | `erasureExemption` | every exemption |
 | A decision's `ground` | `law` |
 
-They are the GDPR's words. Where one law alone has a notion of the field, the value still goes under
+They are the GDPR's words, and the UK GDPR adds [its own
+conditions](/reference/uk-gdpr/#special-categories-of-data) to those of `special`. Where one law alone has a notion of the field, the value still goes under
 its name: `criminal: { gdpr: { authority: "law" } }`. Where the same word holds under two laws, each
-says so: `basis: { gdpr: "legal-obligation", other: "legal-obligation" }`, with the other law's name.
+says so: `basis: { gdpr: "legal-obligation", "uk-gdpr": "legal-obligation" }`.
 So a law added to `laws` never takes for its own a rule it does not have: the compiler asks what it
 says of each of these. A transfer's `safeguard` follows the same rule, for a
 [recipient](/personal-data/recipients/#under-several-laws) and for a

@@ -2010,7 +2010,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
     personalData
       .command("inventory")
       .description(
-        "print the record of processing activities (GDPR article 30) the modules and the configuration describe, and exit 1 while a field is not classified or looks personal unmarked",
+        "print the record of processing activities each law the app is under asks for, as the modules and the configuration describe them, and exit 1 while a field is not classified or looks personal unmarked",
       )
       .option(
         "--law <law>",

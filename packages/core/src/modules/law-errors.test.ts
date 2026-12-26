@@ -681,7 +681,7 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
       {
         at: "DeclaresPersonalData",
         says: refused(
-          "bounda.personal-data.ts declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends",
+          "bounda.personal-data.ts, under gdpr, declares a category that an exemption of article 17(3) keeps past a forgetting whose special data rests on explicit-consent, which a withdrawal ends",
         ),
       },
     ]);
@@ -817,7 +817,7 @@ describe("what .bounda/types.ts says of a declaration that exports no laws", () 
     expect(errors.get("lawlesscheck.ts")?.get("lawless")).toEqual([
       {
         at: "core",
-        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, ["gdpr"]: gdpr is the only one Bounda admits')}' does not satisfy the constraint 'true'.`,
+        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr and uk-gdpr')}' does not satisfy the constraint 'true'.`,
       },
     ]);
   });

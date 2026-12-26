@@ -282,6 +282,9 @@ and the `categories` it reaches, `null` for all of their data:
 | `human-intervention` | 22(3) | Those of an automated decision on a `contract` or `explicit-consent` | When it reaches one |
 | `complaint` | 77 | All | Always |
 
+Under the UK GDPR, `laws["uk-gdpr"].rights` differs in [the complaints, the objection and human
+intervention](/reference/uk-gdpr/#what-it-tells).
+
 ## Restrictions
 
 `restrictions` are the [restrictions](/personal-data/restricting/) the person asked for and has not had

@@ -137,6 +137,37 @@ const UNDER_TWO = {
   tooMany: `${AT}, country: "IN", safeguard: { gdpr: "certification", second: "treaty", third: "treaty" } }`,
 };
 
+// Under the UK GDPR, alone and beside the GDPR.
+const UNDER_UK = {
+  inside: `${AT}, country: "GB", safeguard: "idta" }`,
+  adequate: `${AT}, country: "FR", safeguard: "idta" }`,
+  european: `${AT}, country: "US", safeguard: "data-privacy-framework" }`,
+  clauses: `${AT}, country: "BR", safeguard: "standard-contractual-clauses" }`,
+  ungiven: `${AT}, country: "US" }`,
+  kind: '{ name: "Acme", kind: "partner", country: "FR" }',
+  given: `${AT}, country: "US", safeguard: "uk-us-data-bridge" }`,
+  addendum: `${AT}, country: "BR", safeguard: "addendum" }`,
+  nearby: `${AT}, country: "IE" }`,
+};
+
+const UNDER_GDPR_AND_UK = {
+  each: `${AT}, country: "US", safeguard: { gdpr: "data-privacy-framework", "uk-gdpr": "uk-us-data-bridge" } }`,
+  ukAlone: `${AT}, country: "BR", safeguard: { "uk-gdpr": "idta" } }`,
+  none: `${AT}, country: "GB" }`,
+  alone: `${AT}, country: "IN", safeguard: "certification" }`,
+  unanswered: `${AT}, country: "US", safeguard: { gdpr: "data-privacy-framework" } }`,
+  mixed: `${AT}, country: "US", safeguard: { gdpr: "uk-us-data-bridge", "uk-gdpr": "uk-us-data-bridge" } }`,
+};
+
+const registering = (laws: string): string => `
+import type {} from "@bounda-dev/core/register";
+declare module "@bounda-dev/core/register" {
+  interface Register {
+    readonly laws: ${laws};
+  }
+}
+`;
+
 // Those of them the laws take.
 const TAKEN_UNDER_TWO = [
   "each",
@@ -166,6 +197,11 @@ export const kindReadWrong: Recipient["kind"] = "processor";
 const UNDER_NONE = { ungiven: UNDER_ONE.ungiven, given: UNDER_ONE.given };
 
 const PROJECTS = {
+  uk: { "laws.ts": registering('["uk-gdpr"]'), "declared.ts": cases(UNDER_UK) },
+  gdprAndUk: {
+    "laws.ts": registering('["gdpr", "uk-gdpr"]'),
+    "declared.ts": cases(UNDER_GDPR_AND_UK),
+  },
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
   none: { "registered.ts": NONE, "declared.ts": `${cases(UNDER_NONE)}\n${REGISTERED}` },
@@ -572,5 +608,83 @@ describe("what a project is under when the laws it registered are none", () => {
       "ungiven",
       "ungivenChecked",
     ]);
+  });
+});
+
+describe("what the compiler says of a recipient under the UK GDPR alone", () => {
+  it.each([
+    [
+      "a safeguard in the United Kingdom",
+      "inside",
+      "uk-gdpr takes no safeguard in GB, so recipient takes none: remove it",
+    ],
+    [
+      "a safeguard in the European Economic Area",
+      "adequate",
+      "uk-gdpr takes no safeguard in FR, so recipient takes none: remove it",
+    ],
+    [
+      "the word of the European decision for the United States",
+      "european",
+      'recipient gives its safeguard "data-privacy-framework", which uk-gdpr does not admit in US: give "uk-us-data-bridge" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49',
+    ],
+    [
+      "the European clauses alone",
+      "clauses",
+      'recipient gives its safeguard "standard-contractual-clauses", which uk-gdpr does not admit in BR: give "idta" or another of articles 46 to 49',
+    ],
+    [
+      "none where it takes one",
+      "ungiven",
+      'recipient gives no safeguard, and uk-gdpr takes one in US: give "uk-us-data-bridge" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49',
+    ],
+    [
+      "a kind it does not name",
+      "kind",
+      "recipient does not say who receives the data; type it with satisfies Port.Recipient",
+    ],
+  ])("refuses %s", (_, name, sentence) => {
+    expect(said("uk", name)).toHaveLength(1);
+    expect(said("uk", `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
+  });
+
+  it("takes its own words, given alone", () => {
+    for (const name of ["given", "addendum", "nearby"]) {
+      expect(said("uk", name), name).toBeUndefined();
+      expect(said("uk", `${name}Checked`), name).toBeUndefined();
+    }
+  });
+});
+
+describe("what the compiler says of a recipient under the GDPR and the UK GDPR", () => {
+  it("takes each law's word where that law takes one", () => {
+    for (const name of ["each", "ukAlone", "none"]) {
+      expect(said("gdprAndUk", name), name).toBeUndefined();
+      expect(said("gdprAndUk", `${name}Checked`), name).toBeUndefined();
+    }
+  });
+
+  it.each([
+    [
+      "a safeguard given alone",
+      "alone",
+      'recipient gives its safeguard "certification" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, "uk-gdpr": … }',
+    ],
+    [
+      "one that leaves a law out",
+      "unanswered",
+      "recipient gives its safeguard under gdpr and leaves uk-gdpr unanswered: add uk-gdpr",
+    ],
+    [
+      "the word of one law under the other's name",
+      "mixed",
+      'recipient gives its safeguard "uk-us-data-bridge" under gdpr, which gdpr does not admit',
+    ],
+  ])("refuses %s", (_, name, sentence) => {
+    expect(said("gdprAndUk", `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
   });
 });

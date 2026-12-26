@@ -3607,7 +3607,7 @@ export default { storage: adapter };
   });
 
   // A project that keeps a read model in the United States under a storage in the European Union,
-  // without the safeguard the GDPR takes there, and notes every store a command opens.
+  // without the safeguard its law takes there, and notes every store a command opens.
   const misplaced = async (personalData?: string): Promise<string> => {
     const root = await migrating();
     const config = join(root, "bounda.config.ts");
@@ -3624,9 +3624,14 @@ export default { storage: adapter };
         ),
     );
     await mkdir(join(root, ".bounda"));
+    // The registry exports what bounda.personal-data.ts does, as the generated one.
+    const declared =
+      personalData === undefined
+        ? ""
+        : "import * as personalData from '../bounda.personal-data.ts';\n";
     await writeFile(
       join(root, ".bounda/registry.ts"),
-      "export const registry = { aggregates: {}, readModels: {} };\n",
+      `${declared}export const registry = { aggregates: {}, readModels: {}${declared === "" ? "" : ", personalData"} };\n`,
     );
     if (personalData !== undefined) {
       await writeFile(join(root, "bounda.personal-data.ts"), personalData);
@@ -3651,7 +3656,14 @@ export default { storage: adapter };
     async (_, command) => {
       process.env.BOUNDA_ERROR_TEXT = "include";
       try {
-        for (const personalData of [undefined, 'export const laws = ["gdpr"];\n']) {
+        const declaring = (law: string) =>
+          `export const laws = ["${law}"];\nexport const categories = {};\nexport const automatedDecisions = {};\n`;
+        // Each law's own adequacy decision for the United States tells which one judged.
+        for (const [personalData, decision] of [
+          [undefined, "Commission Implementing Decision (EU) 2023/1795"],
+          [declaring("gdpr"), "Commission Implementing Decision (EU) 2023/1795"],
+          [declaring("uk-gdpr"), "Regulations 2023 (SI 2023/1028)"],
+        ] as const) {
           Reflect.deleteProperty(globalThis, "migratedScopes");
           Reflect.deleteProperty(globalThis, "storesOpened");
           const refused = await cli(command, await misplaced(personalData));
@@ -3660,6 +3672,7 @@ export default { storage: adapter };
           expect(besidesLogs(refused.stderr)).toMatch(
             /^error: readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", /,
           );
+          expect(refused.stderr).toContain(decision);
           untouched();
         }
       } finally {
@@ -3686,13 +3699,13 @@ export default { storage: adapter };
         code: EXIT_FAILURE,
         stdout: "",
         stderr:
-          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"\n',
+          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"\n',
       });
       expect(await cli(command, await placed('export const laws = ["gdpr", "ccpa"];\n'))).toEqual({
         code: EXIT_FAILURE,
         stdout: "",
         stderr:
-          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"\n',
+          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"\n',
       });
       expect(
         await cli(command, await placed('throw new Error("personal data does not import");\n')),
@@ -3718,13 +3731,13 @@ export default { storage: adapter };
       process.env.BOUNDA_ERROR_TEXT = "include";
       try {
         const none =
-          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"';
+          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"';
         for (const [declared, refusal] of [
           ["{ laws: [] }", none],
           ["{}", none],
           [
             '{ laws: ["ccpa"] }',
-            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
           ],
         ] as const) {
           Reflect.deleteProperty(globalThis, "storesOpened");

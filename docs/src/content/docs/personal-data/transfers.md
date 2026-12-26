@@ -4,7 +4,7 @@ description: Declare where each store keeps its data, and what allows one that k
 ---
 
 Keeping personal data in another country is a transfer, and the GDPR asks what allows it (articles
-44 to 49). So every store says where it keeps its data, in **`location`**, and the app refuses to
+44 to 49), as [the UK GDPR does with words and countries of its own](/reference/uk-gdpr/#transfers). So every store says where it keeps its data, in **`location`**, and the app refuses to
 start on one kept where nothing allows it:
 
 ```ts
@@ -125,13 +125,13 @@ A store's `safeguard` is a law's word, as a
 as above. An app under two laws or more always gives one per law, under each law's name, never alone
 nor under `otherwise`: it is a contract, or a decision, of [one
 law](/personal-data/categories/#what-rests-on-a-rule-of-one-law), and clauses signed for one are none
-under another. In the United States, where the GDPR takes one:
+under another. In the United States, where the GDPR and the UK GDPR each take one:
 
 ```ts
 search: postgresql({
   url: process.env.SEARCH_URL!,
   location: "us",
-  safeguard: { gdpr: "data-privacy-framework" },
+  safeguard: { gdpr: "data-privacy-framework", "uk-gdpr": "uk-us-data-bridge" },
 }),
 ```
 

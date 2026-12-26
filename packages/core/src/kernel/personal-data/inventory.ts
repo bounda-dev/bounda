@@ -82,7 +82,7 @@ export interface InventoryField {
   readonly sealing: InventorySealing;
 }
 
-export interface InventoryHolder {
+export interface InventoryHolder<Law extends PrivacyLaw = AppLaws[number]> {
   readonly kind: InventoryHolderKind;
   /**
    * `<aggregate>.<EventType>` for an event, `<aggregate>.<command>` for a command,
@@ -108,10 +108,10 @@ export interface InventoryHolder {
   /**
    * What each law says of keeping them there: the transfer it is, `null` when it is none.
    */
-  readonly laws: AppLawStatements<"store">;
+  readonly laws: AppLawStatements<"store", Law>;
 }
 
-export interface InventoryCategory {
+export interface InventoryCategory<Law extends PrivacyLaw = AppLaws[number]> {
   readonly name: string;
   /**
    * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
@@ -150,15 +150,16 @@ export interface InventoryCategory {
    * What each law says of it: under the GDPR its basis, its special and criminal data, and what
    * keeps it past a forgetting.
    */
-  readonly laws: AppLawStatements<"category">;
+  readonly laws: AppLawStatements<"category", Law>;
 }
 
-export interface InventoryAutomatedDecision extends Omit<AutomatedDecision<string>, "ground"> {
+export interface InventoryAutomatedDecision<Law extends PrivacyLaw = AppLaws[number]>
+  extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
-  readonly laws: AppLawStatements<"decision">;
+  readonly laws: AppLawStatements<"decision", Law>;
 }
 
-export interface InventoryRecipient {
+export interface InventoryRecipient<Law extends PrivacyLaw = AppLaws[number]> {
   /**
    * `<aggregate or read model>.<port>`.
    */
@@ -178,7 +179,7 @@ export interface InventoryRecipient {
   /**
    * What each law says of it: who it is to the controller, and the transfer sending it data is.
    */
-  readonly laws: AppLawStatements<"recipient">;
+  readonly laws: AppLawStatements<"recipient", Law>;
   readonly categories: readonly string[];
 }
 
@@ -207,7 +208,7 @@ export type InventoryRecordName =
   | "access-log"
   | "host-log";
 
-export interface InventoryRecord {
+export interface InventoryRecord<Law extends PrivacyLaw = AppLaws[number]> {
   readonly name: InventoryRecordName;
   /**
    * The name of the adapter of the database that keeps it, `"key-wrapper"` for the master key,
@@ -224,7 +225,7 @@ export interface InventoryRecord {
   /**
    * What each law says of keeping it there: the transfer it is, `null` when it is none.
    */
-  readonly laws: AppLawStatements<"store">;
+  readonly laws: AppLawStatements<"store", Law>;
   /**
    * How long an entry is kept, as configuration writes it, when a setting bounds it; `null`
    * otherwise.
@@ -274,7 +275,7 @@ export type InventoryFindingKind =
   | "error-text"
   | "no-location";
 
-export interface InventoryFinding {
+export interface InventoryFinding<Law extends PrivacyLaw = AppLaws[number]> {
   readonly kind: InventoryFindingKind;
   /**
    * The holder, as `InventoryHolder.name` names it, `null` for the app as a whole.
@@ -285,7 +286,7 @@ export interface InventoryFinding {
   /**
    * The laws whose record it keeps from being complete.
    */
-  readonly askedBy: readonly PrivacyLaw[];
+  readonly askedBy: readonly Law[];
 }
 
 type Found = Omit<InventoryFinding, "askedBy">;
@@ -299,8 +300,9 @@ export const PERSONAL_DATA_INVENTORY_VERSION: 4 = 4;
  * The record of processing activities of article 30 of the GDPR, as far as the app's code and
  * configuration say it: what is personal, whose, in which category, on which basis, for how long,
  * where it is kept and how, and who receives it, with what keeps the record from being complete.
+ * `Law` is the laws it was drawn for: every law of the app's where left out.
  */
-export interface PersonalDataInventory {
+export interface PersonalDataInventory<Law extends PrivacyLaw = AppLaws[number]> {
   /**
    * The version of the format the inventory is written in, which a reader checks before it reads
    * anything else: one that changes what a list holds, or adds one, is a new one. An inventory
@@ -313,16 +315,16 @@ export interface PersonalDataInventory {
    * that asks for it, and the one behind each reason an export holds a value back for. What a law
    * says of a category, a decision, a holder, a recipient or a record is in that one's own `laws`.
    */
-  readonly laws: AppLawStatements<"record">;
-  readonly categories: readonly InventoryCategory[];
+  readonly laws: AppLawStatements<"record", Law>;
+  readonly categories: readonly InventoryCategory<Law>[];
   /**
    * The decisions `bounda.personal-data.ts` says the app makes about a person by automated means
    * alone, by name.
    */
-  readonly automatedDecisions: readonly InventoryAutomatedDecision[];
-  readonly holders: readonly InventoryHolder[];
-  readonly recipients: readonly InventoryRecipient[];
-  readonly records: readonly InventoryRecord[];
+  readonly automatedDecisions: readonly InventoryAutomatedDecision<Law>[];
+  readonly holders: readonly InventoryHolder<Law>[];
+  readonly recipients: readonly InventoryRecipient<Law>[];
+  readonly records: readonly InventoryRecord<Law>[];
   /**
    * Fields marked `notPersonal`: decided, and listed for whoever reviews the record.
    */
@@ -344,7 +346,7 @@ export interface PersonalDataInventory {
   /**
    * Empty when the record is complete.
    */
-  readonly findings: readonly InventoryFinding[];
+  readonly findings: readonly InventoryFinding<Law>[];
 }
 
 /**
@@ -353,7 +355,9 @@ export interface PersonalDataInventory {
  */
 export type PersonalDataInventoryLaws = Distinct<AppLaws[number]>;
 
-export interface PersonalDataInventoryArgs {
+export interface PersonalDataInventoryArgs<
+  Asked extends PersonalDataInventoryLaws | undefined = PersonalDataInventoryLaws | undefined,
+> {
   readonly registry: Registry;
   readonly config: Config;
   /**
@@ -361,12 +365,27 @@ export interface PersonalDataInventoryArgs {
    * record's `laws`, and those of each thing it lists, hold what these laws say and no other's, in
    * the order the app declares them. Defaults to every law the app is under.
    */
-  readonly laws?: PersonalDataInventoryLaws | undefined;
+  readonly laws?: Asked | undefined;
 }
 
-export interface PersonalDataInventoryFunction {
-  (args: PersonalDataInventoryArgs): PersonalDataInventory;
-}
+/**
+ * The record drawn for `Asked`, which holds what those laws say and no other's: every law of the
+ * app's for `undefined`, and one of several types where `Asked` does not say which laws it was.
+ */
+export type PersonalDataInventoryUnder<Asked extends PersonalDataInventoryLaws | undefined> =
+  Asked extends PersonalDataInventoryLaws
+    ? PersonalDataInventory<Asked[number]>
+    : PersonalDataInventory;
+
+/**
+ * `personalDataInventory`, by the laws the project's `bounda.personal-data.ts` names: under two or
+ * more, what it answers holds the laws the record is drawn for, and no other.
+ */
+export type PersonalDataInventoryFunction = AppLaws extends readonly [PrivacyLaw]
+  ? (args: PersonalDataInventoryArgs) => PersonalDataInventory
+  : <const Asked extends PersonalDataInventoryLaws | undefined = undefined>(
+      args: PersonalDataInventoryArgs<Asked>,
+    ) => PersonalDataInventoryUnder<Asked>;
 
 const msText = (ms: number | null): string | null =>
   ms === null ? null : formatRetention({ months: 0, ms });
@@ -760,6 +779,7 @@ const declaredThrough = (declared: object, define: string): string =>
 // `resolveConfig` has refused the configuration already.
 const unlocated = (
   config: ResolvedConfig,
+  laws: readonly Law[],
   holders: readonly InventoryHolder[],
   recipients: readonly InventoryRecipient[],
 ): Found[] => {
@@ -820,13 +840,17 @@ const unlocated = (
       through: declaredThrough(former, "defineForgetLedger"),
     })),
   ];
+  const transferredFrom = laws
+    .filter((law) => law.findings.includes("no-location"))
+    .map(({ transferred }) => transferred)
+    .join(" or ");
   return stores
     .filter(({ declared }) => Reflect.get(declared, "location") === undefined)
     .map(({ path, through }) => ({
       kind: "no-location",
       holder: null,
       field: null,
-      message: `${path} declares no location, so the record cannot say where it is kept, nor whether keeping it there is a transfer out of the European Economic Area (article 30(1)(e)); declare one through ${through}`,
+      message: `${path} declares no location, so the record cannot say where it is kept, nor whether keeping it there is a transfer out of ${transferredFrom}; declare one through ${through}`,
     }));
 };
 
@@ -898,7 +922,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
     });
   }
   const recipients = recipientsOf(registry, resolved, reading);
-  findings.push(...unlocated(resolved, collected.holders, recipients));
+  findings.push(...unlocated(resolved, laws, collected.holders, recipients));
   const returning = portsByCategory(buildPortReturns({ registry, categories }));
   return {
     version: PERSONAL_DATA_INVENTORY_VERSION,
@@ -928,7 +952,9 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
     },
     findings: findings.flatMap((finding) => {
       const askedBy = laws.filter((each) => each.findings.includes(finding.kind));
-      return askedBy.length === 0 ? [] : [{ ...finding, askedBy: askedBy.map(({ name }) => name) }];
+      return askedBy.length === 0
+        ? []
+        : [{ ...finding, askedBy: askedBy.map(({ name }) => name as AppLaws[number]) }];
     }),
   };
 };

@@ -12,6 +12,7 @@ import {
 } from "../../modules/recipient.ts";
 import { gdpr } from "../laws/gdpr.ts";
 import { recipientTransferOf } from "../laws/gdpr-transfer.ts";
+import type { Law } from "../laws/law.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { lawSaying } from "../test-support.ts";
 import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
@@ -667,7 +668,7 @@ describe("recipientsOf, merged and ordered", () => {
       }) as Disclosure;
     await storage.recipients.disclose([told("service-provider")], "2026-02-01T00:00:00.000Z");
     await storage.recipients.disclose([told("third-party")], "2026-02-05T00:00:00.000Z");
-    const listed = async (laws: readonly (typeof gdpr)[]) =>
+    const listed = async (laws: readonly Law[]) =>
       (
         await recipientsOf({
           storage,

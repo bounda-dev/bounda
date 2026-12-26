@@ -79,9 +79,10 @@ export interface ExpectForgottenOptions {
    */
   readonly values?: readonly unknown[];
   /**
-   * The person's export, taken before they were forgotten: every value it opened is looked for.
+   * The person's export, taken before they were forgotten: every value it opened is looked for,
+   * whatever laws it was asked under.
    */
-  readonly before?: PersonalDataExport;
+  readonly before?: PersonalDataExport<never>;
   /**
    * More places to search, each under the name the report gives it: what a test double of a port
    * was sent, a log of your own.
@@ -120,7 +121,7 @@ interface ExportedRecord {
 
 // The fields of each record, of the categories asked for alone when they are.
 const exportedValues = (
-  exported: PersonalDataExport,
+  exported: PersonalDataExport<never>,
   categories: readonly string[] | undefined,
 ): readonly unknown[] => {
   const records: readonly ExportedRecord[] = [

@@ -267,7 +267,7 @@ export const SECTIONS: readonly DocsSection[] = [
   },
   {
     label: "Reference",
-    summary: "Every command, key, file and error, and the GDPR by article.",
+    summary: "Every command, key, file and error, the GDPR by article, and the UK GDPR.",
     groups: [
       {
         label: "Look it up",
@@ -318,6 +318,7 @@ export const SECTIONS: readonly DocsSection[] = [
               { slug: "reference/gdpr/transfers", label: "Transfers (44 to 49)" },
             ],
           },
+          { slug: "reference/uk-gdpr" },
           { slug: "reference/limitations" },
         ],
       },

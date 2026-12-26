@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ValidationError } from "../../contracts/errors.ts";
 import { gdpr } from "../laws/gdpr.ts";
-import { saidUnder } from "../laws/law.ts";
+import { type Law, saidUnder } from "../laws/law.ts";
 import { hasRuntimeText } from "../shared/runtime-text.ts";
 import { keepsNothing, lawSaying } from "../test-support.ts";
 import type { ExportedStore } from "./export.ts";
@@ -10,14 +10,14 @@ import { lawsAsked, storesUnder } from "./export-laws.ts";
 const third = lawSaying("third", {});
 const three = [gdpr, keepsNothing, third];
 
-const asked = (declared: readonly (typeof gdpr)[], laws: unknown) =>
+const asked = (declared: readonly Law[], laws: unknown) =>
   lawsAsked({
     declared,
     asked: laws,
     needs: "exportPersonalData needs the laws it is asked under",
   }).map(({ name }) => name);
 
-const refusal = (declared: readonly (typeof gdpr)[], laws: unknown): unknown => {
+const refusal = (declared: readonly Law[], laws: unknown): unknown => {
   try {
     asked(declared, laws);
     return null;

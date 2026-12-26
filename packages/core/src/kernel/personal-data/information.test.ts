@@ -4,6 +4,7 @@ import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.t
 import { testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { gdpr } from "../laws/gdpr.ts";
+import type { Law } from "../laws/law.ts";
 import { lawSaying, under } from "../test-support.ts";
 import { keepingOf } from "./accepted-declaration.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
@@ -192,7 +193,7 @@ describe("personalDataInformation", () => {
       module: under(module, [gdpr, second]),
       retention: { months: 0, ms: 20 * 86_400_000 },
     });
-    const told = async (laws?: readonly (typeof gdpr)[]) => {
+    const told = async (laws?: readonly Law[]) => {
       const information = personalDataInformation({
         categories: both,
         keeping: await declaredBy(both),

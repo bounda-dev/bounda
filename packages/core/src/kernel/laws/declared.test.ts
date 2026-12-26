@@ -20,7 +20,7 @@ const registryOf = (laws: unknown): Registry =>
   }) as unknown as Registry;
 
 const NONE =
-  'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"';
+  'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"';
 
 describe("lawsOf", () => {
   it("is the GDPR alone for an app without a bounda.personal-data.ts", () => {
@@ -63,7 +63,7 @@ describe("privacyLawsOf", () => {
     [
       "names a law Bounda does not admit",
       ["gdpr", "ccpa"],
-      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     ],
     ["names a law twice", ["gdpr", "gdpr"], 'bounda.personal-data.ts: laws names "gdpr" twice'],
   ])(
@@ -79,17 +79,17 @@ describe("privacyLawsOf", () => {
     [
       "none",
       [],
-      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not []',
     ],
     [
       "what is no list",
       "gdpr",
-      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not "gdpr"',
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not "gdpr"',
     ],
     [
       "a law Bounda does not admit",
       ["nope"],
-      'laws names "nope", which Bounda does not admit; it admits "gdpr"',
+      'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     ],
     ["a law twice", ["gdpr", "gdpr"], 'laws names "gdpr" twice'],
   ])("refuses laws that name %s", (_, laws, message) => {
@@ -113,7 +113,7 @@ describe("a law Bounda's own tests bring", () => {
 
   it("is refused where the module does not bring it: named alone, in a copy, or by a module answering for any key", () => {
     const refused = new ConfigurationError(
-      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr"',
+      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     );
     const brought = under(CATEGORIES, [gdpr, keepsNothing]);
     const answering = new Proxy(brought, {
@@ -154,12 +154,12 @@ describe("an app's start", () => {
     [
       "a law Bounda does not admit",
       ["gdpr", "ccpa"],
-      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     ],
     [
       "something that is no name",
       [1],
-      'bounda.personal-data.ts: laws names 1, which Bounda does not admit; it admits "gdpr"',
+      'bounda.personal-data.ts: laws names 1, which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     ],
     ["a law named twice", ["gdpr", "gdpr"], 'bounda.personal-data.ts: laws names "gdpr" twice'],
   ])("refuses %s, saying what is admitted", async (_, laws, message) => {

@@ -109,11 +109,7 @@ import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import { createEndedTold } from "./personal-data/ended-told.ts";
-import type {
-  PersonalDataExport,
-  PersonalDataExportAsk,
-  PersonalDataExportPart,
-} from "./personal-data/export.ts";
+import type { ExportPersonalData, StreamPersonalData } from "./personal-data/export.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
 import type { ForgetLedgerSource } from "./personal-data/forget-ledger.ts";
 import type {
@@ -303,14 +299,11 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * besides the person, an error's or a remembered rejection's, may quote it, so article 15(4)
    * holds it back: it reads `null`, named in its record's `withheld`, unless `includeWithheld`
    * opens it for the controller to weigh. An app under two laws or more says in `laws` which of
-   * them the export is asked under, and the export tells what those say; rejects with
+   * them the export is asked under, and the export tells what those say, in its type too; rejects with
    * `ValidationError`, recorded as `refused`, without them, and under any number of laws `laws`
    * that are not the app's, each once.
    */
-  exportPersonalData(
-    personId: string,
-    ...options: PersonalDataExportAsk
-  ): Promise<PersonalDataExport>;
+  readonly exportPersonalData: ExportPersonalData;
   /**
    * The same export, handed out a part at a time as it is read, a page of records at most held at
    * once, whatever the person's history: the header first, then every record, section by section,
@@ -323,10 +316,7 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * Rejects the reading with `ConcurrencyError` when the person was forgotten, restricted, lifted
    * or redacted while it read, once everything was read: a new export reads them as they are.
    */
-  streamPersonalData(
-    personId: string,
-    ...options: PersonalDataExportAsk
-  ): Promise<AsyncIterable<PersonalDataExportPart>>;
+  readonly streamPersonalData: StreamPersonalData;
   /**
    * The recipients of a person's data, as the export lists them, for the person to be told of on
    * request (article 19): those disclosed data of theirs, recorded as the port called them, with

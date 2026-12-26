@@ -25,8 +25,8 @@ import {
   NotFoundError,
   type PersonalDataChange,
   type PersonalDataChangesPreview,
-  type PersonalDataExport,
   type PersonalDataExportAsk,
+  type PersonalDataExportUnder,
   type PersonRecipient,
   type PrivacyLaw,
   privacyLawsOf,
@@ -179,7 +179,7 @@ export interface BoundaObjectMethods {
   exportPersonalData(
     personId: string,
     ...asked: [actor?: string, ...PersonalDataExportAsk]
-  ): Promise<RpcOutcome<PersonalDataExport>>;
+  ): Promise<RpcOutcome<PersonalDataExportUnder>>;
   /**
    * Streams a person's data, as `BoundaClient.streamPersonalData` does, and takes what
    * `exportPersonalData` here does: once the header is read, the parts, one JSON per line, read
@@ -638,7 +638,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       personId: string,
       actor?: string,
       ...options: PersonalDataExportAsk
-    ): Promise<RpcOutcome<PersonalDataExport>> {
+    ): Promise<RpcOutcome<PersonalDataExportUnder>> {
       return settle(async () => (await this.#as(actor)).exportPersonalData(personId, ...options));
     }
 

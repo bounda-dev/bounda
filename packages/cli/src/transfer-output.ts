@@ -1,10 +1,11 @@
-import type { LegalRegime, PartialAdequacy } from "@bounda-dev/core";
+import type { LegalRegime, UkPartialAdequacy } from "@bounda-dev/core";
 
 export interface Transfer {
   readonly safeguard: string;
   readonly article: string;
   readonly regime: LegalRegime;
-  readonly partialAdequacy: PartialAdequacy | null;
+  // Every law's decision has these; the GDPR's also has where it is published.
+  readonly partialAdequacy: UkPartialAdequacy | null;
 }
 
 export interface FormatTransferFunction {

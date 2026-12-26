@@ -42,9 +42,9 @@ export type DurableObjectKeeperOptions = {
   readonly binding?: string;
 } & KeeperPlaceUnder<AppLaws>;
 
-// Under the GDPR alone as it was before an app could be under several laws, so that the compiler
-// names an option's faults as a reader knows them; under two laws or more, each jurisdiction with
-// the safeguard those laws take for a store kept in it.
+// Under the GDPR alone as it was before an app could be under another law, so that the compiler
+// names an option's faults as a reader knows them; under any other laws, each jurisdiction with
+// the safeguard those take for a store kept in it.
 type KeeperPlaceUnder<Laws> = Laws extends readonly ["gdpr"]
   ? KeeperPlace
   :

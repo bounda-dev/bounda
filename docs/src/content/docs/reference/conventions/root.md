@@ -38,7 +38,8 @@ name with other characters, a retention of no time, and blank words.
 ### `laws`
 
 The [privacy laws the app is under](/personal-data/categories/#the-laws-the-app-is-under):
-`["gdpr"]`, the only one Bounda admits. Refused: none, another one, or one twice.
+`"gdpr"`, `"uk-gdpr"` or both, as `["gdpr"]`. Refused: none, another one, or one twice. The tables below are
+the GDPR's words: [the UK GDPR](/reference/uk-gdpr/) has some of its own.
 
 ### `categories`
 

@@ -275,6 +275,9 @@ const declaredIn = (
   });
 };
 
+// As `NoGround` says it in the types.
+const NO_GROUND = "asks none of a decision on no special categories of data";
+
 const decisionsIn = (
   module: PersonalDataModule | undefined,
   laws: readonly Law[],
@@ -322,7 +325,18 @@ const decisionsIn = (
     }
     const categories: [string, ...string[]] = [first, ...rest];
     const decided = [...known.values()].filter((category) => categories.includes(category.name));
-    const ground = givenEachLaw({ given: decision.ground, field: "ground", laws, at });
+    // Under one law, or where none asks for it, each law tells what is wrong with a ground given.
+    const having = laws.filter((law) => law.fields.includes("ground"));
+    const asking = having.filter((law) => law.takesGround(decided));
+    const ground = givenEachLaw({
+      given: decision.ground,
+      field: "ground",
+      laws,
+      at,
+      ...(laws.length === 1 || asking.length === 0 || asking.length === having.length
+        ? {}
+        : { asked: { laws: asking, unasked: NO_GROUND } }),
+    });
     return {
       name,
       categories,

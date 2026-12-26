@@ -229,14 +229,15 @@ basis](/personal-data/categories/#a-value-per-law) is. An app under one law give
 An app under two laws or more can give the `kind` per law, under each law's name, with `otherwise` for
 the laws not named, and always gives the `safeguard` so, never alone nor under `otherwise`: it is a
 contract, or a decision, of [one law](/personal-data/categories/#what-rests-on-a-rule-of-one-law), and
-clauses signed for one are none under another. In the United States, where the GDPR takes one:
+clauses signed for one are none under another. In the United States, where the GDPR and [the UK
+GDPR](/reference/uk-gdpr/#transfers) each take one:
 
 ```ts
 export const recipient = {
   name: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: { gdpr: "data-privacy-framework" },
+  safeguard: { gdpr: "data-privacy-framework", "uk-gdpr": "uk-us-data-bridge" },
 } satisfies Port.Recipient;
 ```
 

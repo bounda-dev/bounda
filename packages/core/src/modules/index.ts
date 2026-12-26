@@ -369,6 +369,52 @@ export type {
   Registry,
 } from "./registry.ts";
 export type {
+  RecognisedLegitimateInterest,
+  UkCriminalData,
+  UkCriminalDataAuthority,
+  UkCriminalOffenceData,
+  UkExportedRight,
+  UkGdprAutomatedDecision,
+  UkGdprCategory,
+  UkGdprExport,
+  UkGdprRecipientCategory,
+  UkGdprRecord,
+  UkGdprStore,
+  UkLegalBasis,
+  UkPersonalDataRight,
+  UkPolicyDocument,
+  UkSpecialCategories,
+  UkSpecialCategoryCondition,
+  UkSpecialCategoryData,
+  UkStoreTransfer,
+  UkSubstantialPublicInterest,
+} from "./uk-gdpr.ts";
+export {
+  RECOGNISED_LEGITIMATE_INTERESTS,
+  UK_CRIMINAL_DATA_AUTHORITIES,
+  UK_LEGAL_BASES,
+  UK_SPECIAL_CATEGORY_CONDITIONS,
+  UK_SUBSTANTIAL_PUBLIC_INTERESTS,
+} from "./uk-gdpr.ts";
+export type {
+  UkAdequateCountry,
+  UkGdprRecipient,
+  UkPartialAdequacy,
+  UkPartialAdequacyDecision,
+  UkPartiallyAdequateCountry,
+  UkPartialSafeguard,
+  UkRecipientTransfer,
+  UkStoreSafeguard,
+  UkTransferSafeguard,
+} from "./uk-transfer.ts";
+export {
+  UK_ADEQUATE_COUNTRIES,
+  UK_PARTIAL_ADEQUACY,
+  UK_STORE_SAFEGUARDS,
+  UK_TRANSFER_ARTICLES,
+  UK_TRANSFER_SAFEGUARDS,
+} from "./uk-transfer.ts";
+export type {
   CommandUpcast,
   CommandUpcastContext,
   CommandUpcasts,

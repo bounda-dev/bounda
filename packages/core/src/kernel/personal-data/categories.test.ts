@@ -930,7 +930,7 @@ describe("a declaration under two laws", () => {
           retention: null,
         });
     const rule =
-      "which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, keeps-nothing: … }";
+      'which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, "keeps-nothing": … }';
     expect(asWritten({ orders: { ...said, basis: "legal-obligation" } })).toThrow(
       new ConfigurationError(`${at} gives its basis "legal-obligation" alone, ${rule}`),
     );

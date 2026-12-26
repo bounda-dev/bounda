@@ -9,8 +9,8 @@ import type { AppLaws } from "@bounda-dev/core/register";
  */
 export type KvPlacementOptions = KvPlacementUnder<AppLaws>;
 
-// Under the GDPR alone as it was before an app could be under several laws; under two laws or
-// more, the safeguard those laws take for a store kept anywhere.
+// Under the GDPR alone as it was before an app could be under another law; under any other
+// laws, the safeguard those take for a store kept anywhere.
 type KvPlacementUnder<Laws> = Laws extends readonly ["gdpr"]
   ? KvPlacement
   :

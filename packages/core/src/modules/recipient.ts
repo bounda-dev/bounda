@@ -19,6 +19,7 @@ import type {
   Quoted,
   RetiredPersonalCategoryName,
 } from "./personal-data.ts";
+import type { UkPartiallyAdequateCountry, UkPartialSafeguard } from "./uk-transfer.ts";
 
 /**
  * Who a recipient is to the controller, as the GDPR tells them apart: a `processor` that processes
@@ -936,6 +937,34 @@ type TransferFault<Declared> = Declared extends { readonly country: infer Countr
           : never
   : never;
 
+// What the UK GDPR takes in a country it asks a safeguard in.
+type UkSafeguardAdvice<Country> = Country extends UkPartiallyAdequateCountry
+  ? `"${UkPartialSafeguard<Country>}" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49`
+  : `"idta" or another of articles 46 to 49`;
+
+// As `TransferFault`, under one law other than the GDPR.
+type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
+  readonly country: infer Country extends CountryCode;
+}
+  ? Declared extends { readonly safeguard: infer Given }
+    ? Having<Laws, SafeguardTo<Transfers<Laws, Country>>> extends readonly []
+      ? `${Laws[number]} takes no safeguard in ${Country}, so recipient takes none: remove it`
+      : Given extends Admits<Laws[number], SafeguardTo<Transfers<Laws, Country>>>
+        ? never
+        : `recipient gives its safeguard${Quoted<Given>}, which ${Laws[number]} does not admit in ${Country}: give ${UkSafeguardAdvice<Country>}`
+    : [Ungiven<Laws, Country>] extends [never]
+      ? never
+      : `recipient gives no safeguard, and ${Laws[number]} takes one in ${Country}: give ${UkSafeguardAdvice<Country>}`
+  : never;
+
+type TransferFaultUnder<Declared, Laws extends readonly PrivacyLaw[]> = Laws extends readonly [
+  "gdpr",
+]
+  ? TransferFault<Declared>
+  : Laws extends readonly [PrivacyLaw]
+    ? SoleTransferFault<Declared, Laws>
+    : never;
+
 /**
  * `true` when the module `Module` of `Name`, an implementation of a port that sends personal data
  * by `"<aggregate or read model>.<port>.<implementation>"`, says who receives it and nothing else,
@@ -951,9 +980,9 @@ export type NamesRecipient<Name extends string, Module> = Module extends {
       ? [UnknownField<Declared>] extends [never]
         ? true
         : `Implementation ${Name}: recipient has no field ${UnknownField<Declared>}; type it with satisfies Port.Recipient`
-      : [AppLaws extends readonly ["gdpr"] ? TransferFault<Declared> : never] extends [never]
+      : [TransferFaultUnder<Declared, AppLaws>] extends [never]
         ? `Implementation ${Name}: recipient does not say who receives the data; type it with satisfies Port.Recipient`
-        : `Implementation ${Name}: ${TransferFault<Declared>}`
+        : `Implementation ${Name}: ${TransferFaultUnder<Declared, AppLaws>}`
     : `Implementation ${Name}: ${OneOf<UnderLawsFault<Declared, AppLaws>>}`
   : `Implementation ${Name} is of a port that sends personal data, so it exports recipient: who receives it, or null when nothing leaves the app through it`;
 
@@ -979,11 +1008,11 @@ export interface RecipientLaws extends SaidOfRecipient {}
  * What each law the project registers says of a recipient as its declaration reads now, by the
  * law's name: every one of them, since the declaration answers them all.
  */
-export type DeclaredRecipientLaws = {
-  readonly [Law in AppLaws[number]]: LawStatements[Law]["recipient"];
+export type DeclaredRecipientLaws<Laws extends PrivacyLaw = AppLaws[number]> = {
+  readonly [Law in Laws]: LawStatements[Law]["recipient"];
 };
 
-interface ListedRecipient {
+interface ListedRecipient<Law extends PrivacyLaw> {
   /**
    * The port, by `"<aggregate or read model>.<port>"`.
    */
@@ -999,7 +1028,7 @@ interface ListedRecipient {
    */
   readonly categories: readonly {
     readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-    readonly laws: AppLawStatements<"recipientCategory">;
+    readonly laws: AppLawStatements<"recipientCategory", Law>;
   }[];
   /**
    * `false` for a recipient whose port or implementation the app no longer has, kept since data
@@ -1013,9 +1042,10 @@ interface ListedRecipient {
  * disclosure, kept as it was, so a recipient comes once under each transfer its disclosures were
  * recorded with, and when the first and the last one were recorded, as ISO timestamps.
  */
-export interface DisclosedPersonRecipient extends ListedRecipient {
+export interface DisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[number]>
+  extends ListedRecipient<Law> {
   readonly status: "disclosed";
-  readonly laws: RecipientLaws;
+  readonly laws: Pick<RecipientLaws, Law>;
   readonly firstDisclosedAt: string;
   readonly lastDisclosedAt: string;
 }
@@ -1026,9 +1056,10 @@ export interface DisclosedPersonRecipient extends ListedRecipient {
  * may receive data of a category the person has. What each law says of it is what the declaration
  * reads now.
  */
-export interface UndisclosedPersonRecipient extends ListedRecipient {
+export interface UndisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[number]>
+  extends ListedRecipient<Law> {
   readonly status: "presumed" | "declared";
-  readonly laws: DeclaredRecipientLaws;
+  readonly laws: DeclaredRecipientLaws<Law>;
   readonly firstDisclosedAt: null;
   readonly lastDisclosedAt: null;
 }
@@ -1036,6 +1067,9 @@ export interface UndisclosedPersonRecipient extends ListedRecipient {
 /**
  * One recipient a person's data went to, or may go to, as the export and `recipientsOf` list it:
  * article 15(1)(c) and the last sentence of article 19. Its `status` says which, and with it
- * whether every law the app is under answers in `laws`.
+ * whether every law the app is under answers in `laws`; in an export, every law of `Law`, those it
+ * was asked under.
  */
-export type PersonRecipient = DisclosedPersonRecipient | UndisclosedPersonRecipient;
+export type PersonRecipient<Law extends PrivacyLaw = AppLaws[number]> =
+  | DisclosedPersonRecipient<Law>
+  | UndisclosedPersonRecipient<Law>;
