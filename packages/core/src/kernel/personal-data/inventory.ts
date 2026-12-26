@@ -261,7 +261,7 @@ export interface InventoryUnmarked {
  * `looks-undeclared`, a personal field whose name says a kind of data its category's `holds` does
  * not name, nor its own mark rules out with `isNot`; `unmarkable`, text a mark cannot reach (a
  * payload that is not an object, or an object that keeps keys it does not declare); `no-basis`, a
- * personal field in the default category, which declares no legal basis; `error-text`, logs that
+ * personal field in the default category, which declares no legal basis nor purpose; `error-text`, logs that
  * carry the text of errors, which may quote personal data; `no-location`, a store of personal data,
  * or the key wrapper, that declares no `location`, so the record cannot say whether it is a
  * transfer out of the European Economic Area (article 30(1)(e)).

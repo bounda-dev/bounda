@@ -33,7 +33,7 @@ const built = build(
     weighed: { ...said, basis: "legitimate-interests", processedFor: ["direct-marketing"] },
     silent: { ...said, holds: ["health", "criminal-records", "purchases"] },
     disputed: { ...said, basis: "contract", erasureExemption: "legal-claims" },
-    epidemic: { ...said, erasureExemption: "public-health" },
+    epidemic: { ...said, erasureExemption: "public-interest" },
     archive: {
       ...said,
       processedFor: ["statistics"],
@@ -88,7 +88,7 @@ describe("what the FADP says of a category", () => {
     const exemptions = (name: string) => fadp.category(category(name)).erasureExemptions;
     expect(exemptions("obliged")).toEqual([{ exemption: "legal-obligation", article: "31(1)" }]);
     expect(exemptions("disputed")).toEqual([{ exemption: "legal-claims", article: "31(1)" }]);
-    expect(exemptions("epidemic")).toEqual([{ exemption: "public-health", article: "31(1)" }]);
+    expect(exemptions("epidemic")).toEqual([{ exemption: "public-interest", article: "31(1)" }]);
     expect(exemptions("archive")).toEqual([
       { exemption: "archiving-research-or-statistics", article: "31(2)(e)" },
     ]);
@@ -195,7 +195,7 @@ describe("a declaration under the FADP", () => {
 
   it("refuses an exemption it has not, on consent, or for research without the purpose", () => {
     expect(refusal({ erasureExemption: "public-task" })).toBe(
-      'bounda.personal-data.ts: category "used" must name as its erasureExemption one of "legal-claims", "public-health", "archiving-research-or-statistics"',
+      'bounda.personal-data.ts: category "used" must name as its erasureExemption one of "legal-claims", "public-interest", "archiving-research-or-statistics"',
     );
     expect(refusal({ basis: "consent", erasureExemption: "legal-claims" })).toBe(
       'bounda.personal-data.ts: category "used" is on consent, which a withdrawal leaves without a basis to keep it on, and cannot claim an erasureExemption',
@@ -254,10 +254,51 @@ describe("an exemption one law alone has the word for", () => {
     ).toBe(unkept("gdpr", "does"));
   });
 
+  it("reaches whatever another law keeps the category by", () => {
+    const interest = { erasureExemption: { fadp: "public-interest" } };
+    const onTask = { ...interest, basis: { gdpr: "public-task" } };
+    expect(
+      under(TWO, {
+        ...onTask,
+        holds: ["health"],
+        special: { gdpr: { condition: "substantial-public-interest" } },
+      }),
+    ).toBeNull();
+    expect(
+      under(TWO, {
+        ...interest,
+        holds: ["health"],
+        special: { gdpr: { condition: "public-health" } },
+      }),
+    ).toBeNull();
+    const care = {
+      holds: ["health"],
+      special: { gdpr: { condition: "health-or-social-care" } },
+    };
+    expect(
+      under(TWO, {
+        ...care,
+        erasureExemption: { gdpr: "public-health", fadp: "public-interest" },
+      }),
+    ).toBeNull();
+    expect(under(TWO, { ...care, ...interest })).toBe(unkept("gdpr", "does"));
+    expect(
+      under(THREE, { ...interest, basis: { gdpr: "public-task", "uk-gdpr": "public-task" } }),
+    ).toBeNull();
+    expect(
+      under(THREE, { ...interest, basis: { gdpr: "public-task", "uk-gdpr": "contract" } }),
+    ).toBe(unkept("uk-gdpr", "does"));
+  });
+
   it("is asked of each law that has it", () => {
-    expect(under(TWO, { ...special, erasureExemption: { fadp: "public-health" } })).toBe(
-      `${AT} gives its erasureExemption under fadp and leaves gdpr unanswered: add gdpr`,
-    );
+    const archive = "archiving-research-or-statistics";
+    expect(
+      under(TWO, {
+        ...special,
+        processedFor: ["statistics"],
+        erasureExemption: { fadp: archive },
+      }),
+    ).toBe(`${AT} gives its erasureExemption under fadp and leaves gdpr unanswered: add gdpr`);
     expect(under(TWO, { ...special, erasureExemption: { fadp: "whim" } })).toBe(
       `${AT} gives its erasureExemption under fadp and leaves gdpr unanswered: add gdpr`,
     );

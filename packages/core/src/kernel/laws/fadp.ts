@@ -23,7 +23,7 @@ type Category = CategoryUnder<FadpValues>;
 const EXEMPTION_ARTICLES: Readonly<Record<FadpExportedErasureExemption["exemption"], string>> = {
   "legal-obligation": "31(1)",
   "legal-claims": "31(1)",
-  "public-health": "31(1)",
+  "public-interest": "31(1)",
   "archiving-research-or-statistics": "31(2)(e)",
 };
 
@@ -123,12 +123,14 @@ export const fadpReading: FadpReading = {
   export: (held) => ({ rights: rights(held), withheld: WITHHELD }),
   record: { article: "12", withheld: WITHHELD },
   transferred: "Switzerland (article 12(2)(g))",
-  // Without `no-basis`: the act asks for none.
+  // `no-basis` too, though the act asks for none: such a field has no purpose either, which the
+  // record needs (article 12(2)(b)).
   findings: [
     "unclassified",
     "looks-personal",
     "looks-undeclared",
     "unmarkable",
+    "no-basis",
     "error-text",
     "no-location",
   ],

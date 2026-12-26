@@ -107,16 +107,18 @@ retention, [restricted](/personal-data/restricting/):
 | --- | --- |
 | `basis: "legal-obligation"` | 31(1) |
 | `erasureExemption: "legal-claims"` | 31(1) |
-| `erasureExemption: "public-health"` | 31(1) |
+| `erasureExemption: "public-interest"` | 31(1) |
 | `erasureExemption: "archiving-research-or-statistics"`, with a purpose of research, statistics or archiving in [`processedFor`](/personal-data/categories/#purposes-and-exemptions) | 31(2)(e) |
 
-Claiming one says that an interest overrides the person's, which is yours to judge. None can be claimed
-on `consent`.
+An interest claimed there has to outweigh the person's, and it is you who weighs it. Any category can
+claim one, whatever it holds, but one on `consent`.
 
-`legal-claims` is a word the GDPR and the UK GDPR do not have there: they keep such data by the
-`condition` or the `authority` of the category. So it is given to `fadp` alone,
-`erasureExemption: { fadp: "legal-claims" }`, and refused while one of them would erase the category
-all the same. The other two words are every law's, and each law is named.
+`legal-claims` and `public-interest` are words the GDPR and the UK GDPR do not have there. Where they
+keep the category by its basis, its `condition` or its `authority`, only `fadp` is named,
+`erasureExemption: { fadp: "public-interest" }`; where one of them keeps it on a claim of its own, each
+gets its word, `{ gdpr: "public-health", fadp: "public-interest" }`. One given to `fadp` is refused
+while another law would erase the category all the same. `archiving-research-or-statistics` is every
+law's, and each law is named.
 
 ### Adding it to an app under the GDPR
 
@@ -127,9 +129,9 @@ be](/personal-data/categories/#what-rests-on-a-rule-of-one-law), unless one requ
 | Kept under the GDPR by | Once `fadp` is added |
 | --- | --- |
 | `legal-obligation` | Kept |
-| `public-task` | Erased: declare a `legal-obligation` of Swiss law, or an exemption, under `fadp` |
+| `public-task` | Erased, unless `fadp` claims `public-interest`, or its `basis` is a `legal-obligation` of Swiss law |
 | Special data on `legal-claims` | Erased, unless `fadp` claims `legal-claims` too |
-| Special data on `public-health`, or a claim of it | Erased, unless `fadp` claims `public-health` too |
+| Special data on `public-health`, or a claim of it | Erased, unless `fadp` claims `public-interest` |
 | `archiving-research-or-statistics` | Erased, unless `fadp` claims it too |
 
 Nothing is destroyed on deploying it. The database [waits for you to accept
@@ -201,13 +203,17 @@ annex 1 before you rely on a country.
 
 ### Every country is named
 
-The person and the record are told each country the data goes to, one in the European Economic Area
-included (articles 12(2)(g) and 19(4)). So a recipient in France is a transfer here, `adequacy` with
+The person and the record are told the country of each recipient, and of each store kept elsewhere than
+`storage`, one in the European Economic Area included (articles 12(2)(g) and 19(4)). So a recipient in France is a transfer here, `adequacy` with
 its `country`, and so is a store in `"fr"` while `storage` is in `"de"`.
 
 A store in an area, `"eu"`, `"eea"` or `"global"`, does not say in which country it is: its
 `country` is `null` and the record names the area. Give the country as its `location` where you know
 it, and tell the person of it yourself where you do not.
+
+Bounda measures every store against `storage`, as under the other laws, so it does not call `storage`
+itself a transfer. When it is outside Switzerland, the record says where it is, and the export does not:
+telling the person its country is yours, and so is what allows it there.
 
 ## What it tells
 
@@ -225,8 +231,9 @@ bounda personal-data inventory --law fadp
 - **A category** says its `basis`, `null` where it declares none, its `sensitive` data, with the
   `kinds` it holds, and its `erasureExemptions`.
 - **A decision** says its `ground`, `null` where it declares none.
-- **The record** is that of article 12. A field in the `default` category is no
-  [finding](/reference/cli/declaration/#findings-of-the-inventory) for having no basis.
+- **The record** is that of article 12. A field in the `default` category is a
+  [finding](/reference/cli/declaration/#findings-of-the-inventory) here too: the act asks for no basis,
+  but the record needs its purpose (article 12(2)(b)).
 - **A recipient disclosed to before you added the law** says nothing under it: its `laws` holds [those the
   app was under then](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
 
@@ -250,6 +257,8 @@ data whose accuracy is disputed. Adding the note is yours.
 ## What stays yours
 
 - Everything [the GDPR leaves to you](/reference/gdpr/#how-to-read-an-entry).
+- What allows keeping [`storage` itself](#every-country-is-named) outside Switzerland, and telling the
+  person where it is.
 - Stopping the disclosure to one recipient alone, for a person who prohibits it: Bounda has no call for
   it.
 - The logs article 4 of the DPO asks for, a representative in Switzerland (article 14) and an impact

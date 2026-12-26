@@ -32,13 +32,13 @@ export const FADP_BASES: readonly FadpBasis[] = [
 
 /**
  * What a category declares under `fadp` as its `erasureExemption`, to be kept past a forgetting on
- * an interest that overrides the person's: `legal-claims` or `public-health` (article 31(1)), or
+ * an interest that overrides the person's: `legal-claims` or `public-interest` (article 31(1)), or
  * `archiving-research-or-statistics`, for a category processed for such a purpose (31(2)(e)). Never
  * on `consent`.
  */
 export type FadpErasureExemption =
   | "legal-claims"
-  | "public-health"
+  | "public-interest"
   | "archiving-research-or-statistics";
 
 /**
@@ -46,7 +46,7 @@ export type FadpErasureExemption =
  */
 export const FADP_ERASURE_EXEMPTIONS: readonly FadpErasureExemption[] = [
   "legal-claims",
-  "public-health",
+  "public-interest",
   "archiving-research-or-statistics",
 ];
 

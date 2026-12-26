@@ -25,6 +25,8 @@ const three = (category: string) => declaration('"gdpr", "uk-gdpr", "fadp"', cat
 
 const CLAIMS = 'special: { condition: "legal-claims" }';
 const ON_CLAIMS = 'erasureExemption: { fadp: "legal-claims" }';
+const IN_PUBLIC_INTEREST = 'erasureExemption: { fadp: "public-interest" }';
+const CARE = 'special: { gdpr: { condition: "health-or-social-care" } }';
 
 const CATEGORY = 'bounda.personal-data.ts: category "used"';
 const DECISION = 'bounda.personal-data.ts: automated decision "scoring"';
@@ -117,11 +119,39 @@ const CASES: Readonly<Record<string, readonly [declaration: string, says: string
     ),
     `${CATEGORY} gives its erasureExemption "legal-claims" under gdpr, which gdpr does not admit`,
   ],
-  "public health, which the GDPR has a word for, given fadp alone": [
+  "research, which the GDPR has a word for, given fadp alone": [
     both(
-      `basis: "contract"; ${HEALTH}; special: { gdpr: { condition: "public-health" } }; erasureExemption: { fadp: "public-health" }`,
+      `basis: "contract"; ${PLAIN}; processedFor: ["statistics"]; erasureExemption: { fadp: "archiving-research-or-statistics" }`,
     ),
     `${CATEGORY} gives its erasureExemption under fadp and leaves gdpr unanswered: add gdpr`,
+  ],
+  "a public interest, beside a public task of the GDPR": [
+    both(
+      `basis: { gdpr: "public-task" }; ${HEALTH}; special: { gdpr: { condition: "substantial-public-interest" } }; ${IN_PUBLIC_INTEREST}`,
+    ),
+    true,
+  ],
+  "a public interest, beside special data the GDPR keeps for public health": [
+    both(
+      `basis: "contract"; ${HEALTH}; special: { gdpr: { condition: "public-health" } }; ${IN_PUBLIC_INTEREST}`,
+    ),
+    true,
+  ],
+  "a public interest, beside care the GDPR keeps on a claim": [
+    both(
+      `basis: "contract"; ${HEALTH}; ${CARE}; erasureExemption: { gdpr: "public-health"; fadp: "public-interest" }`,
+    ),
+    true,
+  ],
+  "a public interest, beside care the GDPR does not keep": [
+    both(`basis: "contract"; ${HEALTH}; ${CARE}; ${IN_PUBLIC_INTEREST}`),
+    unkept("gdpr does"),
+  ],
+  "under three laws, a public interest beside the public task of the other two": [
+    three(
+      `basis: { gdpr: "public-task"; "uk-gdpr": "public-task" }; ${PLAIN}; ${IN_PUBLIC_INTEREST}`,
+    ),
+    true,
   ],
   "an exemption given the GDPR alone": [
     both(
@@ -149,7 +179,7 @@ const CASES: Readonly<Record<string, readonly [declaration: string, says: string
 const COMMAS = (text: string) => text.replaceAll(";", ",");
 const WRITTEN = {
   claimed: `{ basis: "contract", ${COMMAS(HEALTH)}, ${CLAIMS}, ${ON_CLAIMS} }`,
-  health: `{ basis: "contract", ${COMMAS(HEALTH)}, ${CLAIMS}, erasureExemption: { fadp: "public-health" } }`,
+  archive: `{ basis: "contract", ${COMMAS(HEALTH)}, ${CLAIMS}, erasureExemption: { fadp: "archiving-research-or-statistics" } }`,
   alone: `{ basis: "contract", ${COMMAS(HEALTH)}, ${CLAIMS}, erasureExemption: "legal-claims" }`,
 } as const;
 

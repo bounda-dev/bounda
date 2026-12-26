@@ -6,6 +6,7 @@ import type { Registry } from "../modules/registry.ts";
 import { createTestApp } from "../testing/index.ts";
 import { stamped } from "../testing/stamped.ts";
 import type { PersonalDataExport } from "./personal-data/export.ts";
+import { personalDataInventory } from "./personal-data/inventory.ts";
 import { askedUnder } from "./test-support.ts";
 
 const said = {
@@ -126,6 +127,16 @@ describe("an app under the FADP", () => {
       sensitive: null,
       erasureExemptions: [],
     });
+  });
+
+  it("has an incomplete record while a field is in the default category, which says no purpose", () => {
+    const { findings } = personalDataInventory({
+      registry: registryOf(["fadp"], NOTHING_SAID),
+      config: { storage: memory({ location: "ch" }) },
+    });
+    expect(findings.filter(({ kind }) => kind === "no-basis")).toMatchObject([
+      { holder: "customer.Registered", field: "name", askedBy: ["fadp"] },
+    ]);
   });
 });
 
