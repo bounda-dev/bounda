@@ -690,6 +690,8 @@ describe("a database that went on, stopped with a walk cut half way, on SQLite (
     expect(moved?.brought).toBeUndefined();
     // All as under a ledger never told how far a walk went, which no database is a copy by.
     expect(stored).toEqual((await lived(ledgerStore(true))).stored);
+    // Every place is one it accepted itself.
+    expect(JSON.stringify(stored)).not.toContain("fromLedger");
   });
 
   it("reads no mark of the ledger for the place a deploy moves a field to", async () => {

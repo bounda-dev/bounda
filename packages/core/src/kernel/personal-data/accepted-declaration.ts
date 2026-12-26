@@ -139,7 +139,7 @@ export interface CategoryAtArgs {
 
 // Whether the walk of a place brought there a value written at `position` before it, its event
 // stored in that version of its schema.
-const walkedPast = (
+export const walkedPast = (
   { walked = 0, skipped, ahead = [] }: AcceptedFieldPlace,
   position: number,
   version = 0,
@@ -223,6 +223,31 @@ export const clearAt: ClearAtFunction = (field, written, position, asked) =>
       const by = asked === undefined || place.acceptedAt <= asked;
       return by && walkedPast(place, position) ? takenBy(there, place) : there;
     }, undefined);
+
+// The field as the ledger has it, each place the database did not have by itself told apart.
+const takenFromLedger = (field: AcceptedField, had: AcceptedField | undefined): AcceptedField => {
+  const own = new Map(
+    (had === undefined ? [] : placesOf(had)).map((place) => [place.acceptedAt, place.fromLedger]),
+  );
+  const told = <Place extends AcceptedFieldPlace>(place: Place): Place =>
+    own.has(place.acceptedAt) && own.get(place.acceptedAt) === undefined
+      ? place
+      : { ...place, fromLedger: true };
+  return {
+    ...told(field),
+    ...(field.before === undefined ? {} : { before: field.before.map(told) }),
+  };
+};
+
+// The field once a walk of the database itself went through it, which judged what every move up to
+// there ended.
+const judgedHere = (field: AcceptedField): AcceptedField => {
+  const here = <Place extends AcceptedFieldPlace>({ fromLedger: _, ...place }: Place) => place;
+  return {
+    ...here(field),
+    ...(field.before === undefined ? {} : { before: field.before.map(here) }),
+  };
+};
 
 // The field as the ledger has it, for a copy that knows nothing of it: the ledger never tells how
 // far the walk went where the field is, so all the copy holds counts as walked there.
@@ -707,9 +732,10 @@ export const walkedFields: WalkedFieldsFunction = ({
       left.length === Object.keys(behind).length &&
       far === (field.walked ?? 0) &&
       JSON.stringify(over) === JSON.stringify(skipped);
-    if (stands && ahead === undefined && bringing === brought) continue;
+    const told = ended && placesOf(field).some(({ fromLedger }) => fromLedger);
+    if (stands && ahead === undefined && bringing === brought && !told) continue;
     walked[id] = {
-      ...place,
+      ...(told ? judgedHere(place) : place),
       ...(far === 0 ? {} : { walked: far }),
       ...(over === undefined ? {} : { skipped: over }),
       ...(left.length === 0 ? {} : { behind: Object.fromEntries(left) }),
@@ -1132,7 +1158,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const inLedger =
             listed === undefined || (listed.acceptedAt === inCopy?.acceptedAt && !midWalk)
               ? undefined
-              : withEarlier(listed, inCopy);
+              : takenFromLedger(withEarlier(listed, inCopy), former);
           // A copy that knows nothing of the field has in the clear what it holds of it, until its
           // walk ends, whatever deploys come before that.
           const unsealed =
@@ -1247,7 +1273,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         for (const [id, listed] of taking ? sinceFields : []) {
           const inCopy = acceptedFieldOf(accepted, id);
           if (categories.fields.has(id) || listed.acceptedAt === inCopy?.acceptedAt) continue;
-          const went = withEarlier(listed, inCopy);
+          const went = takenFromLedger(withEarlier(listed, inCopy), inCopy);
           const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
           // It moves no more, so how far the walk went there stays told.
           replacedFields.set(id, { ...went, ...(behind === undefined ? {} : { behind }) });

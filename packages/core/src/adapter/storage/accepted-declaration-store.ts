@@ -61,6 +61,13 @@ export interface AcceptedFieldPlace {
    */
   readonly unanswered?: true;
   /**
+   * Set where the database took this in from the forget ledger, as a restored copy does what the
+   * database it was taken from accepted since, until a walk of its own ends there or further on:
+   * what such a move ended is told to it, while a database that accepted the move, or walked it,
+   * judges by itself. One stored without it counts as accepted here.
+   */
+  readonly fromLedger?: true;
+  /**
    * When the code first marked the field, set where it was then: what came before is of the fields
    * it may have been renamed from.
    */

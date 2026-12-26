@@ -7,12 +7,12 @@ import { isSealed } from "./crypto.ts";
 import {
   address,
   type Category,
-  DAY,
-  deployment,
-  files,
-  runningClock,
+  type deployment,
+  ordersOf,
   type Shape,
+  setup,
   stoppingPast,
+  unread,
 } from "./moves.test-support.ts";
 
 // A value past its days when the database accepted its field elsewhere is ended by the walk, which
@@ -71,21 +71,6 @@ const ledgerStore = () => {
       const before = { ...calls };
       await work();
       return { reads: calls.reads - before.reads, writes: calls.writes - before.writes };
-    },
-  };
-};
-
-const setup = (ledger: Adapter = memory()) => {
-  const { adapter, copy } = files();
-  const clock = runningClock();
-  const deploy = deployment(ledger, clock);
-  return {
-    adapter,
-    copy,
-    deploy,
-    // Days with no process running.
-    stopped: (days: number) => {
-      clock.set(new Date(clock.now().getTime() + days * DAY));
     },
   };
 };
@@ -301,7 +286,10 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     expect(await restored()).toEqual({ address: null });
   });
 
-  it("tells nothing of a command that ran before the walk wrote it again", async () => {
+  it.each([
+    ["that ran", false],
+    ["another took the place of", true],
+  ])("tells nothing of a command %s before the walk wrote it again", async (_, replaced) => {
     const ledger = ledgerStore();
     const { adapter, deploy, stopped } = setup(ledger.store);
     const reminding = (category: Category): Shape => ({
@@ -329,7 +317,18 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
                 scheduler: {
                   ...transaction.scheduler,
                   reseal: async (args) => {
+                    const held = await transaction.scheduler.get(args.dedupeKey);
                     await transaction.scheduler.cancel(args.dedupeKey);
+                    if (replaced && held !== null) {
+                      const { command, executeAt, context } = held;
+                      await transaction.scheduler.schedule({
+                        dedupeKey: args.dedupeKey,
+                        command: { ...command, payload: { customerId: "c-2" } },
+                        executeAt: new Date(executeAt),
+                        scheduledAt: new Date(executeAt),
+                        context,
+                      });
+                    }
                     await transaction.scheduler.reseal(args);
                   },
                 },
@@ -341,12 +340,71 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     ledger.told.down = true;
     await (await deploy(running, reminding("census"))).pass(TICK).catch(() => {});
     const { personalKeys, scheduler } = await adapter.createStorage();
-    expect(await scheduler.list()).toEqual([]);
+    expect(await scheduler.list()).toHaveLength(replaced ? 1 : 0);
     expect((await personalKeys.list("c-1")).map(({ category }) => category)).toContain("contact");
     // The event it ended all the same.
     expect(await notedOf(adapter)).toEqual([
       { category: "contact", endedMoves: await endedOf(adapter) },
     ]);
+  });
+
+  // Told in the transaction that ends the value: a process stopped right after it left both, and
+  // one stopped before its commit neither.
+  it.each([
+    ["is told by a process that stopped once the walk was in", true],
+    ["is still there, told of by nothing, when the commit of the walk failed", false],
+  ])("%s", async (_, committed) => {
+    const { adapter, deploy, restored } = await overdue();
+    let walked = false;
+    const refusing = async (): Promise<never> => {
+      throw new Error("the process stopped");
+    };
+    const stopping: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const opened = await adapter.createStorage(...args);
+        return {
+          ...opened,
+          personalKeys: {
+            ...opened.personalKeys,
+            noteEnded: (...noted) =>
+              walked ? refusing() : opened.personalKeys.noteEnded(...noted),
+          },
+          transact: async (work) => {
+            if (walked) return refusing();
+            return opened.transact(async (transaction) => {
+              let resealed = false;
+              const result = await work({
+                ...transaction,
+                eventStore: {
+                  ...transaction.eventStore,
+                  reseal: async (events) => {
+                    resealed = true;
+                    return transaction.eventStore.reseal(events);
+                  },
+                },
+              });
+              if (resealed) {
+                walked = true;
+                if (!committed) return refusing();
+              }
+              return result;
+            });
+          },
+        };
+      },
+    };
+    const cut = await deploy(stopping, address("census"));
+    await cut.pass(TICK).catch(() => {});
+    await cut.app.stop();
+    expect(walked).toBe(true);
+    expect(await notedOf(adapter)).toEqual(
+      committed ? [{ category: "contact", endedMoves: await endedOf(adapter) }] : [],
+    );
+    const live = await deploy(adapter, address("census"));
+    await live.pass(TICK);
+    await live.app.stop();
+    expect(await restored()).toEqual({ address: null });
   });
 
   it("tells nothing of a walk whose transaction the process never ended", async () => {
@@ -412,6 +470,39 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
     });
     await live.app.stop();
     expect(await restored()).toEqual({ address: null });
+  });
+
+  // The person back before asking, the law keeps the key past the request, and what it tells of.
+  it("is told by the forgetting that keeps its key past a request, and on the key until it goes", async () => {
+    const ledger = ledgerStore();
+    const { copy, adapter, deploy, stopped } = setup(ledger.store);
+    const exempt = (category: Category): Shape => ({ ...address(category), exempt: "receipts" });
+    let live = await deploy(adapter, exempt("receipts"));
+    await live.order();
+    await live.pass(TICK);
+    const before = copy();
+    await live.app.stop();
+    stopped(400);
+    ledger.told.down = true;
+    live = await deploy(adapter, exempt("invoices"));
+    await live.pass(TICK).catch(() => {});
+    ledger.told.down = false;
+    const endedMoves = await endedOf(adapter, "receipts");
+    await live.order();
+    await live.forget("c-1");
+    expect(ledger.entries[0]).toMatchObject({ reason: "requested", endedMoves });
+    expect(await notedOf(adapter)).toEqual([{ category: "receipts", endedMoves }]);
+    const kept = [["gone"], ["invoices, kept"]];
+    expect(await ordersOf(adapter)).toEqual(kept);
+    const restored = await deploy(before, exempt("invoices"));
+    await restored.pass(TICK);
+    expect(await ordersOf(before)).toEqual(kept.slice(0, 1));
+    await restored.app.stop();
+    ledger.entries.length = 0;
+    await live.pass(400);
+    expect(await notedOf(adapter)).toEqual([]);
+    expect(await ordersOf(adapter)).toEqual(kept);
+    expect(ledger.entries[0]).toMatchObject({ reason: "retention", endedMoves });
   });
 
   // Another instance walks between the intention and its commit.
@@ -490,35 +581,6 @@ describe("a value a move ended, until its key is forgotten, on SQLite (node:sqli
       endedMoves,
     });
   });
-});
-
-// The category of each field of each order of c-1, `kept` past a forgetting, `gone` with its key.
-const ordersOf = async (adapter: Adapter) => {
-  const { eventStore, personalKeys } = await adapter.createStorage();
-  const keys = new Map(
-    (await personalKeys.list("c-1")).map((held) => [held.key.fingerprint, held]),
-  );
-  const events = await eventStore.readAll({ afterPosition: 0, limit: 1000 });
-  return events
-    .filter(({ type }) => type === "Ordered")
-    .map(({ payload }) =>
-      Object.values(payload as object).map((value) => {
-        if (!isSealed(value)) return "in the clear";
-        const key = keys.get(value.$personal.key);
-        if (key === undefined) return "gone";
-        return key.retainedSince === null ? key.category : `${key.category}, kept`;
-      }),
-    );
-};
-
-// A ledger that hands out no entry.
-const unread = (store: Adapter): Adapter => ({
-  ...store,
-  createForgetLedger: async (args) => ({
-    ...(await store.createForgetLedger(args)),
-    readLanded: async () => [],
-    read: async () => [],
-  }),
 });
 
 // A database whose process stops for good once `stop` is called.
@@ -678,8 +740,8 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     });
   });
 
-  // Applied by hand to a copy the person is active in, which the retention would not forget there.
-  it("stays in a copy whose person is active, and what the move ended ends", async () => {
+  // Applied by hand once the person was active in the copy, whose own retention then keeps it.
+  it("stays in a copy whose person is active, what the move ended included", async () => {
     const ledger = ledgerStore();
     const { copy, adapter, deploy, stopped } = setup(ledger.store);
     const at = (email: Category, address: Category): Shape => ({ fields: { email, address } });
@@ -703,7 +765,7 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     await restored.pass(TICK);
     await restored.app.applyAgain([entry as ForgetLedgerEntry]);
     expect(await ordersOf(before)).toEqual([
-      ["contact", "gone"],
+      ["contact", "census"],
       ["contact", "census"],
     ]);
   });
@@ -743,7 +805,6 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     ]);
     await live.app.stop();
     const restored = await deploy(before, at("census"), unread(ledger.store));
-    await restored.order();
     await restored.pass(TICK);
     await restored.app.applyAgain(ledger.entries.filter(({ committed }) => committed === false));
     await restored.pass(TICK);

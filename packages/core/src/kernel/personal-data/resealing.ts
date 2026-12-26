@@ -9,7 +9,6 @@ import {
   type SealedValue,
   type StoredPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
-import { retentionEnd } from "../../contracts/duration.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { contextOf } from "../aggregate/as-stored.ts";
@@ -54,6 +53,7 @@ import {
   redactedFeeds,
   undeclaredIn,
 } from "./older-shapes.ts";
+import { pastItsDays } from "./past-its-days.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
@@ -527,47 +527,19 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     );
   };
 
-  // Whether every key a value moved to `category` opened under was past its days when the database
-  // accepted its field there, as the retention judges them then: that time, not the one a walk
-  // comes at, decides, in the database and in a copy of it alike. The value then ends with them
-  // rather than starting the days of the category it goes to. A category accepted again since tells
-  // nothing of then: the value moves.
-  const pastItsDays = async (
+  // Whether the value ends with the keys it opened under rather than starting the days of the
+  // category it goes to.
+  const endsWithItsKeys = async (
     person: string,
     category: string,
     held: readonly HeldPersonalKey[],
     { acceptedAt, ruleOf }: SealedBefore,
-  ): Promise<boolean> => {
-    if (
-      due === undefined ||
-      acceptedAt === null ||
-      ruleOf === undefined ||
-      held.every((one) => one.category === category)
-    ) {
-      return false;
-    }
-    const at = Date.parse(acceptedAt);
-    const ended = held.every(({ category: of, lastActiveAt }) => {
-      const rule = ruleOf(of);
-      return (
-        rule !== undefined &&
-        rule.retention !== null &&
-        rule.acceptedAt <= acceptedAt &&
-        lastActiveAt !== null &&
-        retentionEnd(Date.parse(lastActiveAt), rule.retention) <= at
-      );
-    });
-    if (!ended) return false;
-    // As the field was until then: a move that waited kept the category as long as the one it goes
-    // to. The default category's retention is the app's, which forgets the person as a whole.
-    const then = new Date(at);
-    const before = new Date(at - 1).toISOString();
-    const own = held.filter((one) => one.category !== DEFAULT_PERSONAL_CATEGORY);
-    return (
-      (own.length === 0 || (await due(transaction, person, then, own, before))) &&
-      (own.length === held.length || (await due(transaction, person, then, null, before)))
-    );
-  };
+  ): Promise<boolean> =>
+    due !== undefined &&
+    acceptedAt !== null &&
+    ruleOf !== undefined &&
+    !held.every((one) => one.category === category) &&
+    pastItsDays({ stores: transaction, due, person, held, acceptedAt, ruleOf });
 
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
@@ -627,7 +599,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
       });
       if (forgotten) return thrownAway(person);
     }
-    const past = await pastItsDays(person, category, held, before);
+    const past = await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {
       for (const key of held) {
         if (past) ended.push({ person, key, record, acceptedAt });

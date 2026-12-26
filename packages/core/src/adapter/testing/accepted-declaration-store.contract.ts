@@ -60,6 +60,31 @@ export const acceptedDeclarationStoreContract: AcceptedDeclarationStoreContractF
         expect(await storage.acceptedDeclaration.get()).toEqual(next);
       }));
 
+    it("holds where each field was, and which of those places came from the forget ledger", () =>
+      opened(async (storage) => {
+        const accepted: AcceptedDeclaration = {
+          ...ACCEPTED,
+          fields: {
+            "event:customer.Ordered:address": {
+              categories: ["orders"],
+              acceptedAt: "2026-01-03T00:00:00.000Z",
+              fromLedger: true,
+              behind: { default: "orders" },
+              before: [
+                { categories: ["default"], acceptedAt: "2026-01-01T00:00:00.000Z", walked: 3 },
+                {
+                  categories: ["orders", "default"],
+                  acceptedAt: "2026-01-02T00:00:00.000Z",
+                  fromLedger: true,
+                },
+              ],
+            },
+          },
+        };
+        await storage.transact((transaction) => transaction.acceptedDeclaration.put(accepted));
+        expect(await storage.acceptedDeclaration.get()).toEqual(accepted);
+      }));
+
     it("gives back what newer code put and this code does not know", () =>
       opened(async (storage) => {
         const newer = { ...ACCEPTED, tenants: { acme: "2026-01-01" } };

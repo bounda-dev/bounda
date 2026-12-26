@@ -324,7 +324,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     categories: rules.categories,
     retentionDue,
     clock: { now: () => now },
-    reaches: createReaches(rules),
+    reaches: createReaches({ ...rules, retentionDue }),
   });
   return (await due(storage)) !== null;
 };

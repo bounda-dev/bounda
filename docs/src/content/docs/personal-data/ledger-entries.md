@@ -94,6 +94,11 @@ category the code marks the field in by then, and leaves alone any other the mov
 without `endedMoves` reaches only what its keys seal where each field was at `forgottenAt`. The
 entries of a person name 10,000 records at most: a restored database keeps the rest longer.
 
+It ends only what it would have ended itself. A database that accepted the move goes by its own
+walk, so an older backup started beside the one in production takes nothing from it. In a restored
+one, a value its own walk took on stays, and so does one whose person was active there meanwhile, as
+it was within its days by what that database knows.
+
 A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
 does not learn what the move ended.
 

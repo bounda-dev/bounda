@@ -288,8 +288,8 @@ export interface DueKeysOfFunction {
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not forget them now. None
 // when all it reached is under the key of a category its field had left by then, as in a copy from
-// before the move, which the retention judges as if that key were of the category it covers. What a
-// move had ended by then is due whatever the person's activity here: the database judged it.
+// before the move, which the retention judges as if that key were of the category it covers, or is
+// what a move had ended by then.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
