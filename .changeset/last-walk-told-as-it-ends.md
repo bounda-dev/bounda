@@ -6,6 +6,4 @@
 
 The ledger is now told as each walk ends: one mark for each field that moved, none for a database that moves nothing. A ledger that is down then is told on a later pass, which the app logs once, and so is one a process stopped before telling, or one written before this release, as soon as the database runs again. Until it is told, a copy restored judges those values where it holds them, as before.
 
-The ledger tells where a walk took a value, not what that walk ended: a value whose days in `offers` were already over when the database accepted the move, which its walk ended, the copy takes to `census` and keeps there.
-
 A walk that had left events in an older shape when a change of the declaration was accepted, and went through them since, now tells the ledger it left none: a copy no longer takes its values as if that walk were half way.

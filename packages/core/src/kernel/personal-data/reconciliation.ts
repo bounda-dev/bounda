@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
@@ -9,11 +10,13 @@ import type {
 import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
   type BoundaError,
   CategoryAheadError,
   ForgetLedgerEntryAheadError,
+  ForgetLedgerUnavailableError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -34,6 +37,7 @@ import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { mergedEnded, untoldEnded, untoldEntryId } from "./ended-moves.ts";
 import {
   type ForgetScope,
   type Forgotten,
@@ -129,6 +133,10 @@ export interface ForgetAgainEntry {
    * after, and is kept. Any key counts when absent.
    */
   readonly fingerprints?: readonly string[];
+  /**
+   * What moves had ended under those keys before the forgetting, which ends again.
+   */
+  readonly endedMoves?: readonly EndedMove[];
   /**
    * The categories the forgetting asked for: `null`, or left out, for the person as a whole; none
    * for a forgetting of what an earlier one retained, which the retention ends again on its own.
@@ -282,11 +290,12 @@ export interface DueKeysOfFunction {
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not forget them now. None
 // when all it reached is under the key of a category its field had left by then, as in a copy from
-// before the move, which the retention judges as if that key were of the category it covers.
+// before the move, which the retention judges as if that key were of the category it covers, or is
+// what a move had ended by then.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
-    const { personId, eventId, reason, fingerprints } = entry;
+    const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
     const coverage = coverageOf(entry, categories, await keepingOf(stores, categories, asked));
     if (coverage === null) return null;
@@ -319,13 +328,14 @@ export const dueKeysOf: DueKeysOfFunction =
           if (takes(there) && (await isDue([there]))) ended.add(pair(there));
         }
       }
-      if (ended.size === 0) return null;
+      if (ended.size === 0 && endedMoves.length === 0) return null;
     }
     const reached = await reaches(
       stores,
       personId,
       asked,
       (key) => takes(key) && (reason !== "retention" || ended.has(pair(key))),
+      endedMoves,
     );
     return reached ? covered : null;
   };
@@ -394,7 +404,15 @@ export const forgetAgain: ForgetAgainFunction = async ({
   record,
   actor,
 }) => {
-  const { personId, eventId, forgottenAt, reason, fingerprints, categories: asked = null } = entry;
+  const {
+    personId,
+    eventId,
+    forgottenAt,
+    reason,
+    fingerprints,
+    endedMoves,
+    categories: asked = null,
+  } = entry;
   checkPersonId(personId, "forgetting again");
   const newer = entryAheadError(entry);
   if (newer !== null) throw newer;
@@ -428,17 +446,61 @@ export const forgetAgain: ForgetAgainFunction = async ({
       eventId,
       forgottenAt,
       reason,
+      ...(endedMoves === undefined ? {} : { endedMoves }),
       ...actedBy(by),
     };
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
   }
   const correlationId = ids.next();
   if (complete) await placing?.unwrap(personId);
-  // A complete entry is due only while the person holds a key it names, so it is never stale; an
-  // intention of its own takes another that names a key given meanwhile, as `forget` does.
+  // What moves ended under the keys of a complete entry since it was written. It goes in an entry of
+  // its own, under the same keys, before they go: a copy applies that one after this. A ledger that
+  // takes none, as a frozen tenant's, holds back no forgetting it already has: the copy keeps those.
+  let told = endedMoves;
+  const untoldIn = async ({
+    personalKeys,
+  }: Pick<Storage, "personalKeys">): Promise<readonly EndedMove[]> =>
+    complete && fingerprints !== undefined
+      ? untoldEnded(
+          (await personalKeys.list(personId)).filter(({ key }) =>
+            fingerprints.includes(key.fingerprint),
+          ),
+          told,
+        )
+      : [];
+  const tell = async (): Promise<void> => {
+    const untold = await untoldIn(storage);
+    if (eventId === undefined || forgottenAt === undefined || reason === undefined) return;
+    if (untold.length === 0) return;
+    try {
+      await intentions.record({
+        personId,
+        categories: asked,
+        eventId: untoldEntryId(eventId, untold),
+        forgottenAt,
+        reason,
+        ...(fingerprints === undefined ? {} : { fingerprints }),
+        endedMoves: untold,
+        ...actedBy(by),
+      });
+    } catch (error) {
+      if (!(error instanceof ForgetLedgerUnavailableError) && !isFenceError(error)) throw error;
+    }
+    told = mergedEnded([...(told ?? []), ...untold]);
+  };
+  const dueWithoutEnded = dueKeysOf({
+    entry: { ...entry, endedMoves: [] },
+    categories,
+    retentionDue,
+    clock,
+    reaches: placing?.reaches,
+  });
+  // A complete entry is due only while the person holds a key it names, so it is stale only for what
+  // a move ended under one since; an intention of its own takes another that names a key given
+  // meanwhile, as `forget` does.
   for (;;) {
     const intention: ForgetIntention = complete
-      ? { eventId, forgottenAt, reason, fingerprints }
+      ? { eventId, forgottenAt, reason, fingerprints, endedMoves }
       : await intentions.intend({
           personId,
           reason: reason ?? "requested",
@@ -455,6 +517,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
         placed = undefined;
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
+        if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
           const then = await keepingOf(transaction, categories, forgottenAt);
@@ -462,6 +525,13 @@ export const forgetAgain: ForgetAgainFunction = async ({
             personId,
             asked: forgottenAt,
             fingerprints,
+            endedMoves,
+            // The retention would forget nothing else of theirs now.
+            endedAlone:
+              byKeys &&
+              covered.length === 0 &&
+              endedMoves !== undefined &&
+              (await dueWithoutEnded(transaction)) === null,
             covers: (key) => coveredBy(asScope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
@@ -497,6 +567,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     });
     placed?.committed();
     if (outcome !== STALE_INTENTION) return outcome === null || "held" in outcome ? null : outcome;
+    await tell();
   }
 };
 

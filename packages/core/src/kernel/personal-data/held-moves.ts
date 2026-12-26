@@ -78,6 +78,7 @@ export interface SealedBeforeInFunction {
   (
     transaction: Accepting,
     owner: () => string | null,
+    record: string,
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
@@ -126,18 +127,21 @@ const wasIn = (
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
-// its event, command or process share, as `eventOwner` gives it.
+// its event, command or process share, as `eventOwner` gives it. `record` names what holds it.
 export const sealedBeforeIn: SealedBeforeInFunction =
-  (transaction, owner) =>
+  (transaction, owner, record) =>
   async ({ field, category, from, split }) => {
     if (from.length === 0) return undefined;
     const of = owner();
     const declaration = await declarationOf(transaction);
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
+    const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     return {
+      record,
       from,
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
+      ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: (name) => acceptedOf(declaration, name),
       ...(was === undefined ? {} : { was }),

@@ -710,6 +710,42 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([committed, record]);
     });
 
+    it("keeps what moves had ended under a forgetting's keys, as it was appended, once it is committed too", async () => {
+      const endedMoves = [entry("c-1", "m-1", 1), entry("c-1", "m-2", 2)].map(
+        ({ eventId, forgottenAt }) => ({
+          acceptedAt: forgottenAt,
+          category: "contact",
+          records: [eventId, `other-${eventId}`],
+        }),
+      );
+      const intention: ForgetLedgerEntry = {
+        ...entry("c-1", "e-1", 3),
+        committed: false,
+        endedMoves,
+      };
+      const without = entry("c-1", "e-2", 4);
+      await ledger.append([intention, without]);
+      expect(await ledger.read({ limit: 10 })).toEqual([intention, without]);
+      // As the stream appends the commit, which its event says nothing of them.
+      const { committed: _, endedMoves: __, ...committed } = intention;
+      await ledger.append([committed]);
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([
+        { ...committed, endedMoves },
+        without,
+      ]);
+      expect(
+        (await ledger.readLanded({ limit: 10 })).map(({ eventId, endedMoves }) => [
+          eventId,
+          endedMoves,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          ["e-1", endedMoves],
+          ["e-2", undefined],
+        ]),
+      );
+    });
+
     it("keeps each tenant's entries apart", async () => {
       const other = await ledgerFor("tenant-b");
       const third = await ledgerFor("tenant-c");

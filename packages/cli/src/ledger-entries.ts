@@ -7,6 +7,7 @@ import {
   RESTRICTION_GROUNDS,
 } from "@bounda-dev/core";
 import {
+  endedMovesOf,
   type ForgetLedgerAppliedAgain,
   type ForgetLedgerEntry,
   type LedgerDisclosure,
@@ -208,6 +209,8 @@ const lineOf = (line: string, number: number): LedgerLine => {
   const committed = fieldOf(parsed, "committed");
   const reached = fieldOf(parsed, "reached");
   const appliedAgain = fieldOf(parsed, "appliedAgain");
+  const named = fieldOf(parsed, "endedMoves");
+  const endedMoves = endedMovesOf(named);
   if (
     !isName(personId) ||
     !isName(eventId) ||
@@ -218,10 +221,11 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (actor !== undefined && !isName(actor)) ||
     (committed !== undefined && committed !== false) ||
     (reached !== undefined && !isReached(reached)) ||
-    (appliedAgain !== undefined && !isAppliedAgain(appliedAgain))
+    (appliedAgain !== undefined && !isAppliedAgain(appliedAgain)) ||
+    (named !== undefined && endedMoves === null)
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, and "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, and "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -271,6 +275,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
             ...(appliedAgain.committed === true ? { committed: true } : {}),
           },
         }),
+    ...(endedMoves === null ? {} : { endedMoves }),
   };
   return { line: number, tenant, entry };
 };

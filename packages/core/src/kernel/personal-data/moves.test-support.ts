@@ -381,3 +381,48 @@ export const files = () => {
     },
   };
 };
+
+// Databases in files, their deploys, a clock and a ledger.
+export const setup = (ledger: Adapter = memory()) => {
+  const { adapter, copy } = files();
+  const clock = runningClock();
+  const deploy = deployment(ledger, clock);
+  return {
+    adapter,
+    copy,
+    deploy,
+    // Days with no process running.
+    stopped: (days: number) => {
+      clock.set(new Date(clock.now().getTime() + days * DAY));
+    },
+  };
+};
+
+// The category of each field of each order of c-1, `kept` past a forgetting, `gone` with its key.
+export const ordersOf = async (adapter: Adapter) => {
+  const { eventStore, personalKeys } = await adapter.createStorage();
+  const keys = new Map(
+    (await personalKeys.list("c-1")).map((held) => [held.key.fingerprint, held]),
+  );
+  const events = await eventStore.readAll({ afterPosition: 0, limit: 1000 });
+  return events
+    .filter(({ type }) => type === "Ordered")
+    .map(({ payload }) =>
+      Object.values(payload as object).map((value) => {
+        if (!isSealed(value)) return "in the clear";
+        const key = keys.get(value.$personal.key);
+        if (key === undefined) return "gone";
+        return key.retainedSince === null ? key.category : `${key.category}, kept`;
+      }),
+    );
+};
+
+// A ledger that hands out no entry.
+export const unread = (store: Adapter): Adapter => ({
+  ...store,
+  createForgetLedger: async (args) => ({
+    ...(await store.createForgetLedger(args)),
+    readLanded: async () => [],
+    read: async () => [],
+  }),
+});

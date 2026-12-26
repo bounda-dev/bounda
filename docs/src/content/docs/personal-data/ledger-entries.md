@@ -37,6 +37,7 @@ an entry holds ids, names, a time and fingerprints, and no field of theirs.
 | `committed` | `false` on an intention, until its commit is copied. Missing on an entry that committed |
 | `reached` | On an intention, where the database stood when it was written: the `position` of its newest event and its restore `generation` |
 | `appliedAgain` | On an entry that stands for another, [that one's id and time](#an-entry-that-stands-for-another) |
+| `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended): each of those moves, and what held the values |
 
 ## The kinds of entry
 
@@ -75,6 +76,39 @@ This one has an id of its own and the time it was made. Two things write one:
   erases entries on its own does not lose it.
 
 It comes with `committed: true` when the ledger had read that entry committed.
+
+### What a move had ended
+
+Mark a field in [another category](/personal-data/changing-the-declaration/) and a value already past
+its days in the old one is destroyed, not moved. That writes no entry of its own. The key the value
+leaves is past its days too, and the entry of its forgetting names the move in `endedMoves`:
+
+| Field | What it holds |
+| --- | --- |
+| `acceptedAt` | when the database accepted the move |
+| `category` | the category it took the field from |
+| `records` | what held the values: an event's id, or an id derived from what a command was scheduled under |
+
+A database restored from before the move ends the same values when it reads that entry, whatever
+category the code marks the field in by then, and leaves alone any other the move took on. An entry
+without `endedMoves` reaches only what its keys seal where each field was at `forgottenAt`. The
+entries of a person name 10,000 records at most: a restored database keeps the rest longer.
+
+It ends only what it would have ended itself. A database that accepted the move goes by its own
+walk, so an older backup started beside the one in production takes nothing from it. In a restored
+one, a value its own walk took on stays, and so does one whose person was active there meanwhile, as
+it was within its days by what that database knows.
+
+Only the database that accepted the move names it. One that learned of the move from the ledger, as
+that backup does, ends its own values and writes the entry without `endedMoves`.
+
+A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
+does not learn what the move ended.
+
+An entry does not say which database wrote it. A backup started beside the one in production accepts
+the move itself when the ledger does not hold it, as when it was down while production moved the
+field, or when production never ran that code. The backup then names what it ended, a value of a
+person active since it was taken included, and an older backup restored later ends that value too.
 
 ## A ledger of your own
 

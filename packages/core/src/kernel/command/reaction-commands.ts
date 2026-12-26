@@ -305,8 +305,9 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
             scope,
             batchSize,
           });
-        // A key given after the intention goes too: the commit is one, and a run whose commit
-        // fails is delivered again, with an intention that names it.
+        // A key given after the intention goes too, and what a move ended under one since is not
+        // told: the commit is one, and a run whose commit fails is delivered again, with an
+        // intention that names both.
         let outcome = await forget(intended);
         if (outcome === STALE_INTENTION)
           outcome = await forget({ ...intended, fingerprints: undefined });

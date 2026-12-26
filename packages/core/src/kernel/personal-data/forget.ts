@@ -30,6 +30,7 @@ import {
   type PersonalCategories,
   type StoredCategoryName,
 } from "./categories.ts";
+import { untoldEnded } from "./ended-moves.ts";
 import { coveredBy, type ForgetIntention, type ForgetIntentions } from "./intention.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 
@@ -99,7 +100,8 @@ const keptUntil = async (
 };
 
 /**
- * The person holds a key the intention does not name: given to them after it was written.
+ * The person holds a key the intention does not name, given to them after it was written, or one
+ * under which a move it does not name ended a value since.
  */
 export const STALE_INTENTION: "stale" = "stale";
 
@@ -156,6 +158,15 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       (fingerprints === undefined || fingerprints.includes(key.fingerprint)),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
+  // A move ended a value under one of them after it was written: the ledger is to say so before the
+  // key, which alone does, is gone.
+  if (
+    !checked &&
+    fingerprints !== undefined &&
+    untoldEnded(asked, intention.endedMoves).length > 0
+  ) {
+    return STALE_INTENTION;
+  }
   // Newer code declares the category, and may keep its key: nothing goes until that code runs.
   const ahead =
     scope.kind === "keys" ? undefined : asked.find(({ category }) => categories.ahead(category));

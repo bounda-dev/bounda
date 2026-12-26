@@ -150,27 +150,28 @@ describe("the move that rewriting a payload in its current shape waits for", () 
 });
 
 describe("what a value was sealed under before", () => {
-  const sealedIn = (owner: string | null) => {
+  const sealedIn = (owner: string | null, accepted = declared(["contact"])) => {
     let reads = 0;
     const transaction = {
       acceptedDeclaration: {
         get: async () => {
           reads += 1;
-          return declared(["contact"]);
+          return accepted;
         },
         put: async () => {},
       },
     };
-    return { of: sealedBeforeIn(transaction, () => owner), reads: () => reads };
+    return { of: sealedBeforeIn(transaction, () => owner, "e-1"), reads: () => reads };
   };
 
   it("tells its keys with when the database accepted its field, and what of its category, read once", async () => {
     const { of, reads } = sealedIn("event:customer.Ordered");
     const address = { field: "address", category: "contact", from: ["f-1"] };
     const ruleOf = expect.any(Function);
-    expect(await of(address)).toEqual({ from: ["f-1"], acceptedAt: AT, ruleOf });
+    expect(await of(address)).toEqual({ record: "e-1", from: ["f-1"], acceptedAt: AT, ruleOf });
     const note = await of({ field: "note", category: "invoices", from: ["f-1", "f-2"] });
     expect(note).toEqual({
+      record: "e-1",
       from: ["f-1", "f-2"],
       acceptedAt: null,
       rule: declared(null).categories.invoices,
@@ -179,7 +180,25 @@ describe("what a value was sealed under before", () => {
     expect(note?.ruleOf?.("invoices")).toEqual(declared(null).categories.invoices);
     expect(note?.ruleOf?.("nowhere")).toBeUndefined();
     expect(reads()).toBe(1);
-    expect(await sealedIn(null).of(address)).toEqual({ from: ["f-1"], acceptedAt: null, ruleOf });
+    expect(await sealedIn(null).of(address)).toEqual({
+      record: "e-1",
+      from: ["f-1"],
+      acceptedAt: null,
+      ruleOf,
+    });
+  });
+
+  it("tells a move taken in from the ledger", async () => {
+    const place = { categories: ["contact"], acceptedAt: AT };
+    const address = { field: "address", category: "contact", from: ["f-1"] };
+    const of = (field: AcceptedField) =>
+      sealedIn("event:customer.Ordered", { categories: {}, fields: { [FIELD]: field } }).of(
+        address,
+      );
+    expect(await of({ ...place, fromLedger: true })).toMatchObject({ fromLedger: true });
+    expect(await of({ ...place, before: [{ ...place, fromLedger: true }] })).not.toHaveProperty(
+      "fromLedger",
+    );
   });
 
   it("tells nothing of one written in the clear", async () => {
@@ -203,6 +222,7 @@ describe("where the part of a split value was", () => {
         },
       },
       () => "event:customer.Ordered",
+      "e-1",
     )({
       field: "address",
       category: "invoices",

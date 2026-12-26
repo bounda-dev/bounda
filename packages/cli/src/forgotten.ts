@@ -8,7 +8,7 @@ import {
   RUNTIME_SCHEMA_VERSION,
   SchemaAheadError,
 } from "@bounda-dev/core";
-import { type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
+import { endedMovesOf, type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
 import { InvalidArgumentError } from "commander";
 import { checkKnownLine } from "./ledger-entries.ts";
 
@@ -148,6 +148,8 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
   const fingerprints = fieldOf(parsed, "fingerprints");
   const categories = fieldOf(parsed, "categories");
   const actor = fieldOf(parsed, "actor");
+  const named = fieldOf(parsed, "endedMoves");
+  const endedMoves = endedMovesOf(named);
   if (
     typeof personId !== "string" ||
     (eventId !== undefined && typeof eventId !== "string") ||
@@ -155,10 +157,11 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
     (reason !== undefined && !isReason(reason)) ||
     (fingerprints !== undefined && !isTextList(fingerprints)) ||
     (categories !== undefined && categories !== null && !isTextList(categories)) ||
-    (actor !== undefined && typeof actor !== "string")
+    (actor !== undefined && typeof actor !== "string") ||
+    (named !== undefined && endedMoves === null)
   ) {
     throw new Error(
-      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, and "actor" only as a string`,
+      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, and "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids`,
     );
   }
   return {
@@ -169,6 +172,7 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
     ...(fingerprints === undefined ? {} : { fingerprints }),
     ...(categories === undefined ? {} : { categories }),
     ...(actor === undefined ? {} : { actor }),
+    ...(endedMoves === null ? {} : { endedMoves }),
   };
 };
 

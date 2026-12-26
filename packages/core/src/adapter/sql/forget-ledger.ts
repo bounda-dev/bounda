@@ -1,5 +1,6 @@
 import { adapterStoreOf } from "../../kernel/personal-data/forget-ledger.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
+import { endedMovesOf } from "../storage/ended-moves.ts";
 import {
   type ForgetLedger,
   type ForgetLedgerEntry,
@@ -35,6 +36,7 @@ const COLUMNS = [
   "committed",
   "reached",
   "applied_again",
+  "ended_moves",
   "landed",
 ] as const;
 // Within the hundred parameters a Durable Object's SQLite binds to one statement.
@@ -133,6 +135,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "landed" BIGINT NOT NULL DEFAULT 0,
     "applied_again" TEXT,
     "actor" TEXT,
+    "ended_moves" TEXT,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -473,6 +476,21 @@ export const forgetLedgerImplementationStatement: ForgetLedgerImplementationStat
   // A quote inside a JSON string is escaped, so only a key reads `"implementation":`.
   `DELETE FROM ${table} WHERE "disclosure" LIKE '{%}' AND "disclosure" NOT LIKE '%"implementation":%'`;
 
+export interface ForgetLedgerEndedMovesStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The twentieth version: what moves had ended under the keys a forgetting names, as a JSON array,
+ * `NULL` for an entry that names none, which every entry written before does.
+ * SQLite has no `IF NOT EXISTS` there, so its caller runs it only on a table without the column.
+ */
+export const forgetLedgerEndedMovesStatement: ForgetLedgerEndedMovesStatementFunction = (
+  table,
+  { name },
+) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"ended_moves" TEXT`;
+
 // One entry per event, committed when any of its appends is, with the change of restrictions the
 // first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {
@@ -518,6 +536,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
       `The forget ledger's entry ${String(row.event_id)} records an application it cannot read`,
     );
   }
+  const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves ?? null)));
   return {
     ...entry,
     ...(Array.isArray(fingerprints) ? { fingerprints: fingerprints.map(String) } : {}),
@@ -528,10 +547,11 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(Number(row.committed) === 0 ? { committed: false as const } : {}),
     ...(reached === null ? {} : { reached }),
     ...(appliedAgain === null ? {} : { appliedAgain }),
+    ...(endedMoves === null ? {} : { endedMoves }),
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves"`;
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
@@ -618,6 +638,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   committed,
                   reached,
                   appliedAgain,
+                  endedMoves,
                 },
                 row,
               ) => [
@@ -641,6 +662,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                       forgottenAt: appliedAgain.forgottenAt,
                       ...(appliedAgain.committed === true ? { committed: true } : {}),
                     }),
+                endedMoves === undefined ? null : JSON.stringify(endedMoves),
                 first + start + row,
               ],
             ),

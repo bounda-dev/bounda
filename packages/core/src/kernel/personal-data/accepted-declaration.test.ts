@@ -1004,7 +1004,50 @@ describe("a field moved to another category", () => {
     const { behind, ...place } = field as AcceptedField;
     expect(behind).toEqual({ audits: "orders" });
     // The copy never held any of it there.
-    expect(await fieldOf({ storage })).toEqual(place);
+    expect(await fieldOf({ storage })).toEqual({
+      ...place,
+      before: [before[0], { ...before[1], fromLedger: true }, { ...before[2], fromLedger: true }],
+      fromLedger: true,
+    });
+  });
+
+  it("says a place is from the ledger in the write that takes it, and of none it accepted itself", async () => {
+    const { storage, ledger } = await opened(["orders", "audits"]);
+    const wrote: (AcceptedField | undefined)[] = [];
+    const watched: Storage = {
+      ...storage,
+      transact: (work) =>
+        storage.transact((transaction) =>
+          work({
+            ...transaction,
+            acceptedDeclaration: {
+              ...transaction.acceptedDeclaration,
+              put: async (declaration) => {
+                wrote.push(acceptedFieldOf(declaration, FIELD));
+                await transaction.acceptedDeclaration.put(declaration);
+              },
+            },
+          }),
+        ),
+    };
+    await at(marking("orders", "2y"), { storage: watched, ledger }).settle();
+    const restore = await copyOf({ storage });
+    await at(marking("audits", "2y"), { storage: watched, ledger }, days(1)).settle();
+    // Nor when it starts again, or its ledger is another.
+    await at(marking("audits", "2y"), { storage: watched, ledger }, days(2)).settle();
+    const replaced = await memory().createForgetLedger({ tenant: "default" });
+    await at(marking("audits", "2y"), { storage: watched, ledger: replaced }, days(3)).settle();
+    await at(marking("orders", "2y"), { storage: watched, ledger: replaced }, days(4)).settle();
+    expect(wrote.length).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(wrote)).not.toContain("fromLedger");
+    wrote.length = 0;
+    await restore();
+    await at(marking("audits", "2y"), { storage: watched, ledger }, days(5)).settle();
+    expect(wrote.length).toBeGreaterThan(0);
+    for (const field of wrote) {
+      expect(field).toMatchObject({ acceptedAt: days(1).now, fromLedger: true });
+      expect(field?.before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
+    }
   });
 
   it("was, for a forgetting, where it was accepted to be last when that was asked for", () => {
@@ -1505,9 +1548,10 @@ describe("a field moved to another category", () => {
     expect(await fieldOf({ storage })).toEqual({
       categories: ["audits", "orders"],
       acceptedAt: days(2).now,
+      fromLedger: true,
       before: [
         { categories: ["orders"], acceptedAt: START },
-        { categories: ["audits"], acceptedAt: days(1).now },
+        { categories: ["audits"], acceptedAt: days(1).now, fromLedger: true },
       ],
     });
   });
@@ -1526,8 +1570,8 @@ describe("a field moved to another category", () => {
       acceptedAt: days(3).now,
       before: [
         { categories: ["orders"], acceptedAt: START },
-        { categories: ["audits"], acceptedAt: days(1).now },
-        { categories: ["audits", "orders"], acceptedAt: days(2).now },
+        { categories: ["audits"], acceptedAt: days(1).now, fromLedger: true },
+        { categories: ["audits", "orders"], acceptedAt: days(2).now, fromLedger: true },
       ],
       unanswered: true,
     });
@@ -1589,10 +1633,16 @@ describe("a field moved to another category", () => {
     const { fields } = (await storage.acceptedDeclaration.get()) ?? {};
     expect(fields?.[ADDR]).toEqual({
       ...went,
+      fromLedger: true,
       before: [{ categories: ["orders"], acceptedAt: START }],
       behind: { orders: "audits" },
     });
-    expect(fields?.[ADDRESS]).toEqual({ ...address, behind: { orders: "books" } });
+    expect(fields?.[ADDRESS]).toEqual({
+      ...address,
+      fromLedger: true,
+      before: [address.before[0], { ...went, fromLedger: true }],
+      behind: { orders: "books" },
+    });
   });
 
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
@@ -1758,7 +1808,7 @@ describe("a field moved to another category", () => {
     });
     await restore();
     await at(marking("audits", "2y"), { storage, ledger: earlier }, days(2)).settle();
-    expect(await fieldOf({ storage })).toEqual({ ...place, before });
+    expect(await fieldOf({ storage })).toEqual({ ...place, fromLedger: true, before });
     expect(before).toEqual([{ categories: ["orders"], acceptedAt: START }]);
   });
 
@@ -1842,7 +1892,7 @@ describe("a field moved to another category", () => {
         ]),
         ended,
       })?.fields?.[FIELD] ?? field;
-    const at = (field: AcceptedField, schemaVersion?: number): readonly number[] =>
+    const goneTo = (field: AcceptedField, schemaVersion?: number): readonly number[] =>
       [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
         (position) =>
           categoryAt({
@@ -1862,9 +1912,9 @@ describe("a field moved to another category", () => {
       expect(other).toEqual({ ...moved, walked: 6, skipped: left(2, 5, 2) });
       const past = walk(other, 6, 8, { waiting: 2 });
       expect(past).toEqual({ ...moved, walked: 8, skipped: left(2, 5, 2) });
-      expect(at(past)).toEqual([1, 6, 7, 8]);
-      expect(at(past, 2)).toEqual([1, 6, 7, 8]);
-      expect(at(past, 3)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(goneTo(past)).toEqual([1, 6, 7, 8]);
+      expect(goneTo(past, 2)).toEqual([1, 6, 7, 8]);
+      expect(goneTo(past, 3)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
       const back = walk(past, 1, 4);
       expect(back).toEqual({ ...moved, walked: 8, skipped: left(5, 5, 2) });
@@ -1878,6 +1928,49 @@ describe("a field moved to another category", () => {
       expect(walk(back, 4, 8)).toEqual({ ...moved, walked: 8 });
       const { behind: _, ...place } = moved;
       expect(walk(past, 0, 8, {}, true)).toEqual({ ...place, walked: 8 });
+    });
+
+    it("says a place came from the ledger until a walk ends, with values it leaves waiting too", async () => {
+      const told: AcceptedField = {
+        ...moved,
+        walked: 8,
+        fromLedger: true,
+        before: [
+          ...(moved.before ?? []),
+          { categories: ["orders"], acceptedAt: START, fromLedger: true },
+        ],
+      };
+      expect(walk(told, 8, 9)).toEqual({ ...told, walked: 9 });
+      const { fromLedger: _, behind: left, ...place } = told;
+      const before = [...(moved.before ?? []), { categories: ["orders"], acceptedAt: START }];
+      expect(walk(told, 0, 8, {}, true)).toEqual({ ...place, before });
+      const { storage, ledger } = await opened(["orders", "audits"]);
+      await at(marking("audits", "2y"), { storage, ledger }).settle();
+      const { categories = {} } = (await storage.acceptedDeclaration.get()) ?? {};
+      // As another field waits to leave the category, what is in it stays, and nothing else changes.
+      const other = "event:customer.ordered:other";
+      const waiting = walkedFields({
+        declaration: {
+          categories,
+          fields: {
+            [FIELD]: told,
+            [other]: { categories: ["audits", "orders"], acceptedAt: START },
+          },
+        },
+        categories: {
+          ...marking("orders"),
+          fields: new Map([
+            ...marking("orders").fields,
+            [other, { name: "customer.ordered.other", category: "orders" }],
+          ]),
+        },
+        from: 0,
+        through: 8,
+        waiting: 0,
+        skipped: new Map(),
+        ended: true,
+      });
+      expect(waiting?.fields?.[FIELD]).toEqual({ ...place, before, behind: left });
     });
 
     it("tells none up to where it goes on from, of one left before, and keeps what it told", () => {

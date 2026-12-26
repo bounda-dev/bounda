@@ -1,3 +1,4 @@
+import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -12,8 +13,10 @@ import {
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { olderCommandShapeOf } from "./command-shapes.ts";
+import { endedCommandId } from "./ended-moves.ts";
 import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { type OlderShape, olderShapeOf } from "./older-shapes.ts";
@@ -32,6 +35,8 @@ export type Held = Readonly<Record<string, unknown>>;
 // An event, a scheduled command or the dead letter of one, as what places the values it holds reads
 // it.
 export interface HeldRecord {
+  // As the note of what a move ended names it.
+  readonly id: string;
   // What the ids of its fields start with.
   readonly owner: string;
   readonly marks: PersonalMarks;
@@ -69,6 +74,7 @@ export const eventRecord: EventRecordFunction = ({ aggregates, processes }, even
   const held = process === null ? event.payload : lifecycleStateOf(event.payload);
   if (marks === undefined || marks === null || !isRecord(held)) return null;
   return {
+    id: event.id,
     owner,
     marks,
     held,
@@ -94,6 +100,7 @@ const commandRecord: CommandRecordFunction = ({ aggregates }, stored, payload) =
   if (of === undefined || marks === null || !isRecord(payload)) return null;
   if (stored.schemaVersion > of.command.schemaVersion) return null;
   return {
+    id: endedCommandId(stored.dedupeKey),
     owner: commandOwner(of),
     marks,
     held: payload,
@@ -119,3 +126,18 @@ export const letterRecord = (
   letter.kind === "scheduled"
     ? commandRecord(declared, letterCommandOf(letter), letter.payload)
     : null;
+
+export interface HoldsCommandFunction {
+  (
+    transaction: Pick<StorageTransaction, "scheduler">,
+    dedupeKey: string,
+    payload: unknown,
+  ): Promise<boolean>;
+}
+
+// Whether a command is stored as it was just written again: one that ran or was replaced since it
+// was read is left as it is.
+export const holdsCommand: HoldsCommandFunction = async ({ scheduler }, dedupeKey, payload) => {
+  const stored = await scheduler.get(dedupeKey);
+  return stored !== null && sameValueText(stored.command.payload) === sameValueText(payload);
+};

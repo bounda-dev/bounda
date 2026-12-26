@@ -1,7 +1,10 @@
 import type { GdprRecipient, RecipientLaws } from "@bounda-dev/core";
 import type {
+  AcceptedField,
+  AcceptedFieldPlace,
   DeclaredRecipient,
   Disclosure,
+  EndedMove,
   EventStore,
   ForgottenRecipient,
   IdempotencyStore,
@@ -122,9 +125,21 @@ describe("an adapter of your own", () => {
     expectTypeOf<PersonalKeyStore["supersede"]>().parameters.toEqualTypeOf<
       [person: string, from: StoredPersonalKey, to: SupersedingKey]
     >();
+    expectTypeOf<PersonalKeyStore["noteEnded"]>().parameters.toEqualTypeOf<
+      [person: string, fingerprint: string, endedMoves: readonly EndedMove[]]
+    >();
     expectTypeOf<SubscriberFailureStore["reseal"]>().parameters.toEqualTypeOf<
       [subscriber: string, failure: ResealedSubscriberFailure]
     >();
     expectTypeOf(isRetainedKey).toEqualTypeOf<IsRetainedKeyFunction>();
+  });
+
+  it("keeps a place of a field put before Bounda told which came from the forget ledger", () => {
+    expectTypeOf<{
+      readonly categories: readonly ["orders"];
+      readonly acceptedAt: string;
+    }>().toExtend<AcceptedFieldPlace>();
+    expectTypeOf<AcceptedFieldPlace["fromLedger"]>().toEqualTypeOf<true | undefined>();
+    expectTypeOf<AcceptedField["fromLedger"]>().toEqualTypeOf<true | undefined>();
   });
 });

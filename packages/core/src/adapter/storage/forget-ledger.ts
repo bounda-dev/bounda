@@ -11,6 +11,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { RecipientLaws } from "../../modules/recipient.ts";
 import { codePointOrder } from "../sql/order.ts";
+import type { EndedMove } from "./ended-moves.ts";
 import { storedRecipientLawsOf } from "./recipient-laws.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
@@ -156,6 +157,14 @@ export interface ForgetLedgerEntry {
    * by the reconciliation of a copy taken before then too, and pruned `keepFor` after its own time.
    */
   readonly appliedAgain?: ForgetLedgerAppliedAgain;
+  /**
+   * Present on a forgetting of keys under which values had already ended before it: when a field
+   * moves to another category, a value of it past its days by then is destroyed rather than moved.
+   * It names each of those moves and what held the values it ended, and a database restored from
+   * before it ends the same ones, whatever their field's category since. An entry without it is
+   * applied to what its keys seal where their fields were at `forgottenAt`, and to nothing else.
+   */
+  readonly endedMoves?: readonly EndedMove[];
 }
 
 /**

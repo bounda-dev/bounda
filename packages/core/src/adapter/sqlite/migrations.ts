@@ -18,6 +18,7 @@ import {
   forgetLedgerCommittedStatement,
   forgetLedgerDefaultTenantStatements,
   forgetLedgerDisclosureStatement,
+  forgetLedgerEndedMovesStatement,
   forgetLedgerFenceStatement,
   forgetLedgerFenceTableFor,
   forgetLedgerImplementationStatement,
@@ -49,7 +50,7 @@ import {
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "../sql/personal-categories.ts";
-import { supersededKeysTableStatements } from "../sql/personal-key-store.ts";
+import { endedMovesStatement, supersededKeysTableStatements } from "../sql/personal-key-store.ts";
 import {
   disclosuresTableStatement,
   forgottenRecipientsTableStatement,
@@ -520,6 +521,13 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
         }
       },
     },
+    {
+      version: 24,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, tables.personalKeys)).has("ended_moves")) return;
+        await tx.run(endedMovesStatement(tables.personalKeys, sqliteDialect), []);
+      },
+    },
   ],
 });
 
@@ -701,6 +709,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       },
     },
     { version: 19, migrate: (tx) => tx.run(forgetLedgerImplementationStatement(table), []) },
+    {
+      version: 20,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("ended_moves")) return;
+        await tx.run(forgetLedgerEndedMovesStatement(table, sqliteDialect), []);
+      },
+    },
   ],
 });
 

@@ -1449,7 +1449,7 @@ const rewritingIn = (
     const opened = await plan.opened(keys.open);
     const chosen = await chosenFor(
       opened.sealing,
-      sealedBeforeIn(transaction, () => eventOwner(declared, event)),
+      sealedBeforeIn(transaction, () => eventOwner(declared, event), event.id),
       (category, before) => keys.event(plan.person, category, event.position, before),
     );
     return opened.seal(keyOfChosen(chosen));
@@ -1577,6 +1577,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     return { held: parts.held };
   }
   await transaction.eventStore.reseal(resealed.map(({ done }) => done.written));
+  await resealKeys.noteEnded();
   const events = resealed.map(({ target, done }) => redactedEventOf(args, target, done));
   // A snapshot folded from the old value would hand it to the next command. A process keeps none.
   const streams = new Map(
