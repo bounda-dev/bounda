@@ -1864,7 +1864,7 @@ describe("the intention a forgetting records first", () => {
     ]);
   });
 
-  it("commits again a forgetting the retention made only while the retention would still forget the person", async () => {
+  it("commits again a forgetting the retention made only while the retention would have forgotten the person when it was made", async () => {
     const forgottenWith = async (retention?: "1h" | "2h") => {
       const storage = memory();
       const ledgerAdapter = memory();
@@ -1888,7 +1888,7 @@ describe("the intention a forgetting records first", () => {
       await first.runUntilIdle();
       await first.stop();
       const retained = (person: string): ForgetLedgerEntry => ({
-        ...entry(person, `retained-${person}`, LOST),
+        ...entry(person, `retained-${person}`, new Date(START.getTime() + 80 * 60_000)),
         reason: "retention",
       });
       await (await opened(ledgerAdapter)).append([retained("c-1"), retained("c-2")]);
@@ -1905,6 +1905,61 @@ describe("the intention a forgetting records first", () => {
       ["retained-c-1", "retention"],
       ["retained-c-2", "retention"],
     ]);
+  });
+
+  it("leaves to the retention's own sweep, by all the activity the database holds, a person idle past it only since a forgetting it made", async () => {
+    const MINUTE = 60_000;
+    const minutes = (after: number) => new Date(START.getTime() + after * MINUTE);
+    const forgottenAfter = async (made: Date, returns: readonly number[]) => {
+      const storage = memory();
+      const ledgerAdapter = memory();
+      const config = {
+        storage,
+        runtime: {
+          personalData: { retention: "1h" as const, forgetLedger: { store: ledgerAdapter } },
+        },
+      };
+      const clock = createFixedClock(START);
+      const first = await createApp({ registry, config, clock });
+      const commands = first.commands as unknown as Record<
+        string,
+        (payload: { customerId: string; name: string }) => Promise<unknown>
+      >;
+      for (const after of [0, ...returns]) {
+        clock.set(minutes(after));
+        await commands.registerCustomer?.({ customerId: "c-1", name: "Ada" });
+        await first.runUntilIdle();
+      }
+      await first.stop();
+      await (await opened(ledgerAdapter)).append([
+        { ...entry("c-1", "retained", made), reason: "retention" },
+      ]);
+      const forgettings = async (app: typeof first) =>
+        (await app.events.read({ limit: 100 }))
+          .filter((event) => event.type === "PersonalDataForgotten")
+          .map((event) => [
+            event.id === "retained" ? "entry" : "sweep",
+            (event.payload as PersonalDataForgottenPayload).reason,
+          ]);
+      clock.set(minutes(90));
+      const later = await createApp({ registry, config, clock });
+      stops.push(() => later.stop());
+      const started = await forgettings(later);
+      await later.runUntilIdle();
+      return [started, await forgettings(later)];
+    };
+    const swept = [["sweep", "retention"]];
+    const applied = [["entry", "retention"]];
+    // Made once the person was an hour idle.
+    expect(await forgottenAfter(minutes(70), [])).toEqual([applied, applied]);
+    // Made before they were, as by a database that lacks activity this one holds.
+    expect(await forgottenAfter(minutes(50), [])).toEqual([[], swept]);
+    // Active again since, and idle too short a time for the sweep.
+    expect(await forgottenAfter(minutes(70), [80])).toEqual([[], []]);
+    // Active before it was made, and past the hour today.
+    expect(await forgottenAfter(minutes(70), [25])).toEqual([[], swept]);
+    // Made by a clock ahead of this one, before the person is due here.
+    expect(await forgottenAfter(minutes(150), [40])).toEqual([[], []]);
   });
 });
 

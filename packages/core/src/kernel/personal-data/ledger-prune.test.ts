@@ -993,10 +993,11 @@ describe("pruning intentions nothing applies, with no app running", () => {
     }
   });
 
-  it("removes a retention's intention whose keys the retention would not forget now, as the app's retention reads them", async () => {
+  it("removes a retention's intention whose keys the retention would not have forgotten then, as the app's retention reads them", async () => {
     const idle = (days: number) => ({
       ...key("f-1", "contact"),
-      lastActiveAt: new Date(NOW.getTime() - days * DAY).toISOString(),
+      // Before the intention, which `pruneIntention` dates `at(3)`.
+      lastActiveAt: at(3 + days),
     });
     const only = (category: string | null): StoredRestriction => ({
       ground: "accuracy-contested",
@@ -1013,7 +1014,7 @@ describe("pruning intentions nothing applies, with no app running", () => {
       [{ categories: ["contact"] }, { keys: [idle(31)], restrictions: [only(null)] }, REMOVED],
       [{ categories: ["contact"] }, { keys: [idle(31)], restrictions: [only("default")] }, KEPT],
       // The person as a whole, under the app's retention, which this app does not set.
-      [{ categories: null }, { keys: [idle(31)], person: { lastActiveAt: at(40) } }, REMOVED],
+      [{ categories: null }, { keys: [idle(31)], person: { lastActiveAt: at(43) } }, REMOVED],
     ] as const) {
       expect(await pruneIntention({ reason: "retention", ...intention }, args)).toEqual(expected);
     }

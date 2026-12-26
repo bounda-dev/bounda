@@ -185,9 +185,11 @@ no [restore](/personal-data/restores/) for it.
 
 - **A `forget` that rejected after its intention was written** still forgets the person then.
   Calling it again forgets them at once, and is never an error.
-- **A forgetting the retention made** is committed only while the retention would still forget the
-  person, read on the database as it is then. Someone who came back, or whose processing was
-  restricted, keeps their data.
+- **A forgetting the retention made**, by this database or by another on the same ledger, is
+  committed only if the retention would have forgotten the person when it was made, by all the
+  activity this database holds now. Someone who came back, or whose processing was restricted, keeps
+  their data. Who became due only since is left to this database's own
+  [retention](/personal-data/retention/).
 - **A young intention waits.** The reconciliation leaves one younger than a minute
   (`FORGET_LEDGER_GRACE_MS`, from `@bounda-dev/core`) to the next, due once it is old enough: its
   forgetting may still be committing, with its own actor. After a restore the instances find, the

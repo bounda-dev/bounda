@@ -151,7 +151,7 @@ stands where the intention was written or further, and
 | Entry | It can no longer apply when |
 | --- | --- |
 | A forgetting | The person holds no key it covers and names, as the app's categories read them |
-| A forgetting for inactivity | The retention would not forget them now |
+| A forgetting for inactivity | The retention would not have forgotten them when it was made, by the activity the database holds |
 | A lift of restrictions, or its announcement | The ledger never read its commit, which nothing makes again |
 | A redaction | No field it names holds a value the person's keys still open |
 
