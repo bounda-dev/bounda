@@ -817,15 +817,44 @@ type PerLawFormFault<
               ? RefusedUnderName<At, Field, Value, Named[number]>
               : `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Unnamed>} unanswered: add ${Joined<Unnamed>}, or otherwise for the laws not named`
           : never
-        : `${At} gives otherwise for its ${Written<Field>} and names no law: give the value alone`
+        : "otherwise" extends keyof Value
+          ? `${At} gives otherwise for its ${Written<Field>} and names no law: give the value alone${Has extends readonly [PrivacyLaw] ? "" : ` if every law admits it, or one per law, { ${Listed<Has>} }`}`
+          : `${At} gives its ${Written<Field>} per law and names no law: give one under ${Joined<Has>}`
       : UnsaidFault<At, Field, Unsaid<Value, Has[number]>>
     : NoNotionFault<At, Field, Exclude<keyof Value, Has[number] | "otherwise"> & string, Unasked>
   : StrayFault<At, Field, Exclude<keyof Value, Laws[number] | "otherwise"> & string, Laws, Has>;
 
+// The fields whose value is an object, by its one key, as the start knows them.
+interface OwnKeys {
+  readonly special: "condition";
+  readonly criminal: "authority";
+}
+
+// The keys of the value that hold an object.
+type HoldingObject<Value> = {
+  [Key in keyof Value]-?: Value[Key] extends object ? Key : never;
+}[keyof Value];
+
+// Whether a value is given one per law, as the start tells it: every object is, but one of
+// `special` or `criminal` that names no law and holds none under a key other than the value's own.
+export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> = [
+  Value,
+] extends [object]
+  ? [Value] extends [readonly unknown[]]
+    ? false
+    : Field extends keyof OwnKeys
+      ? [
+          | Extract<keyof Value, Laws[number] | "otherwise">
+          | Exclude<HoldingObject<Value>, OwnKeys[Field]>,
+        ] extends [never]
+        ? false
+        : true
+      : true
+  : false;
+
 // What a value says wrongly of the laws, by the name of what declares it, which the declaration's
-// own types, refusing it where the value is, do not give. An object is one per law when it has a
-// key that is `otherwise` or a law the app is under, as at the start; under one law it is refused
-// as such, since alone the value says the same.
+// own types, refusing it where the value is, do not give. Under one law, one per law is refused as
+// such, since alone the value says the same.
 export type PerLawFault<
   At extends string,
   Field extends AskedField,
@@ -833,13 +862,13 @@ export type PerLawFault<
   Laws extends readonly PrivacyLaw[],
   Unasked extends string = `has no ${Written<Field>} of its own`,
 > = Laws extends readonly [PrivacyLaw]
-  ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
-    ? never
-    : `${At} gives its ${Written<Field>} per law, and the app is under one: give the value alone`
+  ? IsPerLaw<Field, Value, Laws> extends true
+    ? `${At} gives its ${Written<Field>} per law, and the app is under one: give the value alone`
+    : never
   : Having<Laws, Field> extends infer Has extends readonly [PrivacyLaw, ...PrivacyLaw[]]
-    ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
-      ? AloneFault<At, Field, Value, Has>
-      : PerLawFormFault<At, Field, Value, Laws, Has, Unasked>
+    ? IsPerLaw<Field, Value, Laws> extends true
+      ? PerLawFormFault<At, Field, Value, Laws, Has, Unasked>
+      : AloneFault<At, Field, Value, Has>
     : never;
 
 // One of several faults, whichever: the compiler prints a single one as the sentence it is, and
@@ -904,9 +933,9 @@ type KeysGiven<
 type PerLawFaultsIn<Module> =
   LawsOf<Module> extends readonly [PrivacyLaw]
     ? [
-        Extract<
+        Exclude<
           KeysGiven<CategoriesOf<Module>, CategoryField> | KeysGiven<DecisionsOf<Module>, "ground">,
-          LawsOf<Module>[number] | "otherwise"
+          OwnKeys[keyof OwnKeys]
         >,
       ] extends [never]
       ? never

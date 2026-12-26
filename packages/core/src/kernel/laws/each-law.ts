@@ -15,8 +15,6 @@ export interface GivenEachLawArgs {
   // The laws that answer for the field, where they are not those that have a notion of it, and
   // what a law that does not is said to do, as `takes none in DE`.
   readonly asked?: { readonly laws: readonly Law[]; readonly unasked: string };
-  // For a field no value of which is an object: an object is one per law whatever its keys.
-  readonly everyObjectPerLaw?: boolean;
 }
 
 export interface GivenEachLawFunction {
@@ -25,34 +23,54 @@ export interface GivenEachLawFunction {
 
 const OTHERWISE = "otherwise";
 
+// The fields whose value is an object, by its one key. Every other field's value is a word.
+const OWN_KEY: { readonly [Field in LawField]?: string } = {
+  special: "condition",
+  criminal: "authority",
+};
+
+interface IsPerLawArgs {
+  readonly given: Readonly<Record<string, unknown>>;
+  readonly own: string | undefined;
+  readonly declared: readonly string[];
+}
+
+const isPerLaw = ({ given, own, declared }: IsPerLawArgs): boolean =>
+  own === undefined ||
+  Object.entries(given).some(
+    ([key, value]) =>
+      key === OTHERWISE || declared.includes(key) || (key !== own && isRecord(value)),
+  );
+
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
- * has no notion of the field, or is not among those `asked`. An object is one per law when it has a
- * key that is `otherwise` or a law the app is under, or when `everyObjectPerLaw` says so. Throws
- * `ConfigurationError` for one given while the app is under one law, and for one that names a law
- * the app is not under or one that has no such notion, names none, leaves a law unanswered, by
- * leaving it out or by giving `undefined` for it, or gives an `otherwise` beside no law or that
- * answers for none, which the types would have refused.
+ * has no notion of the field, or is not among those `asked`. An object is one per law, whatever it
+ * names; that of `special` or `criminal`, whose value is an object, when it has a key that is
+ * `otherwise` or a law the app is under, or another than the value's own that holds an object.
+ * Throws `ConfigurationError` for one given while the app is under one law, and for one that is
+ * also given alone, names a law the app is not under or one that has no such notion, names none,
+ * leaves a law unanswered, by leaving it out or by giving `undefined` for it, or gives an
+ * `otherwise` beside no law or that answers for none, which the types would have refused.
  */
-export const givenEachLaw: GivenEachLawFunction = ({
-  given,
-  field,
-  laws,
-  at,
-  asked,
-  everyObjectPerLaw = false,
-}) => {
+export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, asked }) => {
   const having = asked?.laws ?? laws.filter((law) => law.fields.includes(field));
   const alone = (law: Law): unknown => (having.includes(law) ? given : undefined);
   if (!isRecord(given)) return alone;
   const names = Object.keys(given).filter((key) => key !== OTHERWISE);
   const declared = laws.map(({ name }) => name as string);
-  const perLaw = OTHERWISE in given || names.some((name) => declared.includes(name));
-  if (!perLaw && !everyObjectPerLaw) return alone;
+  const own = OWN_KEY[field];
+  if (!isPerLaw({ given, own, declared })) return alone;
   if (laws.length === 1) {
     throw new ConfigurationError(
       `${at} gives its ${field} per law, and the app is under one: give the value alone`,
+    );
+  }
+  const eachOf = (value: string): string =>
+    `{ ${having.map(({ name }) => `${name}: ${value}`).join(", ")} }`;
+  if (own !== undefined && own in given) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} both alone, by ${own}, and per law: give the whole of it under each law's name, ${eachOf("{ … }")}`,
     );
   }
   const unknown = names.find((name) => !declared.includes(name));
@@ -82,7 +100,7 @@ export const givenEachLaw: GivenEachLawFunction = ({
   }
   if (names.length === 0) {
     throw new ConfigurationError(
-      `${at} gives otherwise for its ${field} and names no law: give the value alone`,
+      `${at} gives otherwise for its ${field} and names no law: give the value alone${having.length > 1 ? ` if every law admits it, or one per law, ${eachOf("…")}` : ""}`,
     );
   }
   const unnamed = having.filter(({ name }) => !names.includes(name)).map(({ name }) => name);
