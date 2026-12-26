@@ -67,8 +67,6 @@ const UNDER_THREE = {
   otherwise: '{ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }',
   untaken:
     '{ location: "in", safeguard: { gdpr: "certification", second: "treaty", third: "treaty" } }',
-  untakenBesideOtherwise:
-    '{ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty", third: "treaty" } }',
   unanswered: '{ location: "in", safeguard: { gdpr: "certification" } }',
 };
 
@@ -103,15 +101,12 @@ const UNDER_ONE = {
 const TAKEN = {
   noneTaken: '{ location: "in" }',
   unplaced: "{}",
-  everyLaws: '{ location: "in", safeguard: "standard-contractual-clauses" }',
   each: '{ location: "in", safeguard: { gdpr: "certification", second: "treaty" } }',
-  otherwise: '{ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }',
-  oneTakes: '{ location: "us", safeguard: "data-privacy-framework" }',
   oneTakesNamed: '{ location: "fedramp", safeguard: { gdpr: "data-privacy-framework" } }',
   // France is in the GDPR's territory, and second takes it for adequate.
   noLawTakes: '{ location: "fr" }',
   // Second takes one in Germany, and in the European Union, which is not France alone.
-  theOther: '{ location: "de", safeguard: "treaty" }',
+  theOther: '{ location: "de", safeguard: { second: "treaty" } }',
   theOthersArea: '{ location: "eu", safeguard: { second: "treaty" } }',
   anywhere: '{ location: "global", safeguard: { gdpr: "certification", second: "treaty" } }',
   partialOfEach: '{ location: "jp", safeguard: { gdpr: "appi", second: "bridge" } }',
@@ -119,6 +114,9 @@ const TAKEN = {
 
 const REFUSED = {
   whereNoLawTakes: '{ location: "fr", safeguard: "treaty" }',
+  everyLawsAlone: '{ location: "in", safeguard: "standard-contractual-clauses" }',
+  oneTakesAlone: '{ location: "us", safeguard: "data-privacy-framework" }',
+  otherwise: '{ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }',
   oneLawsAlone: '{ location: "in", safeguard: "certification" }',
   unanswered: '{ location: "in", safeguard: { gdpr: "certification" } }',
   occasional: '{ location: "in", safeguard: { gdpr: "certification", second: "exception" } }',
@@ -175,9 +173,9 @@ export type control = Expect<Same<AppSafeguardIn<"global">, StoreSafeguard>>;
 const ALIASES_UNDER_TWO = `${SAME}
 type Words = "standard-contractual-clauses" | "treaty";
 export type inFr = Expect<Same<AppSafeguardIn<"fr">, never>>;
-export type inEu = Expect<Same<AppSafeguardIn<"eu">, Words | { readonly second: Words }>>;
-export type inFedramp = Expect<Same<AppSafeguardIn<"fedramp">, "binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | "standard-contractual-clauses" | { readonly gdpr: "binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | "standard-contractual-clauses" }>>;
-export type carriesAlone = Expect<"standard-contractual-clauses" extends AppStoreSafeguard ? true : false>;
+export type inEu = Expect<Same<AppSafeguardIn<"eu">, { readonly second: Words }>>;
+export type inFedramp = Expect<Same<AppSafeguardIn<"fedramp">, { readonly gdpr: "binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | "standard-contractual-clauses" }>>;
+export type carriesAlone = Expect<"standard-contractual-clauses" extends AppStoreSafeguard ? false : true>;
 export type carriesEach = Expect<{ readonly gdpr: "certification"; readonly second: "treaty" } extends AppStoreSafeguard ? true : false>;
 export type control = Expect<"derogation" extends AppStoreSafeguard ? true : false>;
 `;
@@ -354,12 +352,23 @@ describe("what the compiler says of a store's options under the GDPR alone", () 
 });
 
 describe("what the compiler says of a store's options under two laws", () => {
-  it("takes one alone, one per law or none, by what each law takes where the store is kept", () => {
+  it("takes one per law or none, by what each law takes where the store is kept", () => {
     // The control: a derogation is no safeguard of a store, whatever the law.
     expect(refused("taken")).toEqual(["control"]);
   });
 
-  const BOTH = '"safeguard of a store kept where gdpr takes a safeguard, second takes a safeguard"';
+  const EACH = (laws: string, where: string, listed: string) =>
+    `'EachLaw<${laws}, "safeguard of a store kept where ${where}", "a store's safeguard rests on a rule or a contract of one law: give one per law, { ${listed} }">'`;
+  const BOTH = EACH(
+    '"gdpr" | "second"',
+    "gdpr takes a safeguard, second takes a safeguard",
+    "gdpr: …, second: …",
+  );
+  const GDPR_IN_US = EACH(
+    '"gdpr"',
+    "gdpr takes a safeguard or its own decision for US, second takes none",
+    "gdpr: …",
+  );
 
   it.each([
     [
@@ -370,22 +379,37 @@ describe("what the compiler says of a store's options under two laws", () => {
     [
       "a word alone that one law does not admit, and says what to write",
       "oneLawsAlone",
-      `Type '"certification"' is not assignable to type 'UnderSeveralLaws<["gdpr", "second"], ${BOTH}, "standard-contractual-clauses", "a store's safeguard is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }"> | undefined'.`,
+      `Type 'string' is not assignable to type ${BOTH}.`,
+    ],
+    [
+      "a word alone that every law admits, since each law's is its own",
+      "everyLawsAlone",
+      `Type 'string' is not assignable to type ${BOTH}.`,
+    ],
+    [
+      "a word alone where one law takes one, and names the law",
+      "oneTakesAlone",
+      `Type 'string' is not assignable to type ${GDPR_IN_US}.`,
     ],
     [
       "a law left unanswered, and names it",
       "unanswered",
-      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type 'EachLaw<"gdpr" | "second", ${BOTH}, "a key is a law the app is under, or otherwise for the laws not named">'.`,
+      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type ${BOTH}.`,
     ],
     [
-      "otherwise beside no law, and names a law it lacks",
+      "otherwise beside a law, and says what to write",
+      "otherwise",
+      `Object literal may only specify known properties, and 'otherwise' does not exist in type ${BOTH}.`,
+    ],
+    [
+      "otherwise beside no law, and says what to write",
       "otherwiseAlone",
-      `Property 'gdpr' is missing in type '{ otherwise: "treaty"; }' but required in type 'AndOtherwise<"gdpr", "second", ${BOTH}, "otherwise answers for the laws left out, and a law named is given a value, never undefined">'.`,
+      `Object literal may only specify known properties, and 'otherwise' does not exist in type ${BOTH}.`,
     ],
     [
-      "a law given undefined, and says a law named is given a value",
+      "a law given undefined, and names the words it takes",
       "undefinedUnder",
-      `Property 'otherwise' is missing in type '{ gdpr: "certification"; second: undefined; }' but required in type 'AndOtherwise<"gdpr", "second", ${BOTH}, "otherwise answers for the laws left out, and a law named is given a value, never undefined">'.`,
+      `Type 'undefined' is not assignable to type '"standard-contractual-clauses" | "treaty"'.`,
     ],
   ])("refuses %s", (_, name, declared) => {
     expect(said("refused", name)).toEqual([declared]);
@@ -414,12 +438,12 @@ describe("what the compiler says of a store's options under two laws", () => {
     [
       "one that names no law, and says what to write",
       "empty",
-      `Type '{}' is not assignable to type 'UnderSeveralLaws<["gdpr", "second"], ${BOTH}, "standard-contractual-clauses", "a store's safeguard is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }"> | undefined'.`,
+      `Type '{}' is missing the following properties from type ${BOTH}: gdpr, second`,
     ],
     [
       "one that names no law where one law takes one, by the law it lacks",
       "emptyForOne",
-      'Type \'{}\' is not assignable to type \'"binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | "standard-contractual-clauses" | { readonly gdpr: "binding-corporate-rules" | "certification" | "code-of-conduct" | "data-privacy-framework" | "standard-contractual-clauses"; readonly second?: NoSafeguard<...>; } | undefined\'.',
+      `Property 'gdpr' is missing in type '{}' but required in type ${GDPR_IN_US}.`,
     ],
     [
       "one that names no law without a location",
@@ -440,7 +464,7 @@ describe("what the compiler says of a store's options under two laws", () => {
 
   const TOLD = (key: string, word: string, admitted: string) => [
     `The types of 'safeguard.${key}' are incompatible between these types.`,
-    `Type '"${word}"' is not assignable to type '${admitted} | undefined'.`,
+    `Type '"${word}"' is not assignable to type '${admitted}'.`,
   ];
 
   it.each([
@@ -508,18 +532,17 @@ describe("what the compiler says of a store's options under three laws, one of w
   const UNTAKEN =
     "Type '\"treaty\"' is not assignable to type '\"none: third takes none for a store kept there\"'.";
 
-  it("takes one under each law that takes one, and otherwise for those of them not named", () => {
-    expect(refused("three")).toEqual(["unanswered", "untaken", "untakenBesideOtherwise"]);
+  it("takes one under each law that takes one, and none under otherwise", () => {
+    expect(refused("three")).toEqual(["otherwise", "unanswered", "untaken"]);
   });
 
-  it("tells the law that takes none so under its name, beside otherwise too", () => {
+  it("tells the law that takes none so under its name", () => {
     expect(said("three", "untaken")).toEqual([UNTAKEN]);
-    expect(said("three", "untakenBesideOtherwise")).toEqual([UNTAKEN]);
   });
 
-  it("still names a law left unanswered, and otherwise", () => {
+  it("still names a law left unanswered", () => {
     expect(said("three", "unanswered")).toEqual([
-      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type 'EachLaw<"gdpr" | "second", ${TWO_TAKE}, "a key is a law the app is under, or otherwise for the laws not named">'.`,
+      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type 'EachLaw<"gdpr" | "second", ${TWO_TAKE}, "a store's safeguard rests on a rule or a contract of one law: give one per law, { gdpr: …, second: … }">'.`,
     ]);
   });
 });
@@ -532,8 +555,9 @@ describe("what placementOf takes", () => {
     ]);
   });
 
-  it("takes under two laws the options whole, a definition's two, and one alone or per law", () => {
+  it("takes under two laws the options whole, a definition's two, and one per law, never alone", () => {
     expect(refused("placedUnderTwo")).toEqual([
+      "alone",
       "noLocation",
       "noSafeguard",
       "noWord",

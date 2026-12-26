@@ -142,7 +142,7 @@ the organisations on its list. Naming it says you verified that Cloudflare is on
 - **The app refuses to start** on a keeper under another legal regime without the safeguard it takes, and
   on one under `storage`'s with a safeguard. The types take a `safeguard` only beside a `jurisdiction` in
   the United States.
-- **Under two laws or more** a keeper's `safeguard`, and a Workers KV store's, can be given
+- **Under two laws or more** a keeper's `safeguard`, and a Workers KV store's, is given
   [one per law](/personal-data/transfers/#under-several-laws), as any store's.
 - **Choose before the first keeper exists**, as for the objects. A tenant whose key is reached in a new
   jurisdiction finds none there. To move keepers that exist, name the ones they leave as

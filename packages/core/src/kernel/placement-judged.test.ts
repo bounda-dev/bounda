@@ -174,10 +174,10 @@ describe("a store's placement under several laws", () => {
     expect(judge(laws, { location: "us" })).toThrow(
       /^readModels\.search keeps its data in "us" without a safeguard, storage keeps the app's in "eu", and gdpr takes one for a store kept in "us": /,
     );
-    expect(judge(laws, { location: "us", safeguard: "pipeda" })).toThrow(
+    expect(judge(laws, { location: "us", safeguard: { gdpr: "pipeda" } })).toThrow(
       /^readModels\.search, under gdpr, keeps its data in "us" under the safeguard "pipeda", /,
     );
-    expect(judge(laws, { location: "us", safeguard: "trust" })).toThrow(
+    expect(judge(laws, { location: "us", safeguard: { gdpr: "trust" } })).toThrow(
       /^readModels\.search, under gdpr, declares the safeguard "trust", which is none of /,
     );
     expect(judge(laws, { location: "de" })).not.toThrow();

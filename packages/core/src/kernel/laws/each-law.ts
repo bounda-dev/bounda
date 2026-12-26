@@ -1,6 +1,11 @@
 import { describeNames } from "../../config/ports.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
-import type { LawField } from "../../modules/per-law.ts";
+import {
+  type LawField,
+  NORM_FIELDS,
+  type NormField,
+  RESTS_ON_ONE_LAW,
+} from "../../modules/per-law.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { Law } from "./law.ts";
 
@@ -44,6 +49,11 @@ const isPerLaw = ({ given, own, declared }: IsPerLawArgs): boolean =>
       (key !== own && isRecord(value) && (own in value || !(own in given))),
   );
 
+const isNormField = (field: LawField): field is NormField =>
+  NORM_FIELDS.some((norm) => norm === field);
+
+const ONE_LAW = `which ${RESTS_ON_ONE_LAW} and answers for no other`;
+
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
@@ -51,26 +61,50 @@ const isPerLaw = ({ given, own, declared }: IsPerLawArgs): boolean =>
  * names; that of `special` or `criminal`, whose value is an object, when it has a key that is
  * `otherwise` or a law the app is under, or another that holds such a value, or any object where the
  * value's own key is missing.
- * Throws `ConfigurationError` for one given while the app is under one law, and for one that is
+ * Throws `ConfigurationError`, under two laws or more, for a value given alone, or as `otherwise`,
+ * that rests on a rule or a contract of one law; for one per law while the app is under one; and
+ * for one that is
  * also given alone, names a law the app is not under or one that has no such notion, names none,
  * leaves a law unanswered, by leaving it out or by giving `undefined` for it, or gives an
  * `otherwise` beside no law or that answers for none, which the types would have refused.
  */
 export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, asked }) => {
   const having = asked?.laws ?? laws.filter((law) => law.fields.includes(field));
+  const own = OWN_KEY[field];
+  const eachOf = (value: string): string =>
+    `{ ${having.map(({ name }) => `${name}: ${value}`).join(", ")} }`;
+  const wordOf = (value: unknown): unknown =>
+    own !== undefined && isRecord(value) ? value[own] : value;
+  const quoted = (value: unknown): string => {
+    const word = wordOf(value);
+    return typeof word === "string" ? ` "${word}"` : "";
+  };
+  const restsOnOneLaw = (value: unknown, answering: readonly Law[]): boolean =>
+    isNormField(field) ||
+    answering.some(({ norms }) => norms[field]?.some((word) => word === wordOf(value)) ?? false);
   const alone = (law: Law): unknown => (having.includes(law) ? given : undefined);
-  if (!isRecord(given)) return alone;
+  const givenAlone = (): typeof alone => {
+    if (
+      laws.length > 1 &&
+      having.length > 0 &&
+      given !== undefined &&
+      restsOnOneLaw(given, having)
+    ) {
+      throw new ConfigurationError(
+        `${at} gives its ${field}${quoted(given)} alone, ${ONE_LAW}: give one per law, ${eachOf("…")}`,
+      );
+    }
+    return alone;
+  };
+  if (!isRecord(given)) return givenAlone();
   const names = Object.keys(given).filter((key) => key !== OTHERWISE);
   const declared = laws.map(({ name }) => name as string);
-  const own = OWN_KEY[field];
-  if (!isPerLaw({ given, own, declared })) return alone;
+  if (!isPerLaw({ given, own, declared })) return givenAlone();
   if (laws.length === 1) {
     throw new ConfigurationError(
       `${at} gives its ${field} per law, and the app is under one: give the value alone`,
     );
   }
-  const eachOf = (value: string): string =>
-    `{ ${having.map(({ name }) => `${name}: ${value}`).join(", ")} }`;
   if (own !== undefined && own in given) {
     throw new ConfigurationError(
       `${at} gives its ${field} both alone, by ${own}, and per law: give the whole of it under each law's name, ${eachOf("{ … }")}`,
@@ -96,6 +130,13 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
       `${at} gives its ${field} under ${empty} as undefined, which leaves ${empty} unanswered: give ${empty} a value`,
     );
   }
+  const unanswered = having.filter(({ name }) => !names.includes(name));
+  const unnamed = unanswered.map(({ name }) => name);
+  if (OTHERWISE in given && unnamed.length > 0 && restsOnOneLaw(said.get(OTHERWISE), unanswered)) {
+    throw new ConfigurationError(
+      `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf("…")}`,
+    );
+  }
   if (names.length === 0 && !(OTHERWISE in given)) {
     throw new ConfigurationError(
       `${at} gives its ${field} per law and names no law: give one under ${having.map(({ name }) => name).join(" and ")}`,
@@ -106,7 +147,6 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
       `${at} gives otherwise for its ${field} and names no law: give the value alone${having.length > 1 ? ` if every law admits it, or one per law, ${eachOf("…")}` : ""}`,
     );
   }
-  const unnamed = having.filter(({ name }) => !names.includes(name)).map(({ name }) => name);
   if (OTHERWISE in given && unnamed.length === 0) {
     throw new ConfigurationError(
       `${at} gives otherwise for its ${field}, while it names every law that has one: leave otherwise out`,
@@ -114,7 +154,7 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   }
   if (!(OTHERWISE in given) && unnamed.length > 0) {
     throw new ConfigurationError(
-      `${at} gives its ${field} under ${names.join(" and ")} and leaves ${unnamed.join(" and ")} unanswered: add ${unnamed.join(" and ")}, or otherwise for the laws not named`,
+      `${at} gives its ${field} under ${names.join(" and ")} and leaves ${unnamed.join(" and ")} unanswered: add ${unnamed.join(" and ")}${isNormField(field) ? "" : ", or otherwise for the laws not named"}`,
     );
   }
   if (OTHERWISE in given && said.get(OTHERWISE) === undefined) {

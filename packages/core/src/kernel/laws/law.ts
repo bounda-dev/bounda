@@ -1,7 +1,7 @@
 import type { DataLocation } from "../../modules/data-location.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { AppLawStatements, LawStatements, LawSubject } from "../../modules/law-statements.ts";
-import type { LawField } from "../../modules/per-law.ts";
+import type { LawField, NormField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode } from "../../modules/recipient.ts";
@@ -41,6 +41,10 @@ export interface ReadPlacementArgs extends ReadStoreSafeguardArgs {
   // How to keep the store where `storage` is, for the refusal.
   readonly fix: (storage: DataLocation) => string;
 }
+
+export type LawNorms = {
+  readonly [Field in Exclude<LawField, NormField>]?: readonly string[];
+};
 
 // A category as one law reads it: what the app declares of it whatever the law, with the values the
 // law's own `readCategory` gave of it.
@@ -104,6 +108,9 @@ export interface KeptUnderLaw {
 export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   // What it has a notion of among what a declaration may give one per law.
   readonly fields: readonly LawField[];
+  // Of the words it admits, those that rest on a rule of its own, by the field: under two laws or
+  // more, none is another law's too. Every value of `NORM_FIELDS` is one, and is not listed.
+  readonly norms: LawNorms;
   // Its values of a category that declares none, as the default one.
   readonly undeclared: Values;
   /**
@@ -163,6 +170,7 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
 export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly name: Name;
   readonly fields: readonly LawField[];
+  readonly norms: LawNorms;
   readonly undeclared: unknown;
   readonly readCategory: (args: ReadCategoryArgs) => unknown;
   readonly readDecision: (args: ReadDecisionArgs) => unknown;

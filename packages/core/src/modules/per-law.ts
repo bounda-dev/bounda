@@ -12,6 +12,16 @@ export type LawField = CategoryField | "ground" | "kind" | "safeguard";
 // Those a category gives.
 export type CategoryField = "basis" | "special" | "criminal" | "erasureExemption";
 
+// The fields whose every value rests on a rule or a contract of one law. Of the others, a law says in
+// its `norms` which of its words do.
+export const NORM_FIELDS = ["criminal", "erasureExemption", "safeguard"] as const;
+
+export type NormField = (typeof NORM_FIELDS)[number];
+
+// Why such a value is given under two laws or more by the law's name alone, as the types, the
+// generated check and the start say it.
+export const RESTS_ON_ONE_LAW = "rests on a rule or a contract of one law";
+
 // What a law takes where it has a decision for some recipients of the country alone.
 type OrItsOwn<Country extends string = string> = `a safeguard or its own decision for ${Country}`;
 
@@ -130,10 +140,30 @@ export type Having<
     : [Law, ...Having<More, Field>]
   : [];
 
-// What every law of `Law` admits: the intersection of their vocabularies.
+// The values of the field that rest on a rule of the law, by its `norms`.
+export type NormsOf<
+  Law extends PrivacyLaw,
+  Field extends AskedField,
+> = LawVocabularies[Law] extends { readonly norms: { readonly [Key in Field]: infer Norms } }
+  ? Norms
+  : never;
+
+type Without<Admitted, Norms> = Admitted extends object
+  ? {
+      readonly [Key in keyof Admitted]: Key extends keyof Norms
+        ? Exclude<Admitted[Key], Norms[Key]>
+        : Admitted[Key];
+    }
+  : Exclude<Admitted, Norms>;
+
+// What a law admits of a value given for others too: none that rests on a rule or a contract of one.
+type AdmitsForOthers<Law extends PrivacyLaw, Field extends AskedField> =
+  Written<Field> extends NormField ? never : Without<Admits<Law, Field>, NormsOf<Law, Field>>;
+
+// What every law of `Law` admits of a value given for all of them: the intersection of theirs.
 type EveryLawAdmits<Law extends PrivacyLaw, Field extends AskedField> = (
   Law extends unknown
-    ? (value: Admits<Law, Field>) => void
+    ? (value: AdmitsForOthers<Law, Field>) => void
     : never
 ) extends (value: infer Value) => void
   ? Value
@@ -141,7 +171,7 @@ type EveryLawAdmits<Law extends PrivacyLaw, Field extends AskedField> = (
 
 declare const unwritable: unique symbol;
 
-// A word of `special` or `criminal` given alone under several laws. `_Says` is there to be
+// A word given for several laws, inside `special` or under `otherwise`. `_Says` is there to be
 // printed where the compiler refuses a word; the symbol's type, which nothing can write, keeps the
 // alias's name on a single word, which alone would be printed bare.
 type AdmittedByEveryLaw<Words, _Says extends string> = Words | typeof unwritable;
@@ -150,20 +180,31 @@ type AdmittedByEveryLaw<Words, _Says extends string> = Words | typeof unwritable
 type WriteWhole<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Field} alone takes the words every law admits; to give one per law, give the whole of it under each: ${Field}: { ${Listed<Laws, "{ … }">} } or { ${Laws[0]}: { … }, otherwise: { … } }`;
+> = `a ${Declaring<Field>}'s ${Field} alone takes the words every law admits, and none that ${typeof RESTS_ON_ONE_LAW}; to give one per law, give the whole of it under each: ${Field}: { ${Listed<Laws, "{ … }">} } or { ${Laws[0]}: { … }, otherwise: { … } }`;
+
+// `Admitted` with each word inside it, where it is an object, told by what to write.
+type Told<Admitted, Says extends string> = Admitted extends object
+  ? { readonly [Key in keyof Admitted]: AdmittedByEveryLaw<Admitted[Key], Says> }
+  : Admitted;
 
 // What every law of `Laws` admits as `Field`, given alone.
-type Alone<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
-  EveryLawAdmits<Laws[number], Field> extends infer Admitted
-    ? Admitted extends object
-      ? {
-          readonly [Key in keyof Admitted]: AdmittedByEveryLaw<
-            Admitted[Key],
-            WriteWhole<Laws, Field>
-          >;
-        }
-      : Admitted
+type Alone<Laws extends readonly PrivacyLaw[], Field extends AskedField> = Told<
+  EveryLawAdmits<Laws[number], Field>,
+  WriteWhole<Laws, Field>
+>;
+
+// What `otherwise` gives the laws of `Law`. Of a field with words that rest on one law, each is told
+// why it is not among them; `kind` has none.
+type Rest<Law extends PrivacyLaw, Field extends AskedField> = Field extends "kind"
+  ? EveryLawAdmits<Law, Field>
+  : EveryLawAdmits<Law, Field> extends infer Admitted
+    ? [Admitted] extends [object]
+      ? Told<Admitted, OtherwiseSays>
+      : AdmittedByEveryLaw<Admitted, OtherwiseSays>
     : never;
+
+type OtherwiseSays =
+  `otherwise takes the words every law it answers for admits, and none that ${typeof RESTS_ON_ONE_LAW}: that goes under the law's name`;
 
 // The laws `Transfers` says take none.
 type TakingNone<Taking extends string> =
@@ -192,33 +233,34 @@ type Named<Law extends PrivacyLaw, Field extends AskedField> = [Law] extends [ne
       ? { readonly [Key in keyof Whole]: Whole[Key] }
       : never;
 
-type Answering<Law extends PrivacyLaw, Rest extends PrivacyLaw, Field extends AskedField> = Named<
-  Law,
-  Field
-> & {
-  readonly otherwise: EveryLawAdmits<Rest, Field>;
-} & { readonly [Each in Rest]?: never };
+type Answering<
+  Law extends PrivacyLaw,
+  Unnamed extends PrivacyLaw,
+  Field extends AskedField,
+> = Named<Law, Field> & {
+  readonly otherwise: Rest<Unnamed, Field>;
+} & { readonly [Each in Unnamed]?: never };
 
 // The compiler explains an object it refuses by the last member, sorted by name, that shares the
 // most keys with it, single objects before intersections. So both members are single objects,
 // `EachLaw` sorts after `AndOtherwise`, and an object that leaves a law unanswered is told the law
-// it lacks: `law-errors.test.ts` pins it. `_Or` and `_Says` are there to be printed: an object that
+// it lacks: `law-errors.test.ts` pins it. `_Says` is there to be printed: an object that
 // gives a law `undefined` is told by `AndOtherwise` that `otherwise` is missing, since the compiler
 // takes it for one that leaves the law out, and `_Says` is what it can be told there.
 type AndOtherwise<
   Law extends PrivacyLaw,
-  Rest extends PrivacyLaw,
+  Unnamed extends PrivacyLaw,
   Field extends AskedField,
   _Says extends
     string = "otherwise answers for the laws left out, and a law named is given a value, never undefined",
 > = {
-  readonly [Key in keyof Answering<Law, Rest, Field>]: Answering<Law, Rest, Field>[Key];
+  readonly [Key in keyof Answering<Law, Unnamed, Field>]: Answering<Law, Unnamed, Field>[Key];
 };
 
 type EachLaw<
   Law extends PrivacyLaw,
   Field extends AskedField,
-  _Or extends string = "a key is a law the app is under, or otherwise for the laws not named",
+  _Says extends string = "a key is a law the app is under, or otherwise for the laws not named",
 > = { readonly [Key in keyof Named<Law, Field>]: Named<Law, Field>[Key] };
 
 // Every way to name some of the laws and leave the rest, at least one, to `otherwise`.
@@ -226,17 +268,17 @@ type Otherwise<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
   Law extends PrivacyLaw = never,
-  Rest extends PrivacyLaw = never,
+  Unnamed extends PrivacyLaw = never,
 > = Laws extends readonly [
   infer Next extends PrivacyLaw,
   ...infer More extends readonly PrivacyLaw[],
 ]
-  ? Otherwise<More, Field, Law | Next, Rest> | Otherwise<More, Field, Law, Rest | Next>
+  ? Otherwise<More, Field, Law | Next, Unnamed> | Otherwise<More, Field, Law, Unnamed | Next>
   : [Law] extends [never]
     ? never
-    : [Rest] extends [never]
+    : [Unnamed] extends [never]
       ? never
-      : AndOtherwise<Law, Rest, Field>;
+      : AndOtherwise<Law, Unnamed, Field>;
 
 // The names of `Names` that are among `Name`, in their order.
 export type Among<Names extends readonly string[], Name> = Names extends readonly [
@@ -291,7 +333,13 @@ type Declaring<Field extends AskedField> = Field extends "ground"
 type Write<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits, or one per law: { ${Listed<Laws>} } or { ${Laws[0]}: …, otherwise: … }`;
+> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits${Field extends "kind" ? "" : ` and none of which ${typeof RESTS_ON_ONE_LAW}`}, or one per law: { ${Listed<Laws>} } or { ${Laws[0]}: …, otherwise: … }`;
+
+// The same of a field whose every value rests on one law.
+type WriteEach<
+  Laws extends readonly PrivacyLaw[],
+  Field extends AskedField,
+> = `a ${Declaring<Field>}'s ${Written<Field>} ${typeof RESTS_ON_ONE_LAW}: give one per law, { ${Listed<Laws>} }`;
 
 // `Every` and `_Says` are there to be printed: the words every law admits, and what to write.
 type UnderSeveralLaws<
@@ -301,19 +349,28 @@ type UnderSeveralLaws<
   _Says extends string = Write<Laws, Field>,
 > = Every | EachLaw<Laws[number], Field> | Otherwise<Laws, Field>;
 
+// Where one law of several has such a notion.
+type UnderOneOfThem<Has extends readonly PrivacyLaw[], Field extends AskedField> =
+  Written<Field> extends NormField
+    ? EachLaw<Has[number], Field, WriteEach<Has, Field>>
+    : AdmitsForOthers<Has[number], Field> | Named<Has[number], Field>;
+
 /**
  * A value of a law's vocabulary as a declaration gives it under `Laws`: alone, when
  * every law that has such a notion admits it, or, under two laws or more, one per law, under each
- * law's name, where `otherwise` answers for the laws not named. A law that has no such notion is
- * not named.
+ * law's name, where `otherwise` answers for the laws not named. Under two laws or more, one that
+ * rests on a rule or a contract of one law is given under that law's name alone. A law that has no
+ * such notion is not named.
  */
 export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
   Having<Laws, Field> extends infer Has extends readonly PrivacyLaw[]
     ? Has extends readonly [PrivacyLaw]
       ? Laws extends readonly [PrivacyLaw]
         ? Admits<Has[0], Field>
-        : Admits<Has[0], Field> | Named<Has[0], Field>
-      : UnderSeveralLaws<Has, Field>
+        : UnderOneOfThem<Has, Field>
+      : Written<Field> extends NormField
+        ? EachLaw<Has[number], Field, WriteEach<Has, Field>>
+        : UnderSeveralLaws<Has, Field>
     : never;
 
 /**

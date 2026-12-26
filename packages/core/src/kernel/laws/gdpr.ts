@@ -1,5 +1,5 @@
 import type { GdprSpecialCategories, GdprWithholding } from "../../modules/gdpr.ts";
-import type { ErasureExemption } from "../../modules/personal-data.ts";
+import { type ErasureExemption, GDPR_NORMS } from "../../modules/personal-data.ts";
 import {
   SPECIAL_CATEGORY_KINDS,
   type SpecialCategoryKind,
@@ -41,6 +41,7 @@ const WITHHELD: readonly GdprWithholding[] = [{ reason: "rights-of-others", arti
 // the laws Bounda's own tests bring beside it.
 export const gdprReading: GdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
+  norms: GDPR_NORMS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
   readCategory: gdprReadCategory,
   readDecision: gdprReadDecision,

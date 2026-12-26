@@ -555,6 +555,16 @@ describe("personalDataInventory", () => {
     const inventory = personalDataInventory({
       registry: {
         ...registry,
+        // Its recipient abroad gives one safeguard alone, which two laws do not take.
+        aggregates: {
+          customer: {
+            ...registry.aggregates.customer,
+            ports: {
+              ...registry.aggregates.customer?.ports,
+              mailer: { mailchimp: { default: {}, recipient: null } },
+            },
+          },
+        } as never,
         personalData: under(registry.personalData as never, [gdpr, second]),
       },
       config: {

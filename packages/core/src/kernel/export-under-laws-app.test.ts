@@ -32,6 +32,8 @@ const DECLARED = {
 
 const start = async (laws: readonly Law[]) => {
   const records: OnPersonalDataAccessArgs[] = [];
+  const clauses = "standard-contractual-clauses";
+  const safeguard = laws.length === 1 ? clauses : { gdpr: clauses };
   const { app } = await createTestApp({
     registry: {
       personalData: under(DECLARED as never, laws),
@@ -43,7 +45,7 @@ const start = async (laws: readonly Law[]) => {
       runtime: {
         personalData: {
           forgetLedger: {
-            store: memory({ location: "us", safeguard: "standard-contractual-clauses" }),
+            store: memory({ location: "us", safeguard: safeguard as never }),
           },
         },
       },

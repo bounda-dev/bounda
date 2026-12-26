@@ -10,16 +10,7 @@ import type {
 import type { LegalRegime } from "./data-location.ts";
 import type { PrivacyLaw } from "./law.ts";
 import type { AppLawStatements, LawStatements } from "./law-statements.ts";
-import type {
-  Admits,
-  AskedField,
-  Having,
-  Joined,
-  PerLaw,
-  SafeguardTo,
-  Transfers,
-  Written,
-} from "./per-law.ts";
+import type { Admits, Having, Joined, PerLaw, SafeguardTo, Transfers } from "./per-law.ts";
 import type {
   IsPerLaw,
   OneOf,
@@ -675,9 +666,19 @@ type RecipientDeclarationUnder<Laws extends readonly PrivacyLaw[]> = Laws extend
 
 // An alias of its own, which the compiler prints in place of its members: a recipient under each
 // group of countries of which the laws take the same.
-type RecipientByCountry<Laws extends readonly PrivacyLaw[]> = {
-  readonly [Taking in TakenSomewhere<Laws>]: RecipientTo<Laws, Taking>;
-}[TakenSomewhere<Laws>];
+type RecipientByCountry<Laws extends readonly PrivacyLaw[]> =
+  | {
+      readonly [Taking in TakenSomewhere<Laws>]: RecipientTo<Laws, Taking>;
+    }[TakenSomewhere<Laws>]
+  | Unwritable<Laws>;
+
+// A recipient nothing declares, since none is in `never`, as the stores' own: it takes any safeguard,
+// so that the compiler tells the recipients apart by `country` before it says what is wrong with the
+// one given: `recipient-errors.test.ts` pins it.
+interface Unwritable<Laws extends readonly PrivacyLaw[]> {
+  readonly country: never;
+  readonly safeguard?: string | { readonly [Key in Laws[number] | "otherwise"]?: unknown };
+}
 
 // What `Alike` has as its keys, behind a condition: the compiler reads the keys of a mapped type
 // country by country wherever it meets them, in this file too, where the laws are not known yet.
@@ -686,9 +687,10 @@ type TakenSomewhere<Laws extends readonly PrivacyLaw[]> =
 
 /**
  * `RecipientDeclaration` for the laws the project's `bounda.personal-data.ts` names, which is what
- * the generator's `Port.Recipient` is: its `kind` and its `safeguard` take what those laws admit,
- * alone and, under two laws or more, one per law, under each law's name, where `otherwise` answers
- * for the laws not named. A law is given a `safeguard` where it takes one: in a country outside its
+ * the generator's `Port.Recipient` is: its `kind` takes what those laws admit, alone and, under two
+ * laws or more, one per law, under each law's name, where `otherwise` answers for the laws not named.
+ * Its `safeguard` is alone under one law, and always one per law, never `otherwise`, under two or
+ * more, since each rests on a contract or a rule of one law. A law is given a `safeguard` where it takes one: in a country outside its
  * territory that it does not take for adequate as a whole. Under the GDPR alone it is
  * `RecipientDeclaration`.
  */
@@ -869,35 +871,31 @@ type UnderLawsFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared ext
             : never)
     :
         | (Declared extends { readonly kind: infer Kind }
-            ? PerLawFault<"recipient", "kind", Kind, Laws> | SoleFault<"kind", Kind, Laws>
+            ? PerLawFault<"recipient", "kind", Kind, Laws> | SoleKindFault<Kind, Laws>
             : never)
         | (Declared extends { readonly safeguard: infer Given }
             ? [Given] extends [undefined]
               ? Ungiven<Laws, Country>
               : Having<Laws, SafeguardTo<Transfers<Laws, Country>>> extends readonly []
                 ? `no law the app is under takes a safeguard in ${Country}, so recipient takes none: remove it`
-                : SafeguardFault<Given, Laws, Country>
+                : PerLawFault<
+                    "recipient",
+                    SafeguardTo<Transfers<Laws, Country>>,
+                    Given,
+                    Laws,
+                    `takes none in ${Country}`
+                  >
             : Ungiven<Laws, Country>)
   : never;
 
-type SafeguardFault<Given, Laws extends readonly PrivacyLaw[], Country extends CountryCode> =
-  | PerLawFault<
-      "recipient",
-      SafeguardTo<Transfers<Laws, Country>>,
-      Given,
-      Laws,
-      `takes none in ${Country}`
-    >
-  | SoleFault<SafeguardTo<Transfers<Laws, Country>>, Given, Laws>;
-
-// A word given alone that the one law answering for the field does not admit.
-type SoleFault<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> =
-  Having<Laws, Field> extends readonly [infer Law extends PrivacyLaw]
-    ? IsPerLaw<Field, Value, Laws> extends true
+// A kind given alone that the one law answering for it does not admit.
+type SoleKindFault<Value, Laws extends readonly PrivacyLaw[]> =
+  Having<Laws, "kind"> extends readonly [infer Law extends PrivacyLaw]
+    ? IsPerLaw<"kind", Value, Laws> extends true
       ? never
-      : Value extends Admits<Law, Field>
+      : Value extends Admits<Law, "kind">
         ? never
-        : `recipient gives its ${Written<Field>}${Quoted<Value>}, which ${Law} does not admit`
+        : `recipient gives its kind${Quoted<Value>}, which ${Law} does not admit`
     : never;
 
 type Ungiven<Laws extends readonly PrivacyLaw[], Country extends CountryCode> =

@@ -52,34 +52,6 @@ export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
       `${places} without a safeguard, ${home}, and ${taking.map(({ name }) => name).join(" and ")} ${take} one for ${kept(location)}: give ${each} the safeguard keeping it there rests on, or keep it where the storage is and ${fix(storage)}`,
     );
   }
-  // The value alone starts where every law that takes one admits it. Where one does not, that law is
-  // the one to name beside `otherwise`.
-  if (taking.length > 1 && isRecord(given) && Object.keys(given).join() === OTHERWISE) {
-    const value = given[OTHERWISE];
-    const admits = (law: Law): boolean => {
-      try {
-        law.storeSafeguard({ path: at, safeguard: value });
-        law.placement({ path: at, storage, location, safeguard: value, fix });
-        return true;
-      } catch (error) {
-        if (error instanceof ConfigurationError) return false;
-        throw error;
-      }
-    };
-    const lacking = taking.filter((law) => !admits(law)).map(({ name }) => name);
-    const unnamed = `${at} gives otherwise for its safeguard and names no law`;
-    if (lacking.length === 0) throw new ConfigurationError(`${unnamed}: give the value alone`);
-    const [does, it] = lacking.length === 1 ? ["does", "it"] : ["do", "each"];
-    const told = JSON.stringify(value) ?? String(value);
-    const named = lacking.map((name) => `${name}: …`).join(", ");
-    const own =
-      lacking.length === taking.length
-        ? `give ${it} its own, { ${named} }`
-        : `give ${it} its own beside it, { ${named}, ${OTHERWISE}: ${told} }`;
-    throw new ConfigurationError(
-      `${unnamed}, and ${lacking.join(" and ")} ${does} not admit ${told} for ${kept(location)}: ${own}`,
-    );
-  }
   return givenEachLaw({
     given,
     field: "safeguard",
