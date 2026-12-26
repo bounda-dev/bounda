@@ -1346,7 +1346,7 @@ describe("what the reconciliation commits again", () => {
     ]);
   });
 
-  it("commits a forgetting the retention made only while the retention would forget the person now", async () => {
+  it("commits a forgetting the retention made only while the retention would have forgotten the person when it was made", async () => {
     const due: string[] = [];
     for (const [answer, forgotten] of [
       [false, 0],
@@ -1376,11 +1376,7 @@ describe("what the reconciliation commits again", () => {
       expect(await reconciliation.reconcile(NOW)).toBe(forgotten);
     }
     // Once before the transaction, and once more in it for the one it forgot.
-    expect(due).toEqual([
-      `c-1 ${NOW.toISOString()}`,
-      `c-1 ${NOW.toISOString()}`,
-      `c-1 ${NOW.toISOString()}`,
-    ]);
+    expect(due).toEqual([`c-1 ${at(0)}`, `c-1 ${at(0)}`, `c-1 ${at(0)}`]);
   });
 
   it("leaves an intention younger than its grace for a reconciliation due once the youngest comes of age, and commits a young committed entry at once", async () => {
@@ -2015,6 +2011,30 @@ describe("dueKeysOf", () => {
       })(storage);
     expect(await dueWith("old")).toEqual([]);
     expect(await dueWith("new")).toBeNull();
+  });
+
+  it("asks the retention as of when the forgetting was made, and as of now when that is past now or not recorded", async () => {
+    const storage = await memory().createStorage();
+    await keyed(storage, ["c-1"]);
+    const future = new Date(NOW.getTime() + 60_000).toISOString();
+    for (const [made, judgedAt] of [
+      [{ eventId: "e-1", forgottenAt: at(1) }, at(1)],
+      [{ eventId: "e-1", forgottenAt: future }, NOW.toISOString()],
+      [{ eventId: "e-1" }, NOW.toISOString()],
+      [{}, NOW.toISOString()],
+    ] as const) {
+      const asked: string[] = [];
+      await dueKeysOf({
+        entry: { personId: "c-1", reason: "retention", ...made },
+        categories: NO_CATEGORIES,
+        retentionDue: async (_, __, now) => {
+          asked.push(now.toISOString());
+          return true;
+        },
+        clock: createFixedClock(NOW),
+      })(storage);
+      expect(asked).toEqual([judgedAt]);
+    }
   });
 });
 

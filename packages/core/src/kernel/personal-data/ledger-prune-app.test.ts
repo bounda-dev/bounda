@@ -720,7 +720,7 @@ describe("pruning, with the app's registry, the intentions only the app decides"
     expect(await entriesOf(ledger)).toEqual([]);
   });
 
-  it("removes a retention's intention whose person the retention would not forget now, and keeps it once it would", async () => {
+  it("removes a retention's intention whose person the retention would not have forgotten then, and keeps one whose person it would", async () => {
     for (const [idle, expected] of [
       [40, false],
       [50, true],
@@ -740,8 +740,9 @@ describe("pruning, with the app's registry, the intentions only the app decides"
       await register(app, "ana");
       await app.stop();
       const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
-      await ledger.append([intention("ana", "retention-ana", START, { reason: "retention" })]);
-      const now = new Date(START.getTime() + idle * DAY);
+      const asked = new Date(START.getTime() + idle * DAY);
+      await ledger.append([intention("ana", "retention-ana", asked, { reason: "retention" })]);
+      const now = new Date(asked.getTime() + 31 * DAY);
       expect(
         await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now }),
       ).toMatchObject({

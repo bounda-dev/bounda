@@ -166,9 +166,9 @@ export interface ForgetAgainEntry {
 }
 
 /**
- * Whether the retention would forget now, read on the stores given, the person as a whole for
+ * Whether the retention would forget at `now`, read on the stores given, the person as a whole for
  * `keys` `null`, else every one of those keys: a forgetting the retention made is committed again
- * only then.
+ * only when it would have at the time it was made.
  */
 export interface RetentionDueFunction {
   (
@@ -288,10 +288,10 @@ export interface DueKeysOfFunction {
 
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
-// holds no such key, or, for one the retention made, the retention would not forget them now. None
-// when all it reached is under the key of a category its field had left by then, as in a copy from
-// before the move, which the retention judges as if that key were of the category it covers, or is
-// what a move had ended by then.
+// holds no such key, or, for one the retention made, the retention would not have forgotten them
+// when it was made, by what the stores hold today. None when all it reached is under the key of a
+// category its field had left by then, as in a copy from before the move, which the retention judges
+// as if that key were of the category it covers, or is what a move had ended by then.
 export const dueKeysOf: DueKeysOfFunction =
   ({ entry, categories, retentionDue, clock, reaches }) =>
   async (stores) => {
@@ -310,8 +310,13 @@ export const dueKeysOf: DueKeysOfFunction =
     const held = await stores.personalKeys.list(personId);
     const covered = namedKeysOf(coverage, held, fingerprints);
     const { scope, ends } = coverage;
+    // What fell due since is for this database's own sweep to end. A clock ahead of this one may
+    // have dated it past now, when what falls due in between is not due yet.
+    const now = clock.now();
+    const judgedAt =
+      asked === undefined ? now : new Date(Math.min(Date.parse(asked), now.getTime()));
     const isDue = (keys: readonly HeldPersonalKey[]): Promise<boolean> =>
-      retentionDue(stores, personId, clock.now(), scope.kind === "whole" ? null : keys, asked);
+      retentionDue(stores, personId, judgedAt, scope.kind === "whole" ? null : keys, asked);
     if (covered.length > 0) {
       return reason !== "retention" || (await isDue(covered)) ? covered : null;
     }
@@ -381,8 +386,8 @@ export const entryAheadError: EntryAheadErrorFunction = (entry) => {
 /**
  * Commits the forgetting again, of the categories the entry asked for, when the store does not
  * hold the event the entry names, the person still holds a key in force it covers and names, and,
- * for one the retention made, the retention would forget them now; deciding all of it again in the
- * transaction that forgets them, so of two instances doing it at once, the one whose append
+ * for one the retention made, the retention would have forgotten them when it was made; deciding
+ * all of it again in the transaction that forgets them, so of two instances doing it at once, the one whose append
  * conflicts finds it done on its retry. An entry that reads as applied takes no transaction. A
  * complete entry is committed under its own id, time and reason; any other takes an intention of
  * its own, as a request. A category the app no longer has has no key to forget; one only newer code
@@ -526,7 +531,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             asked: forgottenAt,
             fingerprints,
             endedMoves,
-            // The retention would forget nothing else of theirs now.
+            // The retention would have forgotten nothing else of theirs then.
             endedAlone:
               byKeys &&
               covered.length === 0 &&

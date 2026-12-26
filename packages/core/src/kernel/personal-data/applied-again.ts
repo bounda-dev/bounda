@@ -44,8 +44,8 @@ export interface AppliedAgain {
    * `status().forgetLedger.blocked` counts; and a redaction that names an event's fields in a
    * schema version only newer code reads, which waits there for that code. `inapplicable` when
    * nothing of it applies to the database as it stands, as the reconciliation decides it: the
-   * person holds no key the forgetting covers and names, or the retention would not forget them
-   * now; the ledger never read the commit of the lift of restrictions, or of its announcement; no
+   * person holds no key the forgetting covers and names, or the retention would not have forgotten
+   * them when it was made; the ledger never read the commit of the lift of restrictions, or of its announcement; no
    * field the redaction names holds a value the person's keys open, or the redaction was refused
    * when it was asked; the disclosure's category was forgotten since.
    */
