@@ -150,13 +150,13 @@ describe("the move that rewriting a payload in its current shape waits for", () 
 });
 
 describe("what a value was sealed under before", () => {
-  const sealedIn = (owner: string | null) => {
+  const sealedIn = (owner: string | null, accepted = declared(["contact"])) => {
     let reads = 0;
     const transaction = {
       acceptedDeclaration: {
         get: async () => {
           reads += 1;
-          return declared(["contact"]);
+          return accepted;
         },
         put: async () => {},
       },
@@ -186,6 +186,19 @@ describe("what a value was sealed under before", () => {
       acceptedAt: null,
       ruleOf,
     });
+  });
+
+  it("tells a move taken in from the ledger", async () => {
+    const place = { categories: ["contact"], acceptedAt: AT };
+    const address = { field: "address", category: "contact", from: ["f-1"] };
+    const of = (field: AcceptedField) =>
+      sealedIn("event:customer.Ordered", { categories: {}, fields: { [FIELD]: field } }).of(
+        address,
+      );
+    expect(await of({ ...place, fromLedger: true })).toMatchObject({ fromLedger: true });
+    expect(await of({ ...place, before: [{ ...place, fromLedger: true }] })).not.toHaveProperty(
+      "fromLedger",
+    );
   });
 
   it("tells nothing of one written in the clear", async () => {

@@ -63,8 +63,8 @@ export interface AcceptedFieldPlace {
   /**
    * Set where the database took this in from the forget ledger, as a restored copy does what the
    * database it was taken from accepted since, until a walk of its own ends there or further on:
-   * what such a move ended is told to it, while a database that accepted the move, or walked it,
-   * judges by itself. One stored without it counts as accepted here.
+   * what such a move ended is told to it, and it tells nobody, while a database that accepted the
+   * move judges by itself, and tells. One stored without it counts as accepted here.
    */
   readonly fromLedger?: true;
   /**

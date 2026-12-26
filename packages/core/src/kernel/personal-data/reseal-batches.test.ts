@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { NewDeadLetter, StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { PendingEvent, RecordedPersonalMarks } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
@@ -31,6 +32,7 @@ import {
 import { type AtRestSealer, createAtRestSealer } from "./at-rest.ts";
 import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
+import { endedCommandId } from "./ended-moves.ts";
 import { letterText, openTextWith } from "./errors.ts";
 import { withPersonalData } from "./event-store.ts";
 import { answerPlace, commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
@@ -38,6 +40,7 @@ import {
   type CreateResealBatchesArgs,
   createResealBatches,
   NOTHING_SEALED,
+  type ResealBatches,
 } from "./reseal-batches.ts";
 import type { SealedAt } from "./sealed-place.ts";
 import { marksSetFingerprint, NO_STORED_MARKS, storedMarksOf } from "./stored-marks.ts";
@@ -269,6 +272,7 @@ const all = (storage: Storage) => storage.eventStore.readAll({ afterPosition: 0,
 const batchesOver = (
   storage: CreateResealBatchesArgs["storage"] & Pick<Storage, "eventStore">,
   wrapping = testWrapping(),
+  judging: Pick<CreateResealBatchesArgs, "due"> = {},
 ) =>
   createResealBatches({
     storage,
@@ -280,6 +284,7 @@ const batchesOver = (
     marks: "m1",
     logger: silentLogger,
     recordsActivity: false,
+    ...judging,
   });
 
 // The storage, telling whose keys are read outside a transaction, by whatever read, and its keys,
@@ -819,6 +824,168 @@ describe("resealing a field moved to another category", () => {
       "default",
     ]);
   });
+});
+
+describe("resealing a value past its days when its field moved", () => {
+  const MOVED = "2026-03-01T00:00:00.000Z";
+
+  // The nickname of c-1 in an event, a scheduled command and a dead letter, sealed in `default`,
+  // whose days were over when the database accepted the field in `profile`. What the batch notes on
+  // the key is refused past its transaction, which fails to commit unless `commits`.
+  // On SQLite, whose transactions read what they wrote, as the batch does of a command.
+  const overdue = async (commits: boolean) => {
+    const storage = await createNodeSqliteAdapter().adapter.createStorage();
+    const stored = await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    await storage.personalKeys.touch("c-1", "2026-01-01T00:00:00.000Z");
+    const key = await openedKey(stored);
+    const holding = async ({ place }: SealedAt) => ({
+      nickname: await seal({ key, place, person: "c-1", category: "default", value: "Ada" }),
+    });
+    const place = { categories: ["profile"], acceptedAt: MOVED };
+    const kept = { survivesRequest: false, survivesObjection: false, survivesTenant: false };
+    await storage.acceptedDeclaration.put({
+      categories: {
+        default: {
+          ...kept,
+          retention: { months: 0, ms: 7 * 86_400_000 },
+          acceptedAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+      fields: {
+        "event:customer.CustomerProfiled:nickname": place,
+        "command:customer.command:nickname": place,
+      },
+    });
+    const persons = [{ person: "c-1", fingerprint: stored.fingerprint }];
+    const profiled = event("customer", "c-1", 1, "CustomerProfiled", {});
+    await storage.eventStore.append({
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        {
+          ...profiled,
+          payload: await holding(inEvent({ ...profiled, position: 1 }, "nickname")),
+          person: "c-1",
+        },
+      ],
+    });
+    const scheduled = {
+      dedupeKey: "a",
+      command: { type: "NameCustomer", aggregateId: "c-1", payload: {} },
+      executeAt: "2026-02-01T00:00:00.000Z",
+      schemaVersion: 1,
+      attempts: 0,
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+      persons,
+    };
+    await storage.scheduler.schedule({
+      ...scheduled,
+      command: {
+        ...scheduled.command,
+        payload: await holding(inCommand(scheduled, "nickname")),
+      },
+      executeAt: new Date(scheduled.executeAt),
+      scheduledAt: new Date(scheduled.executeAt),
+    });
+    const letter: NewDeadLetter = {
+      id: "l-1",
+      kind: "scheduled",
+      handler: "NameCustomer",
+      eventId: "b",
+      eventType: "NameCustomer",
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      persons,
+      person: "c-1",
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "boom",
+      attempts: 1,
+      firstFailedAt: "2026-02-01T00:00:00.000Z",
+      lastFailedAt: "2026-02-01T00:00:00.000Z",
+    };
+    await storage.deadLetterStore.add({
+      ...letter,
+      payload: await holding(inPayload(letter as StoredDeadLetter, "nickname")),
+    });
+    const stopping: Storage = {
+      ...storage,
+      transact: (work) => {
+        let over = false;
+        return storage
+          .transact(async (transaction) => {
+            const { personalKeys } = transaction;
+            const result = await work({
+              ...transaction,
+              personalKeys: {
+                ...personalKeys,
+                noteEnded: async (...noted) => {
+                  if (over) throw new Error("the process stopped");
+                  await personalKeys.noteEnded(...noted);
+                },
+              },
+            });
+            if (!commits) throw new Error("the process stopped");
+            return result;
+          })
+          .finally(() => {
+            over = true;
+          });
+      },
+    };
+    const noted = async () => (await storage.personalKeys.list("c-1"))[0]?.endedMoves;
+    const reseal = batchesOver(stopping, testWrapping(), { due: async () => true });
+    return { storage, reseal, noted };
+  };
+
+  const holders = [
+    {
+      holder: "an event",
+      record: "customer-c-1-1",
+      walk: async (reseal: ResealBatches, storage: Storage) =>
+        reseal.events(await all(storage), true, NO_STORED_MARKS),
+      payload: async (storage: Storage) => (await all(storage))[0]?.payload,
+    },
+    {
+      holder: "a scheduled command",
+      record: endedCommandId("a"),
+      walk: async (reseal: ResealBatches, storage: Storage) =>
+        reseal.commands(await storage.scheduler.list(), true),
+      payload: async (storage: Storage) => (await storage.scheduler.get("a"))?.command.payload,
+    },
+    {
+      holder: "a dead letter",
+      record: endedCommandId("b"),
+      walk: async (reseal: ResealBatches, storage: Storage) =>
+        reseal.letters(await storage.deadLetterStore.list(), 0, NO_STORED_MARKS, true),
+      payload: async (storage: Storage) => (await storage.deadLetterStore.get("l-1"))?.payload,
+    },
+  ];
+
+  it.each(holders)(
+    "notes on its key what it ended of $holder in the transaction that ends it",
+    async ({ record, walk, payload }) => {
+      const { storage, reseal, noted } = await overdue(true);
+      const before = await payload(storage);
+      expect(await walk(reseal, storage)).toMatchObject({ resealed: 1, discarded: 1 });
+      expect(await payload(storage)).not.toEqual(before);
+      expect(await noted()).toEqual([
+        { acceptedAt: MOVED, category: "default", records: [record] },
+      ]);
+    },
+  );
+
+  it.each(holders)(
+    "notes nothing of $holder, which stays as it was, when that transaction fails",
+    async ({ walk, payload }) => {
+      const { storage, reseal, noted } = await overdue(false);
+      const before = await payload(storage);
+      await expect(walk(reseal, storage)).rejects.toThrow("the process stopped");
+      expect(await payload(storage)).toEqual(before);
+      expect(await noted()).toBeUndefined();
+    },
+  );
 });
 
 describe("resealing a process's lifecycle events", () => {

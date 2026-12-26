@@ -99,12 +99,16 @@ walk, so an older backup started beside the one in production takes nothing from
 one, a value its own walk took on stays, and so does one whose person was active there meanwhile, as
 it was within its days by what that database knows.
 
+Only the database that accepted the move names it. One that learned of the move from the ledger, as
+that backup does, ends its own values and writes the entry without `endedMoves`.
+
 A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
 does not learn what the move ended.
 
-An entry does not say which database wrote it. Start a backup beside the one in production, on its
-ledger, and it may end a value production moved on, for a person active since that backup. An older
-backup restored later ends that value too.
+An entry does not say which database wrote it. A backup started beside the one in production accepts
+the move itself when the ledger does not hold it, as when it was down while production moved the
+field, or when production never ran that code. The backup then names what it ended, a value of a
+person active since it was taken included, and an older backup restored later ends that value too.
 
 ## A ledger of your own
 

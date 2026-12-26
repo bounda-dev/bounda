@@ -136,10 +136,12 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const declaration = await declarationOf(transaction);
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
+    const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     return {
       record,
       from,
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
+      ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: (name) => acceptedOf(declaration, name),
       ...(was === undefined ? {} : { was }),

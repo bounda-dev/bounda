@@ -21,6 +21,7 @@ import {
   planPayloadReseal,
   planUpcastReseal,
   type ResealPlanOf,
+  type SealedBefore,
   walkFingerprint,
 } from "./resealing.ts";
 import type { SealedAt } from "./sealed-place.ts";
@@ -2446,8 +2447,10 @@ describe("createResealKeys of a value moved past its days", () => {
       accepted: number,
       ruleOf: (category: string) => AcceptedCategory | undefined = (name) => rules.get(name),
       record = "e-1",
+      told: Pick<SealedBefore, "fromLedger"> = {},
     ) =>
       keys.event("ana", "census", 1, {
+        ...told,
         record,
         from: from.map(({ fingerprint }) => fingerprint),
         acceptedAt: at(accepted),
@@ -2551,6 +2554,19 @@ describe("createResealKeys of a value moved past its days", () => {
     expect(await noted()).toEqual({
       offers: [{ acceptedAt: at(40), category: "offers", records: ["e-1"] }],
     });
+  });
+
+  it("ends it by a move taken in from the ledger too, noting nothing", async () => {
+    const { offers, contact, keys, moved, noted } = await setup();
+    const told = { fromLedger: true } as const;
+    expect(await moved([offers], 40, ruleOf, "e-1", told)).toMatchObject({ discarded: true });
+    await keys.noteEnded();
+    expect(await noted()).toEqual({});
+    // Nor by one of its own when the record holds another value which that move took on.
+    await moved([offers], 40);
+    await moved([offers, contact], 40, () => undefined, "e-1", told);
+    await keys.noteEnded();
+    expect(await noted()).toEqual({});
   });
 
   it("names no more records of a person, over all their keys, than one entry holds", async () => {

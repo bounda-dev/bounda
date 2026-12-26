@@ -222,6 +222,11 @@ export interface SealedBefore {
    */
   readonly acceptedAt: string | null;
   /**
+   * Set when the database took that move in from the forget ledger: the one that accepted it tells
+   * what it ended, by an activity this one may not know of, so nothing is noted here.
+   */
+  readonly fromLedger?: true;
+  /**
    * What the database accepted of that category, left out for one it knows nothing of. A forgetting
    * asked before the value was moved found no key of it there to keep, and names the category as
    * forgotten all the same.
@@ -298,9 +303,9 @@ export interface ResealKeys {
    */
   open: OpenSealedFunction;
   /**
-   * Notes on their keys, in the transaction, what moves ended among the values chosen for so far:
-   * once they are written, but for the records given, which were not. The entry of the forgetting
-   * that takes a key tells a restored copy.
+   * Notes on their keys, in the transaction, what the moves this database accepted ended among the
+   * values chosen for so far: once they are written, but for the records given, which were not. The
+   * entry of the forgetting that takes a key tells a restored copy.
    */
   noteEnded(unwritten?: ReadonlySet<string>): Promise<void>;
 }
@@ -579,7 +584,7 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     before: SealedBefore,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<ChosenKey> => {
-    const { from, acceptedAt, record } = before;
+    const { from, acceptedAt, fromLedger, record } = before;
     const found = await Promise.all(
       from.map((fingerprint) =>
         sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
@@ -602,8 +607,8 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     const past = await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {
       for (const key of held) {
-        if (past) ended.push({ person, key, record, acceptedAt });
-        else takenOn.add(taken(person, key.category, record, acceptedAt));
+        if (past && fromLedger !== true) ended.push({ person, key, record, acceptedAt });
+        else if (!past) takenOn.add(taken(person, key.category, record, acceptedAt));
       }
     }
     if (past) return thrownAway(person);

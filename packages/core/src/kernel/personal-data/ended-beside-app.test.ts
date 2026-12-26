@@ -12,10 +12,13 @@ import {
   unread,
 } from "./moves.test-support.ts";
 
-// An entry that names what a move ended may come from another database on the same ledger, as an
-// older backup started beside this one: what this one judged of its own, it goes on keeping.
+// Only the database that accepted a move tells what it ended: an older backup started beside it, on
+// its ledger, knows nothing of what its people did since. Should an entry name a value it moved on
+// all the same, it goes on keeping it.
 
 const TICK = 0.01;
+// The last mark the ledger is given of what the database accepted.
+const CHANGES = "personal-data:declaration";
 const FIELD = "event:customer.Ordered:address";
 
 // A ledger whose entries are at hand, and which refuses them while `down`, and everything it is told
@@ -23,7 +26,7 @@ const FIELD = "event:customer.Ordered:address";
 const listing = () => {
   const store = memory();
   const entries: ForgetLedgerEntry[] = [];
-  const told = { down: false, shut: false };
+  const told = { down: false, shut: false, after: null as ((mark: string) => void) | null };
   const over: Adapter = {
     ...store,
     createForgetLedger: async (args) => {
@@ -38,6 +41,7 @@ const listing = () => {
         raiseMark: async (mark, raised) => {
           if (told.shut) throw new Error("the ledger is down");
           await ledger.raiseMark(mark, raised);
+          told.after?.(mark);
         },
       };
     },
@@ -48,24 +52,42 @@ const listing = () => {
 const naming = (entries: readonly ForgetLedgerEntry[]) =>
   entries.filter(({ endedMoves }) => endedMoves !== undefined);
 
+// The entries of a backup beside the database, as they would read had it told what its walk ended of
+// the first order.
+const asToldBy = async (
+  backup: Adapter,
+  category: Category,
+  entries: readonly ForgetLedgerEntry[],
+): Promise<readonly ForgetLedgerEntry[]> => {
+  const { acceptedAt = "" } = (await fieldIn(backup)) ?? {};
+  const events = await (await backup.createStorage()).eventStore.readAll({
+    afterPosition: 0,
+    limit: 100,
+  });
+  const records = events.filter(({ type }) => type === "Ordered").map(({ id }) => id);
+  return entries
+    .filter(({ reason }) => reason === "retention")
+    .map((entry) => ({ ...entry, endedMoves: [{ acceptedAt, category, records }] }));
+};
+
 const fieldIn = async (adapter: Adapter): Promise<AcceptedField | undefined> =>
   (await (await adapter.createStorage()).acceptedDeclaration.get())?.fields?.[FIELD];
 
-describe("a database that goes on beside an older backup of it, on SQLite (node:sqlite)", () => {
-  // The backup is started and stopped, with the code the database runs.
-  const rehearse = async (
-    deploy: ReturnType<typeof setup>["deploy"],
-    backup: Adapter,
-    category: Category,
-  ) => {
-    const rehearsal = await deploy(backup, address(category));
-    await rehearsal.pass(TICK);
-    await rehearsal.pass(TICK);
-    const held = await ordersOf(backup);
-    await rehearsal.app.stop();
-    return held;
-  };
+// The backup is started and stopped, with the code the database runs.
+const rehearse = async (
+  deploy: ReturnType<typeof setup>["deploy"],
+  backup: Adapter,
+  category: Category,
+) => {
+  const rehearsal = await deploy(backup, address(category));
+  await rehearsal.pass(TICK);
+  await rehearsal.pass(TICK);
+  const held = await ordersOf(backup);
+  await rehearsal.app.stop();
+  return held;
+};
 
+describe("a database that goes on beside an older backup of it, on SQLite (node:sqlite)", () => {
   // An order on day 0, then the backup, another `active` days later, and the move `moved` days
   // after the first.
   it.each<readonly [Category, number, number]>([
@@ -102,7 +124,11 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
       const kept = [["census"], ["census"]];
       expect(await ordersOf(adapter)).toEqual(kept);
       expect(await rehearse(deploy, backup, "census")).toEqual([["gone"]]);
-      expect(naming(ledger.entries)).not.toEqual([]);
+      expect(naming(ledger.entries)).toEqual([]);
+      const told = await asToldBy(backup, from, ledger.entries);
+      expect(told).not.toEqual([]);
+      await live.app.applyAgain(told);
+      expect(await ordersOf(adapter)).toEqual(kept);
       // Past when the key it held them under before the move falls due, in the same process and
       // in the next.
       await live.pass(31);
@@ -181,8 +207,11 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     ledger.told.down = false;
     stopped(5);
     expect(await rehearse(deploy, earlier, "invoices")).toEqual([["gone"]]);
-    expect(naming(ledger.entries)).not.toEqual([]);
+    expect(naming(ledger.entries)).toEqual([]);
+    const told = await asToldBy(earlier, "offers", ledger.entries);
+    expect(told).not.toEqual([]);
     const restored = await deploy(later, address("invoices"));
+    await restored.app.applyAgain(told);
     await restored.pass(TICK);
     await restored.pass(8);
     expect(await ordersOf(later)).toEqual([["invoices"], ["invoices"]]);
@@ -318,40 +347,156 @@ describe("a copy told by the ledger of a move that ended a value, on SQLite (nod
     expect((await ordersOf(before))[0]).toEqual(["invoices"]);
   });
 
-  // A limit: nothing says which database wrote the entry, nor what its person did after the backup.
-  it("ends what a later backup ended beside the database, which moved it on alive", async () => {
-    const lived = async (beside: boolean) => {
-      const { adapter, copy, deploy, stopped } = setup(listing().store);
-      let live = await deploy(adapter, address("receipts"));
+  // The operator accepts that the address, overdue in `receipts`, goes to `contact`, and the process
+  // stops once the ledger has it: the next one takes the move in as if another database had made
+  // it. Its walk ends the value all the same, telling nothing of it, and so does a copy.
+  it.each([
+    { first: "receipts", stops: false },
+    { first: "receipts", stops: true },
+    { first: "census", stops: false },
+    { first: "census", stops: true },
+  ] as const)(
+    "ends what a move it accepted ended, and so does a copy that holds it in `$first`, the acceptance stopped half way: $stops",
+    async ({ first, stops }) => {
+      const ledger = listing();
+      const { adapter, copy, deploy, stopped } = setup(ledger.store);
+      let live = await deploy(adapter, address(first));
       await live.order();
       await live.pass(TICK);
-      const earlier = copy("earlier");
+      const before = copy();
+      await live.app.stop();
+      live = await deploy(adapter, address("receipts"));
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(TICK);
+      await live.app.stop();
+      stopped(400);
+      let told = false;
+      const stopping: Adapter = {
+        ...adapter,
+        createStorage: async (...args) => {
+          const opened = await adapter.createStorage(...args);
+          return {
+            ...opened,
+            transact: (work) =>
+              told ? Promise.reject(new Error("the process stopped")) : opened.transact(work),
+          };
+        },
+      };
+      live = await deploy(stops ? stopping : adapter, address("contact"));
+      if (stops) {
+        ledger.told.after = (mark) => {
+          told ||= mark === CHANGES;
+        };
+        await expect(live.app.acceptPersonalDataChanges()).rejects.toThrow("the process stopped");
+        ledger.told.after = null;
+        expect((await fieldIn(adapter))?.categories).toEqual(["receipts", "contact"]);
+        await live.app.stop();
+        live = await deploy(adapter, address("contact"));
+      } else {
+        await live.app.acceptPersonalDataChanges();
+      }
+      const { categories, fromLedger } = (await fieldIn(adapter)) as AcceptedField;
+      expect({ categories, fromLedger }).toEqual({
+        categories: ["contact"],
+        ...(stops ? { fromLedger: true } : {}),
+      });
+      await live.pass(TICK);
+      await live.pass(TICK);
+      expect(await ordersOf(adapter)).toEqual([["gone"]]);
+      expect(naming(ledger.entries).length > 0).toBe(!stops);
+      await live.app.stop();
+      live = await deploy(adapter, address("archive"));
+      await live.pass(TICK);
+      await live.app.stop();
+      const restored = await deploy(before, address("archive"));
+      await restored.pass(TICK);
+      expect(await ordersOf(before)).toEqual([["gone"]]);
+    },
+  );
+
+  // The database moves the address of an active person from `contact` to `invoices`, and a later
+  // backup beside it ends it there. The earlier one, from before `contact`, is then restored.
+  const restoredAfter = async (beside: boolean, unwritten = false) => {
+    const ledger = listing();
+    const { adapter, copy, deploy, stopped } = setup(ledger.store);
+    let live = await deploy(adapter, address("receipts"));
+    await live.order();
+    await live.pass(TICK);
+    const earlier = copy("earlier");
+    await live.app.stop();
+    live = await deploy(adapter, address("contact"));
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    const later = copy("later");
+    await live.pass(12);
+    await live.order();
+    await live.pass(TICK);
+    await live.app.stop();
+    stopped(20);
+    ledger.told.shut = unwritten;
+    live = await deploy(adapter, address("invoices"));
+    await live.pass(TICK);
+    await live.app.stop();
+    ledger.told.shut = false;
+    if (beside) expect(await rehearse(deploy, later, "invoices")).toEqual([["gone"]]);
+    expect(await ordersOf(adapter)).toEqual([["invoices"], ["invoices"]]);
+    const restored = await deploy(earlier, address("invoices"));
+    await restored.pass(TICK);
+    return { held: await ordersOf(earlier), named: naming(ledger.entries).length > 0 };
+  };
+
+  it("keeps what a later backup ended beside the database, which moved it on alive", async () => {
+    expect(await restoredAfter(false)).toEqual({ held: [["invoices"]], named: false });
+    expect(await restoredAfter(true)).toEqual({ held: [["invoices"]], named: false });
+  });
+
+  // A limit: with the ledger down as the database moved the field, the backup accepts the move, and
+  // tells what it ended as the database would. Nothing says which of the two wrote the entry.
+  it("ends what a later backup ended by a move it accepted itself", async () => {
+    expect(await restoredAfter(false, true)).toEqual({ held: [["invoices"]], named: false });
+    expect(await restoredAfter(true, true)).toEqual({ held: [["gone"]], named: true });
+  });
+
+  // The backup is started beside the database once the field is in `archive`, and restored once it
+  // is back in `invoices`.
+  it.each<Category>(["invoices", "contact"])(
+    "keeps in a backup taken in `%s` what the same one ended beside the database",
+    async (taken) => {
+      const ledger = listing();
+      const { adapter, copy, deploy, stopped } = setup(ledger.store);
+      let live = await deploy(adapter, address("invoices"));
+      await live.order();
+      await live.pass(TICK);
+      const backups = () => [copy("beside"), copy("again")] as const;
+      const before = taken === "invoices" ? backups() : null;
       await live.app.stop();
       live = await deploy(adapter, address("contact"));
       await live.app.acceptPersonalDataChanges();
       await live.pass(TICK);
-      const later = copy("later");
+      const [beside, again] = before ?? backups();
+      // With the code of then, and stopped, as the database goes on.
+      expect(await rehearse(deploy, beside, "contact")).toEqual([["contact"]]);
       await live.pass(12);
       await live.order();
       await live.pass(TICK);
       await live.app.stop();
+      stopped(19);
+      live = await deploy(adapter, address("archive"));
+      await live.pass(TICK);
+      expect(await rehearse(deploy, beside, "archive")).toEqual([["gone"]]);
+      await live.app.stop();
       stopped(20);
       live = await deploy(adapter, address("invoices"));
+      await live.app.acceptPersonalDataChanges();
       await live.pass(TICK);
-      if (beside) {
-        const rehearsal = await deploy(later, address("invoices"));
-        await rehearsal.pass(TICK);
-        await rehearsal.pass(TICK);
-        await rehearsal.app.stop();
-      }
       expect(await ordersOf(adapter)).toEqual([["invoices"], ["invoices"]]);
-      const restored = await deploy(earlier, address("invoices"));
+      await live.app.stop();
+      const restored = await deploy(again, address("invoices"));
       await restored.pass(TICK);
-      return ordersOf(earlier);
-    };
-    expect(await lived(false)).toEqual([["invoices"]]);
-    expect(await lived(true)).toEqual([["gone"]]);
-  });
+      expect(await ordersOf(again)).toEqual([["invoices"]]);
+      expect(naming(ledger.entries)).toEqual([]);
+    },
+  );
 
   it("goes by which moves it took from the ledger, none where nothing says so", async () => {
     const { before, deploy, ledger, entries } = await takenOn();
