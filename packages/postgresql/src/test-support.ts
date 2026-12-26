@@ -28,15 +28,23 @@ const onServer = async (
   }
 };
 
+const startServer = (): Promise<StartedPostgreSqlContainer | null> => {
+  const definition = new PostgreSqlContainer("postgres:17");
+  return startContainer(() => (reuseContainer ? definition.withReuse() : definition).start());
+};
+
+// Vitest's global setup, before any test file: files that start at once would each find no server to
+// reuse and start their own.
+export const setup = async (): Promise<void> => {
+  if (reuseContainer) await startServer();
+};
+
 // A database of its own on a PostgreSQL server, or null when Docker is not running outside CI.
 // BOUNDA_PG_REUSE=1 keeps one server for every run, as Stryker runs the tests once per mutant;
 // each run still gets a database it drops at the end, since information_schema reads slow down as
 // the server's catalog fills with the tables of earlier runs.
 export const startTestDatabase: StartTestDatabaseFunction = async () => {
-  const definition = new PostgreSqlContainer("postgres:17");
-  const container = await startContainer(() =>
-    (reuseContainer ? definition.withReuse() : definition).start(),
-  );
+  const container = await startServer();
   if (container === null) return null;
   const database = `run_${randomUUID().replaceAll("-", "")}`;
   await onServer(container, `CREATE DATABASE "${database}"`);
