@@ -19,6 +19,7 @@ import { createMemoryTenancyStore } from "../memory/tenancy-store.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
 import type { RejectFunction } from "../modules/command.ts";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../modules/payload.ts";
+import { type LawField, NORM_FIELDS } from "../modules/per-law.ts";
 import type { PersonalDataModule } from "../modules/personal-data.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { CommandUpcastContext } from "../modules/upcast.ts";
@@ -1216,9 +1217,47 @@ export interface UnderFunction {
   (module: Omit<PersonalDataModule, "laws">, laws: readonly Law[]): PersonalDataModule;
 }
 
+const ONE_KEY: { readonly [Field in LawField]?: string } = {
+  special: "condition",
+  criminal: "authority",
+};
+
+const eachUnder = (declared: object, laws: readonly Law[]): object =>
+  Object.fromEntries(
+    Object.entries(declared).map(([key, value]) => {
+      const field = key as LawField;
+      const own = ONE_KEY[field];
+      const word = own !== undefined && isRecord(value) ? value[own] : value;
+      const rests =
+        typeof word === "string" &&
+        (NORM_FIELDS.some((norm) => norm === field) ||
+          laws.some(({ norms }) => norms[field as keyof typeof norms]?.includes(word)));
+      const having = laws.filter(({ fields }) => fields.includes(field));
+      return [key, rests ? Object.fromEntries(having.map(({ name }) => [name, value])) : value];
+    }),
+  );
+
+// A declaration written for one law as an app under these gives it: a word that rests on a rule of
+// one law, under two or more, is given to each under its name, as `underAsWritten` has it refused.
+export const under: UnderFunction = ({ categories, automatedDecisions, ...module }, laws) => {
+  const each = <Declared extends object>(all: Declared): Declared =>
+    laws.length === 1 || !isRecord(all)
+      ? all
+      : (Object.fromEntries(
+          Object.entries(all).map(([name, declared]) => [
+            name,
+            eachUnder(declared as object, laws),
+          ]),
+        ) as Declared);
+  return underAsWritten(
+    { ...module, categories: each(categories), automatedDecisions: each(automatedDecisions) },
+    laws,
+  );
+};
+
 // The module as an app under these laws would export it, in their order, those Bounda does not
 // admit brought beside it.
-export const under: UnderFunction = (module, laws) => {
+export const underAsWritten: UnderFunction = (module, laws) => {
   const declared = {
     ...module,
     laws: laws.map(({ name }) => name),

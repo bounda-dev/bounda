@@ -122,25 +122,25 @@ jurisdiction](/adapters/cloudflare/data-location/#keepers-in-another-jurisdictio
 
 A store's `safeguard` is a law's word, as a
 [recipient's](/personal-data/recipients/#under-several-laws) is. An app under one law gives it alone,
-as above. An app under two laws or more can give one per law, under each law's name, with
-`otherwise` for the laws not named:
+as above. An app under two laws or more always gives one per law, under each law's name, never alone
+nor under `otherwise`: it is a contract, or a decision, of [one
+law](/personal-data/categories/#what-rests-on-a-rule-of-one-law), and clauses signed for one are none
+under another. In the United States, where the GDPR takes one:
 
 ```ts
 search: postgresql({
   url: process.env.SEARCH_URL!,
   location: "us",
-  safeguard: { gdpr: "data-privacy-framework", otherwise: "standard-contractual-clauses" },
+  safeguard: { gdpr: "data-privacy-framework" },
 }),
 ```
 
 Each law says for itself whether keeping the store there takes a safeguard:
 
-- **A law answers only where it takes one.** A law that takes none there is not named, and a
-  safeguard given alone goes to the laws that take one.
+- **A law answers only where it takes one.** A law that takes none there is not named, and every law
+  that takes one is.
 - **Where no law takes one, the store declares none.** Where one does and none is declared, the
   refusal names the laws that take it.
-- **Alone, a word is every law's that answers**, so it compiles only when each of them admits it
-  there. A word only one of them has goes under that law's name.
 - **Under one law the form per law is refused**, since alone the value says the same.
 
 The compiler goes by the store's `location`. The app's start knows where `storage` is too, and

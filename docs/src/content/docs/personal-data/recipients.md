@@ -226,15 +226,17 @@ export const recipient = {
 
 A recipient's `kind` and its `safeguard` are a law's words, as a [category's
 basis](/personal-data/categories/#a-value-per-law) is. An app under one law gives each alone, as above.
-An app under two laws or more can give one per law, under each law's name, with `otherwise` for the
-laws not named:
+An app under two laws or more can give the `kind` per law, under each law's name, with `otherwise` for
+the laws not named, and always gives the `safeguard` so, never alone nor under `otherwise`: it is a
+contract, or a decision, of [one law](/personal-data/categories/#what-rests-on-a-rule-of-one-law), and
+clauses signed for one are none under another. In the United States, where the GDPR takes one:
 
 ```ts
 export const recipient = {
   name: "Mailchimp",
   kind: "processor",
   country: "US",
-  safeguard: { gdpr: "data-privacy-framework", otherwise: "standard-contractual-clauses" },
+  safeguard: { gdpr: "data-privacy-framework" },
 } satisfies Port.Recipient;
 ```
 
@@ -242,12 +244,12 @@ Each law measures the recipient from its own territory, so each says whether its
 safeguard:
 
 - **A law answers for `safeguard` only where it takes one**: not for a country within its territory,
-  nor for one it takes for adequate as a whole. A law that takes none there is not named, and a
-  safeguard given alone goes to the laws that take one.
+  nor for one it takes for adequate as a whole. A law that takes none there is not named, and every
+  law that takes one is.
 - **Where no law takes one, the recipient gives none.** Where one does and none is given, the
   refusal names the laws that take it.
-- **Alone, a word is every law's that answers**, so it compiles only when each of them admits it
-  there. A word only one of them has goes under that law's name.
+- **Alone, a `kind` is every law's that has one**, so it compiles only when each of them admits it. A
+  word only one of them has goes under that law's name.
 - **Under one law the form per law is refused**, since alone the value says the same.
 
 The compiler refuses the rest where the value is written, `.bounda/types.ts` says the same with the

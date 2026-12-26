@@ -438,7 +438,7 @@ describe("implementationRecipients", () => {
     partialAdequacy: null,
   };
 
-  it("gives every law a kind and a safeguard given alone, and each the one under its name", () => {
+  it("gives one law what is given alone, and each of two the kind and the safeguard under its name", () => {
     expect(read({ kind: "third-party", country: "IN", safeguard: "treaty" }, [second])).toEqual({
       second: { kind: "third-party", transfer: "treaty" },
     });
@@ -446,7 +446,7 @@ describe("implementationRecipients", () => {
       read({
         kind: { gdpr: "processor", second: "service-provider" },
         country: "IN",
-        safeguard: { gdpr: "standard-contractual-clauses", otherwise: "treaty" },
+        safeguard: { gdpr: "standard-contractual-clauses", second: "treaty" },
       }),
     ).toEqual({
       gdpr: { kind: "processor", transfer: SCC },
@@ -465,21 +465,22 @@ describe("implementationRecipients", () => {
 
   it("gives a safeguard to the laws that take one in the country alone, the others unnamed", () => {
     expect(
-      read({ kind: "third-party", country: "US", safeguard: "standard-contractual-clauses" }),
+      read({
+        kind: "third-party",
+        country: "US",
+        safeguard: { gdpr: "standard-contractual-clauses" },
+      }),
     ).toEqual({
       gdpr: { kind: "third-party", transfer: { ...SCC, regime: "US" } },
       second: { kind: "third-party", transfer: null },
     });
-    expect(read({ kind: "third-party", country: "CH", safeguard: "treaty" })).toEqual({
+    expect(read({ kind: "third-party", country: "CH", safeguard: { second: "treaty" } })).toEqual({
       gdpr: {
         kind: "third-party",
         transfer: { safeguard: "adequacy", article: "45", regime: "CH", partialAdequacy: null },
       },
       second: { kind: "third-party", transfer: "treaty" },
     });
-    expect(read({ kind: "third-party", country: "CH", safeguard: { second: "treaty" } })).toEqual(
-      read({ kind: "third-party", country: "CH", safeguard: "treaty" }),
-    );
     expect(read({ kind: "third-party", country: "FR" })).toEqual({
       gdpr: { kind: "third-party", transfer: null },
       second: { kind: "third-party", transfer: null },
@@ -522,7 +523,23 @@ describe("implementationRecipients", () => {
     expect(
       refusal({ kind: "third-party", country: "IN", safeguard: { gdpr: "certification" } }),
     ).toBe(
-      `${AT}: recipient gives its safeguard under gdpr and leaves second unanswered: add second, or otherwise for the laws not named`,
+      `${AT}: recipient gives its safeguard under gdpr and leaves second unanswered: add second`,
+    );
+  });
+
+  it("refuses a safeguard given alone or under otherwise, naming the laws that take one", () => {
+    const RULE =
+      "which rests on a rule or a contract of one law and answers for no other: give one per law,";
+    const giving = (country: string, safeguard: unknown) =>
+      refusal({ kind: "third-party", country, safeguard });
+    expect(giving("IN", "standard-contractual-clauses")).toBe(
+      `${AT}: recipient gives its safeguard "standard-contractual-clauses" alone, ${RULE} { gdpr: …, second: … }`,
+    );
+    expect(giving("US", "data-privacy-framework")).toBe(
+      `${AT}: recipient gives its safeguard "data-privacy-framework" alone, ${RULE} { gdpr: … }`,
+    );
+    expect(giving("IN", { gdpr: "certification", otherwise: "treaty" })).toBe(
+      `${AT}: recipient gives otherwise "treaty" for its safeguard, ${RULE} { gdpr: …, second: … }`,
     );
   });
 
@@ -530,9 +547,9 @@ describe("implementationRecipients", () => {
     expect(refusal({ kind: "processor", country: "FR" })).toBe(
       `${AT}: second has no kind "processor"`,
     );
-    expect(refusal({ kind: "third-party", country: "CH", safeguard: "certification" })).toBe(
-      `${AT}: second takes no "certification" in CH`,
-    );
+    expect(
+      refusal({ kind: "third-party", country: "CH", safeguard: { second: "certification" } }),
+    ).toBe(`${AT}: second takes no "certification" in CH`);
     expect(
       refusal({
         kind: "third-party",

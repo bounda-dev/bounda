@@ -60,7 +60,9 @@ Each [category](/personal-data/categories/) by its name: a letter, then letters,
 
 `basis`, `special`, `criminal` and `erasureExemption` take their value alone or, under two laws or
 more, [one per law](/personal-data/categories/#a-value-per-law): each under a law's name, with
-`otherwise` for the laws not named.
+`otherwise` for the laws not named. `criminal`, `erasureExemption` and the words of the other two that
+[rest on a rule of one law](/personal-data/categories/#what-rests-on-a-rule-of-one-law) are then given
+under a law's name alone.
 
 Special data is `ethnicity`, `beliefs`, `political-views`, `union-membership`, `health`, `health-ids`,
 `genetic`, `biometric` and `sexuality`. The other kinds `holds` takes are in [what a category

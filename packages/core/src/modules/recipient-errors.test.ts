@@ -121,11 +121,15 @@ const UNDER_TWO = {
   otherLawAlone: `${AT}, country: "IN", safeguard: { third: "treaty" } }`,
   otherLawToOne: `${AT}, country: "CH", safeguard: { third: "treaty" } }`,
   restAlone: `${AT}, country: "IN", safeguard: { otherwise: "certification" } }`,
+  rest: `${AT}, country: "IN", safeguard: { gdpr: "certification", otherwise: "treaty" } }`,
+  kindRestAlone: '{ name: "Acme", kind: { otherwise: "third-party" }, country: "FR" }',
   kindAlone: '{ name: "Acme", kind: "processor", country: "FR" }',
   kindUnanswered: '{ name: "Acme", kind: { gdpr: "processor" }, country: "FR" }',
   bothAdmit: `${AT}, country: "IN", safeguard: "standard-contractual-clauses" }`,
-  each: `{ name: "Acme", kind: { gdpr: "processor", second: "service-provider" }, country: "IN", safeguard: { gdpr: "certification", otherwise: "treaty" } }`,
-  oneTakes: `${AT}, country: "US", safeguard: "data-privacy-framework" }`,
+  each: `{ name: "Acme", kind: { gdpr: "processor", second: "service-provider" }, country: "IN", safeguard: { gdpr: "certification", second: "treaty" } }`,
+  kindRest: `{ name: "Acme", kind: { gdpr: "processor", otherwise: "third-party" }, country: "FR" }`,
+  oneTakes: `${AT}, country: "US", safeguard: { gdpr: "data-privacy-framework" } }`,
+  oneTakesAlone: `${AT}, country: "US", safeguard: "data-privacy-framework" }`,
   oneTakesNamed: `${AT}, country: "CH", safeguard: { second: "treaty" } }`,
   partialOfEach: `${AT}, country: "JP", safeguard: { gdpr: "appi", second: "bridge" } }`,
   noneTakes: `${AT}, country: "FR" }`,
@@ -133,11 +137,37 @@ const UNDER_TWO = {
   tooMany: `${AT}, country: "IN", safeguard: { gdpr: "certification", second: "treaty", third: "treaty" } }`,
 };
 
+// Those of them the laws take.
+const TAKEN_UNDER_TWO = [
+  "each",
+  "kindRest",
+  "oneTakes",
+  "oneTakesNamed",
+  "partialOfEach",
+  "noneTakes",
+];
+
+// The module's own type, as the generated check reads it: its words are still words.
+const AS_TYPED = [...TAKEN_UNDER_TWO, "alone"]
+  .map(
+    (name) =>
+      `export type ${name}Typed = Expect<NamesRecipient<"customer.mailer.${name}", { readonly recipient: typeof ${name} }>>;`,
+  )
+  .join("\n");
+
+// What an app reads of a recipient whose country it does not know.
+const READ = `
+export const nameRead = (recipient: Recipient): string => recipient.name;
+export const kindRead: Recipient["kind"] = { gdpr: "processor", second: "service-provider" };
+export const formerlyRead = (recipient: Recipient): readonly string[] => recipient.formerly ?? [];
+export const kindReadWrong: Recipient["kind"] = "processor";
+`;
+
 const UNDER_NONE = { ungiven: UNDER_ONE.ungiven, given: UNDER_ONE.given };
 
 const PROJECTS = {
   one: { "declared.ts": cases(UNDER_ONE) },
-  two: { "second.ts": SECOND, "declared.ts": cases(UNDER_TWO) },
+  two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
   none: { "registered.ts": NONE, "declared.ts": `${cases(UNDER_NONE)}\n${REGISTERED}` },
   anything: { "registered.ts": ANYTHING, "declared.ts": cases(UNDER_NONE) },
 } as const;
@@ -298,11 +328,26 @@ describe("what the compiler says of a recipient under the GDPR alone", () => {
 });
 
 describe("what the compiler says of a recipient under two laws", () => {
-  const BOTH = '"safeguard in a country where gdpr takes a safeguard, second takes a safeguard"';
   const UNDER_BOTH = (field: string, every: string) =>
-    `'UnderSeveralLaws<["gdpr", "second"], ${field}, ${every}, "a recipient's ${field.startsWith('"safeguard') ? "safeguard" : "kind"} is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }">'`;
+    `'UnderSeveralLaws<["gdpr", "second"], ${field}, ${every}, "a recipient's kind is one of those, which every law admits, or one per law: { gdpr: …, second: … } or { gdpr: …, otherwise: … }">'`;
   const EACH = (field: string) =>
     `'EachLaw<"gdpr" | "second", ${field}, "a key is a law the app is under, or otherwise for the laws not named">'`;
+  const SAFEGUARD = (laws: string, where: string, listed: string) =>
+    `'EachLaw<${laws}, "safeguard in a country where ${where}", "a recipient's safeguard rests on a rule or a contract of one law: give one per law, { ${listed} }">'`;
+  const EACH_SAFEGUARD = SAFEGUARD(
+    '"gdpr" | "second"',
+    "gdpr takes a safeguard, second takes a safeguard",
+    "gdpr: …, second: …",
+  );
+  const UNDER_EACH = (laws: string, where: string, listed: string) =>
+    `'UnderEachName<[${laws}], "safeguard in a country where ${where}", "a recipient's safeguard rests on a rule or a contract of one law: give one per law, { ${listed} }">'`;
+  const EACH_ALONE = UNDER_EACH(
+    '"gdpr", "second"',
+    "gdpr takes a safeguard, second takes a safeguard",
+    "gdpr: …, second: …",
+  );
+  const ALONE = (word: string, listed: string) =>
+    `recipient gives its safeguard "${word}" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { ${listed} }`;
 
   it.each([
     [
@@ -324,27 +369,51 @@ describe("what the compiler says of a recipient under two laws", () => {
       "recipient gives no safeguard, and gdpr takes one in US: give it the safeguard the transfer rests on",
     ],
     [
-      "a word one law alone has, given alone: the words both admit, and what to write",
+      "a safeguard one law alone has, given alone",
       "alone",
-      `Type '"certification"' is not assignable to type ${UNDER_BOTH(BOTH, '"standard-contractual-clauses"')}.`,
-      'recipient gives its safeguard "certification" alone, which second does not admit: give one per law, { gdpr: …, second: … } or { gdpr: …, otherwise: … }',
+      `Type '"certification"' is not assignable to type ${EACH_ALONE}.`,
+      ALONE("certification", "gdpr: …, second: …"),
     ],
     [
-      "a word the one law that takes a safeguard there does not admit",
+      "one both have, given alone: each law's is its own",
+      "bothAdmit",
+      `Type '"standard-contractual-clauses"' is not assignable to type ${EACH_ALONE}.`,
+      ALONE("standard-contractual-clauses", "gdpr: …, second: …"),
+    ],
+    [
+      "one given alone where one law takes one: that law",
+      "oneTakesAlone",
+      `Type '"data-privacy-framework"' is not assignable to type ${UNDER_EACH('"gdpr"', "gdpr takes a safeguard or its own decision for US, second takes none", "gdpr: …")}.`,
+      ALONE("data-privacy-framework", "gdpr: …"),
+    ],
+    [
+      "one the law that takes one there does not admit, given alone",
       "aloneToOne",
-      'Type \'"certification"\' is not assignable to type \'"standard-contractual-clauses" | "treaty" | { readonly second: "standard-contractual-clauses" | "treaty"; }\'.',
-      'recipient gives its safeguard "certification", which second does not admit',
+      `Type '"certification"' is not assignable to type ${UNDER_EACH('"second"', "gdpr takes none, second takes a safeguard", "second: …")}.`,
+      ALONE("certification", "second: …"),
     ],
     [
-      "a law left unanswered: the law, and otherwise",
+      "one under otherwise, beside a law",
+      "rest",
+      `Object literal may only specify known properties, and 'otherwise' does not exist in type ${EACH_SAFEGUARD}.`,
+      'recipient gives otherwise "treaty" for its safeguard, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: … }',
+    ],
+    [
+      "one under otherwise, beside no law",
+      "restAlone",
+      `Object literal may only specify known properties, and 'otherwise' does not exist in type ${EACH_SAFEGUARD}.`,
+      'recipient gives otherwise "certification" for its safeguard, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: … }',
+    ],
+    [
+      "a law left unanswered: the law",
       "unanswered",
-      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type ${EACH(BOTH)}.`,
-      "recipient gives its safeguard under gdpr and leaves second unanswered: add second, or otherwise for the laws not named",
+      `Property 'second' is missing in type '{ gdpr: "certification"; }' but required in type ${EACH_SAFEGUARD}.`,
+      "recipient gives its safeguard under gdpr and leaves second unanswered: add second",
     ],
     [
-      "a law given undefined: that a law named is given a value",
+      "a law given undefined: the words it takes",
       "undefinedUnder",
-      `Property 'otherwise' is missing in type '{ gdpr: "certification"; second: undefined; }' but required in type 'AndOtherwise<"gdpr", "second", ${BOTH}, "otherwise answers for the laws left out, and a law named is given a value, never undefined">'.`,
+      `Type 'undefined' is not assignable to type '"standard-contractual-clauses" | "treaty"'.`,
       "recipient gives its safeguard under second as undefined, which leaves second unanswered: give second a value",
     ],
     [
@@ -411,8 +480,8 @@ describe("what the compiler says of a recipient under two laws", () => {
     ],
     [
       "an otherwise beside no law",
-      "restAlone",
-      "recipient gives otherwise for its safeguard and names no law: give the value alone if every law admits it, or one per law, { gdpr: …, second: … }",
+      "kindRestAlone",
+      "recipient gives otherwise for its kind and names no law: give the value alone if every law admits it, or one per law, { gdpr: …, second: … }",
     ],
     [
       "a safeguard within one law's territory, which the other takes for adequate",
@@ -453,13 +522,31 @@ describe("what the compiler says of a recipient under two laws", () => {
   );
 
   it("says nothing of a recipient that gives each law what it takes in its country", () => {
-    const fine = ["bothAdmit", "each", "oneTakes", "oneTakesNamed", "partialOfEach", "noneTakes"];
     expect([...(errors.get("two")?.keys() ?? [])].sort()).toEqual(
-      Object.keys(UNDER_TWO)
-        .filter((name) => !fine.includes(name))
-        .flatMap((name) => [name, `${name}Checked`])
-        .sort(),
+      [
+        "aloneTyped",
+        "kindReadWrong",
+        ...Object.keys(UNDER_TWO)
+          .filter((name) => !TAKEN_UNDER_TWO.includes(name))
+          .flatMap((name) => [name, `${name}Checked`]),
+      ].sort(),
     );
+  });
+
+  it("quotes a safeguard given alone in the module's own type, as the module writes it", () => {
+    expect(said("two", "aloneTyped")).toEqual(
+      said("two", "aloneChecked")?.map((sentence) =>
+        sentence.replace("mailer.aloneChecked", "mailer.alone"),
+      ),
+    );
+    expect(said("two", "aloneTyped")?.[0]).toContain('safeguard \\"certification\\" alone');
+  });
+
+  it("reads what every recipient has, wherever it is", () => {
+    for (const name of ["nameRead", "kindRead", "formerlyRead"]) {
+      expect(said("two", name)).toBeUndefined();
+    }
+    expect(said("two", "kindReadWrong")).toHaveLength(1);
   });
 });
 

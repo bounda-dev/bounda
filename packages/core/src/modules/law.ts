@@ -2,6 +2,7 @@ import type {
   AutomatedDecisionGround,
   CriminalOffenceData,
   DeclaredErasureExemption,
+  GDPR_NORMS,
   LegalBasis,
   SpecialCategoryData,
 } from "./personal-data.ts";
@@ -17,7 +18,8 @@ import type {
 // What each law Bounda admits has a say on in a declaration, by the law's name, and the words it
 // admits there: the keys are the laws, and a law has no key for what it has no notion of. Its
 // `transfer` is a `TransferVocabulary`: where sending data is a transfer under it, and what one
-// rests on. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
+// rests on. Its `norms` are the words among its own that rest on a rule of that law, which another law
+// that has the same word has no such rule for. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
 // is how they hold an app under two.
 export interface LawVocabularies {
   readonly gdpr: {
@@ -27,6 +29,11 @@ export interface LawVocabularies {
     readonly erasureExemption: DeclaredErasureExemption;
     readonly ground: AutomatedDecisionGround;
     readonly kind: RecipientKind;
+    readonly norms: {
+      readonly basis: (typeof GDPR_NORMS)["basis"][number];
+      readonly special: { readonly condition: (typeof GDPR_NORMS)["special"][number] };
+      readonly ground: (typeof GDPR_NORMS)["ground"][number];
+    };
     readonly transfer: {
       readonly within: EeaCountry;
       readonly adequate: AdequateCountry;

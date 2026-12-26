@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { LawField } from "../../modules/per-law.ts";
+import {
+  AUTOMATED_DECISION_GROUNDS,
+  CRIMINAL_DATA_AUTHORITIES,
+  LEGAL_BASES,
+  SPECIAL_CATEGORY_CONDITIONS,
+} from "../../modules/personal-data.ts";
+import { RECIPIENT_KINDS } from "../../modules/recipient.ts";
 import { lawSaying } from "../test-support.ts";
 import { givenEachLaw } from "./each-law.ts";
 import { gdpr } from "./gdpr.ts";
@@ -29,8 +36,9 @@ describe("givenEachLaw", () => {
     expect(given("contract")).toEqual(["contract", "contract"]);
     expect(given(undefined)).toEqual([undefined, undefined]);
     expect(given(null)).toEqual([null, null]);
-    const authority = { authority: "law" };
-    expect(given(authority, [gdpr, third], "criminal")).toEqual([authority, undefined]);
+    const claims = { condition: "legal-claims" };
+    const noSpecial = lawSaying("no-special", { fields: ["basis"] });
+    expect(given(claims, [gdpr, noSpecial], "special")).toEqual([claims, undefined]);
     // Not one per law: the law reads the condition, and says what is wrong with it.
     const inside = { condition: { gdpr: "legal-claims", second: "legal-claims" } };
     expect(given(inside, [gdpr, second], "special")).toEqual([inside, inside]);
@@ -88,11 +96,6 @@ describe("givenEachLaw", () => {
       undefined,
       null,
     ]);
-    expect(given({ gdpr: authority, otherwise: null }, [gdpr, third, second], "criminal")).toEqual([
-      authority,
-      undefined,
-      null,
-    ]);
   });
 
   it("refuses a law the app is not under, and one that has no such notion", () => {
@@ -139,6 +142,9 @@ describe("givenEachLaw", () => {
     expect(refusal({ second: "contract" }, [gdpr, second, third], "ground")).toBe(
       `${AT} gives its ground under second and leaves gdpr and third unanswered: add gdpr and third, or otherwise for the laws not named`,
     );
+    expect(refusal({ gdpr: {} }, [gdpr, second], "criminal")).toBe(
+      `${AT} gives its criminal under gdpr and leaves second unanswered: add second`,
+    );
     expect(refusal({ gdpr: "contract", second: "contract", otherwise: "contract" })).toBe(
       `${AT} gives otherwise for its basis, while it names every law that has one: leave otherwise out`,
     );
@@ -149,8 +155,9 @@ describe("givenEachLaw", () => {
       `${AT} gives otherwise for its basis and names no law: give the value alone if every law admits it, or one per law, { gdpr: …, second: … }`,
     );
     // Where one law answers, the value alone is that law's.
-    expect(refusal({ otherwise: { authority: "law" } }, [gdpr, third], "criminal")).toBe(
-      `${AT} gives otherwise for its criminal and names no law: give the value alone`,
+    const noBasis = lawSaying("no-basis", { fields: ["ground"] });
+    expect(refusal({ otherwise: "contract" }, [gdpr, noBasis])).toBe(
+      `${AT} gives otherwise for its basis and names no law: give the value alone`,
     );
     expect(refusal({})).toBe(
       `${AT} gives its basis per law and names no law: give one under gdpr and second`,
@@ -182,6 +189,110 @@ describe("givenEachLaw", () => {
     expect(given({ gdpr: null, second: "contract" })).toEqual([null, "contract"]);
   });
 
+  describe("of what rests on a rule or a contract of one law, under two or more", () => {
+    // What of the field's value each word is.
+    const giving = (field: LawField, word: string): unknown =>
+      field === "special" ? { condition: word } : field === "criminal" ? { authority: word } : word;
+    const RULE =
+      "which rests on a rule or a contract of one law and answers for no other: give one per law,";
+    const ONE_LAW: readonly (readonly [LawField, readonly string[]])[] = [
+      ["basis", ["legal-obligation", "public-task"]],
+      [
+        "special",
+        [
+          "employment-and-social-protection",
+          "substantial-public-interest",
+          "health-or-social-care",
+          "public-health",
+          "archiving-research-or-statistics",
+        ],
+      ],
+      ["criminal", CRIMINAL_DATA_AUTHORITIES],
+      ["erasureExemption", ["public-health", "archiving-research-or-statistics"]],
+      ["ground", ["law"]],
+    ];
+
+    it.each(ONE_LAW)(
+      "refuses a %s of %j alone and under otherwise, and takes it by name",
+      (field, words) => {
+        for (const word of words) {
+          const value = giving(field, word);
+          const whole = value === word ? "…" : "{ … }";
+          const each = `{ gdpr: ${whole}, second: ${whole} }`;
+          expect(refusal(value, undefined, field)).toBe(
+            `${AT} gives its ${field} "${word}" alone, ${RULE} ${each}`,
+          );
+          for (const named of [{}, { gdpr: value }]) {
+            expect(refusal({ ...named, otherwise: value }, undefined, field)).toBe(
+              `${AT} gives otherwise "${word}" for its ${field}, ${RULE} ${each}`,
+            );
+          }
+          expect(given({ gdpr: value, second: value }, undefined, field)).toEqual([value, value]);
+          expect(given(value, [gdpr], field)).toEqual([value]);
+        }
+      },
+    );
+
+    it.each([
+      ["basis", LEGAL_BASES],
+      ["special", SPECIAL_CATEGORY_CONDITIONS],
+      ["ground", AUTOMATED_DECISION_GROUNDS],
+      ["kind", RECIPIENT_KINDS],
+    ] as const)("takes every other %s alone and under otherwise", (field, words) => {
+      const norms = ONE_LAW.find(([of]) => of === field)?.[1] ?? [];
+      const shared = words.filter((word) => !norms.includes(word));
+      expect(shared.length).toBeGreaterThan(0);
+      for (const word of shared) {
+        const value = giving(field, word);
+        expect(given(value, undefined, field)).toEqual([value, value]);
+        expect(given({ gdpr: value, otherwise: value }, undefined, field)).toEqual([value, value]);
+      }
+    });
+
+    it("asks it of a law that has such a notion alone too, and of what is no word", () => {
+      expect(refusal({ authority: "law" }, [gdpr, third], "criminal")).toBe(
+        `${AT} gives its criminal "law" alone, ${RULE} { gdpr: { … } }`,
+      );
+      expect(refusal({}, undefined, "criminal")).toBe(
+        `${AT} gives its criminal alone, ${RULE} { gdpr: { … }, second: { … } }`,
+      );
+      expect(refusal(null, undefined, "erasureExemption")).toBe(
+        `${AT} gives its erasureExemption alone, ${RULE} { gdpr: …, second: … }`,
+      );
+      expect(refusal({ gdpr: {}, otherwise: undefined }, undefined, "criminal")).toBe(
+        `${AT} gives otherwise for its criminal, ${RULE} { gdpr: { … }, second: { … } }`,
+      );
+      expect(given(undefined, undefined, "criminal")).toEqual([undefined, undefined]);
+      // The word without its object is no condition, which is each law's to refuse.
+      expect(given("public-health", undefined, "special")).toEqual([
+        "public-health",
+        "public-health",
+      ]);
+      // No law has such a notion, so none is there to name.
+      expect(
+        given({ authority: "law" }, [third, lawSaying("fifth", { fields: [] })], "criminal"),
+      ).toEqual([undefined, undefined]);
+    });
+
+    it("goes alone by the words of every law that answers, and under otherwise by those of the laws not named", () => {
+      const lax = lawSaying("lax", { norms: {} });
+      const strict = lawSaying("strict", { norms: { basis: ["contract"] } });
+      expect(refusal("legal-obligation", [lax, gdpr])).toBe(
+        `${AT} gives its basis "legal-obligation" alone, ${RULE} { lax: …, gdpr: … }`,
+      );
+      expect(refusal("contract", [gdpr, strict])).toBe(
+        `${AT} gives its basis "contract" alone, ${RULE} { gdpr: …, strict: … }`,
+      );
+      expect(given({ gdpr: "contract", otherwise: "legal-obligation" }, [gdpr, lax])).toEqual([
+        "contract",
+        "legal-obligation",
+      ]);
+      expect(refusal({ gdpr: "consent", otherwise: "contract" }, [gdpr, lax, strict])).toBe(
+        `${AT} gives otherwise "contract" for its basis, ${RULE} { gdpr: …, lax: …, strict: … }`,
+      );
+    });
+  });
+
   describe("of a field only the laws asked answer for", () => {
     const AT_RECIPIENT = 'Port customer.mailer, implementation "brevo": recipient';
     const fourth = lawSaying("fourth", {});
@@ -202,27 +313,26 @@ describe("givenEachLaw", () => {
       }
     };
 
-    it("gives the value given alone to those laws, whatever the others have a notion of", () => {
-      expect(asking("certification", [gdpr, fourth])).toEqual([
-        "certification",
-        undefined,
-        "certification",
-      ]);
+    it("refuses a value given alone, naming those laws, whatever the others have a notion of", () => {
+      expect(asking("certification", [gdpr, fourth])).toBe(
+        `${AT_RECIPIENT} gives its safeguard "certification" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, fourth: … }`,
+      );
+      expect(asking("certification", [gdpr])).toBe(
+        `${AT_RECIPIENT} gives its safeguard "certification" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: … }`,
+      );
       expect(asking("certification", [])).toEqual([undefined, undefined, undefined]);
       expect(asking(undefined, [gdpr])).toEqual([undefined, undefined, undefined]);
     });
 
-    it("gives each of them the value under its name, or the one of otherwise", () => {
+    it("gives each of them the value under its name, and refuses one of otherwise", () => {
       expect(asking({ gdpr: "certification", fourth: "derogation" }, [gdpr, fourth])).toEqual([
         "certification",
         undefined,
         "derogation",
       ]);
-      expect(asking({ gdpr: "certification", otherwise: "derogation" }, [gdpr, fourth])).toEqual([
-        "certification",
-        undefined,
-        "derogation",
-      ]);
+      expect(asking({ gdpr: "certification", otherwise: "derogation" }, [gdpr, fourth])).toBe(
+        `${AT_RECIPIENT} gives otherwise "derogation" for its safeguard, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, fourth: … }`,
+      );
     });
 
     it("refuses a law that is not asked, in the words given for it", () => {
@@ -238,7 +348,7 @@ describe("givenEachLaw", () => {
         undefined,
       ]);
       expect(asking({ gdpr: "certification" }, [gdpr, fourth])).toBe(
-        `${AT_RECIPIENT} gives its safeguard under gdpr and leaves fourth unanswered: add fourth, or otherwise for the laws not named`,
+        `${AT_RECIPIENT} gives its safeguard under gdpr and leaves fourth unanswered: add fourth`,
       );
       expect(asking({ gdpr: "certification", otherwise: "derogation" }, [gdpr])).toBe(
         `${AT_RECIPIENT} gives otherwise for its safeguard, while it names every law that has one: leave otherwise out`,
@@ -286,11 +396,11 @@ describe("givenEachLaw of a safeguard", () => {
     );
   });
 
-  it("still gives each law a word given alone, and its own of one per law", () => {
-    expect(read("treaty")).toEqual(["treaty", "treaty"]);
-    expect(read({ gdpr: "certification", otherwise: "treaty" })).toEqual([
-      "certification",
-      "treaty",
-    ]);
+  it("gives a word given alone to one law alone, and each its own of one per law", () => {
+    expect(read("treaty", [gdpr])).toEqual(["treaty"]);
+    expect(refused("treaty")).toBe(
+      `${AT} gives its safeguard "treaty" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: … }`,
+    );
+    expect(read({ gdpr: "certification", second: "treaty" })).toEqual(["certification", "treaty"]);
   });
 });

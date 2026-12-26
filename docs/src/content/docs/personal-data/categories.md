@@ -172,7 +172,8 @@ them: `bounda personal-data inventory --law gdpr`.
 
 A category's `basis`, `special`, `criminal` and `erasureExemption`, and a decision's `ground`, are a
 law's words. An app under one law gives each alone, as above. An app under two laws or more can
-give one per law instead, under each law's name:
+give one per law instead, under each law's name, and always does for [what rests on a rule of one
+law](#what-rests-on-a-rule-of-one-law):
 
 ```ts
 invoices: {
@@ -184,8 +185,8 @@ invoices: {
 },
 ```
 
-- **Alone**, a value is every law's, so it compiles only when every law the app is under admits it.
-  A word only one of them has goes under that law's name.
+- **Alone**, a value is every law's, so it compiles only when every law the app is under admits it
+  and it rests on no rule of one of them. Any other goes under a law's name.
 - **Per law**, the object answers every law that has such a notion, each under its name. `otherwise`
   beside them answers for the laws not named, and is refused where it would answer for none.
 - A law that has no notion of a field is not named in it, and reads nothing of it.
@@ -199,7 +200,31 @@ back to one law gives each value alone again, the one that law read.
 
 The compiler refuses the rest where the value is written, and says what to write: the words every
 law admits, or one per law. `PersonalDataDeclaration` in `.bounda/types.ts` says the same with the
-category's name, the value and the law that does not admit it. The app refuses to start on the same.
+category's name, the value, and the law that does not admit it or why it is given per law. The app
+refuses to start on the same.
+
+#### What rests on a rule of one law
+
+An obligation in one law is none in another, even where both have the word for it: an invoice the
+law of a Member State requires is kept under the GDPR on `legal-obligation`, and the law of another
+country may ask nothing of it. So under two laws or more these are always given under a law's name,
+never alone nor under `otherwise`:
+
+| Field | What is given per law |
+| --- | --- |
+| `basis` | `legal-obligation` and `public-task` |
+| `special` | the conditions that ask for a rule of law: `employment-and-social-protection`, `substantial-public-interest`, `health-or-social-care`, `public-health` and `archiving-research-or-statistics` |
+| `criminal` | every authority |
+| `erasureExemption` | every exemption |
+| A decision's `ground` | `law` |
+
+They are the GDPR's words. Where one law alone has a notion of the field, the value still goes under
+its name: `criminal: { gdpr: { authority: "law" } }`. Where the same word holds under two laws, each
+says so: `basis: { gdpr: "legal-obligation", other: "legal-obligation" }`, with the other law's name.
+So a law added to `laws` never takes for its own a rule it does not have: the compiler asks what it
+says of each of these. A transfer's `safeguard` follows the same rule, for a
+[recipient](/personal-data/recipients/#under-several-laws) and for a
+[store](/personal-data/transfers/#under-several-laws).
 
 A category one law requires kept and another has end, as on a basis a withdrawal ends, is refused
 too, at `PersonalDataDeclaration` and at the start: no forgetting could follow both. Declare two

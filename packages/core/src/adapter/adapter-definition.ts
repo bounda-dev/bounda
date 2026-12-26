@@ -162,17 +162,17 @@ type StoreDeclared<Laws extends readonly PrivacyLaw[]> =
 // An alias of its own, which the compiler prints in place of its members.
 type StoreByLocation<Laws extends readonly PrivacyLaw[]> = StoreDeclared<Laws> | Unwritable<Laws>;
 
-// A store nothing declares, since nothing is kept in `never`. The compiler holds a safeguard given
-// per law to what a store takes anywhere before it tells the stores apart by `location`, and what
-// it refuses there it explains by another location's words. This one takes whatever is given per
-// law, so that the compiler goes on to the store's own location and says what is wrong there:
+// A store nothing declares, since nothing is kept in `never`. The compiler holds a safeguard to what
+// a store takes anywhere before it tells the stores apart by `location`, and what it refuses there
+// it explains by another location's words. This one takes any word, and whatever is given per law,
+// so that the compiler goes on to the store's own location and says what is wrong there:
 // `store-errors.test.ts` pins it. It is for options, which have the location beside the safeguard.
 // The safeguard of the options read on its own, `AppDataLocationOptions["safeguard"]`, takes
-// anything under a law's name, so what takes a safeguard apart from its location is typed without
+// any word and anything under a law's name, so what takes a safeguard apart from its location is typed without
 // this one, as `placementOf` is.
 interface Unwritable<Laws extends readonly PrivacyLaw[]> {
   readonly location: never;
-  readonly safeguard?: { readonly [Key in Laws[number] | "otherwise"]?: unknown };
+  readonly safeguard?: string | { readonly [Key in Laws[number] | "otherwise"]?: unknown };
 }
 
 // Under the GDPR alone `DataLocationOptions` itself, so that the compiler names an option's faults
@@ -184,9 +184,9 @@ type DataLocationOptionsUnder<Laws extends readonly PrivacyLaw[]> = Laws extends
 /**
  * `DataLocationOptions` for the laws the project's `bounda.personal-data.ts` names, which is what
  * every adapter and store of Bounda takes, and what one of your own takes to do the same: the
- * `safeguard` takes what those laws admit for a store kept in its `location`, alone and, under two
- * laws or more, one per law, under each law's name, where `otherwise` answers for the laws not
- * named. A law is given one where it takes one: under a legal regime outside its territory that it
+ * `safeguard` takes what those laws admit for a store kept in its `location`: alone under one law, and
+ * always one per law, under each law's name, under two or more, since each rests on a contract or a
+ * rule of one law. A law is given one where it takes one: under a legal regime outside its territory that it
  * does not take for adequate as a whole. Under the GDPR alone it is `DataLocationOptions`.
  */
 export type AppDataLocationOptions = DataLocationOptionsUnder<AppLaws>;
@@ -218,7 +218,7 @@ export type AppSafeguardIn<Location extends DataLocation> = SafeguardInUnder<App
 
 /**
  * The `safeguard` a definition carries, as its options declared it: a `StoreSafeguard` under the
- * GDPR alone, and under two laws or more that or one per law, as `AppDataLocationOptions` takes it.
+ * GDPR alone, and one per law under two laws or more, as `AppDataLocationOptions` takes it.
  */
 export type AppStoreSafeguard = AppLaws extends readonly ["gdpr"]
   ? StoreSafeguard

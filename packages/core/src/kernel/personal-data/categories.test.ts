@@ -5,7 +5,7 @@ import { PERSONAL_DATA_KINDS } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { gdpr } from "../laws/gdpr.ts";
-import { keepsNothing, lawSaying, under } from "../test-support.ts";
+import { keepsNothing, lawSaying, under, underAsWritten } from "../test-support.ts";
 import {
   buildPersonalCategories,
   checkAppliedCategories,
@@ -908,7 +908,7 @@ describe("a declaration under two laws", () => {
       expect(
         refusal({ orders: { ...said, basis: "contract", [field]: { gdpr: { given: true } } } }),
       ).toBe(
-        `${at} gives its ${field} under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named`,
+        `${at} gives its ${field} under gdpr and leaves keeps-nothing unanswered: add keeps-nothing${field === "special" ? ", or otherwise for the laws not named" : ""}`,
       );
     }
     expect(
@@ -918,6 +918,31 @@ describe("a declaration under two laws", () => {
       ),
     ).toBe(
       'bounda.personal-data.ts: automated decision "scoring" gives its ground under gdpr and leaves keeps-nothing unanswered: add keeps-nothing, or otherwise for the laws not named',
+    );
+  });
+
+  it("refuses what rests on a rule of one law given alone, of a category and of a decision", () => {
+    const asWritten =
+      (categories: object, automatedDecisions: object = {}) =>
+      () =>
+        buildPersonalCategories({
+          module: underAsWritten({ categories, automatedDecisions } as never, [gdpr, keepsNothing]),
+          retention: null,
+        });
+    const rule =
+      "which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, keeps-nothing: … }";
+    expect(asWritten({ orders: { ...said, basis: "legal-obligation" } })).toThrow(
+      new ConfigurationError(`${at} gives its basis "legal-obligation" alone, ${rule}`),
+    );
+    expect(
+      asWritten(
+        { news: { ...said, basis: "contract" } },
+        { scoring: { ...scoring, ground: { gdpr: "contract", otherwise: "law" } } },
+      ),
+    ).toThrow(
+      new ConfigurationError(
+        `bounda.personal-data.ts: automated decision "scoring" gives otherwise "law" for its ground, ${rule}`,
+      ),
     );
   });
 
