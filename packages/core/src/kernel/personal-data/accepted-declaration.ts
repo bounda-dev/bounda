@@ -224,11 +224,14 @@ export const clearAt: ClearAtFunction = (field, written, position, asked) =>
       return by && walkedPast(place, position) ? takenBy(there, place) : there;
     }, undefined);
 
-// The field as the ledger has it, each place the database did not have by itself told apart.
+// The field as the ledger has it, each place the database did not have by itself told apart. None is
+// when the ledger lacks one the database accepted, as while it could not be written: the database
+// judged by that one, and nothing is left of how.
 const takenFromLedger = (field: AcceptedField, had: AcceptedField | undefined): AcceptedField => {
-  const own = new Map(
-    (had === undefined ? [] : placesOf(had)).map((place) => [place.acceptedAt, place.fromLedger]),
-  );
+  const places = had === undefined ? [] : placesOf(had);
+  const kept = new Set(placesOf(field).map(({ acceptedAt }) => acceptedAt));
+  if (places.some((place) => !place.fromLedger && !kept.has(place.acceptedAt))) return field;
+  const own = new Map(places.map((place) => [place.acceptedAt, place.fromLedger]));
   const told = <Place extends AcceptedFieldPlace>(place: Place): Place =>
     own.has(place.acceptedAt) && own.get(place.acceptedAt) === undefined
       ? place

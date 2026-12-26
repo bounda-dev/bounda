@@ -698,10 +698,11 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     expect(await ordersOf(adapter)).toEqual([["gone"], ["census"], ["census"]]);
   });
 
-  // A retention's intention its database leaves is committed as it is by the next reconciliation.
-  it("is told apart in an entry of its own when an intention that says nothing of it is committed", async () => {
+  // A retention's intention its database leaves, which says nothing of what a move ended since: the
+  // next reconciliation commits it as it is.
+  const leftBehind = async () => {
     const ledger = ledgerStore();
-    const { adapter, deploy } = setup(ledger.store);
+    const { adapter, deploy, stopped } = setup(ledger.store);
     const live = await deploy(adapter, address("offers"));
     await live.order();
     await live.pass(TICK);
@@ -713,9 +714,15 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
     ];
     ledger.told.after = () => personalKeys.noteEnded("c-1", key?.key.fingerprint ?? "", endedMoves);
     await live.pass(8);
+    expect(ledger.entries[0]).not.toHaveProperty("endedMoves");
+    expect(await personalKeys.list("c-1")).toHaveLength(1);
+    return { ledger, adapter, deploy, stopped, live, personalKeys, endedMoves };
+  };
+
+  it("is told apart in an entry of its own when an intention that says nothing of it is committed", async () => {
+    const { ledger, adapter, deploy, live, personalKeys, endedMoves } = await leftBehind();
     await live.app.stop();
     const [intention] = ledger.entries;
-    expect(intention).not.toHaveProperty("endedMoves");
     // Told, and stopped before the commit, which the next process tells again.
     const stopping = stoppable(adapter);
     ledger.told.after = stopping.stop;
@@ -738,6 +745,22 @@ describe("what a move took on beside a value it ended, on SQLite (node:sqlite)",
       fingerprints: intention?.fingerprints,
       endedMoves,
     });
+  });
+
+  it("holds back neither that forgetting nor the start while the ledger takes no entry", async () => {
+    const { ledger, adapter, deploy, stopped, live, personalKeys } = await leftBehind();
+    await live.app.stop();
+    stopped(1);
+    ledger.told.down = true;
+    const again = await deploy(adapter, address("offers"));
+    expect(await again.held()).toEqual({ address: null });
+    expect(await personalKeys.list("c-1")).toEqual([]);
+  });
+
+  it("holds back neither that forgetting nor the freeze of its tenant", async () => {
+    const { live, personalKeys } = await leftBehind();
+    await live.app.freezeTenant("default");
+    expect(await personalKeys.list("c-1")).toEqual([]);
   });
 
   // Applied by hand once the person was active in the copy, whose own retention then keeps it.

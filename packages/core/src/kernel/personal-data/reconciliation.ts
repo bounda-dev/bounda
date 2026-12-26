@@ -10,11 +10,13 @@ import type {
 import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
   type BoundaError,
   CategoryAheadError,
   ForgetLedgerEntryAheadError,
+  ForgetLedgerUnavailableError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
@@ -452,7 +454,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
   const correlationId = ids.next();
   if (complete) await placing?.unwrap(personId);
   // What moves ended under the keys of a complete entry since it was written. It goes in an entry of
-  // its own, under the same keys, before they go: a copy applies that one after this.
+  // its own, under the same keys, before they go: a copy applies that one after this. A ledger that
+  // takes none, as a frozen tenant's, holds back no forgetting it already has: the copy keeps those.
   let told = endedMoves;
   const untoldIn = async ({
     personalKeys,
@@ -469,16 +472,20 @@ export const forgetAgain: ForgetAgainFunction = async ({
     const untold = await untoldIn(storage);
     if (eventId === undefined || forgottenAt === undefined || reason === undefined) return;
     if (untold.length === 0) return;
-    await intentions.record({
-      personId,
-      categories: asked,
-      eventId: untoldEntryId(eventId, untold),
-      forgottenAt,
-      reason,
-      ...(fingerprints === undefined ? {} : { fingerprints }),
-      endedMoves: untold,
-      ...actedBy(by),
-    });
+    try {
+      await intentions.record({
+        personId,
+        categories: asked,
+        eventId: untoldEntryId(eventId, untold),
+        forgottenAt,
+        reason,
+        ...(fingerprints === undefined ? {} : { fingerprints }),
+        endedMoves: untold,
+        ...actedBy(by),
+      });
+    } catch (error) {
+      if (!(error instanceof ForgetLedgerUnavailableError) && !isFenceError(error)) throw error;
+    }
     told = mergedEnded([...(told ?? []), ...untold]);
   };
   const dueWithoutEnded = dueKeysOf({

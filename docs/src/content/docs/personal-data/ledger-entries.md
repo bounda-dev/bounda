@@ -102,6 +102,10 @@ it was within its days by what that database knows.
 A restore made before that entry is in the ledger, seconds after the move unless the ledger is down,
 does not learn what the move ended.
 
+An entry does not say which database wrote it. Start a backup beside the one in production, on its
+ledger, and it may end a value production moved on, for a person active since that backup. An older
+backup restored later ends that value too.
+
 ## A ledger of your own
 
 Write one with `defineForgetLedger` when no adapter reaches the store you want:
