@@ -12,12 +12,14 @@ import type {
   AskedField,
   AskingGround,
   CategoryField,
+  Demanding,
   Described,
   GroundGiven,
   Having,
   Joined,
   Key,
   Listed,
+  MayLeave,
   NormField,
   NormsOf,
   PerLaw,
@@ -242,11 +244,16 @@ interface DeclaredCategory {
 }
 
 // `DeclaredCategory` as `bounda.personal-data.ts` gives it under `Laws`: each value of a law's
-// vocabulary alone or one per law.
-type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> = {
-  readonly [Key in keyof DeclaredCategory]: Key extends CategoryField
-    ? PerLaw<Laws, Key>
-    : DeclaredCategory[Key];
+// vocabulary alone or one per law, and its `basis` left out where no law asks for one.
+type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> =
+  Demanding<Having<Laws, "basis">, "basis"> extends readonly []
+    ? ValuesUnder<Baseless, Laws>
+    : ValuesUnder<DeclaredCategory, Laws>;
+
+type Baseless = Omit<DeclaredCategory, "basis"> & Partial<Pick<DeclaredCategory, "basis">>;
+
+type ValuesUnder<Category, Laws extends readonly PrivacyLaw[]> = {
+  readonly [Key in keyof Category]: Key extends CategoryField ? PerLaw<Laws, Key> : Category[Key];
 };
 
 // Present, whatever it is: what it may be is `DeclaredCategory`'s to say, and a union said twice
@@ -389,9 +396,9 @@ export type AutomatedDecisions<Category extends string = PersonalCategoryName> =
 >;
 
 // `AutomatedDecision` as `bounda.personal-data.ts` gives it under `Laws`: its `ground` alone or
-// one per law, and left out where no law asks every decision for one.
+// one per law, and left out where every law that takes one of every decision lets it be.
 type AutomatedDecisionUnder<Category extends string, Laws extends readonly PrivacyLaw[]> =
-  AskingGround<Laws> extends readonly []
+  Demanding<AskingGround<Laws>, "ground"> extends readonly []
     ? {
         readonly [Key in keyof Groundless<Category, Laws>]: Groundless<Category, Laws>[Key];
       }
@@ -900,14 +907,14 @@ type AloneFault<
   Has extends readonly PrivacyLaw[],
 > =
   true extends RestsOnOneLaw<Has[number], Field, Value>
-    ? `${At} gives its ${Written<Field>}${QuotedWord<Field, Value>} alone, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }`
+    ? `${At} gives its ${Written<Field>}${QuotedWord<Field, Value>} alone, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }${MayLeave<Has, Field>}`
     : Has extends readonly [PrivacyLaw]
       ? never
       : Among<Has, Unadmitting<Has[number], Field, Value>> extends infer Refusing extends readonly [
             string,
             ...string[],
           ]
-        ? `${At} gives its ${Written<Field>}${Quoted<Value>} alone, which ${DoNotAdmit<Refusing>}: give one per law, { ${Listed<Has>} } or { ${Key<Has[0]>}: …, otherwise: … }`
+        ? `${At} gives its ${Written<Field>}${Quoted<Value>} alone, which ${DoNotAdmit<Refusing>}: give one per law, { ${Listed<Has>} } or { ${Key<Has[0]>}: …, otherwise: … }${MayLeave<Has, Field>}`
         : never;
 
 // The laws among `Law` the value names and gives nothing.
@@ -945,8 +952,10 @@ type UnsaidFault<
   At extends string,
   Field extends AskedField,
   Law extends string,
-> = Law extends unknown
-  ? `${At} gives its ${Written<Field>} under ${Law} as undefined, which leaves ${Law} unanswered: give ${Law} a value`
+> = Law extends PrivacyLaw
+  ? Demanding<[Law], Field> extends readonly []
+    ? `${At} gives its ${Written<Field>} under ${Law} as undefined: give ${Law} a value, or leave ${Law} out`
+    : `${At} gives its ${Written<Field>} under ${Law} as undefined, which leaves ${Law} unanswered: give ${Law} a value`
   : never;
 
 type NoNotionFault<
@@ -986,7 +995,7 @@ type OtherwiseOnOneLawFault<
   Field extends AskedField,
   Rest,
   Has extends readonly PrivacyLaw[],
-> = `${At} gives otherwise${QuotedWord<Field, Rest>} for its ${Written<Field>}, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }`;
+> = `${At} gives otherwise${QuotedWord<Field, Rest>} for its ${Written<Field>}, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }${MayLeave<Has, Field>}`;
 
 // Given one per law: what `givenEachLaw` refuses at the start, in its order and its words, and a
 // value a law does not admit.
@@ -1009,18 +1018,26 @@ type PerLawFormFault<
               : true extends RestsOnOneLaw<Unnamed[number], Field, Rest>
                 ? OtherwiseOnOneLawFault<At, Field, Rest, Has>
                 : undefined extends Rest
-                  ? `${At} gives otherwise for its ${Written<Field>} as undefined, which leaves ${Joined<Unnamed>} unanswered: give otherwise a value`
+                  ? Demanding<Unnamed, Field> extends infer Lacking extends readonly [
+                      PrivacyLaw,
+                      ...PrivacyLaw[],
+                    ]
+                    ? `${At} gives otherwise for its ${Written<Field>} as undefined, which leaves ${Joined<Lacking>} unanswered: give otherwise a value`
+                    : `${At} gives otherwise for its ${Written<Field>} as undefined: give otherwise a value, or leave otherwise out`
                   :
                       | RefusedUnderName<At, Field, Value, Named[number]>
                       | RefusedOtherwise<At, Field, Rest, Unnamed>
-            : Unnamed extends readonly []
-              ? RefusedUnderName<At, Field, Value, Named[number]>
-              : `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Unnamed>} unanswered: add ${Joined<Unnamed>}${Written<Field> extends NormField ? "" : ", or otherwise for the laws not named"}`
+            : Demanding<Unnamed, Field> extends infer Lacking extends readonly [
+                  PrivacyLaw,
+                  ...PrivacyLaw[],
+                ]
+              ? `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Lacking>} unanswered: add ${Joined<Lacking>}${Written<Field> extends NormField ? "" : ", or otherwise for the laws not named"}`
+              : RefusedUnderName<At, Field, Value, Named[number]>
           : never
         : Value extends { readonly otherwise: infer Rest }
           ? true extends RestsOnOneLaw<Has[number], Field, Rest>
             ? OtherwiseOnOneLawFault<At, Field, Rest, Has>
-            : `${At} gives otherwise for its ${Written<Field>} and names no law: give the value alone${Has extends readonly [PrivacyLaw] ? "" : ` if every law admits it, or one per law, { ${Listed<Has>} }`}`
+            : `${At} gives otherwise for its ${Written<Field>} and names no law: give the value alone${Has extends readonly [PrivacyLaw] ? "" : ` if every law admits it, or one per law, { ${Listed<Has>} }${MayLeave<Has, Field>}`}`
           : `${At} gives its ${Written<Field>} per law and names no law: give one under ${Joined<Has>}`
       : UnsaidFault<At, Field, Unsaid<Value, Has[number]>>
     : NoNotionFault<At, Field, Exclude<keyof Value, Has[number] | "otherwise"> & string, Unasked>
