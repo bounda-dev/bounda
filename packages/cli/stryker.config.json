@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "vitest",
-  "plugins": ["../../scripts/stryker/runner.ts"],
+  "plugins": ["@stryker-mutator/vitest-runner"],
   "vitest": {
     "configFile": "vitest.config.ts"
   },
@@ -23,7 +23,7 @@
   "_comment": "inPlace because tsconfig.json extends ../../tsconfig.base.json, which a sandbox copy cannot reach. tsconfigFile points at a file that does not exist on purpose: Stryker would read tsconfig.json through the TypeScript JavaScript API, which TypeScript 7 no longer ships; Vitest resolves TypeScript on its own.",
   "inPlace": true,
   "concurrency": 4,
-  "timeoutMS": 180000,
+  "timeoutMS": 120000,
   "dashboard": {
     "module": "cli"
   }

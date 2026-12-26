@@ -1,5 +1,7 @@
-// Stryker's Vitest runner, which every package but `cloudflare` names in its `plugins`, with two
-// waits taken out of it.
+// Stryker's Vitest runner with two waits taken out of it, for the packages that name it in their
+// `plugins`. Two keep Stryker's own: `cloudflare`, whose tests run in workerd, where the heartbeat
+// does not, and `cli`, some of whose tests time how the reader of modules grows, which tests beside
+// them on every core would disturb.
 // - The initial test run, which every shard makes before its first mutant, takes one worker for each
 //   core: Stryker starts no other runner until it ends. A mutant's run keeps the one worker, beside
 //   the runners of other mutants.
