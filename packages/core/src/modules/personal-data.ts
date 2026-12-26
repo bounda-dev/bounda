@@ -782,13 +782,20 @@ type StrayFault<
   Stray extends string,
   Laws extends readonly PrivacyLaw[],
   Has extends readonly PrivacyLaw[],
-> = Stray extends (
-  Admits<Has[number], Field> extends object
-    ? keyof Admits<Has[number], Field>
-    : never
-)
-  ? `${At} gives its ${Written<Field>} both alone, by ${Stray}, and per law: give the whole of it under each law's name, { ${Listed<Has, "{ … }">} }`
-  : `${At} gives its ${Written<Field>} for "${Stray}", which is not a law the app is under: laws names ${Described<Laws>}`;
+> = Field extends keyof OwnKeys
+  ? OwnKeys[Field] extends Stray
+    ? `${At} gives its ${Written<Field>} both alone, by ${OwnKeys[Field]}, and per law: give the whole of it under each law's name, { ${Listed<Has, "{ … }">} }`
+    : NotALawFault<At, Field, Stray, Laws>
+  : NotALawFault<At, Field, Stray, Laws>;
+
+type NotALawFault<
+  At extends string,
+  Field extends AskedField,
+  Stray extends string,
+  Laws extends readonly PrivacyLaw[],
+> = Stray extends unknown
+  ? `${At} gives its ${Written<Field>} for "${Stray}", which is not a law the app is under: laws names ${Described<Laws>}`
+  : never;
 
 // Given one per law: what `givenEachLaw` refuses at the start, in its order and its words, and a
 // value a law does not admit.
@@ -833,17 +840,22 @@ interface OwnKeys {
 // What the start takes for no object of keys, where the compiler may: a branded word is one to it.
 type NoRecord = string | readonly unknown[] | ((...args: never) => unknown);
 
-// The keys of the value that hold an object of keys.
-type HoldingObject<Value> = {
-  [Key in keyof Value]-?: Value[Key] extends NoRecord
+// The keys of the value, but its own, that hold a value of the field, or any object of keys where
+// its own is missing.
+type HoldingValue<Value, Own extends string> = {
+  [Key in Exclude<keyof Value, Own>]-?: Value[Key] extends NoRecord
     ? never
     : Value[Key] extends object
-      ? Key
+      ? Own extends keyof Value[Key]
+        ? Key
+        : Own extends keyof Value
+          ? never
+          : Key
       : never;
-}[keyof Value];
+}[Exclude<keyof Value, Own>];
 
 // Whether a value is given one per law, as the start tells it: every object is, but one of
-// `special` or `criminal` that names no law, and has the value's own key or holds no object.
+// `special` or `criminal` that names no law and holds none of its values under another key.
 export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> = [
   Value,
 ] extends [object]
@@ -851,8 +863,7 @@ export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly Priv
     ? false
     : Field extends keyof OwnKeys
       ? [
-          | Extract<keyof Value, Laws[number] | "otherwise">
-          | (OwnKeys[Field] extends keyof Value ? never : HoldingObject<Value>),
+          Extract<keyof Value, Laws[number] | "otherwise"> | HoldingValue<Value, OwnKeys[Field]>,
         ] extends [never]
         ? false
         : true

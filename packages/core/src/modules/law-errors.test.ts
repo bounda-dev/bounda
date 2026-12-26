@@ -117,6 +117,7 @@ const CHECKED = {
   otherLawAlone: `{ ${UNDER}; readonly categories: { orders: { basis: { third: "contract" }; ${ORDERS} } } }`,
   otherLawCondition: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { third: { condition: "legal-claims" } } } } }`,
   conditionInside: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: { gdpr: "legal-claims"; second: "fraud-prevention" } } } } }`,
+  conditionAndOtherLaw: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "explicit-consent"; third: { condition: "legal-claims" } } } } }`,
   namesNone: `{ ${UNDER}; readonly categories: { orders: { basis: {}; ${ORDERS} } } }`,
   restAuthority: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["criminal-records"]; criminal: { otherwise: { authority: "law" } } } } }`,
   restForNone: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; second: "contract"; otherwise: "contract" }; ${ORDERS} } } }`,
@@ -496,6 +497,11 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
       "a condition for a law the app is not under, alone",
       "otherLawCondition",
       'bounda.personal-data.ts: category "orders" gives its special for "third", which is not a law the app is under: laws names "gdpr", "second"',
+    ],
+    [
+      "a condition given alone beside one for a law the app is not under",
+      "conditionAndOtherLaw",
+      'bounda.personal-data.ts: category "orders" gives its special both alone, by condition, and per law: give the whole of it under each law\'s name, { gdpr: { … }, second: { … } }',
     ],
     [
       "one per law inside a condition, which is given alone",

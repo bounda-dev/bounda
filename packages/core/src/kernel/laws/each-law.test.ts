@@ -126,6 +126,7 @@ describe("givenEachLaw", () => {
     const own = { condition: "legal-claims" };
     const both = `${AT} gives its special both alone, by condition, and per law: give the whole of it under each law's name, { gdpr: { … }, second: { … } }`;
     expect(refusal({ ...own, gdpr: own }, [gdpr, second], "special")).toBe(both);
+    expect(refusal({ ...own, fifth: own }, [gdpr, second], "special")).toBe(both);
     expect(refusal({ authority: "law", otherwise: {} }, [gdpr, third], "criminal")).toBe(
       `${AT} gives its criminal both alone, by authority, and per law: give the whole of it under each law's name, { gdpr: { … } }`,
     );
