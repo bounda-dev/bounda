@@ -1,5 +1,59 @@
 # create-bounda
 
+## 0.8.0
+
+### Minor Changes
+
+- fe9f5fb: **Every category of personal data says what it holds, whatever the law.** `holds`, required on each category of `bounda.personal-data.ts`, lists the kinds of data it contains, such as `identifiers`, `purchases`, `health` or `government-ids`, and each law deduces from them what it asks. It takes the place of `special.kinds`.
+  
+  What to change in an app:
+  
+  1. Add `holds` to every category, a retired one too: `holds: ["identifiers"]`, or `[]` for one that contains none of the kinds Bounda names.
+  2. Move `special.kinds` there, under its new name, and leave the condition: `special: { kinds: ["health"], condition: "explicit-consent" }` is now `holds: ["health"], special: { condition: "explicit-consent" }`. A category with `criminal` holds `criminal-records`.
+  
+  | In `special.kinds` | In `holds` |
+  | --- | --- |
+  | `racial-or-ethnic-origin` | `ethnicity` |
+  | `political-opinions` | `political-views` |
+  | `religious-or-philosophical-beliefs` | `beliefs` |
+  | `trade-union-membership` | `union-membership` |
+  | `sex-life-or-sexual-orientation` | `sexuality` |
+  | `genetic`, `biometric`, `health` | the same, with `health-ids` for a patient's or a health insurance's number |
+  
+  - A category that holds special categories of data without `special`, or `criminal-records` without `criminal`, does not compile, and the error says which is missing. One that gives either without holding such data fails in `.bounda/types.ts`. The app refuses to start on both.
+  - A person's export, a tenant's and the record of processing tell each category's `holds`, `null` for the default one. `laws.gdpr.special` keeps its `kinds`, those of `holds` that article 9(1) lists.
+  - `bounda personal-data inventory` reports a personal field whose name says a kind of data its category does not say it holds, `looks-undeclared` in place of `looks-special`, now with identity documents, bank and card numbers, coordinates and nationality too.
+  - `isNot` on a field's mark answers a name that misleads, `personal(z.string(), { category: "profile", isNot: ["government-ids"] })`, and `.personal({ isNot })` in a read model: the finding goes, and the record lists what was ruled out. A kind Bounda does not know is refused, as in `holds`.
+  - `PersonalDataKind`, `PERSONAL_DATA_KINDS` and `GdprSpecialCategories` are new; `SpecialCategoryData` is the condition alone.
+- 154cf60: **An app says which privacy laws it is under, and what each law says of its data is told apart from what the app declares.** `bounda.personal-data.ts` exports `laws`, as `["gdpr"]`. What the exports, the record of processing, `recipientsOf` and `status` tell of a law, a basis, a right, an exemption, a transfer, is now in `laws.gdpr` of the thing it is said of.
+  
+  What to change in an app:
+  
+  1. Add `export const laws = ["gdpr"] satisfies PersonalData.Laws;` to `bounda.personal-data.ts`, then run `bounda generate`. Without it the file does not compile and the app does not start. An app without that file is under the GDPR and changes nothing.
+  2. Where code reads what Bounda tells, read it from its new place:
+  
+  | Of | Before | Now |
+  | --- | --- | --- |
+  | a person's export, and its stream's header | `rights` | `laws.gdpr.rights` |
+  | a category, in the exports and the record | `basis`, `special`, `criminal`, `erasureExemptions` | `laws.gdpr`, under the same names |
+  | an automated decision | `ground` | `laws.gdpr.ground` |
+  | a recipient, in `recipientsOf`, the exports, the record and `status` | `kind`, `transfer` | `laws.gdpr.kind`, `laws.gdpr.transfer` |
+  | a category of a recipient | `basis` | `laws.gdpr.basis` |
+  | a store kept in another jurisdiction, in the exports | `transfers`, each with its safeguard | `stores`, each with its `laws.gdpr.transfer` |
+  | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
+  | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
+  
+  - `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for those of the laws declared they name; each finding says in `askedBy` which laws it matters to.
+  - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
+  - The types `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest) are new, with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.
+
+### Patch Changes
+
+- 6d1cbc6: **The docs inside `@bounda-dev/core` are smaller pages under six sections.** Personal data is 23 pages under `docs/personal-data/` instead of one, events, commands, ports, policies and processes have a page each, and the index in `docs/README.md` follows the sections of the site. The links in new projects' READMEs and `.env` files point to the new pages.
+- b02e1be: The README of a new project on Cloudflare links the page on where its data is kept, [Data location on Cloudflare](https://docs.bounda.dev/adapters/cloudflare/data-location/).
+- b02e1be: The warning of an `app/entry.server.tsx` that does not export `handleError`, and the README of a new project on Cloudflare with React Router, link the page that now explains it, [Hosting with React Router](https://docs.bounda.dev/guides/react-router-hosting/).
+- 7fe5b40: **The reference inside `@bounda-dev/core` has an index and one place per entry.** Every command of the CLI, every configuration key, every kind of file Bounda reads, every error code and every known limit has its own heading, reached from a table of all of them. The entry on files now lists `PersonalDataRedacted` among the events a policy or a projection of the runtime's takes. Where data is kept, and what allows a transfer, is a page of its own, `docs/personal-data/transfers.md`, which new projects' READMEs link.
+
 ## 0.7.0
 
 ### Patch Changes

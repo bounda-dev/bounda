@@ -1,5 +1,159 @@
 # @bounda-dev/cloudflare
 
+## 0.8.0
+
+### Minor Changes
+
+- 154cf60: **An app says which privacy laws it is under, and what each law says of its data is told apart from what the app declares.** `bounda.personal-data.ts` exports `laws`, as `["gdpr"]`. What the exports, the record of processing, `recipientsOf` and `status` tell of a law, a basis, a right, an exemption, a transfer, is now in `laws.gdpr` of the thing it is said of.
+  
+  What to change in an app:
+  
+  1. Add `export const laws = ["gdpr"] satisfies PersonalData.Laws;` to `bounda.personal-data.ts`, then run `bounda generate`. Without it the file does not compile and the app does not start. An app without that file is under the GDPR and changes nothing.
+  2. Where code reads what Bounda tells, read it from its new place:
+  
+  | Of | Before | Now |
+  | --- | --- | --- |
+  | a person's export, and its stream's header | `rights` | `laws.gdpr.rights` |
+  | a category, in the exports and the record | `basis`, `special`, `criminal`, `erasureExemptions` | `laws.gdpr`, under the same names |
+  | an automated decision | `ground` | `laws.gdpr.ground` |
+  | a recipient, in `recipientsOf`, the exports, the record and `status` | `kind`, `transfer` | `laws.gdpr.kind`, `laws.gdpr.transfer` |
+  | a category of a recipient | `basis` | `laws.gdpr.basis` |
+  | a store kept in another jurisdiction, in the exports | `transfers`, each with its safeguard | `stores`, each with its `laws.gdpr.transfer` |
+  | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
+  | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
+  
+  - `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for those of the laws declared they name; each finding says in `askedBy` which laws it matters to.
+  - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
+  - The types `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest) are new, with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.
+- ebf20ea: **A person's export is asked under laws.** `exportPersonalData` and `streamPersonalData` take `laws`, one or more of the laws the app is under, each once. An app under one law needs none, and naming its law changes nothing; an app under two laws or more has to name them, in the types, where the options become required, and at runtime, where the call is refused with `ValidationError` and recorded as `refused`. The document then says nothing under a law not asked: every `laws` in it holds the laws asked, in the order the app declares them, `stores` lists a store only where one of them counts its place a transfer, and two disclosures to a recipient that differ only in what another law says are told as one. With the GDPR alone an export holds what it held.
+  
+  **Breaking:** the access log's record of an export holds `detail.laws`, the laws it was asked under, empty for one refused for its person's id or for its `laws`. A `PersonalDataAccess` written by hand for an export, as a fixture for `onPersonalDataAccess` may be, no longer compiles without it: add `laws: ["gdpr"]` to its `detail`.
+  
+  `bounda personal-data export` takes `--law`, once for each. `personalDataExportResponse` takes `laws` in its third argument, `expectRestricted` in its options, for the export it reads, and a Bounda object's `exportPersonalData` and `streamPersonalData` in the options after the `actor`: each is required by the types under two laws or more, as in the two calls. New types: `PersonalDataExportLaws`, `PersonalDataExportUnderSeveralLaws`, `PersonalDataExportAsk`, in `@bounda-dev/core/testing` `ExpectRestrictedAsk` and `ExpectRestrictedUnderSeveralLaws`, and in `@bounda-dev/react-router` `PersonalDataExportResponseAsk`.
+- 6c934fe: **Editing `bounda.personal-data.ts` destroys nothing until you accept it.** A shorter retention, `runtime.personalData.retention` included, or an erasure exemption dropped applied at once to everyone, and destroyed their data for good in the next passes of the worker. Each database now keeps the declaration it accepted, and while the code declares something else, the retention, a `forget`, and the forgettings the forget ledger applies again after a restore destroy only what both allow. What keeps data for as long or longer is still accepted by the start, as is any change of a category the database holds nothing of.
+  
+  **Accept what waits with `bounda personal-data changes --apply`**, or `app.acceptPersonalDataChanges()` from code, a Worker's included, once the new declaration runs on every instance. `bounda personal-data changes`, `app.personalDataChanges()` and `bounda status` show it; `--tenant` and `--all-tenants` go through tenants, which `listTenants` lists for code of your own. It is recorded in the access log as `acceptPersonalDataChanges`. The forget ledger keeps every declaration accepted, so a copy restored from before one takes it again without asking, and does not take back one that a later start widened. If you relied on a shorter retention applying as it was deployed, run it after the deploy.
+  
+  - `forgetTenant` refuses while a category that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations` says otherwise.
+  - The `keptUntil` and `restrictedUntil` of an export say when the runtime forgets the data, under both declarations.
+  - The storage gains a table, `bounda_accepted_declaration`, which `bounda migrate` and any start create. An adapter of your own gives `Storage` and its transactions an `acceptedDeclaration` store, which `acceptedDeclarationStoreContract` checks.
+- dc5b81b: **See whose data a change of `bounda.personal-data.ts` would destroy before you accept it.** `bounda personal-data changes` prints, under each change that waits, how many persons' data accepting it destroys now, how many of them each recipient is told of, and how many more are restricted, whose data goes once the restriction is lifted. It writes nothing. `app.previewPersonalDataChanges()` answers the same on every client, a Worker's included.
+- 27db942: **The privacy laws an app is under judge where it keeps each store, whatever reads its configuration.** Whether keeping a store somewhere is a transfer, and what it rests on, was the GDPR's to say. It is now each law's the app names in `bounda.personal-data.ts`: the app's start, the record of processing, a rebuild, every command and every function that takes a configuration judge it under them, and under the GDPR alone when they are told none, as an app without that file is. Under the GDPR alone each refuses what it did, in the same words, and writes nothing to a store it refuses.
+  
+  - **Breaking:** `checkPlacement`, in `@bounda-dev/core/adapter`, takes `laws`, required: the names of the laws the app is under, `["gdpr"]` for an app without a `bounda.personal-data.ts`. Add `laws: ["gdpr"]` to keep what it refused. An empty list is refused.
+  - **Breaking:** an adapter definition's `check` is handed those names as its second argument, `check(config, laws)`: one that calls `checkPlacement` passes them on.
+  - `migrateTables`, `withEncryptedFiles`, `rewrapTenantKeys`, `listTenantsUnderPreviousMaster`, `listTenantsWithKeyCopies`, `listForgetLedgerTenants`, `inspectTenantKeys`, `listTenants` and `removeStaleTenantKeys` take `laws`, optional, the same names. `withEncryptedFiles` also takes the project's `registry`, as `removeStaleTenantKeys` did, and both read the laws there when they are given it. Without either they judge under the GDPR alone.
+  - `loadPrivacyLaws`, in `@bounda-dev/core/node`, resolves the laws a project is under from its `bounda.personal-data.ts` alone, `["gdpr"]` without that file, and rejects for a `laws` the app's start refuses.
+  - `privacyLawsOf`, in `@bounda-dev/core`, gives those names from a registry, from `laws`, or the GDPR alone without either, and throws for a declaration that exports no `laws` and for a list that names none, a law Bounda does not admit, or one twice: what hands `laws` on reads them through it, so a refused `laws` stops it whatever the configuration holds.
+  - `bounda migrate`, `bounda rekey`, `bounda tenant-key rewrap-master` and `bounda tenant-key status` still run while a module of the app does not import: they read `bounda.personal-data.ts` alone, and stop when its `laws` is refused or the file does not import.
+  - A `bounda.personal-data.ts` whose `laws` is refused now stops `bounda forgotten`, `bounda restore`, `bounda forget-ledger prune` and `bounda tenant-key remove-stale` too, which read the laws from the registry, and `bounda forget-ledger prune --all-tenants` and `bounda personal-data changes --all-tenants`, which hand them on. At the start it is told before a configuration that is refused.
+  - On Cloudflare, `boundaNamespace`, `tenantStub` and `createWorker` take `laws`, optional. `createWorker` reads them from its `registry` when it is given one, as `createBoundaKeeper` and the object do, and so does `createBounda` from `@bounda-dev/react-router/cloudflare`. Without either they judge under the GDPR alone. Each refuses a registry whose declaration exports no `laws`, and `laws` it is given that Bounda refuses, with nothing in the configuration for them to judge too.
+  - Where an app is under several laws, a refusal names the law it is under: `readModels.search, under gdpr, keeps its data in "us" without a safeguard`.
+- 7b231e3: **Each implementation of a port says who receives the personal data the port sends.** A port declared its recipient itself, so an app with an in-memory mailer and two providers named the same one whichever it ran: the record of processing and the export said Mailchimp while the data went to Brevo, or nowhere. The port now says what it sends and each implementation who receives it, or `null` when nothing leaves the app through it. Choosing another implementation in `bounda.config.ts` changes the recipient with it.
+  
+  What to change in an app, for each port that exports `recipient`:
+  
+  1. In the port's module, `recipient` becomes `export const sendsPersonalData = { categories: [...] } satisfies Port.SendsPersonalData`, with `formerly` if it had one. The six handlers stay as they are.
+  2. In every file of `infrastructure/<port>/`, add `export const recipient = { name, kind, country, safeguard } satisfies Port.Recipient`, with `import type { Port } from "../../+types/<port>"`, or `export const recipient = null`.
+  3. Run `bounda generate`, which names each file that lacks one.
+  4. In tests, a double is nobody's recipient: `standInFor("mailchimp", double)`, from `@bounda-dev/core/testing`, makes it stand in for an implementation where a test checks what was disclosed.
+  
+  - A disclosure is recorded with the implementation it went through, by its file name. `recipientsOf`, the exports, the forget ledger's entries and the counts of forgotten persons gain `implementation`, and what went through an earlier one stays listed as its own.
+  - The record of processing lists the recipient of every implementation, with `implementation` and `chosen`, and `bounda personal-data inventory` prints those the configuration does not choose apart. `app.status()` gives who receives what a port sends under `declared.recipient`, `null` for nobody.
+  - The access log's `disclosure` names the implementation too: `customer.mailer.mailchimp`.
+  - The export is in version 4, the tenant's export in version 12, which is the one `readTenantExport` reads, and the record in version 4.
+  - The storage's tables of disclosures and of counts of forgotten persons start again empty, since what they held cannot say which implementation it went through, and the forget ledger's entries of disclosures written before are removed for the same reason; a ledger of your own removes them itself. `bounda migrate` and any start migrate them.
+- cd339c2: **A store gives its `safeguard` per law when the app is under two laws or more.** Every adapter, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore`, `defineForgetLedger` and the Cloudflare keepers take it alone under one law, as before, and one under each law's name under two or more: `safeguard: { gdpr: "data-privacy-framework" }`. A law answers only where keeping the store there takes a safeguard under it, and the record of processing and each person's export tell, under each law's name, what that law was given. Under one law nothing changes: the options, what the compiler says of them and what the start refuses are as they were, and the form per law is refused.
+  
+  - `AppDataLocationOptions`, in `@bounda-dev/core/adapter`, is `DataLocationOptions` for the laws the project's `bounda.personal-data.ts` names, and what the adapters and stores now take. An adapter of your own takes it in place of `DataLocationOptions` to do the same; `DataLocationOptions` stays what the GDPR alone takes. Under the GDPR alone an adapter typed with `DataLocationOptions` compiles as before. In a project under two laws or more it does not where it hands those options to `placementOf` or `memory`, or reads a definition's `safeguard` as a `StoreSafeguard`: there it takes `AppDataLocationOptions` and `AppStoreSafeguard`.
+  - `AppSafeguardIn<Location>` is the safeguard a store kept in that location declares under those laws, for a store always kept in the same place. `AppStoreSafeguard` is what a definition carries: `AdapterDefinition`, `Placement`, `TenantKeyStoreDefinition`, `ForgetLedgerDefinition` and `KeyWrapperDefinition` have it as their `safeguard`, which under the GDPR alone is `StoreSafeguard`, as before.
+  - Under two laws or more, a store that gives a safeguard no law takes there, none where one takes it, one for a law that takes none there or that the app is not under, or leaves a law unanswered, is refused at the start by its name, and by every command that loads the project. The compiler says the first three where the store is declared, and a safeguard per law without a location.
+- d3d557b: **A transfer out of the European Economic Area is declared as the GDPR tells them apart: by country when an adequacy decision covers it whole, and by the decision's own name when it covers some recipients alone.** An app had to write `safeguard: "adequacy"` for Switzerland, where the decision leaves nothing to state, and could write it for Japan and the Republic of Korea, whose decisions leave recipients out. Now `country`, or a store's `location`, says which safeguard is taken, and the types and the start refuse any other, saying what to write.
+  
+  What to change in an app, in each `recipient` and each store, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore`, `defineForgetLedger` or keeper that declares a `safeguard`:
+  
+  1. In Andorra, Argentina, Brazil, the Faroe Islands, Guernsey, Israel, the Isle of Man, Jersey, New Zealand, Switzerland, the United Kingdom or Uruguay, remove `safeguard`, whichever it is. The transfer is still in the record of processing and the exports, as `adequacy`.
+  2. In the United States, `safeguard: "adequacy"` with `adequacyScope: "data-privacy-framework"` becomes `safeguard: "data-privacy-framework"`.
+  3. In Canada, `safeguard: "adequacy"` with `adequacyScope: "pipeda"` becomes `safeguard: "pipeda"`.
+  4. In Japan, `safeguard: "adequacy"` becomes `safeguard: "appi"` once you verified that the recipient is a business operator subject to the APPI and that its purposes are none of those article 1(2) of Implementing Decision (EU) 2019/419 leaves out; otherwise, a safeguard of articles 46 to 49.
+  5. In the Republic of Korea, `safeguard: "adequacy"` becomes `safeguard: "pipa"` once you verified the same of article 1(2) of Implementing Decision (EU) 2022/254; otherwise, a safeguard of articles 46 to 49.
+  6. On a store in the European Economic Area under a `storage` outside it, remove `safeguard`: it is no transfer out of the area, and the record and the exports no longer list one.
+  
+  Standard contractual clauses and the other safeguards of articles 46 to 49 stay as they are in the United States, Canada, Japan, the Republic of Korea and every country without a decision.
+  
+  - `ADEQUATE_COUNTRIES` holds the countries a decision covers whole, and `PARTIAL_ADEQUACY` the other four, each with the `safeguard` that names it in place of `scope`. `TransferSafeguard` and `StoreSafeguard` gain `data-privacy-framework`, `pipeda`, `appi` and `pipa`, and lose `adequacy`, which only a recorded transfer has.
+  - The types `AdequacyScope` and `AdequacyScopeOf` are gone; `PartialSafeguard` and `PartialAdequacyDecision` are new. `AdequateLocation` is every location that takes no safeguard, and no longer those of the four countries.
+  - The `partialAdequacy` of a transfer has no `scope`: its `safeguard` says it.
+  - The reference says what each partial decision leaves out, with its article or recital, and what the decisions for the Faroe Islands, Brazil and Israel do not cover.
+- 1f289b5: **An app can name `"uk-gdpr"` among its laws, alone or beside `"gdpr"`.** `laws: ["gdpr", "uk-gdpr"]` in `bounda.personal-data.ts` has every category, automated decision, recipient and store judged by the UK GDPR and the Data Protection Act 2018 too, and the exports, `recipientsOf`, `status()` and the record of processing tell under `laws["uk-gdpr"]` what it says. No lawyer has reviewed how Bounda reads it. An app under the GDPR alone changes nothing.
+  
+  - A `basis` can be one of the five recognised legitimate interests, such as `recognised-crime`. `special` takes each condition of Part 2 of Schedule 1, such as `insurance`, in place of `substantial-public-interest`, and refuses one its paragraph keeps for other data. `criminal` takes `official-authority` or a condition of that schedule.
+  - Criminal data on `legal-claims` outlive a forgetting for their retention, restricted, as special data on it do.
+  - The record and the exports say which paragraph of Schedule 1 a category rests on, and whether it asks for an appropriate policy document.
+  - An automated decision gives a `ground` for it only when it decides on special categories of data.
+  - Transfers are measured from the United Kingdom, with its own adequate countries and safeguards: `idta`, `addendum`, `uk-us-data-bridge`.
+  - An export has two rights to complain, `complaint-to-controller` and `complaint`.
+  - `bounda personal-data inventory --law uk-gdpr` and `bounda personal-data export --law uk-gdpr` print them for that law alone.
+  
+  **An export or a record asked under some of the app's laws has only those in its type.** `exportPersonalData(id, { laws: ["gdpr"] })` in an app under both no longer promises `laws["uk-gdpr"]`, which was `undefined`. `PersonalDataExportUnder`, `PersonalDataExportPartUnder` and `PersonalDataInventoryUnder` name those types, and `ExportPersonalData` and `StreamPersonalData` the two functions.
+
+### Patch Changes
+
+- Updated dependencies [fe9f5fb]
+- Updated dependencies [19b61d4]
+- Updated dependencies [c7d255a]
+- Updated dependencies [1b59b8e]
+- Updated dependencies [62eaab0]
+- Updated dependencies [f399665]
+- Updated dependencies [19b61d4]
+- Updated dependencies [154cf60]
+- Updated dependencies [3a409a3]
+- Updated dependencies [6d1cbc6]
+- Updated dependencies [b02e1be]
+- Updated dependencies [7fe5b40]
+- Updated dependencies [868f2e1]
+- Updated dependencies [ebf20ea]
+- Updated dependencies [7389c9e]
+- Updated dependencies [e58d8b6]
+- Updated dependencies [87e59e4]
+- Updated dependencies [5ede7dc]
+- Updated dependencies [8101b5a]
+- Updated dependencies [f2ce501]
+- Updated dependencies [ac179ab]
+- Updated dependencies [9e16196]
+- Updated dependencies [d0c103e]
+- Updated dependencies [3668c3c]
+- Updated dependencies [78bbc5a]
+- Updated dependencies [089e975]
+- Updated dependencies [6f9afe4]
+- Updated dependencies [391f902]
+- Updated dependencies [fe54425]
+- Updated dependencies [4aea3d4]
+- Updated dependencies [1a3f6df]
+- Updated dependencies [279414f]
+- Updated dependencies [b26bd92]
+- Updated dependencies [6c934fe]
+- Updated dependencies [dc5b81b]
+- Updated dependencies [27db942]
+- Updated dependencies [7b231e3]
+- Updated dependencies [de971b1]
+- Updated dependencies [a83dc77]
+- Updated dependencies [ee0391c]
+- Updated dependencies [70b2026]
+- Updated dependencies [e4a2700]
+- Updated dependencies [7e4157a]
+- Updated dependencies [ea0222b]
+- Updated dependencies [079a29e]
+- Updated dependencies [cd339c2]
+- Updated dependencies [77546fc]
+- Updated dependencies [5d4513a]
+- Updated dependencies [d3d557b]
+- Updated dependencies [1f289b5]
+- Updated dependencies [8233084]
+- Updated dependencies [e0b3e56]
+- Updated dependencies [c6cd69f]
+  - @bounda-dev/core@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes

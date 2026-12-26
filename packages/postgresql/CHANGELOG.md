@@ -1,5 +1,155 @@
 # @bounda-dev/postgresql
 
+## 0.8.0
+
+### Minor Changes
+
+- 154cf60: **An app says which privacy laws it is under, and what each law says of its data is told apart from what the app declares.** `bounda.personal-data.ts` exports `laws`, as `["gdpr"]`. What the exports, the record of processing, `recipientsOf` and `status` tell of a law, a basis, a right, an exemption, a transfer, is now in `laws.gdpr` of the thing it is said of.
+  
+  What to change in an app:
+  
+  1. Add `export const laws = ["gdpr"] satisfies PersonalData.Laws;` to `bounda.personal-data.ts`, then run `bounda generate`. Without it the file does not compile and the app does not start. An app without that file is under the GDPR and changes nothing.
+  2. Where code reads what Bounda tells, read it from its new place:
+  
+  | Of | Before | Now |
+  | --- | --- | --- |
+  | a person's export, and its stream's header | `rights` | `laws.gdpr.rights` |
+  | a category, in the exports and the record | `basis`, `special`, `criminal`, `erasureExemptions` | `laws.gdpr`, under the same names |
+  | an automated decision | `ground` | `laws.gdpr.ground` |
+  | a recipient, in `recipientsOf`, the exports, the record and `status` | `kind`, `transfer` | `laws.gdpr.kind`, `laws.gdpr.transfer` |
+  | a category of a recipient | `basis` | `laws.gdpr.basis` |
+  | a store kept in another jurisdiction, in the exports | `transfers`, each with its safeguard | `stores`, each with its `laws.gdpr.transfer` |
+  | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
+  | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
+  
+  - `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for those of the laws declared they name; each finding says in `askedBy` which laws it matters to.
+  - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
+  - The types `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest) are new, with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.
+- 6c934fe: **Editing `bounda.personal-data.ts` destroys nothing until you accept it.** A shorter retention, `runtime.personalData.retention` included, or an erasure exemption dropped applied at once to everyone, and destroyed their data for good in the next passes of the worker. Each database now keeps the declaration it accepted, and while the code declares something else, the retention, a `forget`, and the forgettings the forget ledger applies again after a restore destroy only what both allow. What keeps data for as long or longer is still accepted by the start, as is any change of a category the database holds nothing of.
+  
+  **Accept what waits with `bounda personal-data changes --apply`**, or `app.acceptPersonalDataChanges()` from code, a Worker's included, once the new declaration runs on every instance. `bounda personal-data changes`, `app.personalDataChanges()` and `bounda status` show it; `--tenant` and `--all-tenants` go through tenants, which `listTenants` lists for code of your own. It is recorded in the access log as `acceptPersonalDataChanges`. The forget ledger keeps every declaration accepted, so a copy restored from before one takes it again without asking, and does not take back one that a later start widened. If you relied on a shorter retention applying as it was deployed, run it after the deploy.
+  
+  - `forgetTenant` refuses while a category that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations` says otherwise.
+  - The `keptUntil` and `restrictedUntil` of an export say when the runtime forgets the data, under both declarations.
+  - The storage gains a table, `bounda_accepted_declaration`, which `bounda migrate` and any start create. An adapter of your own gives `Storage` and its transactions an `acceptedDeclaration` store, which `acceptedDeclarationStoreContract` checks.
+- 7b231e3: **Each implementation of a port says who receives the personal data the port sends.** A port declared its recipient itself, so an app with an in-memory mailer and two providers named the same one whichever it ran: the record of processing and the export said Mailchimp while the data went to Brevo, or nowhere. The port now says what it sends and each implementation who receives it, or `null` when nothing leaves the app through it. Choosing another implementation in `bounda.config.ts` changes the recipient with it.
+  
+  What to change in an app, for each port that exports `recipient`:
+  
+  1. In the port's module, `recipient` becomes `export const sendsPersonalData = { categories: [...] } satisfies Port.SendsPersonalData`, with `formerly` if it had one. The six handlers stay as they are.
+  2. In every file of `infrastructure/<port>/`, add `export const recipient = { name, kind, country, safeguard } satisfies Port.Recipient`, with `import type { Port } from "../../+types/<port>"`, or `export const recipient = null`.
+  3. Run `bounda generate`, which names each file that lacks one.
+  4. In tests, a double is nobody's recipient: `standInFor("mailchimp", double)`, from `@bounda-dev/core/testing`, makes it stand in for an implementation where a test checks what was disclosed.
+  
+  - A disclosure is recorded with the implementation it went through, by its file name. `recipientsOf`, the exports, the forget ledger's entries and the counts of forgotten persons gain `implementation`, and what went through an earlier one stays listed as its own.
+  - The record of processing lists the recipient of every implementation, with `implementation` and `chosen`, and `bounda personal-data inventory` prints those the configuration does not choose apart. `app.status()` gives who receives what a port sends under `declared.recipient`, `null` for nobody.
+  - The access log's `disclosure` names the implementation too: `customer.mailer.mailchimp`.
+  - The export is in version 4, the tenant's export in version 12, which is the one `readTenantExport` reads, and the record in version 4.
+  - The storage's tables of disclosures and of counts of forgotten persons start again empty, since what they held cannot say which implementation it went through, and the forget ledger's entries of disclosures written before are removed for the same reason; a ledger of your own removes them itself. `bounda migrate` and any start migrate them.
+- cd339c2: **A store gives its `safeguard` per law when the app is under two laws or more.** Every adapter, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore`, `defineForgetLedger` and the Cloudflare keepers take it alone under one law, as before, and one under each law's name under two or more: `safeguard: { gdpr: "data-privacy-framework" }`. A law answers only where keeping the store there takes a safeguard under it, and the record of processing and each person's export tell, under each law's name, what that law was given. Under one law nothing changes: the options, what the compiler says of them and what the start refuses are as they were, and the form per law is refused.
+  
+  - `AppDataLocationOptions`, in `@bounda-dev/core/adapter`, is `DataLocationOptions` for the laws the project's `bounda.personal-data.ts` names, and what the adapters and stores now take. An adapter of your own takes it in place of `DataLocationOptions` to do the same; `DataLocationOptions` stays what the GDPR alone takes. Under the GDPR alone an adapter typed with `DataLocationOptions` compiles as before. In a project under two laws or more it does not where it hands those options to `placementOf` or `memory`, or reads a definition's `safeguard` as a `StoreSafeguard`: there it takes `AppDataLocationOptions` and `AppStoreSafeguard`.
+  - `AppSafeguardIn<Location>` is the safeguard a store kept in that location declares under those laws, for a store always kept in the same place. `AppStoreSafeguard` is what a definition carries: `AdapterDefinition`, `Placement`, `TenantKeyStoreDefinition`, `ForgetLedgerDefinition` and `KeyWrapperDefinition` have it as their `safeguard`, which under the GDPR alone is `StoreSafeguard`, as before.
+  - Under two laws or more, a store that gives a safeguard no law takes there, none where one takes it, one for a law that takes none there or that the app is not under, or leaves a law unanswered, is refused at the start by its name, and by every command that loads the project. The compiler says the first three where the store is declared, and a safeguard per law without a location.
+- 77546fc: **A recipient is told through the implementation its data went through, whichever the configuration chooses now.** Once an app moved from Mailchimp to Brevo, a forgetting, a restriction or a redaction was told through Brevo alone, and telling Mailchimp was left to the app. Now each event names every implementation the person's data went through, and the port's handler receives that one: the configuration's choice as before, and an earlier one built the first time a notice needs it, within the handler's time, and closed when the app stops. Keep an implementation's file, and the credentials its `create` reads, until `bounda status` shows no person's data went through it and no failed notice; without the file, what its recipient should be told of waits as a dead letter.
+  
+  - `NotifiedRecipient`, what the runtime's events list in `recipients`, gains `implementation`.
+  - An implementation's file can be renamed: `recipient.formerly: ["mailchimp"]` lists the names it had, as `sendsPersonalData.formerly` lists the port's.
+  - Only the recipient of the implementation chosen when a port is first declared is presumed to hold what the store held before. One chosen later is told of what it is sent.
+  - A dead letter of kind `recipient`, its `--handler`, the `recipientNotice` of the access log and the `bounda.recipient` span name the implementation too: `customer.mailer.mailchimp`.
+  - `app.status().recipients`, `bounda status`, `bounda recipients` and the preview of `bounda personal-data changes` list one entry per implementation: `RecipientStatus` gains `implementation` and `declared.chosen`, and its `declared.recipient` holds `implementation` no more.
+  - A test gives a port doubles for several implementations as a list, the first the one the app sends through: `mailer: [standInFor("brevo", brevo), standInFor("mailchimp", mailchimp)]`. A test app never builds one it was not given: telling it is a dead letter that says which `standInFor` to pass.
+  
+  Storage version 22 on SQLite and 23 on PostgreSQL keeps each declaration under its implementation and starts `bounda_recipients` again empty. So the first start after it tells the recipient of the implementation it chooses again, `presumed` and under a new `idempotencyKey`, of every forgetting, restriction, lift and redaction the store holds, those it was told of before included; make that start with the implementation that received the data chosen. A custom `Storage` implements `RecipientStore` by port and implementation, and a tenant key store keeps the new shape of `pendingRecipients`.
+- d3d557b: **A transfer out of the European Economic Area is declared as the GDPR tells them apart: by country when an adequacy decision covers it whole, and by the decision's own name when it covers some recipients alone.** An app had to write `safeguard: "adequacy"` for Switzerland, where the decision leaves nothing to state, and could write it for Japan and the Republic of Korea, whose decisions leave recipients out. Now `country`, or a store's `location`, says which safeguard is taken, and the types and the start refuse any other, saying what to write.
+  
+  What to change in an app, in each `recipient` and each store, `masterKey`, `defineKeyWrapper`, `defineTenantKeyStore`, `defineForgetLedger` or keeper that declares a `safeguard`:
+  
+  1. In Andorra, Argentina, Brazil, the Faroe Islands, Guernsey, Israel, the Isle of Man, Jersey, New Zealand, Switzerland, the United Kingdom or Uruguay, remove `safeguard`, whichever it is. The transfer is still in the record of processing and the exports, as `adequacy`.
+  2. In the United States, `safeguard: "adequacy"` with `adequacyScope: "data-privacy-framework"` becomes `safeguard: "data-privacy-framework"`.
+  3. In Canada, `safeguard: "adequacy"` with `adequacyScope: "pipeda"` becomes `safeguard: "pipeda"`.
+  4. In Japan, `safeguard: "adequacy"` becomes `safeguard: "appi"` once you verified that the recipient is a business operator subject to the APPI and that its purposes are none of those article 1(2) of Implementing Decision (EU) 2019/419 leaves out; otherwise, a safeguard of articles 46 to 49.
+  5. In the Republic of Korea, `safeguard: "adequacy"` becomes `safeguard: "pipa"` once you verified the same of article 1(2) of Implementing Decision (EU) 2022/254; otherwise, a safeguard of articles 46 to 49.
+  6. On a store in the European Economic Area under a `storage` outside it, remove `safeguard`: it is no transfer out of the area, and the record and the exports no longer list one.
+  
+  Standard contractual clauses and the other safeguards of articles 46 to 49 stay as they are in the United States, Canada, Japan, the Republic of Korea and every country without a decision.
+  
+  - `ADEQUATE_COUNTRIES` holds the countries a decision covers whole, and `PARTIAL_ADEQUACY` the other four, each with the `safeguard` that names it in place of `scope`. `TransferSafeguard` and `StoreSafeguard` gain `data-privacy-framework`, `pipeda`, `appi` and `pipa`, and lose `adequacy`, which only a recorded transfer has.
+  - The types `AdequacyScope` and `AdequacyScopeOf` are gone; `PartialSafeguard` and `PartialAdequacyDecision` are new. `AdequateLocation` is every location that takes no safeguard, and no longer those of the four countries.
+  - The `partialAdequacy` of a transfer has no `scope`: its `safeguard` says it.
+  - The reference says what each partial decision leaves out, with its article or recital, and what the decisions for the Faroe Islands, Brazil and Israel do not cover.
+
+### Patch Changes
+
+- 1b59b8e: **A restored copy ends the values a move had ended in its database.** Keep `address` in `census`, move it to `contact`, kept 30 days, stop the worker for a year and deploy code that marks it in `census` again: the worker finds each address past its days in `contact` and destroys it. A copy from before those moves, started with that code, holds the address in `census`, where nothing was ever over, and kept it for years: the forget ledger told it the `contact` key was forgotten, not what the move had destroyed first. The same went for a copy whose field had moved on since, and for the scheduled commands and dead letters that hold the value.
+  
+  The worker now records on the key, in the transaction that destroys the value, which move did it and which event or command held it, and the entry of the key's forgetting carries that in `endedMoves`, a new optional field of `ForgetLedgerEntry`. A copy that reads the entry destroys the same values, wherever their field is by then, when they were past their days by the activity it knows of. It remembers which moves it learned from the ledger, in an optional `fromLedger` of `AcceptedFieldPlace`: a database that accepted the move itself goes by its own walk, whatever an older backup started on the same ledger wrote, and only that database tells what the move ended: the backup, which learned of it from the ledger, records nothing. The database asks the ledger nothing more for it and keeps no row. An entry without the field, as every earlier version writes, is applied as before, and `bounda forget-ledger stranded`, `apply` and `bounda forget --from` carry it.
+  
+  What the ledger does not hold yet a copy cannot learn: one restored between the move and that forgetting, seconds unless the ledger is down, keeps the value. Nor does the ledger say which database wrote an entry. One case is left where a copy loses what it kept before: a backup started beside its database accepts the move itself, because the ledger was down while the database moved the field or the database never did, and ends a value of a person active since that backup. An older backup restored later ends it too.
+  
+  The SQL databases and ledgers gain a column each as they migrate. A storage adapter of your own stops type-checking until its `personalKeys` has `noteEnded`, a new method of `PersonalKeyStore`: add it, and hand what it noted back in `endedMoves`. A ledger of your own keeps `endedMoves` as appended. `personalKeyStoreContract` and `forgetLedgerContract` test both.
+- 62eaab0: **A restored copy keeps the values its database had moved on alive.** Keep `address` in `offers`, 7 days, and move it to `census`, 6 years, five days after a customer's last order. The database moves the address. A copy from before that order knows nothing of it: started a month later with code that marks the address in `archive`, it took the address as past its 7 days and destroyed it. It did so too for a customer active all along, when the code had moved the field on again since: it judged the value as of the last move, by the category it was in before the first.
+  
+  A copy now ends a value as past its days only where its database could have. It goes through each move the database made, with the category the value was in then. And once a walk ends, the database tells the forget ledger what it ended with the mark it already raised: `ended`, a digest of those values, and `endedOwn`, both new optional fields of `ForgetLedgerMark`. A move that ended nothing of a field, or whose ended values the entries all name, took every other one on, whatever the copy knows of the person. The database asks the ledger nothing more and writes nothing more to it. A copy reads the entries once more at its start and at its first pass, only when a move it learned from the ledger ended values of that field.
+  
+  Where nothing tells, as for walks that ended or began before this version, or that a restart cut in two, a copy whose person was active after the backup judges as before. So does it for a person who has asked to be forgotten, or objected, at any time: that may have ended a value before the move. Two cases are left where a copy keeps a value past its days, in [what a move had kept](https://docs.bounda.dev/personal-data/ledger-entries/#what-a-move-had-kept).
+  
+  The SQL ledgers gain two columns as they migrate. A ledger of your own that drops the new fields of a mark works as before, without this: return them as raised, and neither once the same value is raised again at the same time with others, which `forgetLedgerContract` now tests. An earlier version ignores them in a ledger of your own, and does not start on a SQL ledger this one has migrated.
+- Updated dependencies [fe9f5fb]
+- Updated dependencies [19b61d4]
+- Updated dependencies [c7d255a]
+- Updated dependencies [1b59b8e]
+- Updated dependencies [62eaab0]
+- Updated dependencies [f399665]
+- Updated dependencies [19b61d4]
+- Updated dependencies [154cf60]
+- Updated dependencies [3a409a3]
+- Updated dependencies [6d1cbc6]
+- Updated dependencies [b02e1be]
+- Updated dependencies [7fe5b40]
+- Updated dependencies [868f2e1]
+- Updated dependencies [ebf20ea]
+- Updated dependencies [7389c9e]
+- Updated dependencies [e58d8b6]
+- Updated dependencies [87e59e4]
+- Updated dependencies [5ede7dc]
+- Updated dependencies [8101b5a]
+- Updated dependencies [f2ce501]
+- Updated dependencies [ac179ab]
+- Updated dependencies [9e16196]
+- Updated dependencies [d0c103e]
+- Updated dependencies [3668c3c]
+- Updated dependencies [78bbc5a]
+- Updated dependencies [089e975]
+- Updated dependencies [6f9afe4]
+- Updated dependencies [391f902]
+- Updated dependencies [fe54425]
+- Updated dependencies [4aea3d4]
+- Updated dependencies [1a3f6df]
+- Updated dependencies [279414f]
+- Updated dependencies [b26bd92]
+- Updated dependencies [6c934fe]
+- Updated dependencies [dc5b81b]
+- Updated dependencies [27db942]
+- Updated dependencies [7b231e3]
+- Updated dependencies [de971b1]
+- Updated dependencies [a83dc77]
+- Updated dependencies [ee0391c]
+- Updated dependencies [70b2026]
+- Updated dependencies [e4a2700]
+- Updated dependencies [7e4157a]
+- Updated dependencies [ea0222b]
+- Updated dependencies [079a29e]
+- Updated dependencies [cd339c2]
+- Updated dependencies [77546fc]
+- Updated dependencies [5d4513a]
+- Updated dependencies [d3d557b]
+- Updated dependencies [1f289b5]
+- Updated dependencies [8233084]
+- Updated dependencies [e0b3e56]
+- Updated dependencies [c6cd69f]
+  - @bounda-dev/core@0.8.0
+
 ## 0.7.0
 
 ### Minor Changes
