@@ -72,10 +72,13 @@ export interface Schedule1Condition {
   readonly only: readonly SpecialCategoryKind[] | null;
 }
 
-type ConditionOf<Paragraph extends string, Kind extends SpecialCategoryKind = never> = {
+type ConditionOf<
+  Paragraph extends string,
+  Kinds extends readonly SpecialCategoryKind[] | null = null,
+> = {
   readonly paragraph: Paragraph;
   readonly policyDocument: UkPolicyDocument | null;
-  readonly only: [Kind] extends [never] ? null : readonly Kind[];
+  readonly only: Kinds;
 };
 
 // Part 1: one for each point of article 9(2) that asks for a rule of law other than (g).
@@ -101,9 +104,9 @@ export const SCHEDULE_1_PART_2: {
   readonly "justice-or-parliament": ConditionOf<"7">;
   readonly "equality-monitoring": ConditionOf<
     "8",
-    "ethnicity" | "beliefs" | "health" | "health-ids" | "sexuality"
+    readonly ["ethnicity", "beliefs", "health", "health-ids", "sexuality"]
   >;
-  readonly "senior-diversity": ConditionOf<"9", "ethnicity">;
+  readonly "senior-diversity": ConditionOf<"9", readonly ["ethnicity"]>;
   readonly "unlawful-acts": ConditionOf<"10">;
   readonly "protection-from-dishonesty": ConditionOf<"11">;
   readonly "regulatory-checks": ConditionOf<"12">;
@@ -112,17 +115,17 @@ export const SCHEDULE_1_PART_2: {
   readonly "terrorist-financing-or-money-laundering": ConditionOf<"15">;
   readonly "disability-or-condition-support": ConditionOf<
     "16",
-    "ethnicity" | "genetic" | "biometric" | "health" | "health-ids" | "sexuality"
+    readonly ["ethnicity", "genetic", "biometric", "health", "health-ids", "sexuality"]
   >;
   readonly counselling: ConditionOf<"17">;
   readonly safeguarding: ConditionOf<"18">;
-  readonly "economic-well-being": ConditionOf<"19", "health" | "health-ids">;
+  readonly "economic-well-being": ConditionOf<"19", readonly ["health", "health-ids"]>;
   readonly insurance: ConditionOf<
     "20",
-    "ethnicity" | "beliefs" | "union-membership" | "genetic" | "health" | "health-ids"
+    readonly ["ethnicity", "beliefs", "union-membership", "genetic", "health", "health-ids"]
   >;
-  readonly "occupational-pensions": ConditionOf<"21", "health" | "health-ids">;
-  readonly "political-parties": ConditionOf<"22", "political-views">;
+  readonly "occupational-pensions": ConditionOf<"21", readonly ["health", "health-ids"]>;
+  readonly "political-parties": ConditionOf<"22", readonly ["political-views"]>;
   readonly "elected-representatives": ConditionOf<"23">;
   readonly "disclosure-to-elected-representatives": ConditionOf<"24">;
   readonly prisoners: ConditionOf<"25">;

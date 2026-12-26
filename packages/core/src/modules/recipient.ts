@@ -19,6 +19,7 @@ import type {
   Quoted,
   RetiredPersonalCategoryName,
 } from "./personal-data.ts";
+import type { UkPartiallyAdequateCountry, UkPartialSafeguard } from "./uk-transfer.ts";
 
 /**
  * Who a recipient is to the controller, as the GDPR tells them apart: a `processor` that processes
@@ -936,6 +937,11 @@ type TransferFault<Declared> = Declared extends { readonly country: infer Countr
           : never
   : never;
 
+// What the UK GDPR takes in a country it asks a safeguard in.
+type UkSafeguardAdvice<Country> = Country extends UkPartiallyAdequateCountry
+  ? `"${UkPartialSafeguard<Country>}" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49`
+  : `"idta" or another of articles 46 to 49`;
+
 // As `TransferFault`, under one law other than the GDPR.
 type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
   readonly country: infer Country extends CountryCode;
@@ -945,8 +951,10 @@ type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared 
       ? `${Laws[number]} takes no safeguard in ${Country}, so recipient takes none: remove it`
       : Given extends Admits<Laws[number], SafeguardTo<Transfers<Laws, Country>>>
         ? never
-        : `recipient gives its safeguard${Quoted<Given>}, which ${Laws[number]} does not admit in ${Country}`
-    : Ungiven<Laws, Country>
+        : `recipient gives its safeguard${Quoted<Given>}, which ${Laws[number]} does not admit in ${Country}: give ${UkSafeguardAdvice<Country>}`
+    : [Ungiven<Laws, Country>] extends [never]
+      ? never
+      : `recipient gives no safeguard, and ${Laws[number]} takes one in ${Country}: give ${UkSafeguardAdvice<Country>}`
   : never;
 
 type TransferFaultUnder<Declared, Laws extends readonly PrivacyLaw[]> = Laws extends readonly [

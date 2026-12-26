@@ -63,7 +63,8 @@ const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
 - Without it the call does not compile, and the app [refuses](#when-it-is-refused) it.
 - The document says nothing under a law not asked: every `laws` in it holds the laws asked, in the
   order `bounda.personal-data.ts` declares them, and `stores` lists a store only where one of them
-  counts its place a transfer.
+  counts its place a transfer. A recipient disclosed to before the app declared a law [says nothing
+  under it](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
 - Under one law, naming it is the same as leaving it out.
 
 One export under two laws holds what both say, side by side. An answer under each alone is two calls.

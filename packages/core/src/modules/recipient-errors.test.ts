@@ -626,17 +626,17 @@ describe("what the compiler says of a recipient under the UK GDPR alone", () => 
     [
       "the word of the European decision for the United States",
       "european",
-      'recipient gives its safeguard "data-privacy-framework", which uk-gdpr does not admit in US',
+      'recipient gives its safeguard "data-privacy-framework", which uk-gdpr does not admit in US: give "uk-us-data-bridge" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49',
     ],
     [
       "the European clauses alone",
       "clauses",
-      'recipient gives its safeguard "standard-contractual-clauses", which uk-gdpr does not admit in BR',
+      'recipient gives its safeguard "standard-contractual-clauses", which uk-gdpr does not admit in BR: give "idta" or another of articles 46 to 49',
     ],
     [
       "none where it takes one",
       "ungiven",
-      "recipient gives no safeguard, and uk-gdpr takes one in US: give it the safeguard the transfer rests on",
+      'recipient gives no safeguard, and uk-gdpr takes one in US: give "uk-us-data-bridge" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49',
     ],
     [
       "a kind it does not name",

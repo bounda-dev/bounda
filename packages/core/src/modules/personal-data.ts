@@ -821,20 +821,18 @@ type RulesOf<Module, Law extends "gdpr" | "uk-gdpr"> = Law extends LawsOf<Module
 type Limits = {
   readonly [Condition in UkSubstantialPublicInterest as (typeof SCHEDULE_1_PART_2)[Condition]["only"] extends null
     ? never
-    : Condition]: (typeof SCHEDULE_1_PART_2)[Condition]["only"] extends readonly (infer Kind)[]
-    ? Kind
-    : never;
+    : Condition]: Extract<(typeof SCHEDULE_1_PART_2)[Condition]["only"], readonly string[]>;
 };
 
 // What the UK GDPR alone refuses of a category, as its message says it, `never` when nothing.
 type UkFault<Category, At extends string> =
   | (Category extends { readonly special: { readonly condition: infer Condition } }
       ? Condition extends keyof Limits
-        ? [Exclude<Extract<KindsOf<Category>, SpecialCategoryKind>, Limits[Condition]>] extends [
-            never,
-          ]
+        ? [
+            Exclude<Extract<KindsOf<Category>, SpecialCategoryKind>, Limits[Condition][number]>,
+          ] extends [never]
           ? never
-          : `${At} holds special categories of data that its condition, ${Condition}, is not for: it is for ${Limits[Condition]} alone (Data Protection Act 2018, schedule 1, paragraph ${(typeof SCHEDULE_1_PART_2)[Condition]["paragraph"]})`
+          : `${At} holds special categories of data that its condition, ${Condition}, is not for: it is for ${Described<Limits[Condition]>} alone (Data Protection Act 2018, schedule 1, paragraph ${(typeof SCHEDULE_1_PART_2)[Condition]["paragraph"]})`
         : never
       : never)
   | (Category extends { readonly criminal: { readonly authority: infer Authority } }

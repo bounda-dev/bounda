@@ -44,13 +44,17 @@ const CASES: Readonly<Record<string, readonly [declaration: string, says: string
   ],
   "a condition on data it is not for": [
     uk(`basis: "contract"; ${HEALTH}; ${special("political-parties")}`),
-    `${CATEGORY} holds special categories of data that its condition, political-parties, is not for: it is for political-views alone (Data Protection Act 2018, schedule 1, paragraph 22)`,
+    `${CATEGORY} holds special categories of data that its condition, political-parties, is not for: it is for "political-views" alone (Data Protection Act 2018, schedule 1, paragraph 22)`,
+  ],
+  "a condition for several kinds, naming each": [
+    uk(`basis: "contract"; ${SAID}; holds: ["political-views"]; ${special("insurance")}`),
+    `${CATEGORY} holds special categories of data that its condition, insurance, is not for: it is for "ethnicity", "beliefs", "union-membership", "genetic", "health", "health-ids" alone (Data Protection Act 2018, schedule 1, paragraph 20)`,
   ],
   "the same under two laws, naming the law": [
     both(
       `basis: "contract"; ${HEALTH}; special: { gdpr: { condition: "explicit-consent" }; "uk-gdpr": { condition: "senior-diversity" } }`,
     ),
-    `${CATEGORY}, under uk-gdpr, holds special categories of data that its condition, senior-diversity, is not for: it is for ethnicity alone (Data Protection Act 2018, schedule 1, paragraph 9)`,
+    `${CATEGORY}, under uk-gdpr, holds special categories of data that its condition, senior-diversity, is not for: it is for "ethnicity" alone (Data Protection Act 2018, schedule 1, paragraph 9)`,
   ],
   "a consent to criminal data in a category kept": [
     uk(`basis: "legal-obligation"; ${RECORDS}; ${criminal("consent")}`),

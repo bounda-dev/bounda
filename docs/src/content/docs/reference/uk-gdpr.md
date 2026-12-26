@@ -122,8 +122,10 @@ a condition of Schedule 1 (section 10(5) of the Act):
 - one of Part 3: `consent` (paragraph 29), `vital-interests` (30), `not-for-profit-body` (31),
   `made-public` (32), `legal-claims` (33), `judicial-acts` (34) or `indecency-offence-accounts` (35).
 
-`legal-claims` keeps the category past a forgetting, as it does for special data (article 17(3)(e)). A
-consent can be withdrawn, so a category that a forgetting keeps cannot give `consent`.
+`legal-claims` keeps the category past a forgetting, as it does for special data (article 17(3)(e)). Beside the
+GDPR, which has no such word for criminal data, that is so only when the GDPR lets the category be kept
+too: [what a forgetting keeps](/personal-data/categories/#what-rests-on-a-rule-of-one-law) is what they
+say together. A consent can be withdrawn, so a category that a forgetting keeps cannot give `consent`.
 
 ## The appropriate policy document
 
@@ -176,7 +178,7 @@ export const recipient = {
   kind: "processor",
   country: "US",
   safeguard: { gdpr: "data-privacy-framework", "uk-gdpr": "uk-us-data-bridge" },
-} satisfies Mailer.Recipient;
+} satisfies Port.Recipient;
 ```
 
 A law that takes none in a country is not named: a recipient in Brazil gives
@@ -206,6 +208,8 @@ bounda personal-data inventory --law uk-gdpr
   first is yours, its acknowledgement within 30 days included. `objection` reaches the recognised
   legitimate interests too, `withdraw-consent` the criminal data on `consent`, and
   `human-intervention` every automated decision.
+- **A recipient disclosed to before you added the law** says nothing under it: its `laws` holds [those the
+  app was under then](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
 - **What the types promise** is what you asked: an export asked under `uk-gdpr` alone has no
   `laws.gdpr`, and neither has a record.
 
