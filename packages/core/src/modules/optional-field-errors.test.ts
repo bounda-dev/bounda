@@ -253,7 +253,9 @@ describe("a field a law lets a declaration leave out, where it is declared", () 
       expect.stringMatching(/^Property 'gdpr' is missing in type /),
     ]);
     expect(errors.get("both.ts left")).toEqual([
-      expect.stringMatching(/^Property 'basis' is missing in type /),
+      expect.stringMatching(
+        /^Property 'basis' is missing in type .* but required in type 'DeclaredCategoryUnder<readonly \["gdpr", "lax"\]>'\.$/,
+      ),
     ]);
     expect(errors.get("both.ts groundless")).toEqual([
       expect.stringMatching(/^Property 'ground' is missing in type /),

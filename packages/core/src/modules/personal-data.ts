@@ -244,17 +244,21 @@ interface DeclaredCategory {
 }
 
 // `DeclaredCategory` as `bounda.personal-data.ts` gives it under `Laws`: each value of a law's
-// vocabulary alone or one per law, and its `basis` left out where no law asks for one.
-type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> =
-  Demanding<Having<Laws, "basis">, "basis"> extends readonly []
-    ? ValuesUnder<Baseless, Laws>
-    : ValuesUnder<DeclaredCategory, Laws>;
-
-type Baseless = Omit<DeclaredCategory, "basis"> & Partial<Pick<DeclaredCategory, "basis">>;
-
-type ValuesUnder<Category, Laws extends readonly PrivacyLaw[]> = {
-  readonly [Key in keyof Category]: Key extends CategoryField ? PerLaw<Laws, Key> : Category[Key];
+// vocabulary alone or one per law.
+type DeclaredCategoryUnder<Laws extends readonly PrivacyLaw[]> = {
+  readonly [Key in keyof DeclaredCategory]: Key extends CategoryField
+    ? PerLaw<Laws, Key>
+    : DeclaredCategory[Key];
 };
+
+type Baseless<Laws extends readonly PrivacyLaw[]> = Omit<DeclaredCategoryUnder<Laws>, "basis"> &
+  Partial<Pick<DeclaredCategoryUnder<Laws>, "basis">>;
+
+// The same, its `basis` left out where no law asks for one.
+type CategoryGiven<Laws extends readonly PrivacyLaw[]> =
+  Demanding<Having<Laws, "basis">, "basis"> extends readonly []
+    ? Baseless<Laws>
+    : DeclaredCategoryUnder<Laws>;
 
 // Present, whatever it is: what it may be is `DeclaredCategory`'s to say, and a union said twice
 // makes the compiler cross its members.
@@ -321,10 +325,10 @@ export type PersonalDataCategory =
 
 // `PersonalDataCategory` as `bounda.personal-data.ts` gives it under `Laws`.
 type PersonalDataCategoryUnder<Laws extends readonly PrivacyLaw[]> =
-  | (DeclaredCategoryUnder<Laws> & HoldsNeither)
-  | (DeclaredCategoryUnder<Laws> & HoldsAny & WithSpecialAndCriminal)
-  | (DeclaredCategoryUnder<Laws> & HoldsNoCriminal & WithSpecial)
-  | (DeclaredCategoryUnder<Laws> & HoldsNoSpecial & WithCriminal);
+  | (CategoryGiven<Laws> & HoldsNeither)
+  | (CategoryGiven<Laws> & HoldsAny & WithSpecialAndCriminal)
+  | (CategoryGiven<Laws> & HoldsNoCriminal & WithSpecial)
+  | (CategoryGiven<Laws> & HoldsNoSpecial & WithCriminal);
 
 // Never what a category is: a `holds` of a unit type among the members is what makes the compiler
 // pick by it the one to explain a refused category by.
