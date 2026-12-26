@@ -132,7 +132,8 @@ Only an objection under 21(1) is weighed, so only it is held pending: `restrict`
 another basis or for `direct-marketing`, since article 21(3) stops that processing with nothing to
 weigh and 21(6) leaves nothing but a task in the public interest, which is `public-task`. No
 exemption keeps a category for direct marketing past a forgetting, so
-`forget(person, { categories })` erases it at once.
+`forget(person, { categories })` erases it at once. Under the FADP alone [one
+can](/reference/fadp/#what-a-forgetting-keeps).
 
 Once the app upholds an objection, it forgets with `objection`:
 

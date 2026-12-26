@@ -28,6 +28,8 @@ An app under it alone needs no basis, condition nor authority. What the data is,
 it always says:
 
 ```ts
+export const laws = ["fadp"] satisfies PersonalData.Laws;
+
 export const categories = {
   account: {
     retention: "2y",
@@ -43,6 +45,8 @@ rule of one law](/personal-data/categories/#what-rests-on-a-rule-of-one-law) und
 What the FADP does not ask for is left out of it:
 
 ```ts
+export const laws = ["gdpr", "fadp"] satisfies PersonalData.Laws;
+
 export const categories = {
   invoices: {
     basis: { gdpr: "legal-obligation" },
@@ -120,6 +124,11 @@ gets its word, `{ gdpr: "public-health", fadp: "public-interest" }`. One given t
 while another law would erase the category all the same. `archiving-research-or-statistics` is every
 law's, and each law is named.
 
+What is kept is kept past [an objection](/personal-data/forgetting/#after-an-objection) too, whatever
+the category is for: under this law alone, unlike the GDPR, one for `direct-marketing` can claim an
+interest or rest on a `legal-obligation`. Keep what is for marketing in a category of its own that does
+neither, so that a forgetting erases it.
+
 ### Adding it to an app under the GDPR
 
 Under several laws a category is kept [only when every one lets it
@@ -131,8 +140,9 @@ be](/personal-data/categories/#what-rests-on-a-rule-of-one-law), unless one requ
 | `legal-obligation` | Kept |
 | `public-task` | Erased, unless `fadp` claims `public-interest`, or its `basis` is a `legal-obligation` of Swiss law |
 | Special data on `legal-claims` | Erased, unless `fadp` claims `legal-claims` too |
-| Special data on `public-health`, or a claim of it | Erased, unless `fadp` claims `public-interest` |
-| `archiving-research-or-statistics` | Erased, unless `fadp` claims it too |
+| Special data on `public-health` | Erased, unless `fadp` claims `public-interest` |
+| A claim of `public-health` | The app does not start until `fadp` claims `public-interest`, or the GDPR's claim goes |
+| A claim of `archiving-research-or-statistics` | The app does not start until `fadp` claims it too, or the GDPR's claim goes |
 
 Nothing is destroyed on deploying it. The database [waits for you to accept
 it](/personal-data/changing-the-declaration/), and `bounda personal-data changes` says what would go:
@@ -235,7 +245,8 @@ bounda personal-data inventory --law fadp
   [finding](/reference/cli/declaration/#findings-of-the-inventory) here too: the act asks for no basis,
   but the record needs its purpose (article 12(2)(b)).
 - **A recipient disclosed to before you added the law** says nothing under it: its `laws` holds [those the
-  app was under then](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
+  app was under then](/personal-data/recipients-over-time/#what-a-disclosure-keeps) and still is, none
+  when `fadp` took the place of the others.
 
 `rights` lists the person's:
 
