@@ -147,10 +147,10 @@ jobs:
           # wait.
           TIMEOUT_MINUTES: '{"regressions": 60, "incremental": 120, "full": 120}'
           # The most shards a package takes, one unless named here.
-          MAX_SHARDS: '{"core": 8, "cli": 2, "postgresql": 3}'
+          MAX_SHARDS: '{"core": 10, "cli": 2, "postgresql": 6}'
           # The same for a run that tests every mutant: `full`, or any run of a package no
           # earlier report knows.
-          MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 4}'
+          MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 6}'
           # The report of `core` is a hundred megabytes, and the plan may read four.
           NODE_OPTIONS: --max-old-space-size=8192
         run: |
@@ -165,7 +165,8 @@ jobs:
           tree() {
             git rev-parse "HEAD:packages/$1" HEAD:pnpm-lock.yaml HEAD:pnpm-workspace.yaml \
               HEAD:tsconfig.base.json HEAD:vitest.sequencer.ts HEAD:vitest.timeout.ts HEAD:vitest.trace.ts \
-              HEAD:.github/scripts HEAD:.github/actions HEAD:.github/workflows/mutation.yml \
+              HEAD:scripts/stryker HEAD:.github/scripts HEAD:.github/actions \
+              HEAD:.github/workflows/mutation.yml \
               | sha256sum | cut -d ' ' -f 1
           }
           : > include.jsonl

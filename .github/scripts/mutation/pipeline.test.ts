@@ -248,7 +248,8 @@ export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
     "packages/fixture/stryker.config.json",
     JSON.stringify({
       testRunner: "vitest",
-      plugins: ["@stryker-mutator/vitest-runner"],
+      // The runner the packages take, so an upgrade of Stryker or Vitest is seen through it too.
+      plugins: [join(scripts, "..", "..", "scripts", "stryker", "runner.ts")],
       vitest: { configFile: "vitest.config.ts" },
       mutate: ["src/**/*.ts"],
       incremental: true,
