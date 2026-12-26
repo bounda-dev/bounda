@@ -258,7 +258,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 
   it("takes the forget ledger's committed column as there already, from a migration that stopped before recording its version", async () => {
@@ -280,7 +280,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 
   it("takes the forget ledger's reached column as there already, from a migration that stopped before recording its version", async () => {
@@ -302,7 +302,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 
   it("takes the forget ledger's landed column and the marks' new table as there already, from a migration that stopped before recording its version", async () => {
@@ -327,7 +327,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
     expect(
       db
         .prepare(`SELECT "value", "raised_at" FROM "app_forget_ledger_marks" ORDER BY "raised_at"`)
@@ -357,7 +357,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 
   it("takes the forget ledger's actor column as there already, from a migration that stopped before recording its version", async () => {
@@ -379,7 +379,7 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 
   it("takes the token column of the database's fence and the ledger's as there already, from a migration that stopped before recording its version", async () => {
@@ -406,7 +406,7 @@ describe("the SQLite schema scopes", () => {
         .all(),
     ).toEqual([
       { scope: "checkpoints", version: 6 },
-      { scope: "forget-ledger", version: 20 },
+      { scope: "forget-ledger", version: 21 },
     ]);
   });
 
@@ -441,7 +441,7 @@ describe("the SQLite schema scopes", () => {
     }
   });
 
-  it("takes the forget ledger marks' time column as there already, from a migration that stopped before recording its version", async () => {
+  it("takes the forget ledger marks' time and ended columns as there already, from migrations that stopped before recording their versions", async () => {
     const { database, db } = onNodeSqlite();
     const migrate = () =>
       migrateSqlite({
@@ -451,7 +451,7 @@ describe("the SQLite schema scopes", () => {
       });
     await migrate();
     db.prepare(
-      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' AND "version" = 12`,
+      `DELETE FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' AND "version" IN (12, 21)`,
     ).run();
     await migrate();
     expect(
@@ -460,6 +460,6 @@ describe("the SQLite schema scopes", () => {
           `SELECT "version" FROM ${schemaMigrationsTableFor("app_")} WHERE "scope" = 'forget-ledger' ORDER BY "version" DESC LIMIT 1`,
         )
         .get(),
-    ).toEqual({ version: 20 });
+    ).toEqual({ version: 21 });
   });
 });

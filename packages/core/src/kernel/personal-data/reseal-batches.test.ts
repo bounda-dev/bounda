@@ -33,6 +33,7 @@ import { type AtRestSealer, createAtRestSealer } from "./at-rest.ts";
 import { sealedKeys } from "./commands.ts";
 import { isSealed, seal, unseal } from "./crypto.ts";
 import { endedCommandId } from "./ended-moves.ts";
+import { endedDigest } from "./ended-told.ts";
 import { letterText, openTextWith } from "./errors.ts";
 import { withPersonalData } from "./event-store.ts";
 import { answerPlace, commandPlaces, eventPlaces, letterPlaces } from "./places.ts";
@@ -831,7 +832,8 @@ describe("resealing a value past its days when its field moved", () => {
 
   // The nickname of c-1 in an event, a scheduled command and a dead letter, sealed in `default`,
   // whose days were over when the database accepted the field in `profile`. What the batch notes on
-  // the key is refused outside its transaction, which fails to commit unless `commits`.
+  // the key, or tells of the walk, is refused outside its first transaction, which fails to commit
+  // unless `commits`.
   // On SQLite, whose transactions read what they wrote, as the batch does of a command.
   const overdue = async (commits: boolean) => {
     const storage = await createNodeSqliteAdapter().adapter.createStorage();
@@ -841,7 +843,7 @@ describe("resealing a value past its days when its field moved", () => {
     const holding = async ({ place }: SealedAt) => ({
       nickname: await seal({ key, place, person: "c-1", category: "default", value: "Ada" }),
     });
-    const place = { categories: ["profile"], acceptedAt: MOVED };
+    const place = { categories: ["profile"], acceptedAt: MOVED, ended: 0 };
     const kept = { survivesRequest: false, survivesObjection: false, survivesTenant: false };
     await storage.acceptedDeclaration.put({
       categories: {
@@ -909,27 +911,28 @@ describe("resealing a value past its days when its field moved", () => {
       ...letter,
       payload: await holding(inPayload(letter as StoredDeadLetter, "nickname")),
     });
+    const stop = async () => {
+      throw new Error("the process stopped");
+    };
+    let over = false;
     const stopping: Storage = {
       ...storage,
-      personalKeys: {
-        ...storage.personalKeys,
-        noteEnded: async () => {
-          throw new Error("the process stopped");
-        },
-      },
+      personalKeys: { ...storage.personalKeys, noteEnded: stop },
+      acceptedDeclaration: { ...storage.acceptedDeclaration, put: stop },
       transact: (work) => {
-        let over = false;
+        if (over) return stop();
         return storage
           .transact(async (transaction) => {
-            const { personalKeys } = transaction;
+            const { personalKeys, acceptedDeclaration } = transaction;
             const result = await work({
               ...transaction,
               personalKeys: {
                 ...personalKeys,
-                noteEnded: async (...noted) => {
-                  if (over) throw new Error("the process stopped");
-                  await personalKeys.noteEnded(...noted);
-                },
+                noteEnded: (...noted) => (over ? stop() : personalKeys.noteEnded(...noted)),
+              },
+              acceptedDeclaration: {
+                ...acceptedDeclaration,
+                put: (declaration) => (over ? stop() : acceptedDeclaration.put(declaration)),
               },
             });
             if (!commits) throw new Error("the process stopped");
@@ -941,8 +944,12 @@ describe("resealing a value past its days when its field moved", () => {
       },
     };
     const noted = async () => (await storage.personalKeys.list("c-1"))[0]?.endedMoves;
+    const told = async () =>
+      Object.values((await storage.acceptedDeclaration.get())?.fields ?? {}).map(
+        ({ ended, own }) => ({ ended, own }),
+      );
     const reseal = batchesOver(stopping, testWrapping(), { due: async () => true });
-    return { storage, reseal, noted };
+    return { storage, reseal, noted, told };
   };
 
   const holders = [
@@ -970,26 +977,35 @@ describe("resealing a value past its days when its field moved", () => {
   ];
 
   it.each(holders)(
-    "notes on its key what it ended of $holder in the transaction that ends it",
+    "notes on its key, and tells of the walk, what it ended of $holder in the transaction that ends it",
     async ({ record, walk, payload }) => {
-      const { storage, reseal, noted } = await overdue(true);
+      const { storage, reseal, noted, told } = await overdue(true);
       const before = await payload(storage);
       expect(await walk(reseal, storage)).toMatchObject({ resealed: 1, discarded: 1 });
       expect(await payload(storage)).not.toEqual(before);
       expect(await noted()).toEqual([
         { acceptedAt: MOVED, category: "default", records: [record] },
       ]);
+      const ended = endedDigest("c-1", "default", record);
+      expect(await told()).toEqual(
+        expect.arrayContaining([
+          { ended, own: true },
+          { ended, own: undefined },
+        ]),
+      );
     },
   );
 
   it.each(holders)(
-    "notes nothing of $holder, which stays as it was, when that transaction fails",
+    "notes and tells nothing of $holder, which stays as it was, when that transaction fails",
     async ({ walk, payload }) => {
-      const { storage, reseal, noted } = await overdue(false);
+      const { storage, reseal, noted, told } = await overdue(false);
       const before = await payload(storage);
       await expect(walk(reseal, storage)).rejects.toThrow("the process stopped");
       expect(await payload(storage)).toEqual(before);
       expect(await noted()).toBeUndefined();
+      const none = { ended: 0, own: undefined };
+      expect(await told()).toEqual([none, none]);
     },
   );
 });

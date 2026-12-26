@@ -49,6 +49,7 @@ export interface CreateRedactionsArgs {
   readonly forgetLedger: LedgerInForce | null;
   readonly categories: PersonalCategories;
   readonly retentionDue: RetentionDueFunction;
+  readonly endedTold: Redactions["endedTold"];
   // The fingerprint of what the backfill walks, `null` when the code marks nothing.
   readonly walked: string | null;
   readonly heldAtStart: ScrubWaitsArgs["heldAtStart"];
@@ -85,6 +86,7 @@ export const createRedactions: CreateRedactionsFunction = ({
   forgetLedger,
   categories,
   retentionDue,
+  endedTold,
   walked,
   heldAtStart,
   rebuild,
@@ -112,6 +114,7 @@ export const createRedactions: CreateRedactionsFunction = ({
     rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
     categories,
     retentionDue,
+    endedTold,
     onRedacted,
   };
   // Whether code of other marks runs now, as in a rolling deploy, as the backfill's walk tells it.

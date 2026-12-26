@@ -79,7 +79,7 @@ const LATEST = [
 ];
 
 const CHECKPOINTS_LATEST = 6;
-const FORGET_LEDGER_LATEST = 20;
+const FORGET_LEDGER_LATEST = 21;
 
 // Each storage takes one the other does without: PostgreSQL's, the indexes that compare text by
 // bytes, as SQLite's do; SQLite's, the triggers that index its rows by person.
@@ -1521,6 +1521,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 18 },
         { scope: "forget-ledger", version: 19 },
         { scope: "forget-ledger", version: 20 },
+        { scope: "forget-ledger", version: 21 },
       ]);
     });
 
@@ -1911,6 +1912,38 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           { value: 5, raisedAt: "2026-01-01T00:00:06.000Z" },
           { value: 4, raisedAt: "1970-01-01T00:00:00.000Z" },
         ]);
+      } finally {
+        await ledger.close?.();
+      }
+    });
+
+    it("reads a mark raised before the twenty-first version as saying nothing of what a walk ended, and keeps it so", async () => {
+      const target = await create();
+      const table = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
+      );
+      const marks = forgetLedgerMarksTableFor(table);
+      const raised = { value: 4, raisedAt: "2026-01-01T00:00:05.000Z" };
+      const migrated = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        await migrated.raiseMark("walked", raised);
+      } finally {
+        await migrated.close?.();
+      }
+      for (const column of ["ended", "ended_own"]) {
+        await target.execute(`ALTER TABLE ${marks} DROP COLUMN "${column}"`);
+      }
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 21`,
+      );
+      const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        expect(await ledger.readMark("walked")).toEqual([raised]);
+        await ledger.raiseMark("walked", { ...raised, ended: 5 });
+        expect(await ledger.readMark("walked")).toEqual([raised]);
+        const told = { ...raised, value: 5, ended: 5, endedOwn: true } as const;
+        await ledger.raiseMark("walked", told);
+        expect(await ledger.readMark("walked")).toEqual([told, raised]);
       } finally {
         await ledger.close?.();
       }

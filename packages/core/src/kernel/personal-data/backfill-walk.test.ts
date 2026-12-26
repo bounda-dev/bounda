@@ -27,6 +27,7 @@ import {
   walkedThrough,
 } from "./backfill.ts";
 import { seal } from "./crypto.ts";
+import type { EndedToldReader } from "./ended-told.ts";
 import { HOLD_MS } from "./hold.ts";
 import { answerPlace } from "./places.ts";
 import { waitsRowOf } from "./redaction-waits.ts";
@@ -171,6 +172,7 @@ interface WalkerArgs {
   readonly leased?: (lease: Lease) => Lease;
   readonly sealedForGood?: () => void;
   readonly walkEnded?: (declaration: AcceptedDeclaration) => Promise<boolean>;
+  readonly endedTold?: EndedToldReader;
 }
 
 const walker = ({
@@ -184,6 +186,7 @@ const walker = ({
   leased = (lease) => lease,
   sealedForGood,
   walkEnded,
+  endedTold,
 }: WalkerArgs) => {
   const clock = createFixedClock(START);
   const backfill = createPersonalDataBackfill({
@@ -205,6 +208,7 @@ const walker = ({
     ...(settle === undefined ? {} : { settle }),
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
     walkEnded,
+    endedTold,
   });
   return { backfill, clock };
 };
@@ -296,6 +300,41 @@ const listingMeanwhile = (storage: Storage) => {
 };
 
 describe("the backfill's walk", () => {
+  it("moves nothing while the ledger does not tell what the moves taken in from it ended", async () => {
+    const storage = await memory().createStorage();
+    await append(storage, pending("customer", "c-1", "CustomerRegistered", { email: "a" }));
+    const { logs, logger } = recording();
+    let down = true;
+    const asked: boolean[] = [];
+    const endedTold: EndedToldReader = {
+      names: () => false,
+      complete: () => false,
+      read: async (_, again) => {
+        asked.push(again);
+        if (down) throw new Error("the ledger is down");
+      },
+    };
+    const { backfill } = walker({ storage, logger, endedTold });
+    const later = (passes: number) =>
+      new Date(START.getTime() + passes * BACKFILL_FOLLOW_INTERVAL_MS);
+    expect(await backfill.sweep(START)).toBe(0);
+    expect(await backfill.nextDueAt()).toEqual(later(1));
+    expect(await backfill.sweep(later(1))).toBe(0);
+    expect(await backfill.status()).toEqual({ position: 0, caughtUp: false });
+    // Said once, however long it lasts.
+    const refused = () => logs.filter(([level]) => level === "error").length;
+    expect(refused()).toBe(1);
+    down = false;
+    expect(await backfill.sweep(later(2))).toBe(1);
+    // Of those that landed since, only until a pass settled that it runs alone.
+    await append(storage, pending("customer", "c-2", "CustomerRegistered", { email: "b" }));
+    await backfill.sweep(later(3));
+    expect(asked).toEqual([true, true, true, false]);
+    down = true;
+    await backfill.sweep(later(4));
+    expect(refused()).toBe(2);
+  });
+
   it("walks a batch a pass, then the stores, and logs what it sealed once it catches up", async () => {
     const storage = await memory().createStorage();
     await append(

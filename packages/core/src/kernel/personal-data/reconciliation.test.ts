@@ -34,6 +34,7 @@ import {
 import type { RecordAccess, RecordAccessArgs } from "./access.ts";
 import { entryAgain } from "./applied-record.ts";
 import { buildPersonalCategories, type PersonalCategories } from "./categories.ts";
+import { untoldEntryId } from "./ended-moves.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
 import { createForgetIntentions, type ForgetIntentions } from "./intention.ts";
@@ -43,6 +44,7 @@ import {
   landedRowIn,
   landedRowOf,
 } from "./landing.ts";
+import type { ReachesFunction, ValuePlacing } from "./placing.ts";
 import {
   applyEntryAgain,
   coverageOf,
@@ -2011,6 +2013,97 @@ describe("dueKeysOf", () => {
       })(storage);
     expect(await dueWith("old")).toEqual([]);
     expect(await dueWith("new")).toBeNull();
+  });
+
+  // It names an entry the first left out, whose forgetting ended the rest.
+  it("takes of an entry that only tells what one the stores hold left out what the moves ended, and nothing else", async () => {
+    const storage = await memory().createStorage();
+    await storage.personalKeys.add("c-1", "offers", testPersonalKey("offers"));
+    const append = (id: string) =>
+      storage.eventStore.append({
+        aggregateType: BOUNDA_AGGREGATE,
+        aggregateId: "c-1",
+        expectedVersion: 0,
+        events: [
+          pendingEvent({
+            id,
+            aggregateType: BOUNDA_AGGREGATE,
+            aggregateId: "c-1",
+            version: 1,
+            type: "PersonalDataForgotten",
+          }),
+        ],
+      });
+    const endedMoves = [{ acceptedAt: at(0), category: "offers", records: ["order-1"] }];
+    const categories = buildPersonalCategories({
+      module: {
+        laws: ["gdpr"],
+        automatedDecisions: {},
+        categories: {
+          offers: {
+            basis: "consent",
+            retention: "7d",
+            purposes: ["Make offers"],
+            holds: ["identifiers"],
+            sources: ["data-subject"],
+          },
+        },
+      } as unknown as PersonalDataModule,
+      retention: null,
+    });
+    const told = {
+      ...entry("c-1", untoldEntryId("e-1", endedMoves), at(1)),
+      categories: ["offers"],
+      reason: "retention" as const,
+      fingerprints: ["gone"],
+      endedMoves,
+    };
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    // What the moves ended is sealed in the stores while `held`; the key in force is of another value.
+    const applying = (held: boolean) => {
+      const alone: (boolean | undefined)[] = [];
+      const reaches: ReachesFunction = async (stores, person, _, covers) =>
+        held || (await stores.personalKeys.list(person)).some(covers);
+      const placing: ValuePlacing = {
+        reaches,
+        now: async () => {},
+        bring: async () => {},
+        unwrap: async () => {},
+        asOf: async (_, { endedAlone }) => {
+          alone.push(endedAlone);
+          return { keys: [], own: [], committed: () => {} };
+        },
+      };
+      return {
+        alone,
+        due: () =>
+          dueKeysOf({ entry: told, categories, retentionDue: async () => true, clock, reaches })(
+            storage,
+          ),
+        forget: () =>
+          forgetAgain({
+            recipients: NO_RECIPIENTS,
+            storage,
+            intentions: { ...withoutLedger({ ids, clock }), placing: () => placing },
+            ids,
+            clock,
+            concurrencyRetries: 3,
+            categories,
+            batchSize: 10,
+            entry: told,
+            retentionDue: async () => true,
+            record: false,
+          }),
+      };
+    };
+    expect(await applying(false).due()).toEqual([]);
+    await append("e-1");
+    expect(await applying(false).due()).toBeNull();
+    expect(await applying(true).due()).toEqual([]);
+    const { alone, forget } = applying(true);
+    await forget();
+    expect(alone).toEqual([true]);
   });
 
   it("asks the retention as of when the forgetting was made, and as of now when that is past now or not recorded", async () => {

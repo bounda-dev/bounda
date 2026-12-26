@@ -110,6 +110,38 @@ the move itself when the ledger does not hold it, as when it was down while prod
 field, or when production never ran that code. The backup then names what it ended, a value of a
 person active since it was taken included, and an older backup restored later ends that value too.
 
+### What a move had kept
+
+A restored database knows of a person's activity up to its backup. By that alone, the value of a
+customer who came back since looks past its days at a move that production made with them active. So
+the mark of how far the walk of a field went also tells, once one process walked it from its first
+value to its last, what that walk ended: whether any of the values were of that field, and a digest
+of them all. The restored database keeps a value production moved on:
+
+- when the walk ended none of that field;
+- when it ended some, and the entries that name them add up to the digest, a value none of them
+  names;
+- when nothing tells, as after a walk that a restart or an upgrade cut in two, a value that was within its days at
+  each move production made, by the category it was in then and the activity the backup knows of.
+
+Any other is judged as of the move that takes it where the code marks it, and so is a value from
+before an [upcast](/guides/changing-events/) renamed its field. Only the database that accepted a move
+tells what its walk ended: one restored from before it may lack values that production ended.
+
+None of this is applied to a person who was ever forgotten for any reason but the retention, as when
+they asked or objected. That may have ended a value before the move, whose walk then tells it ended
+none.
+
+Two cases keep a value that should have ended, and neither ends one that should be kept:
+
+- **A backup started beside production mid-move.** It was made after production accepted the move and
+  before its worker moved the first value, so it ends that walk as its own, and production stopped
+  before its own walk ended. An older backup restored before production runs again keeps a value that
+  production had ended and the first backup had not, such as one of a person whose restriction was
+  lifted in production alone.
+- **A backup used apart from production for a while, under the code from before the move.** Started
+  later under the new code, it takes what was written in it alone for a value production moved on.
+
 ## A ledger of your own
 
 Write one with `defineForgetLedger` when no adapter reaches the store you want:
@@ -160,7 +192,7 @@ A ledger that sets `visibilityDelayMs`, or has no `readLanded`, fails the start 
 | `append(entries, { landedAfter })` | Adds the entries, one per `eventId`. Appending one again changes nothing, but for an intention appended as committed, [below](#what-it-keeps-of-an-entry) |
 | `read({ after, personId, limit })` | Returns entries in the order of `forgottenAt`, then of `eventId`, both compared by code point. Given a `personId`, that person's alone, which a lift reads for the restrictions asked of them. A ledger that ignores it still works, and is read whole instead |
 | `readLanded({ after, limit })` | Returns entries in the order the ledger took them, each with [`landed`](#the-order-entries-land-in) |
-| `readMark(name)`, `raiseMark(name, { value, raisedAt })` | Keep marks: numbers whose highest only goes up, each with the time the runtime raised it at. `readMark` returns every value with each time it was raised, the highest first and each value at its earliest time first |
+| `readMark(name)`, `raiseMark(name, { value, raisedAt, ended, endedOwn })` | Keep marks: numbers whose highest only goes up, each with the time the runtime raised it at. `readMark` returns every value with each time it was raised, the highest first and each value at its earliest time first. `ended` and `endedOwn`, both optional, are [what a walk ended](#what-a-move-had-kept): return them as raised, and neither from then on for a value raised again at the same time with others, or without |
 | `clear()` | Removes every entry and mark of its tenant, and leaves its fence. The runtime calls it once the tenant is [forgotten](/personal-data/forgetting-a-tenant/) and every recipient told. It resolves `true`, or `false` when it removed part only, and is then called again at the next pass |
 | `fence` | The tenant's [freeze](/personal-data/freezing-a-tenant/) or forgetting in this store, a `TenantFenceStore`, [below](#the-fence) |
 

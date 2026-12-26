@@ -9,10 +9,12 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { createDisposableKey, seal } from "./crypto.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
+import type { EndedTold } from "./ended-told.ts";
 import {
   addHeld,
   createHoldingOpen,
   type HeldMoves,
+  type RecordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
@@ -149,6 +151,14 @@ describe("the move that rewriting a payload in its current shape waits for", () 
   });
 });
 
+const record = (over: Partial<RecordAt> = {}): RecordAt => ({
+  id: "e-1",
+  written: "2026-02-01T00:00:00.000Z",
+  position: 1,
+  schemaVersion: 1,
+  ...over,
+});
+
 describe("what a value was sealed under before", () => {
   const sealedIn = (owner: string | null, accepted = declared(["contact"])) => {
     let reads = 0;
@@ -161,17 +171,27 @@ describe("what a value was sealed under before", () => {
         put: async () => {},
       },
     };
-    return { of: sealedBeforeIn(transaction, () => owner, "e-1"), reads: () => reads };
+    return { of: sealedBeforeIn(transaction, () => owner, record()), reads: () => reads };
   };
 
   it("tells its keys with when the database accepted its field, and what of its category, read once", async () => {
     const { of, reads } = sealedIn("event:customer.Ordered");
     const address = { field: "address", category: "contact", from: ["f-1"] };
     const ruleOf = expect.any(Function);
-    expect(await of(address)).toEqual({ record: "e-1", from: ["f-1"], acceptedAt: AT, ruleOf });
+    const made = expect.any(Function);
+    expect(await of(address)).toEqual({
+      record: "e-1",
+      field: FIELD,
+      made,
+      from: ["f-1"],
+      acceptedAt: AT,
+      ruleOf,
+    });
     const note = await of({ field: "note", category: "invoices", from: ["f-1", "f-2"] });
     expect(note).toEqual({
       record: "e-1",
+      field: "event:customer.Ordered:note",
+      made,
       from: ["f-1", "f-2"],
       acceptedAt: null,
       rule: declared(null).categories.invoices,
@@ -208,6 +228,107 @@ describe("what a value was sealed under before", () => {
   });
 });
 
+describe("the moves that may have ended a value a copy holds", () => {
+  const on = (day: number): string => `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+  const place = (category: string, day: number, over: Partial<AcceptedField> = {}) => ({
+    categories: [category],
+    acceptedAt: on(day),
+    ...over,
+  });
+  const told = { fromLedger: true, whole: true } as const;
+  const NOTHING: EndedTold = { names: () => false, complete: () => false };
+  const madeOf = async (
+    field: AcceptedField | undefined,
+    { from = "contact", at: held = record(), says = NOTHING } = {},
+  ) => {
+    const before = await sealedBeforeIn(
+      {
+        acceptedDeclaration: {
+          get: async () => ({
+            categories: declared(null).categories,
+            fields: field === undefined ? {} : { [FIELD]: field },
+          }),
+          put: async () => {},
+        },
+      },
+      () => "event:customer.Ordered",
+      held,
+    )({ field: "address", category: "invoices", from: ["f-1"] });
+    const moves = before?.made?.(from, "c-1", says);
+    return (
+      moves?.map(({ acceptedAt, category }) => `${category}@${acceptedAt.slice(8, 10)}`) ?? null
+    );
+  };
+  const first = place("contact", 1);
+
+  it("is each it went through, from the category it was in until then", async () => {
+    const field = { ...place("invoices", 20), before: [first, place("offers", 10)] };
+    // Where no walk says it brought it on, it may be in either.
+    expect(await madeOf(field)).toEqual(["contact@10", "contact@20", "offers@20"]);
+    const walked = { ...place("offers", 10), walked: 1 };
+    expect(await madeOf({ ...field, before: [first, walked] })).toEqual([
+      "contact@10",
+      "offers@20",
+    ]);
+    expect(
+      await madeOf({ ...field, before: [first, walked] }, { at: record({ position: 2 }) }),
+    ).toEqual(["contact@10", "contact@20", "offers@20"]);
+    // Written once it was in `offers`.
+    expect(await madeOf(field, { from: "offers", at: record({ written: on(12) }) })).toEqual([
+      "offers@20",
+    ]);
+  });
+
+  it("is nothing known of one written since, of a field never accepted, nor of one an entry names", async () => {
+    const field = { ...place("invoices", 20, { own: true }), before: [first] };
+    expect(await madeOf(undefined)).toBeNull();
+    expect(await madeOf(field, { at: record({ written: on(21) }) })).toBeNull();
+    const asked: unknown[][] = [];
+    const names = (...args: unknown[]) => asked.push(args) > 0;
+    expect(await madeOf(field, { says: { ...NOTHING, names } })).toBeNull();
+    expect(asked).toEqual([[on(20), "c-1", "e-1", ["invoices"]]]);
+    const { own: _, ...none } = field;
+    expect(await madeOf(none, { says: { ...NOTHING, names } })).toEqual(["contact@20"]);
+  });
+
+  it("is nothing known of one written before the code marked its field in place of others", async () => {
+    const renamed = place("offers", 10, { ...told, renamed: on(10) });
+    const field = { ...place("invoices", 20, told), before: [first, renamed] };
+    expect(await madeOf(field)).toBeNull();
+    const since = { from: "offers", at: record({ written: on(11) }) };
+    expect(await madeOf(field, since)).toEqual([]);
+  });
+
+  it("is none of those the ledger tells whole, of the field or by every name", async () => {
+    const field = (over: Partial<AcceptedField>) => ({
+      ...place("invoices", 20, over),
+      before: [first],
+    });
+    expect(await madeOf(field(told))).toEqual([]);
+    expect(await madeOf(field({ whole: true }))).toEqual(["contact@20"]);
+    expect(await madeOf(field({ fromLedger: true }))).toEqual(["contact@20"]);
+    const own = field({ ...told, own: true });
+    expect(await madeOf(own)).toEqual(["contact@20"]);
+    const complete = (acceptedAt: string) => acceptedAt === on(20);
+    expect(await madeOf(own, { says: { ...NOTHING, complete } })).toEqual([]);
+    // What went on by one is where that one took it at the next.
+    expect(
+      await madeOf({ ...place("invoices", 20), before: [first, place("offers", 10, told)] }),
+    ).toEqual(["offers@20"]);
+  });
+
+  it("is from where the database had it, of one the copy brought there itself", async () => {
+    const field = (over: Partial<AcceptedField>) => ({
+      ...place("invoices", 20, over),
+      before: [first],
+    });
+    const written = { from: "invoices", at: record({ written: on(2) }) };
+    expect(await madeOf(field({ fromLedger: true }), written)).toEqual(["contact@20"]);
+    expect(await madeOf(field(told), written)).toEqual([]);
+    expect(await madeOf(field({}), written)).toEqual([]);
+  });
+});
+
 describe("where the part of a split value was", () => {
   const on = (day: number): string => `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`;
   const wasOf = async (accepted: AcceptedField | undefined, names: readonly string[]) => {
@@ -222,7 +343,7 @@ describe("where the part of a split value was", () => {
         },
       },
       () => "event:customer.Ordered",
-      "e-1",
+      record(),
     )({
       field: "address",
       category: "invoices",

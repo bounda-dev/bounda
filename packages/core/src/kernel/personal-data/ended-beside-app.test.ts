@@ -73,13 +73,28 @@ const asToldBy = async (
 const fieldIn = async (adapter: Adapter): Promise<AcceptedField | undefined> =>
   (await (await adapter.createStorage()).acceptedDeclaration.get())?.fields?.[FIELD];
 
+// The ledger as one told of the database's walks by code that says nothing of what they ended, by
+// which a backup judges for itself what they moved on.
+const unclaimed = (store: Adapter): Adapter => ({
+  ...store,
+  createForgetLedger: async (args) => {
+    const ledger = await store.createForgetLedger(args);
+    return {
+      ...ledger,
+      readMark: async (name) =>
+        (await ledger.readMark(name)).map(({ value, raisedAt }) => ({ value, raisedAt })),
+    };
+  },
+});
+
 // The backup is started and stopped, with the code the database runs.
 const rehearse = async (
   deploy: ReturnType<typeof setup>["deploy"],
   backup: Adapter,
   category: Category,
+  ledger: Adapter,
 ) => {
-  const rehearsal = await deploy(backup, address(category));
+  const rehearsal = await deploy(backup, address(category), unclaimed(ledger));
   await rehearsal.pass(TICK);
   await rehearsal.pass(TICK);
   const held = await ordersOf(backup);
@@ -123,7 +138,7 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
       await live.pass(TICK);
       const kept = [["census"], ["census"]];
       expect(await ordersOf(adapter)).toEqual(kept);
-      expect(await rehearse(deploy, backup, "census")).toEqual([["gone"]]);
+      expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
       expect(naming(ledger.entries)).toEqual([]);
       const told = await asToldBy(backup, from, ledger.entries);
       expect(told).not.toEqual([]);
@@ -145,7 +160,8 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     "keeps what a restriction kept as it moved, lifted since, once the field goes on to `%s`",
     async (last) => {
       const lived = async (beside: boolean) => {
-        const { adapter, copy, deploy, stopped } = setup(listing().store);
+        const ledger = listing();
+        const { adapter, copy, deploy, stopped } = setup(ledger.store);
         let live = await deploy(adapter, address("contact"));
         await live.order();
         await live.pass(TICK);
@@ -158,7 +174,8 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
         await live.app.unrestrict("c-1", { notice: "given" });
         await live.app.stop();
         expect(await ordersOf(adapter)).toEqual([["invoices"]]);
-        if (beside) expect(await rehearse(deploy, backup, "invoices")).toEqual([["gone"]]);
+        if (beside)
+          expect(await rehearse(deploy, backup, "invoices", ledger.store)).toEqual([["gone"]]);
         live = await deploy(adapter, address(last));
         await live.pass(TICK);
         return ordersOf(adapter);
@@ -170,7 +187,8 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
 
   // Its own walk judges, by what the person did up to then.
   it("keeps what it had yet to walk of a move it accepted, the person back before", async () => {
-    const { adapter, copy, deploy, stopped } = setup(listing().store);
+    const ledger = listing();
+    const { adapter, copy, deploy, stopped } = setup(ledger.store);
     let live = await deploy(adapter, address("offers"));
     await live.order();
     await live.pass(TICK);
@@ -178,7 +196,7 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     await live.app.stop();
     stopped(10);
     live = await deploy(stoppingPast(adapter, 0), address("census"));
-    expect(await rehearse(deploy, backup, "census")).toEqual([["gone"]]);
+    expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
     await live.order();
     await live.app.stop();
     expect((await ordersOf(adapter))[0]).toEqual(["offers"]);
@@ -206,7 +224,7 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     await live.app.stop();
     ledger.told.down = false;
     stopped(5);
-    expect(await rehearse(deploy, earlier, "invoices")).toEqual([["gone"]]);
+    expect(await rehearse(deploy, earlier, "invoices", ledger.store)).toEqual([["gone"]]);
     expect(naming(ledger.entries)).toEqual([]);
     const told = await asToldBy(earlier, "offers", ledger.entries);
     expect(told).not.toEqual([]);
@@ -237,7 +255,7 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     stopped(5);
     ledger.told.shut = false;
     const own = (await fieldIn(adapter))?.acceptedAt;
-    expect(await rehearse(deploy, backup, "census")).toEqual([["gone"]]);
+    expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
     expect(naming(ledger.entries)).not.toEqual([]);
     live = await deploy(adapter, address("census"));
     await live.pass(1);
@@ -249,14 +267,16 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
   // ledger, and had the value past its days by then too.
   it("ends what was past its days as a move only the backup accepted was, though the person comes back", async () => {
     const lived = async (beside: boolean) => {
-      const { adapter, copy, deploy, stopped } = setup(listing().store);
+      const ledger = listing();
+      const { adapter, copy, deploy, stopped } = setup(ledger.store);
       let live = await deploy(adapter, address("offers"));
       await live.order();
       await live.pass(TICK);
       const backup = copy();
       await live.app.stop();
       stopped(10);
-      if (beside) expect(await rehearse(deploy, backup, "census")).toEqual([["gone"]]);
+      if (beside)
+        expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
       live = await deploy(adapter, address("offers"));
       await live.order();
       await live.pass(TICK);
@@ -438,7 +458,7 @@ describe("a copy told by the ledger of a move that ended a value, on SQLite (nod
     await live.pass(TICK);
     await live.app.stop();
     ledger.told.shut = false;
-    if (beside) expect(await rehearse(deploy, later, "invoices")).toEqual([["gone"]]);
+    if (beside) expect(await rehearse(deploy, later, "invoices", ledger.store)).toEqual([["gone"]]);
     expect(await ordersOf(adapter)).toEqual([["invoices"], ["invoices"]]);
     const restored = await deploy(earlier, address("invoices"));
     await restored.pass(TICK);
@@ -475,7 +495,7 @@ describe("a copy told by the ledger of a move that ended a value, on SQLite (nod
       await live.pass(TICK);
       const [beside, again] = before ?? backups();
       // With the code of then, and stopped, as the database goes on.
-      expect(await rehearse(deploy, beside, "contact")).toEqual([["contact"]]);
+      expect(await rehearse(deploy, beside, "contact", ledger.store)).toEqual([["contact"]]);
       await live.pass(12);
       await live.order();
       await live.pass(TICK);
@@ -483,7 +503,7 @@ describe("a copy told by the ledger of a move that ended a value, on SQLite (nod
       stopped(19);
       live = await deploy(adapter, address("archive"));
       await live.pass(TICK);
-      expect(await rehearse(deploy, beside, "archive")).toEqual([["gone"]]);
+      expect(await rehearse(deploy, beside, "archive", ledger.store)).toEqual([["gone"]]);
       await live.app.stop();
       stopped(20);
       live = await deploy(adapter, address("invoices"));

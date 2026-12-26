@@ -774,6 +774,36 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       expect(await ledger.read({ limit: 10 })).toEqual([]);
     });
 
+    it("keeps what a mark says a walk ended, up to what a digest holds, until the same value is raised at the same time saying anything else", async () => {
+      const most = 2 ** 48 - 1;
+      const own = { ended: most, endedOwn: true } as const;
+      // What each raise says, in order, and what the mark says after them.
+      const cases = [
+        [[own], own],
+        [[own, own], own],
+        [[{ ended: 0 }, { ended: 0 }], { ended: 0 }],
+        [[own, { ended: most }], {}],
+        [[{ ended: most }, own], {}],
+        [[own, { ...own, ended: 5 }], {}],
+        [[own, {}], {}],
+        [[{}, own], {}],
+        [[{ ended: 0 }, {}], {}],
+        // Whatever it is told after.
+        [[own, {}, own], {}],
+        [[own, { ...own, ended: 5 }, { ...own, ended: 5 }], {}],
+      ] as const;
+      for (const [at, [raised, said]] of cases.entries()) {
+        for (const each of raised)
+          await ledger.raiseMark(`walked:${at}`, { ...mark(7, 1), ...each });
+        expect(await ledger.readMark(`walked:${at}`)).toEqual([{ ...mark(7, 1), ...said }]);
+      }
+      // Of another value, nothing.
+      await ledger.raiseMark("walked:0", { ...mark(9, 1), ended: 5 });
+      expect((await ledger.readMark("walked:0"))[0]).toEqual({ ...mark(9, 1), ended: 5 });
+      if (ledger.pruneMarks === undefined) return;
+      expect((await ledger.readMark("walked:0"))[1]).toEqual({ ...mark(7, 1), ...own });
+    });
+
     it("keeps the highest value alone, with the time it was first raised, when it cannot prune its marks", async (context) => {
       if (ledger.pruneMarks !== undefined) context.skip("the ledger keeps every value");
       await ledger.raiseMark("restore:generation", mark(7, 1));

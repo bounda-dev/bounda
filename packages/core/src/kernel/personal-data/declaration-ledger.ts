@@ -5,7 +5,7 @@ import type {
   AcceptedField,
   AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
-import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
+import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { placesOf } from "./field-moves.ts";
 
@@ -109,6 +109,35 @@ const decoded = (value: number): Rule => {
   };
 };
 
+type Told = Pick<ForgetLedgerMark, "value" | "ended" | "endedOwn">;
+
+// How far the walk of a place went, with what it ended once it ended whole.
+const packed = ({
+  walked = 0,
+  whole,
+  ended = 0,
+  own,
+}: Pick<AcceptedFieldPlace, "walked" | "whole" | "ended" | "own">): Told => ({
+  value: walked,
+  ...(whole === true ? { ended, ...(own ? { endedOwn: true as const } : {}) } : {}),
+});
+
+// The same of the marks under one name, the highest first: what it ended, only when every one
+// raised as of when the place was accepted says the same, as two databases may each have ended it.
+const unpacked = ([first, ...rest]: readonly ForgetLedgerMark[]): Pick<
+  AcceptedFieldPlace,
+  "walked" | "whole" | "ended" | "own"
+> => {
+  if (first === undefined) return {};
+  const { value, raisedAt, ended, endedOwn } = first;
+  const agreed = rest.every(
+    (one) => one.raisedAt !== raisedAt || (one.ended === ended && one.endedOwn === endedOwn),
+  );
+  return ended === undefined || !agreed
+    ? { walked: value }
+    : { walked: value, whole: true, ended, ...(endedOwn ? { own: true as const } : {}) };
+};
+
 type MarkStore = Pick<ForgetLedger, "readMark" | "raiseMark">;
 
 // Whether the walk that brings a field's values where it is reached the end, with none left on the
@@ -128,7 +157,7 @@ export interface EndedWalksFunction {
 export const endedWalks: EndedWalksFunction = (declaration) => {
   const ended = Object.entries(declaration?.fields ?? {})
     .filter(([, field]) => walkEnded(field))
-    .map(([id, { acceptedAt, walked }]) => [id, acceptedAt, walked] as const)
+    .map(([id, field]) => [id, field.acceptedAt, packed(field)] as const)
     .sort(([one], [other]) => codePointOrder(one, other));
   // Past zero, which stands for none.
   return ended.length === 0 ? 0 : named(JSON.stringify([latestOf(declaration), ended])) + 1;
@@ -328,13 +357,13 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         field: string,
         nth: number,
       ): Promise<AcceptedFieldPlace> => {
-        const [[walked], [unanswered], [renamed]] = await Promise.all([
+        const [walkedMarks, [unanswered], [renamed]] = await Promise.all([
           store.readMark(walkedAt(latest, field, nth)),
           store.readMark(unansweredAt(latest, field, nth)),
           store.readMark(renamedAt(latest, field, nth)),
         ]);
         const skipped =
-          walked === undefined ? undefined : await skippedIn(store, latest, field, nth);
+          walkedMarks.length === 0 ? undefined : await skippedIn(store, latest, field, nth);
         const ahead: number[] = [];
         for (;;) {
           const [mark] = await store.readMark(aheadAt(latest, field, nth, ahead.length));
@@ -343,7 +372,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
         }
         return {
           ...place,
-          ...(walked === undefined ? {} : { walked: walked.value }),
+          ...unpacked(walkedMarks),
           ...(skipped === undefined ? {} : { skipped }),
           ...(ahead.length === 0 ? {} : { ahead }),
           ...(unanswered === undefined ? {} : { unanswered: true }),
@@ -440,7 +469,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           const { walked, skipped } = each === accepted ? (further ?? each) : each;
           if (walked !== undefined) {
             await ledger.raiseMark(walkedAt(at, field, index), {
-              value: walked,
+              ...(further !== undefined && each === accepted ? { value: walked } : packed(each)),
               raisedAt: acceptedAt,
             });
           }
@@ -489,25 +518,32 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       const ended = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
         walkEnded(field),
       );
-      for (const [id, { acceptedAt, walked = 0, before = [] }] of ended) {
+      for (const [id, field] of ended) {
+        const { acceptedAt, before = [] } = field;
         // The mark of how far the walk of a place went is raised as of when that place was
         // accepted: one there under the place's number says the ledger holds the same places
         // before it, with no need to read them.
-        const [mark] = await ledger.readMark(walkedAt(latest, id, before.length));
+        const marks = await ledger.readMark(walkedAt(latest, id, before.length));
         const known =
-          mark?.raisedAt === acceptedAt
-            ? { place: before.length, walked: mark.value }
+          marks[0]?.raisedAt === acceptedAt
+            ? { place: before.length, ...packed(unpacked(marks)) }
             : await (async () => {
                 const told = (await held.fields([id], [])).get(id);
                 // Another place there, as one accepted since, is told by its own walk.
                 return told?.acceptedAt === acceptedAt
-                  ? { place: told.before?.length ?? 0, walked: told.walked ?? 0 }
+                  ? { place: told.before?.length ?? 0, ...packed(told) }
                   : undefined;
               })();
         if (known === undefined) continue;
-        if (known.walked < walked) {
+        const mine = packed(field);
+        // Another database told it otherwise: the ledger then says nothing of what it ended.
+        const differs =
+          known.ended !== undefined &&
+          (known.ended !== mine.ended || known.endedOwn !== mine.endedOwn);
+        if (known.value < mine.value || differs) {
           await ledger.raiseMark(walkedAt(latest, id, known.place), {
-            value: walked,
+            ...mine,
+            value: Math.max(known.value, mine.value),
             raisedAt: acceptedAt,
           });
         }

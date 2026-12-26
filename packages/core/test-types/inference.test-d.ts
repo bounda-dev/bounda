@@ -2851,6 +2851,8 @@ describe("operations", () => {
     expectTypeOf<ForgetLedgerMark>().toEqualTypeOf<{
       readonly value: number;
       readonly raisedAt: string;
+      readonly ended?: number;
+      readonly endedOwn?: true;
     }>();
   });
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
-import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger } from "../../adapter/storage/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { readDeclarationLedger } from "./declaration-ledger.ts";
@@ -28,8 +31,12 @@ const shapeIn = (category: Category, email: Category = "contact"): Shape => ({
 const shaped = (shape: Category | Shape): Shape =>
   typeof shape === "string" ? shapeIn(shape) : shape;
 
-const declarationIn = async (adapter: Adapter) =>
-  (await adapter.createStorage()).acceptedDeclaration.get();
+// Without the instance that walks, which every process names anew.
+const declarationIn = async (adapter: Adapter): Promise<AcceptedDeclaration | null> =>
+  JSON.parse(
+    JSON.stringify(await (await adapter.createStorage()).acceptedDeclaration.get()),
+    (name, value) => (name === "begun" ? undefined : value),
+  );
 
 const fieldIn = async (adapter: Adapter): Promise<AcceptedField | undefined> =>
   (await declarationIn(adapter))?.fields?.[FIELD];

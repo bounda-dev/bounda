@@ -24,6 +24,7 @@ import {
   forgetLedgerImplementationStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
+  forgetLedgerMarkEndedStatements,
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
@@ -714,6 +715,15 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       migrate: async (tx) => {
         if ((await columnsOf(tx, table)).has("ended_moves")) return;
         await tx.run(forgetLedgerEndedMovesStatement(table, sqliteDialect), []);
+      },
+    },
+    {
+      version: 21,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, forgetLedgerMarksTableFor(table))).has("ended")) return;
+        for (const statement of forgetLedgerMarkEndedStatements(table, sqliteDialect)) {
+          await tx.run(statement, []);
+        }
       },
     },
   ],

@@ -108,6 +108,7 @@ import { checkClassification } from "./personal-data/classification.ts";
 import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
+import { createEndedTold } from "./personal-data/ended-told.ts";
 import type {
   PersonalDataExport,
   PersonalDataExportAsk,
@@ -1355,6 +1356,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         clock,
       });
+    const endedTold = createEndedTold({ ledger: forgetLedger?.store ?? null });
     const accepting = createDeclarationAcceptance({
       storage: adapted,
       categories: personalCategories,
@@ -1364,6 +1366,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       walkAll: async (checkpoints) => {
         if (walked !== null) await walkAgain(checkpoints, walked, 1);
       },
+      endedTold,
       clock,
       logger,
     });
@@ -1668,6 +1671,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         clock,
         sealedForGood: () => settledScrubs.sealed(),
         retentionDue,
+        endedTold,
       });
     }
     const { redactions, scrubs: redactionScrubs } = createRedactions({
@@ -1683,6 +1687,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       forgetLedger,
       categories: personalCategories,
       retentionDue,
+      endedTold,
       walked,
       heldAtStart: (aggregateType, type) =>
         storedTypes.some((kind) => kind.aggregateType === aggregateType && kind.type === type),
@@ -1746,6 +1751,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       recordsActivity,
       retentionDue,
       placing,
+      endedTold,
       walkEnded: forgetLedger === null ? undefined : (declaration) => accepting.walked(declaration),
       config,
       clock,

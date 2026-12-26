@@ -115,11 +115,16 @@ export const createMemoryForgetLedgers: CreateMemoryForgetLedgersFunction = ({
           fence.write(async () => {
             const mark = `${tenant}\u0000${name}`;
             const held = marks.get(mark) ?? [];
-            if (
-              held.some(
-                ({ value, raisedAt }) => value === raised.value && raisedAt === raised.raisedAt,
-              )
-            ) {
+            const same = held.find(
+              ({ value, raisedAt }) => value === raised.value && raisedAt === raised.raisedAt,
+            );
+            if (same !== undefined) {
+              if (same.ended === raised.ended && same.endedOwn === raised.endedOwn) return;
+              const { value, raisedAt } = same;
+              marks.set(
+                mark,
+                held.map((one) => (one === same ? { value, raisedAt } : one)),
+              );
               return;
             }
             marks.set(mark, [...held, { ...raised }].sort(byMarkValue));

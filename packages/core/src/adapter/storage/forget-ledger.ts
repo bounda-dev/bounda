@@ -196,6 +196,17 @@ export interface ForgetLedgerPosition {
 export interface ForgetLedgerMark {
   readonly value: number;
   readonly raisedAt: string;
+  /**
+   * For a mark of how far a walk of personal data went, a digest of every value it ended as past
+   * its days, `0` when it ended none; left out of any other mark, and where nothing tells. A value
+   * raised again at the same time with another digest, or without one, keeps none from then on, nor
+   * `endedOwn`.
+   */
+  readonly ended?: number;
+  /**
+   * Set when some of those values were of the field the mark is of.
+   */
+  readonly endedOwn?: true;
 }
 
 export interface ReadForgetLedgerArgs {

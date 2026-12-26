@@ -158,6 +158,8 @@ describe("the SQL forget ledger", () => {
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
     "raised_at" TEXT COLLATE "C" NOT NULL DEFAULT '1970-01-01T00:00:00.000Z',
+    "ended" BIGINT,
+    "ended_own" INTEGER,
     CONSTRAINT "t_forget_ledger_marks_pkey" PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`);
     expect(marksOf(sqliteDialect)).toBe(`CREATE TABLE IF NOT EXISTS "t_forget_ledger_marks" (
@@ -165,6 +167,8 @@ describe("the SQL forget ledger", () => {
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
     "raised_at" TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z',
+    "ended" BIGINT,
+    "ended_own" INTEGER,
     PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`);
   });
