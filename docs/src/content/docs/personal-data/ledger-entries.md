@@ -128,6 +128,10 @@ Any other is judged as of the move that takes it where the code marks it, and so
 before an [upcast](/guides/changing-events/) renamed its field. Only the database that accepted a move
 tells what its walk ended: one restored from before it may lack values that production ended.
 
+None of this is applied to a person who was ever forgotten for any reason but the retention, as when
+they asked or objected. That may have ended a value before the move, whose walk then tells it ended
+none.
+
 Two cases keep a value that should have ended, and neither ends one that should be kept:
 
 - **A backup started beside production mid-move.** It was made after production accepted the move and

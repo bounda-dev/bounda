@@ -548,6 +548,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             asked: forgottenAt,
             fingerprints,
             endedMoves,
+            requested: reason !== "retention",
             // The retention would have forgotten nothing else of theirs then.
             endedAlone:
               byKeys &&

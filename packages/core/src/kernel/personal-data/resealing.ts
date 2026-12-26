@@ -356,6 +356,11 @@ export interface CreateResealKeysArgs {
    * The instance whose walk reseals, left out for what is not a walk.
    */
   readonly instance?: string | undefined;
+  /**
+   * Whether it reseals for a forgetting applied again that was no retention's, which the person does
+   * not hold yet.
+   */
+  readonly requested?: boolean | undefined;
 }
 
 export interface CreateResealKeysFunction {
@@ -447,6 +452,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
   due,
   told = NOTHING_TOLD,
   instance,
+  requested = false,
 }) => {
   const forgettings = cached<readonly Forgetting[]>();
   const held = new Map<string, Promise<PersonalKey | null>>();
@@ -572,7 +578,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
 
   // Whether the database the value was moved in surely moved it on: it was within its days at each
   // move that may have ended it, as of the category it was in then, even by what a copy knows of the
-  // person's activity.
+  // person's activity. Never of one who asked to be forgotten: that may have ended it before the
+  // move, whose walk then tells it ended none.
   const movedOnThere = async (
     person: string,
     held: readonly HeldPersonalKey[],
@@ -583,6 +590,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
       return false;
     }
     if (held.some(({ category }) => category !== first.category)) return false;
+    if (requested) return false;
+    if ((await forgettingsOf(person)).some(({ payload }) => payload?.reason !== "retention")) {
+      return false;
+    }
     const moves = made(first.category, person, told);
     if (moves === null) return false;
     for (const { acceptedAt, category } of moves) {

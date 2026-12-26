@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { SealedValue, StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_FORGOTTEN_EVENT } from "../../modules/bounda-events.ts";
@@ -2420,7 +2421,7 @@ describe("createResealKeys of a value moved past its days", () => {
   ]);
 
   // Ana's keys in `offers` and `contact`, last active on day 0, and what the retention answers.
-  const setup = async ({ answer = true, due = true } = {}) => {
+  const setup = async ({ answer = true, due = true, requested = false } = {}) => {
     const storage = await memory().createStorage();
     const offers = await storage.personalKeys.add("ana", "offers", await newStoredKey());
     const contact = await storage.personalKeys.add("ana", "contact", await newStoredKey());
@@ -2430,6 +2431,7 @@ describe("createResealKeys of a value moved past its days", () => {
     const keys = createResealKeys({
       transaction: storage,
       keys: keysOver(storage.personalKeys),
+      requested,
       ...(due
         ? {
             due: async (_stores, _person, now, held) => {
@@ -2541,6 +2543,35 @@ describe("createResealKeys of a value moved past its days", () => {
     expect(await moved([offers], 40, ruleOf, "e-1", goneBy(within, past))).toMatchObject({
       discarded: true,
     });
+  });
+
+  it("ends one of a person who asked to be forgotten, or whom a request applied again forgets", async () => {
+    const forgotten = async (reason: string | undefined, requested = false) => {
+      const { offers, moved, storage } = await setup({ requested });
+      if (reason !== undefined) {
+        await storage.eventStore.append({
+          aggregateType: BOUNDA_AGGREGATE,
+          aggregateId: "ana",
+          expectedVersion: 0,
+          events: [
+            pendingEvent({
+              id: "forgotten",
+              aggregateType: BOUNDA_AGGREGATE,
+              aggregateId: "ana",
+              version: 1,
+              type: PERSONAL_DATA_FORGOTTEN_EVENT,
+              payload: { personId: "ana", reason, categories: ["contact"], retained: [] },
+            }),
+          ],
+        });
+      }
+      return (await moved([offers], 40, ruleOf, "e-1", goneBy())).discarded;
+    };
+    expect(await forgotten(undefined)).toBe(false);
+    expect(await forgotten("retention")).toBe(false);
+    expect(await forgotten("requested")).toBe(true);
+    expect(await forgotten("objection")).toBe(true);
+    expect(await forgotten(undefined, true)).toBe(true);
   });
 
   it("ends one nothing says so of, or with a category accepted again since such a move", async () => {

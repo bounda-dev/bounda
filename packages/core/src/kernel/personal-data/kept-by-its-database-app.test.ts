@@ -19,7 +19,8 @@ const FIELD = "event:customer.Ordered:address";
 const ledgerStore = () => {
   const store = memory();
   const entries: ForgetLedgerEntry[] = [];
-  const told = { refuses: false };
+  // `landed` is told once it took an entry.
+  const told: { refuses: boolean; landed?: (() => void) | undefined } = { refuses: false };
   const over: Adapter = {
     ...store,
     createForgetLedger: async (args) => {
@@ -30,6 +31,7 @@ const ledgerStore = () => {
           if (told.refuses) throw new Error("the ledger is down");
           await ledger.append(appended, options);
           entries.push(...appended);
+          told.landed?.();
         },
       };
     },
@@ -213,36 +215,102 @@ describe("a copy whose database moved a value on, on SQLite (node:sqlite)", () =
     await started.pass(TICK);
     expect(await ordersOf(backup)).toEqual(["census"]);
   });
+});
 
-  // Its forgetting named the value in a second entry, once the first had said nothing of it.
-  it("records one forgetting of what its database told in two entries", async () => {
-    const ledger = ledgerStore();
-    const { adapter, copy, deploy, stopped } = setup(ledger.store);
-    const live = await deploy(adapter, address("offers"));
-    await live.order("c-2");
+// A database whose process stops for good when it is told to.
+const stoppable = (adapter: Adapter) => {
+  const process = { stopped: false };
+  const over: Adapter = {
+    ...adapter,
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      return {
+        ...opened,
+        transact: async (work) => {
+          if (process.stopped) throw new Error("the process stopped");
+          return opened.transact(work);
+        },
+      };
+    },
+  };
+  return { over, process };
+};
+
+describe("a copy of a database that had forgotten a value before it moved on, on SQLite (node:sqlite)", () => {
+  // The walk of the last move ended nothing, as nothing was left.
+  it.each([
+    { again: "objected", options: { objection: true } as const },
+    { again: "asked again", options: undefined },
+  ])("ends it when the person asked to be forgotten and then $again", async ({ options }) => {
+    const { adapter, copy, deploy, stopped } = setup(ledgerStore().store);
+    let live = await deploy(adapter, address("contact"));
+    await live.order();
     await live.pass(TICK);
     const backup = copy();
     await live.app.stop();
-    stopped(8);
-    const walked = await deploy(adapter, address("census"));
-    await walked.pass(TICK);
-    await walked.pass(TICK);
-    await walked.app.stop();
+    stopped(6);
+    live = await deploy(adapter, address("census"));
+    await live.pass(TICK);
+    await live.app.forget("c-1");
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual(["census"]);
+    await live.app.stop();
+    stopped(366);
+    live = await deploy(adapter, address("contact"));
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual(["gone"]);
+    await live.app.forget("c-1", options);
+    await live.pass(TICK);
+    await live.app.stop();
+    stopped(1);
+    live = await deploy(adapter, address("census"));
+    await live.pass(TICK);
+    await live.app.stop();
     const started = await deploy(backup, address("census"));
     await started.pass(TICK);
     await started.pass(TICK);
-    const forgotten = async () =>
-      (
-        await (
-          await backup.createStorage()
-        ).eventStore.load({
-          aggregateType: "bounda",
-          aggregateId: "c-2",
-        })
-      ).events.length;
-    const before = await forgotten();
-    await started.app.applyAgain(ledger.entries);
-    expect(await forgotten()).toBe(before);
+    expect(await ordersOf(backup)).toEqual(["gone"]);
+    expect(await started.exports("the address")).toBe(false);
+  });
+
+  it("ends it when a process stopped as it forgot, and the person asked again after the moves", async () => {
+    const ledger = ledgerStore();
+    const { adapter, copy, deploy, stopped } = setup(ledger.store);
+    const { over, process } = stoppable(adapter);
+    let live = await deploy(over, address("contact"));
+    await live.order();
+    await live.pass(TICK);
+    const backup = copy();
+    ledger.told.landed = () => {
+      process.stopped = true;
+    };
+    await live.app.forget("c-1").catch(() => {});
+    ledger.told.landed = undefined;
+    await live.app.stop().catch(() => {});
+    // Out of reach until the address moved again.
+    ledger.told.refuses = true;
+    stopped(40);
+    live = await deploy(adapter, address("contact"));
+    await live.pass(TICK);
+    await live.app.stop();
+    live = await deploy(adapter, address("receipts"));
+    await live.pass(TICK);
+    await live.order();
+    await live.app.stop();
+    stopped(1);
+    live = await deploy(adapter, address("invoices"));
+    ledger.told.refuses = false;
+    await live.app.forget("c-1");
+    await live.pass(1);
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual(["gone", "invoices"]);
+    await live.app.stop();
+    const started = await deploy(backup, address("invoices"));
+    await started.pass(TICK);
+    await started.pass(TICK);
+    expect(await ordersOf(backup)).toEqual(["gone"]);
+    expect(await started.exports("the address")).toBe(false);
   });
 });
 

@@ -105,6 +105,8 @@ export interface AppliedAgain {
   readonly endedMoves?: readonly EndedMove[] | undefined;
   // Whether it is applied to nothing else.
   readonly endedAlone?: boolean | undefined;
+  // Whether it was no retention's.
+  readonly requested: boolean;
   covers(key: HeldPersonalKey): boolean;
   // Whether it reached one like the key when it was asked for, as what it left alone stayed.
   reached(key: HeldPersonalKey): boolean;
@@ -589,6 +591,7 @@ interface Again {
   readonly reached: CoversValueFunction;
   readonly endedMoves: readonly EndedMove[] | undefined;
   readonly endedAlone: boolean;
+  readonly requested: boolean;
   readonly keeps: (category: string) => boolean;
   // The keys of the person it found.
   readonly held: readonly HeldPersonalKey[];
@@ -674,6 +677,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       keys: held,
       due: retentionDue,
       told: endedTold,
+      requested: again?.requested,
     });
     const ownKey = async ({ own, kept }: Again, category: string): Promise<PersonalKey> => {
       const key = own.get(category) ?? (await held.createKept(person, category, await kept()));
@@ -1025,7 +1029,17 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     unwrap,
     asOf: async (
       transaction,
-      { personId, asked, fingerprints, endedMoves, endedAlone = false, covers, reached, kept },
+      {
+        personId,
+        asked,
+        fingerprints,
+        endedMoves,
+        endedAlone = false,
+        requested,
+        covers,
+        reached,
+        kept,
+      },
     ) => {
       const keys: string[] = [];
       let discarded = false;
@@ -1051,6 +1065,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         },
         endedMoves,
         endedAlone,
+        requested,
         keeps: kept,
         kept: async () => ({
           since: clock.now().toISOString(),

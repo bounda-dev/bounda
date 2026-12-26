@@ -529,6 +529,7 @@ const again = (asked: number, fingerprints?: readonly string[]) => ({
   personId: "c-1",
   asked: day(asked),
   fingerprints,
+  requested: true,
   covers: () => true,
   reached: () => true,
   kept: () => false,
