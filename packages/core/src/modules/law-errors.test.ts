@@ -135,6 +135,8 @@ const CHECKED_UNDER_ONE = {
   named: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract" }; ${ORDERS} } } }`,
   annotated: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; evidence: { form: "F-12" } } } } }`,
   branded: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract" & { readonly brand: "basis" }; ${ORDERS} } } }`,
+  annotatedByAny: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; note: any } } } }`,
+  annotatedByRecord: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; note: Record<string, string> } } } }`,
   annotatedByCall: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; reviewed: () => void } } } }`,
   namesNone: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: {}; ${ORDERS} } } }`,
   conditionAsBasis: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { condition: "contract" }; ${ORDERS} } } }`,
@@ -652,9 +654,15 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
       Object.keys(CHECKED_UNDER_ONE)
         .filter(
           (checked) =>
-            !["alone", "branded", "annotated", "annotatedByCall", "annotatedInList"].includes(
-              checked,
-            ),
+            ![
+              "alone",
+              "branded",
+              "annotated",
+              "annotatedByAny",
+              "annotatedByRecord",
+              "annotatedByCall",
+              "annotatedInList",
+            ].includes(checked),
         )
         .sort(),
     );

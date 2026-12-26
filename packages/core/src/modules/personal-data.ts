@@ -846,11 +846,14 @@ type HoldingValue<Value, Own extends string> = {
   [Key in Exclude<keyof Value, Own>]-?: Value[Key] extends NoRecord
     ? never
     : Value[Key] extends object
-      ? Own extends keyof Value[Key]
-        ? Key
-        : Own extends keyof Value
+      ? Own extends keyof Value
+        ? // Of any key, as `any` or a dictionary is, nothing says it has the field's.
+          string extends keyof Value[Key]
           ? never
-          : Key
+          : Own extends keyof Value[Key]
+            ? Key
+            : never
+        : Key
       : never;
 }[Exclude<keyof Value, Own>];
 
