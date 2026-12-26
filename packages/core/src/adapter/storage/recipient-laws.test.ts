@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FADP_PARTIAL_ADEQUACY } from "../../modules/fadp-transfer.ts";
 import { PARTIAL_ADEQUACY, type RecipientLaws } from "../../modules/recipient.ts";
 import { UK_PARTIAL_ADEQUACY } from "../../modules/uk-transfer.ts";
 import { recipientLawsText, storedRecipientLawsOf } from "./recipient-laws.ts";
@@ -62,5 +63,38 @@ describe("what a store keeps of a recipient's laws", () => {
     ).toBeNull();
     // No decision of the United Kingdom has a CELEX number, and none is asked for.
     expect(british).not.toHaveProperty("celex");
+  });
+});
+
+describe("what a store keeps of a recipient under the FADP", () => {
+  const { safeguard, ...swiss } = FADP_PARTIAL_ADEQUACY.US;
+  const transfer = {
+    safeguard,
+    article: "16(1)",
+    regime: "US",
+    partialAdequacy: swiss,
+    country: "US",
+  } as const;
+  const said: RecipientLaws = { fadp: { kind: "third-party", transfer } };
+
+  it("is read back with the country the data went to", () => {
+    expect(storedRecipientLawsOf(JSON.parse(recipientLawsText(said)))).toEqual(said);
+    const inside = { fadp: { kind: "processor", transfer: null } };
+    expect(read(inside)).toEqual(inside);
+    const { country, ...rest } = transfer;
+    const reordered: RecipientLaws = {
+      fadp: { transfer: { country, ...rest }, kind: "third-party" },
+    };
+    expect(recipientLawsText(reordered)).toBe(recipientLawsText(said));
+  });
+
+  it("is none without a country the code knows, or under another law's words", () => {
+    const { country: _country, ...nowhere } = transfer;
+    expect(read({ fadp: { kind: "processor", transfer: nowhere } })).toBeNull();
+    expect(read({ fadp: { kind: "processor", transfer: { ...transfer, country: "XX" } } })).toBe(
+      null,
+    );
+    expect(read({ fadp: both.gdpr })).toBeNull();
+    expect(read({ fadp: { kind: "whim", transfer } })).toBeNull();
   });
 });

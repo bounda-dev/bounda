@@ -283,7 +283,8 @@ and the `categories` it reaches, `null` for all of their data:
 | `complaint` | 77 | All | Always |
 
 Under the UK GDPR, `laws["uk-gdpr"].rights` differs in [the complaints, the objection and human
-intervention](/reference/uk-gdpr/#what-it-tells).
+intervention](/reference/uk-gdpr/#what-it-tells). [The FADP](/reference/fadp/#what-it-tells) gives
+rights of its own, in `laws.fadp.rights`.
 
 ## Restrictions
 

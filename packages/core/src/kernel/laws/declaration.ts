@@ -116,7 +116,7 @@ export const ARCHIVAL: readonly SpecificPurpose[] = SPECIFIC_PURPOSES.filter(
   (purpose) => purpose !== "direct-marketing",
 );
 
-const DECLARED_EXEMPTIONS: readonly DeclaredErasureExemption[] = [
+export const DECLARED_EXEMPTIONS: readonly DeclaredErasureExemption[] = [
   "public-health",
   "archiving-research-or-statistics",
 ];

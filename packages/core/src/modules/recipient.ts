@@ -8,6 +8,7 @@ import type {
   TenantForgottenEvent,
 } from "./bounda-events.ts";
 import type { LegalRegime } from "./data-location.ts";
+import type { FadpPartiallyAdequateCountry, FadpPartialSafeguard } from "./fadp-transfer.ts";
 import type { PrivacyLaw } from "./law.ts";
 import type { AppLawStatements, LawStatements } from "./law-statements.ts";
 import type { Admits, Having, Joined, PerLaw, SafeguardTo, Transfers } from "./per-law.ts";
@@ -942,6 +943,15 @@ type UkSafeguardAdvice<Country> = Country extends UkPartiallyAdequateCountry
   ? `"${UkPartialSafeguard<Country>}" when its adequacy decision covers the recipient, or "idta" or another of articles 46 to 49`
   : `"idta" or another of articles 46 to 49`;
 
+// What the FADP does.
+type FadpSafeguardAdvice<Country> = Country extends FadpPartiallyAdequateCountry
+  ? `"${FadpPartialSafeguard<Country>}" when its adequacy decision covers the recipient, or "recognised-standard-clauses" or another of articles 16 and 17`
+  : `"recognised-standard-clauses" or another of articles 16 and 17`;
+
+type SafeguardAdvice<Law extends PrivacyLaw, Country> = Law extends "fadp"
+  ? FadpSafeguardAdvice<Country>
+  : UkSafeguardAdvice<Country>;
+
 // As `TransferFault`, under one law other than the GDPR.
 type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
   readonly country: infer Country extends CountryCode;
@@ -951,10 +961,10 @@ type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared 
       ? `${Laws[number]} takes no safeguard in ${Country}, so recipient takes none: remove it`
       : Given extends Admits<Laws[number], SafeguardTo<Transfers<Laws, Country>>>
         ? never
-        : `recipient gives its safeguard${Quoted<Given>}, which ${Laws[number]} does not admit in ${Country}: give ${UkSafeguardAdvice<Country>}`
+        : `recipient gives its safeguard${Quoted<Given>}, which ${Laws[number]} does not admit in ${Country}: give ${SafeguardAdvice<Laws[number], Country>}`
     : [Ungiven<Laws, Country>] extends [never]
       ? never
-      : `recipient gives no safeguard, and ${Laws[number]} takes one in ${Country}: give ${UkSafeguardAdvice<Country>}`
+      : `recipient gives no safeguard, and ${Laws[number]} takes one in ${Country}: give ${SafeguardAdvice<Laws[number], Country>}`
   : never;
 
 type TransferFaultUnder<Declared, Laws extends readonly PrivacyLaw[]> = Laws extends readonly [

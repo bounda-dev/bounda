@@ -113,6 +113,8 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   // Of the words it admits, those that rest on a rule of its own, by the field: under two laws or
   // more, none is another law's too. Every value of `NORM_FIELDS` is one, and is not listed.
   readonly norms: LawNorms;
+  // Every word it admits as a category's `erasureExemption`.
+  readonly claims: readonly string[];
   // Its values of a category that declares none, as the default one.
   readonly undeclared: Values;
   /**
@@ -181,6 +183,7 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly fields: readonly LawField[];
   readonly optional: readonly OptionalField[];
   readonly norms: LawNorms;
+  readonly claims: readonly string[];
   readonly undeclared: unknown;
   readonly readCategory: (args: ReadCategoryArgs) => unknown;
   readonly takesGround: (categories: readonly DeclaredPersonalCategory[]) => boolean;

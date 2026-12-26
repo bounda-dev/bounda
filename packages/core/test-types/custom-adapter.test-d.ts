@@ -1,4 +1,9 @@
-import type { GdprRecipient, RecipientLaws, UkGdprRecipient } from "@bounda-dev/core";
+import type {
+  FadpRecipient,
+  GdprRecipient,
+  RecipientLaws,
+  UkGdprRecipient,
+} from "@bounda-dev/core";
 import type {
   AcceptedField,
   AcceptedFieldPlace,
@@ -101,6 +106,7 @@ describe("an adapter of your own", () => {
     expectTypeOf<RecipientLaws>().toEqualTypeOf<{
       readonly gdpr?: GdprRecipient;
       readonly "uk-gdpr"?: UkGdprRecipient;
+      readonly fadp?: FadpRecipient;
     }>();
     expectTypeOf<Disclosure["laws"]>().toEqualTypeOf<RecipientLaws>();
     expectTypeOf<ForgottenRecipient["laws"]>().toEqualTypeOf<RecipientLaws>();

@@ -1,6 +1,6 @@
 import type { ExportedRight, GdprSpecialCategories, GdprWithholding } from "../../modules/gdpr.ts";
 import { GDPR_NORMS } from "../../modules/personal-data.ts";
-import { specialKindsOf } from "./declaration.ts";
+import { DECLARED_EXEMPTIONS, specialKindsOf } from "./declaration.ts";
 import { erasureOf, exemptionsTold } from "./erasure.ts";
 import {
   type GdprReading,
@@ -40,6 +40,7 @@ export const gdprReading: GdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   optional: [],
   norms: GDPR_NORMS,
+  claims: DECLARED_EXEMPTIONS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
   readCategory: gdprReadCategory,
   takesGround: () => true,

@@ -1,7 +1,7 @@
 import type { LawStatements } from "@bounda-dev/core";
-import { UK_PARTIAL_ADEQUACY } from "@bounda-dev/core";
+import { FADP_PARTIAL_ADEQUACY, UK_PARTIAL_ADEQUACY } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { ukGdprPrinter } from "./law-output.ts";
+import { fadpPrinter, ukGdprPrinter } from "./law-output.ts";
 
 type Category = LawStatements["uk-gdpr"]["category"];
 
@@ -106,5 +106,104 @@ describe("the UK GDPR's words in a record", () => {
     expect(transfer).toContain(bridge.condition);
     expect(ukGdprPrinter.store({ transfer: null })).toBeNull();
     expect(ukGdprPrinter.store({ transfer: toUnitedStates })).toContain("SI 2023/1028");
+  });
+});
+
+type SwissCategory = LawStatements["fadp"]["category"];
+
+const swiss = (said: Partial<SwissCategory>): SwissCategory => ({
+  basis: null,
+  sensitive: null,
+  erasureExemptions: [],
+  ...said,
+});
+
+describe("the FADP's words in a record", () => {
+  it("name the law in the title, and leave the countries of an area to the controller", () => {
+    const { title, heading, opening } = fadpPrinter.record({ article: "12", withheld: [] });
+    expect(title).toBe("FADP article 12");
+    expect(heading).toBe("Record of processing activities (Switzerland)");
+    expect(opening).toContain("the country of a store whose location names only an area");
+    expect(
+      fadpPrinter.withheld(
+        { article: "12", withheld: [{ reason: "rights-of-others", article: "26(1)(b)" }] },
+        ["rights-of-others"],
+      ),
+    ).toBe("article 26(1)(b)");
+  });
+
+  it("say no basis is asked, what is sensitive, and what keeps a category, with no word on criminal data apart", () => {
+    expect(fadpPrinter.headings.criminal).toBeNull();
+    expect(fadpPrinter.category(swiss({}))).toEqual({
+      basis: "no basis declared, none asked",
+      special: null,
+      criminal: null,
+      exemptions: null,
+    });
+    expect(
+      fadpPrinter.category(
+        swiss({
+          basis: "contract",
+          sensitive: { kinds: ["health", "criminal-records"] },
+          erasureExemptions: [{ exemption: "legal-claims", article: "31(1)" }],
+        }),
+      ),
+    ).toEqual({
+      basis: "contract",
+      special: "health, criminal-records",
+      criminal: null,
+      exemptions: "legal-claims (article 31(1))",
+    });
+  });
+
+  it("say a decision that declares no ground is asked none", () => {
+    expect(fadpPrinter.decision({ ground: "explicit-consent" })).toBe("explicit-consent");
+    expect(fadpPrinter.decision({ ground: null })).toBe("no ground declared, none asked");
+  });
+
+  it("name the country a recipient's data goes to, one of the EEA included, and a store's when its location says it", () => {
+    const adequate = { safeguard: "adequacy", article: "16(1)", partialAdequacy: null } as const;
+    expect(
+      fadpPrinter.recipient({
+        kind: "processor",
+        transfer: { ...adequate, country: "FR", regime: "EEA" },
+      }),
+    ).toEqual({
+      kind: "processor",
+      transfer: "transferred to FR under adequacy (article 16(1))",
+    });
+    expect(fadpPrinter.recipient({ kind: "third-party", transfer: null }).transfer).toBeNull();
+    expect(fadpPrinter.store({ transfer: { ...adequate, country: "FR", regime: "EEA" } })).toBe(
+      "transferred to FR under adequacy (article 16(1))",
+    );
+    expect(fadpPrinter.store({ transfer: { ...adequate, country: null, regime: "EEA" } })).toBe(
+      "transferred to the EEA under adequacy (article 16(1))",
+    );
+    expect(fadpPrinter.store({ transfer: null })).toBeNull();
+    const { safeguard, ...partialAdequacy } = FADP_PARTIAL_ADEQUACY.US;
+    const toUnitedStates = fadpPrinter.store({
+      transfer: { safeguard, article: "16(1)", country: "US", regime: "US", partialAdequacy },
+    });
+    expect(toUnitedStates).toContain("swiss-us-data-privacy-framework (article 16(1))");
+    expect(toUnitedStates).toContain(
+      `verify the provider keeping it is ${partialAdequacy.condition}`,
+    );
+  });
+
+  it("note the sensitive data disclosed to a third party with no basis declared, and no other", () => {
+    const health = { sensitive: { kinds: ["health"] } } as const;
+    const categories = [
+      { name: "care", said: swiss(health) },
+      { name: "account", said: swiss({}) },
+      { name: "study", said: swiss({ ...health, basis: "consent" }) },
+      { name: "records", said: swiss({ sensitive: { kinds: ["criminal-records"] } }) },
+    ];
+    expect(fadpPrinter.receiving({ kind: "third-party", transfer: null }, categories)).toBe(
+      "sensitive personal data disclosed to a third party with no basis declared (article 30(2)(c)): care, records",
+    );
+    expect(fadpPrinter.receiving({ kind: "processor", transfer: null }, categories)).toBeNull();
+    expect(
+      fadpPrinter.receiving({ kind: "third-party", transfer: null }, categories.slice(1, 3)),
+    ).toBeNull();
   });
 });

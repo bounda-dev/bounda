@@ -39,7 +39,8 @@ export interface LawPrinter<Law extends PrivacyLaw> {
   readonly columns: { readonly basis: string; readonly retention: string };
   readonly headings: {
     readonly special: Heading;
-    readonly criminal: Heading;
+    // `null` for a law that tells nothing of criminal data apart from the rest.
+    readonly criminal: Heading | null;
     readonly exemptions: Heading;
     // The special data a decision decides on.
     readonly decidedOn: Heading;
@@ -52,6 +53,15 @@ export interface LawPrinter<Law extends PrivacyLaw> {
     readonly kind: string;
     readonly transfer: string | null;
   };
+  // What the record adds of a recipient by what the law says of the categories it may receive, `null`
+  // for nothing.
+  readonly receiving: (
+    said: LawStatements[Law]["recipient"],
+    categories: readonly {
+      readonly name: string;
+      readonly said: LawStatements[Law]["category"];
+    }[],
+  ) => string | null;
   // What a table says of a recipient sending data to whom is no transfer.
   readonly noTransfer: string;
   // What a record without findings ends on, in the terminal and in the Markdown. That every field
@@ -70,7 +80,7 @@ const conditionOf = ({ condition }: Special): string =>
   `${condition} (article 9(2)(${String.fromCharCode(97 + SPECIAL_CATEGORY_CONDITIONS.indexOf(condition))}))`;
 
 const withheldFor = (
-  { withheld }: LawStatements["gdpr" | "uk-gdpr"]["record"],
+  { withheld }: LawStatements[PrivacyLaw]["record"],
   reasons: readonly string[],
 ): string =>
   `article ${withheld
@@ -80,7 +90,7 @@ const withheldFor = (
 
 const exemptionsOf = ({
   erasureExemptions,
-}: LawStatements["gdpr" | "uk-gdpr"]["category"]): string | null =>
+}: Pick<LawStatements[PrivacyLaw]["category"], "erasureExemptions">): string | null =>
   erasureExemptions.length === 0
     ? null
     : erasureExemptions
@@ -129,6 +139,7 @@ export const gdprPrinter: LawPrinter<"gdpr"> = {
     kind,
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
+  receiving: () => null,
   noTransfer: "inside the EEA",
   complete: COMPLETE,
 };
@@ -175,11 +186,60 @@ export const ukGdprPrinter: LawPrinter<"uk-gdpr"> = {
     kind,
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
+  receiving: () => null,
   noTransfer: "inside the UK",
   complete: COMPLETE,
 };
 
-export const LAW_PRINTERS: LawPrinters = { gdpr: gdprPrinter, "uk-gdpr": ukGdprPrinter };
+export const fadpPrinter: LawPrinter<"fadp"> = {
+  record: ({ article }) => ({
+    title: `FADP article ${article}`,
+    heading: "Record of processing activities (Switzerland)",
+    opening: `What the app's code and configuration say for article ${article} of the Swiss Federal Act on Data Protection (FADP). The controller, the country of a store whose location names only an area, and the security measures outside the app are the controller's to add.`,
+  }),
+  withheld: withheldFor,
+  category: (said) => ({
+    basis: said.basis ?? "no basis declared, none asked",
+    special: said.sensitive === null ? null : said.sensitive.kinds.join(", "),
+    criminal: null,
+    exemptions: exemptionsOf(said),
+  }),
+  columns: { basis: "Justification (article 31)", retention: "Retention period" },
+  headings: {
+    special: {
+      line: "sensitive personal data (article 5(c))",
+      column: "Sensitive personal data (article 5(c))",
+    },
+    criminal: null,
+    exemptions: { line: "kept past erasure", column: "Kept past erasure (article 31)" },
+    decidedOn: {
+      line: "sensitive personal data (article 5(c))",
+      column: "Sensitive personal data (article 5(c))",
+    },
+  },
+  decision: ({ ground }) => ground ?? "no ground declared, none asked",
+  store: ({ transfer }) => (transfer === null ? null : formatTransfer(transfer, "provider")),
+  recipient: ({ kind, transfer }) => ({
+    kind,
+    transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
+  }),
+  receiving: ({ kind }, categories) => {
+    const unjustified = categories.filter(
+      ({ said }) => said.sensitive !== null && said.basis === null,
+    );
+    return kind !== "third-party" || unjustified.length === 0
+      ? null
+      : `sensitive personal data disclosed to a third party with no basis declared (article 30(2)(c)): ${unjustified.map(({ name }) => name).join(", ")}`;
+  },
+  noTransfer: "inside Switzerland",
+  complete: COMPLETE,
+};
+
+export const LAW_PRINTERS: LawPrinters = {
+  gdpr: gdprPrinter,
+  "uk-gdpr": ukGdprPrinter,
+  fadp: fadpPrinter,
+};
 
 export interface LawsToldFunction {
   (laws: object): readonly PrivacyLaw[];
@@ -200,6 +260,13 @@ export interface LawWords
   readonly decision: (laws: AppLawStatements<"decision">) => string;
   readonly store: (laws: AppLawStatements<"store">) => string | null;
   readonly recipient: (laws: AppLawStatements<"recipient">) => ReturnType<Printer["recipient"]>;
+  readonly receiving: (
+    laws: AppLawStatements<"recipient">,
+    categories: readonly {
+      readonly name: string;
+      readonly laws: AppLawStatements<"category">;
+    }[],
+  ) => string | null;
 }
 
 export interface LawWordsOfFunction {
@@ -224,5 +291,13 @@ export const lawWordsOf: LawWordsOfFunction = <Law extends PrivacyLaw>(
     decision: (laws) => printer.decision(own<"decision">(laws)),
     store: (laws) => printer.store(own<"store">(laws)),
     recipient: (laws) => printer.recipient(own<"recipient">(laws)),
+    receiving: (laws, categories) =>
+      printer.receiving(
+        own<"recipient">(laws),
+        categories.map((category) => ({
+          name: category.name,
+          said: own<"category">(category.laws),
+        })),
+      ),
   };
 };

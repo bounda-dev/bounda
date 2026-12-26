@@ -158,14 +158,51 @@ export type Demanding<Laws extends readonly PrivacyLaw[], Field extends AskedFie
   Exclude<Laws[number], Excusing<Laws[number], Field>>
 >;
 
-// What a message that says to give one per law adds of those that do.
+// The laws among `Law` that have not `Word` among what a category may claim as its
+// `erasureExemption`.
+type Wordless<Law extends PrivacyLaw, Word> = Law extends unknown
+  ? Word extends Admits<Law, "erasureExemption">
+    ? never
+    : Law
+  : never;
+
+// The words some law of `Law` has there and another has not.
+type Unshared<Law extends PrivacyLaw> =
+  Admits<Law, "erasureExemption"> extends infer Word
+    ? Word extends unknown
+      ? [Wordless<Law, Word>] extends [never]
+        ? never
+        : Word
+      : never
+    : never;
+
+// The laws of `Laws` that are to be named beside what `Value` names: of an `erasureExemption`, not
+// one that has not a word another law is given.
+export type Lacking<
+  Laws extends readonly PrivacyLaw[],
+  Field extends AskedField,
+  Value,
+> = Field extends "erasureExemption"
+  ? Demanding<Among<Laws, Exclude<Laws[number], Wordless<Laws[number], Claimed<Value>>>>, Field>
+  : Demanding<Laws, Field>;
+
+// The words `Value` gives a law that has them.
+type Claimed<Value> = {
+  [Law in keyof Value & PrivacyLaw]: Extract<Value[Law], Admits<Law, "erasureExemption">>;
+}[keyof Value & PrivacyLaw];
+
+// What a message that says to give one per law adds of those that may be left out.
 export type MayLeave<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
   Among<Laws, Excusing<Laws[number], Field>> extends infer Excused extends readonly [
     string,
     ...string[],
   ]
     ? `, where ${Joined<Excused>} may be left out`
-    : "";
+    : Field extends "erasureExemption"
+      ? [Unshared<Laws[number]>] extends [never]
+        ? ""
+        : ", where a law without the word may be left out"
+      : "";
 
 // The values of the field that rest on a rule of the law, by its `norms`.
 export type NormsOf<
@@ -377,7 +414,7 @@ type Write<
 type WriteEach<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Written<Field>} ${typeof RESTS_ON_ONE_LAW}: give one per law, { ${Listed<Laws>} }`;
+> = `a ${Declaring<Field>}'s ${Written<Field>} ${typeof RESTS_ON_ONE_LAW}: give one per law, { ${Listed<Laws>} }${MayLeave<Laws, Field>}`;
 
 // `Every` and `_Says` are there to be printed: the words every law admits, and what to write.
 type UnderSeveralLaws<
@@ -387,6 +424,29 @@ type UnderSeveralLaws<
   _Says extends string = Write<Laws, Field>,
 > = Every | EachLaw<Laws[number], Field> | Otherwise<Laws, Field>;
 
+// A category's `erasureExemption` given a law as a word another has not, which may then be left out:
+// one object per word and law that has it.
+type Claiming<
+  Law extends PrivacyLaw,
+  Word = Unshared<Law>,
+  Claimant extends PrivacyLaw = Law,
+> = Word extends unknown
+  ? Claimant extends Exclude<Law, Wordless<Law, Word>>
+    ? ClaimedAlone<Law, Claimant, Word>
+    : never
+  : never;
+
+type ClaimedAlone<Law extends PrivacyLaw, Claimant extends PrivacyLaw, Word> = {
+  readonly [Each in Law as Each extends Claimant | Wordless<Law, Word> ? never : Each]: Admits<
+    Each,
+    "erasureExemption"
+  >;
+} & { readonly [Each in Claimant]: Word } & {
+  readonly [Each in Wordless<Law, Word>]?: Admits<Each, "erasureExemption">;
+} extends infer Whole
+  ? { readonly [Key in keyof Whole]: Whole[Key] }
+  : never;
+
 // What a field whose every value rests on one law takes. The second member takes nothing: beside it
 // the compiler reads a word given alone as that word, never as any `string`, so that the generated
 // check, which reads no store's options, can quote it. `_Says` is there to be printed.
@@ -394,7 +454,10 @@ type UnderEachName<
   Has extends readonly PrivacyLaw[],
   Field extends AskedField,
   _Says extends string = WriteEach<Has, Field>,
-> = EachLaw<Has[number], Field, _Says> | (Field extends SafeguardAt ? never : NoSafeguard<_Says>);
+> =
+  | EachLaw<Has[number], Field, _Says>
+  | (Field extends "erasureExemption" ? Claiming<Has[number]> : never)
+  | (Field extends SafeguardAt ? never : NoSafeguard<_Says>);
 
 // Where one law of several has such a notion.
 type UnderOneOfThem<Has extends readonly PrivacyLaw[], Field extends AskedField> =
@@ -411,7 +474,9 @@ type UnderOneOfThem<Has extends readonly PrivacyLaw[], Field extends AskedField>
  */
 export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
   Having<Laws, Field> extends infer Has extends readonly PrivacyLaw[]
-    ? AnsweredBy<Laws, Has, Field>
+    ? Has extends readonly []
+      ? NoSafeguard<`none: no law the app is under has a ${Written<Field>} of its own`>
+      : AnsweredBy<Laws, Has, Field>
     : never;
 
 // The same, where the laws of `Has` alone answer for the field.

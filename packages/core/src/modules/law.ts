@@ -1,4 +1,16 @@
 import type {
+  FADP_NORMS,
+  FadpAutomatedDecisionGround,
+  FadpBasis,
+  FadpErasureExemption,
+} from "./fadp.ts";
+import type {
+  FadpAdequateCountry,
+  FadpPartiallyAdequateCountry,
+  FadpPartialSafeguard,
+  FadpTransferSafeguard,
+} from "./fadp-transfer.ts";
+import type {
   AutomatedDecisionGround,
   CriminalOffenceData,
   DeclaredErasureExemption,
@@ -82,20 +94,38 @@ export interface LawVocabularies {
       readonly occasional: "derogation";
     };
   };
+  readonly fadp: {
+    readonly basis: FadpBasis;
+    readonly erasureExemption: FadpErasureExemption;
+    readonly ground: FadpAutomatedDecisionGround;
+    readonly optional: "basis" | "ground";
+    readonly kind: RecipientKind;
+    readonly norms: { readonly basis: (typeof FADP_NORMS)["basis"][number] };
+    readonly transfer: {
+      readonly within: "CH";
+      readonly adequate: FadpAdequateCountry;
+      readonly partial: {
+        readonly [Country in FadpPartiallyAdequateCountry]: FadpPartialSafeguard<Country>;
+      };
+      readonly safeguard: Exclude<FadpTransferSafeguard, FadpPartialSafeguard>;
+      readonly occasional: "derogation";
+    };
+  };
 }
 
 /**
  * A privacy law Bounda admits: one whose rights, articles, legal bases and transfers it knows how
  * to tell, as `bounda.personal-data.ts` names it in `laws`. `gdpr` is the General Data Protection
  * Regulation, Regulation (EU) 2016/679; `uk-gdpr` is that of the United Kingdom, with the Data
- * Protection Act 2018.
+ * Protection Act 2018; `fadp` is the Federal Act on Data Protection of Switzerland, with its
+ * Ordinance (DPO).
  */
 export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.
  */
-export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr"];
+export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr", "fadp"];
 
 // Every list of `All` that names at least one and none twice.
 export type Distinct<All extends string, Each extends string = All> = Each extends All

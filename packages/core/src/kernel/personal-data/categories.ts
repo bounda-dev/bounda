@@ -24,6 +24,7 @@ import {
   pendsObjection,
   type Survival,
   survives,
+  unkept,
 } from "../laws/together.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
@@ -236,8 +237,14 @@ const declaredIn = (
     if (retired !== undefined && retired !== true) {
       throw new ConfigurationError(`${at} must give retired as true, or leave it out`);
     }
-    const given = (field: CategoryField) =>
-      givenEachLaw({ given: category[field], field, laws, at });
+    const given = (field: CategoryField) => {
+      if (category[field] !== undefined && !laws.some((law) => law.fields.includes(field))) {
+        throw new ConfigurationError(
+          `${at} gives its ${field}, which no law the app is under has: leave ${field} out`,
+        );
+      }
+      return givenEachLaw({ given: category[field], field, laws, at });
+    };
     const [basis, special, criminal, erasureExemption] = [
       given("basis"),
       given("special"),
@@ -271,6 +278,8 @@ const declaredIn = (
     };
     const contradicted = contradiction(laws, declared);
     if (contradicted !== null) throw new ConfigurationError(`${at} ${contradicted}`);
+    const erased = unkept({ laws, category: declared, claimed: erasureExemption });
+    if (erased !== null) throw new ConfigurationError(`${at} ${erased}`);
     return declared;
   });
 };

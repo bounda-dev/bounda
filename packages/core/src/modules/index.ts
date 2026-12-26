@@ -128,6 +128,47 @@ export type {
   StoredEventUnion,
 } from "./event.ts";
 export type {
+  FadpAutomatedDecision,
+  FadpAutomatedDecisionGround,
+  FadpBasis,
+  FadpCategory,
+  FadpErasureExemption,
+  FadpExport,
+  FadpExportedErasureExemption,
+  FadpExportedRight,
+  FadpPersonalDataRight,
+  FadpRecipientCategory,
+  FadpRecord,
+  FadpSensitiveData,
+  FadpSensitiveKind,
+  FadpStore,
+  FadpStoreTransfer,
+} from "./fadp.ts";
+export {
+  FADP_AUTOMATED_DECISION_GROUNDS,
+  FADP_BASES,
+  FADP_ERASURE_EXEMPTIONS,
+  FADP_SENSITIVE_KINDS,
+} from "./fadp.ts";
+export type {
+  FadpAdequateCountry,
+  FadpPartialAdequacy,
+  FadpPartialAdequacyDecision,
+  FadpPartiallyAdequateCountry,
+  FadpPartialSafeguard,
+  FadpRecipient,
+  FadpRecipientTransfer,
+  FadpStoreSafeguard,
+  FadpTransferSafeguard,
+} from "./fadp-transfer.ts";
+export {
+  FADP_ADEQUATE_COUNTRIES,
+  FADP_PARTIAL_ADEQUACY,
+  FADP_STORE_SAFEGUARDS,
+  FADP_TRANSFER_ARTICLES,
+  FADP_TRANSFER_SAFEGUARDS,
+} from "./fadp-transfer.ts";
+export type {
   ExportedErasureExemption,
   ExportedRight,
   GdprAutomatedDecision,

@@ -70,6 +70,13 @@ import type {
   ExportedSubscriberFailure,
   ExportedWithheld,
   ExportOutcome,
+  FadpAutomatedDecision,
+  FadpCategory,
+  FadpExport,
+  FadpRecipient,
+  FadpRecipientCategory,
+  FadpRecord,
+  FadpStore,
   Field,
   FieldFilter,
   FieldsArgs,
@@ -1344,8 +1351,19 @@ describe("personal data", () => {
       | readonly ["uk-gdpr"]
       | readonly ["gdpr", "uk-gdpr"]
       | readonly ["uk-gdpr", "gdpr"]
+      | readonly ["fadp"]
+      | readonly ["gdpr", "fadp"]
+      | readonly ["fadp", "gdpr"]
+      | readonly ["uk-gdpr", "fadp"]
+      | readonly ["fadp", "uk-gdpr"]
+      | readonly ["gdpr", "uk-gdpr", "fadp"]
+      | readonly ["gdpr", "fadp", "uk-gdpr"]
+      | readonly ["uk-gdpr", "gdpr", "fadp"]
+      | readonly ["uk-gdpr", "fadp", "gdpr"]
+      | readonly ["fadp", "gdpr", "uk-gdpr"]
+      | readonly ["fadp", "uk-gdpr", "gdpr"]
     >();
-    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr">();
+    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr" | "fadp">();
     expectTypeOf(PRIVACY_LAWS).toEqualTypeOf<readonly PrivacyLaw[]>();
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
@@ -1647,6 +1665,15 @@ describe("personal data", () => {
         readonly export: UkGdprExport;
         readonly record: UkGdprRecord;
       };
+      readonly fadp: {
+        readonly category: FadpCategory;
+        readonly decision: FadpAutomatedDecision;
+        readonly recipient: FadpRecipient;
+        readonly recipientCategory: FadpRecipientCategory;
+        readonly store: FadpStore;
+        readonly export: FadpExport;
+        readonly record: FadpRecord;
+      };
     }>();
     expectTypeOf<AppLawStatements<"store">>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
     expectTypeOf<GdprRecord>().toEqualTypeOf<{
@@ -1738,6 +1765,7 @@ describe("personal data", () => {
     // It takes the export's parts whatever laws it was asked under.
     expectTypeOf<PersonalDataExportPart>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<PersonalDataExportPart<"uk-gdpr">>().toExtend<PersonalDataExportPart<never>>();
+    expectTypeOf<PersonalDataExportPart<"fadp">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
       readonly holds: readonly PersonalDataKind[] | null;

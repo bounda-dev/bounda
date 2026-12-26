@@ -8,7 +8,7 @@ import {
   type UkSpecialCategories,
   type UkSpecialCategoryCondition,
 } from "../../modules/uk-gdpr.ts";
-import { specialKindsOf } from "./declaration.ts";
+import { DECLARED_EXEMPTIONS, specialKindsOf } from "./declaration.ts";
 import { erasureOf, exemptionsTold } from "./erasure.ts";
 import { type CategoryUnder, type Law, lawOf } from "./law.ts";
 import { onConsent, rightsOf } from "./rights.ts";
@@ -87,6 +87,7 @@ export const ukGdprReading: UkGdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   optional: [],
   norms: UK_GDPR_NORMS,
+  claims: DECLARED_EXEMPTIONS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
   readCategory: ukGdprReadCategory,
   takesGround: ukGdprTakesGround,

@@ -40,6 +40,7 @@ declare module "@bounda-dev/core" {
         ? "it is on consent, which a withdrawal ends"
         : never;
       readonly weighs: false;
+      readonly keeps: false;
     };
   }
 }
@@ -817,7 +818,7 @@ describe("what .bounda/types.ts says of a declaration that exports no laws", () 
     expect(errors.get("lawlesscheck.ts")?.get("lawless")).toEqual([
       {
         at: "core",
-        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr and uk-gdpr')}' does not satisfy the constraint 'true'.`,
+        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr and fadp')}' does not satisfy the constraint 'true'.`,
       },
     ]);
   });

@@ -21,16 +21,11 @@ const cli = async (argv: readonly string[]) => {
   return { code, stdout: out.join(""), stderr: err.join("") };
 };
 
+const changesTo = (registry: string, ...args: readonly string[]) =>
+  cli(["personal-data", "changes", "--config", CONFIG, "--registry", registry, ...args]);
+
 const changes = (...args: readonly string[]) =>
-  cli([
-    "personal-data",
-    "changes",
-    "--config",
-    CONFIG,
-    "--registry",
-    ".bounda/uninvoiced-registry.ts",
-    ...args,
-  ]);
+  changesTo(".bounda/uninvoiced-registry.ts", ...args);
 
 let tenants = 0;
 const tenantOf = (name: string): string => {
@@ -39,12 +34,15 @@ const tenantOf = (name: string): string => {
 };
 
 // A member of the tenant whose tax id the law keeps, as the previous deploy declared it.
-const invoiced = async (tenant: string, { forgotten = false } = {}): Promise<void> => {
+const invoiced = async (
+  tenant: string,
+  { forgotten = false, registryPath = ".bounda/invoicing-registry.ts" } = {},
+): Promise<void> => {
   const app = await createApp({
     ...(await loadProject({
       root: fixture,
       configPath: CONFIG,
-      registryPath: ".bounda/invoicing-registry.ts",
+      registryPath,
       tenant,
       logger: silentLogger,
     })),
@@ -118,6 +116,22 @@ describe("bounda personal-data changes", () => {
     const listed = await changes("--tenant", tenant);
     expect(listed.stdout).toMatch(
       new RegExp(`\n${LISTED} {4}once accepted, destroys the data of 1 person now\n$`),
+    );
+  });
+
+  it("prints what adding the FADP to an app under the GDPR ends, and destroys it only once accepted", async () => {
+    const tenant = tenantOf("claims");
+    const swiss = ".bounda/swiss-claims-registry.ts";
+    await invoiced(tenant, { forgotten: true, registryPath: ".bounda/claims-registry.ts" });
+    const waiting = new RegExp(
+      `\n {2}\\+ fadp\n {4}kept data that fadp does not let you keep\n {6}invoices {2}no longer kept past a forgetting on request or an objection \\(in force since ${AT}\\)\n {8}once accepted, destroys the data of 1 person now\n$`,
+    );
+    for (const _ of ["first", "again"]) {
+      expect((await changesTo(swiss, "--tenant", tenant)).stdout).toMatch(waiting);
+    }
+    expect((await changesTo(swiss, "--tenant", tenant, "--apply")).code).toBe(EXIT_OK);
+    expect((await changesTo(swiss, "--tenant", tenant)).stdout).toBe(
+      "nothing waits: the database accepted the personal data declared\n",
     );
   });
 
