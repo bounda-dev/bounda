@@ -18,6 +18,9 @@ export const NORM_FIELDS = ["criminal", "erasureExemption", "safeguard"] as cons
 
 export type NormField = (typeof NORM_FIELDS)[number];
 
+// Those a law may let a declaration leave out, as its `optional` says.
+export type OptionalField = "basis" | "ground";
+
 // Why such a value is given under two laws or more by the law's name alone, as the types, the
 // generated check and the start say it.
 export const RESTS_ON_ONE_LAW = "rests on a rule or a contract of one law";
@@ -140,6 +143,30 @@ export type Having<
     : [Law, ...Having<More, Field>]
   : [];
 
+// The laws among `Law` that let a declaration leave the field out.
+type Excusing<Law extends PrivacyLaw, Field extends AskedField> = Law extends unknown
+  ? LawVocabularies[Law] extends { readonly optional: infer Optional }
+    ? Field extends Optional
+      ? Law
+      : never
+    : never
+  : never;
+
+// The laws of `Laws` that do not, in their order.
+export type Demanding<Laws extends readonly PrivacyLaw[], Field extends AskedField> = Among<
+  Laws,
+  Exclude<Laws[number], Excusing<Laws[number], Field>>
+>;
+
+// What a message that says to give one per law adds of those that do.
+export type MayLeave<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
+  Among<Laws, Excusing<Laws[number], Field>> extends infer Excused extends readonly [
+    string,
+    ...string[],
+  ]
+    ? `, where ${Joined<Excused>} may be left out`
+    : "";
+
 // The values of the field that rest on a rule of the law, by its `norms`.
 export type NormsOf<
   Law extends PrivacyLaw,
@@ -241,6 +268,14 @@ type Answering<
   readonly otherwise: Rest<Unnamed, Field>;
 } & { readonly [Each in Unnamed]?: never };
 
+// `Named`, where a law that lets the field be left out need not be.
+type NamedOrLeft<Law extends PrivacyLaw, Field extends AskedField> = [
+  Excusing<Law, Field>,
+] extends [never]
+  ? Named<Law, Field>
+  : Omit<Named<Law, Field>, Excusing<Law, Field>> &
+      Partial<Pick<Named<Law, Field>, Extract<keyof Named<Law, Field>, Excusing<Law, Field>>>>;
+
 // The compiler explains an object it refuses by the last member, sorted by name, that shares the
 // most keys with it, single objects before intersections. So both members are single objects,
 // `EachLaw` sorts after `AndOtherwise`, and an object that leaves a law unanswered is told the law
@@ -261,7 +296,7 @@ type EachLaw<
   Law extends PrivacyLaw,
   Field extends AskedField,
   _Says extends string = "a key is a law the app is under, or otherwise for the laws not named",
-> = { readonly [Key in keyof Named<Law, Field>]: Named<Law, Field>[Key] };
+> = { readonly [Key in keyof NamedOrLeft<Law, Field>]: NamedOrLeft<Law, Field>[Key] };
 
 // Every way to name some of the laws and leave the rest, at least one, to `otherwise`.
 type Otherwise<
@@ -336,7 +371,7 @@ type Declaring<Field extends AskedField> = Field extends "ground"
 type Write<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits${Field extends "kind" ? "" : ` and none of which ${typeof RESTS_ON_ONE_LAW}`}, or one per law: { ${Listed<Laws>} } or { ${Key<Laws[0]>}: …, otherwise: … }`;
+> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits${Field extends "kind" ? "" : ` and none of which ${typeof RESTS_ON_ONE_LAW}`}, or one per law: { ${Listed<Laws>} } or { ${Key<Laws[0]>}: …, otherwise: … }${MayLeave<Laws, Field>}`;
 
 // The same of a field whose every value rests on one law.
 type WriteEach<
@@ -392,7 +427,7 @@ type AnsweredBy<
     ? UnderEachName<Has, Field>
     : UnderSeveralLaws<Has, Field>;
 
-// The laws of `Laws` that ask a decision for its ground: all that have such a notion where it is on
+// The laws of `Laws` that take a decision's ground: all that have such a notion where it is on
 // special categories of data under each law of `OnSpecial`, and without it those that always do.
 export type AskingGround<
   Laws extends readonly PrivacyLaw[],
@@ -409,7 +444,7 @@ export type AskingGround<
   : [];
 
 // A decision's `ground` under `Laws`, whatever it decides on: as every law that has such a notion
-// takes it, or as those take it that ask one of every decision.
+// takes it, or as those take it that take one of every decision.
 export type GroundGiven<Laws extends readonly PrivacyLaw[]> =
   AskingGround<Laws> extends infer Asking extends readonly PrivacyLaw[]
     ? Asking extends readonly [] | Having<Laws, "ground">
@@ -419,10 +454,12 @@ export type GroundGiven<Laws extends readonly PrivacyLaw[]> =
 
 /**
  * What one law reads of a value given as `PerLaw`: the one under its name, the one `otherwise`
- * gives, or the one given alone.
+ * gives, or the one given alone; `undefined` for a law that is left out.
  */
 export type Said<Value, Law extends string> = Value extends { readonly [Key in Law]: infer Own }
   ? Own
   : Value extends { readonly otherwise: infer Rest }
     ? Rest
-    : Value;
+    : Value extends string | { readonly condition: unknown } | { readonly authority: unknown }
+      ? Value
+      : undefined;

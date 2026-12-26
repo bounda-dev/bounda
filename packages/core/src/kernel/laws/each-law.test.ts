@@ -189,6 +189,69 @@ describe("givenEachLaw", () => {
     expect(given({ gdpr: null, second: "contract" })).toEqual([null, "contract"]);
   });
 
+  describe("of a field a law lets a declaration leave out", () => {
+    const lax = lawSaying("lax", { optional: ["basis", "ground"] });
+    const loose = lawSaying("loose", { optional: ["basis"] });
+
+    it("gives the law nothing when it is not named, and what is given alone or under otherwise", () => {
+      expect(given({ gdpr: "legal-obligation" }, [gdpr, lax])).toEqual([
+        "legal-obligation",
+        undefined,
+      ]);
+      expect(given({ gdpr: "law" }, [gdpr, lax], "ground")).toEqual(["law", undefined]);
+      expect(given({ loose: "contract" }, [lax, loose])).toEqual([undefined, "contract"]);
+      expect(given("contract", [gdpr, lax])).toEqual(["contract", "contract"]);
+      expect(given({ gdpr: "legal-obligation", otherwise: "contract" }, [gdpr, lax])).toEqual([
+        "legal-obligation",
+        "contract",
+      ]);
+      expect(given({ gdpr: "consent", lax: "contract" }, [gdpr, lax])).toEqual([
+        "consent",
+        "contract",
+      ]);
+      expect(given(undefined, [lax])).toEqual([undefined]);
+    });
+
+    it("refuses to leave out a law that asks, naming it alone, and lets no other field be left", () => {
+      expect(refusal({ lax: "contract" }, [gdpr, lax, second])).toBe(
+        `${AT} gives its basis under lax and leaves gdpr and second unanswered: add gdpr and second, or otherwise for the laws not named`,
+      );
+      expect(refusal({ gdpr: "contract" }, [gdpr, lax, second])).toBe(
+        `${AT} gives its basis under gdpr and leaves second unanswered: add second, or otherwise for the laws not named`,
+      );
+      expect(refusal({ gdpr: "law" }, [gdpr, loose], "ground")).toBe(
+        `${AT} gives its ground under gdpr and leaves loose unanswered: add loose, or otherwise for the laws not named`,
+      );
+      expect(refusal({ gdpr: {} }, [gdpr, lax], "criminal")).toBe(
+        `${AT} gives its criminal under gdpr and leaves lax unanswered: add lax`,
+      );
+    });
+
+    it("refuses undefined, and a value per law that names none", () => {
+      expect(refusal({ gdpr: "contract", lax: undefined }, [gdpr, lax])).toBe(
+        `${AT} gives its basis under lax as undefined: give lax a value, or leave lax out`,
+      );
+      expect(refusal({ gdpr: undefined, lax: "contract" }, [gdpr, lax])).toBe(
+        `${AT} gives its basis under gdpr as undefined, which leaves gdpr unanswered: give gdpr a value`,
+      );
+      expect(refusal({ gdpr: "contract", otherwise: undefined }, [gdpr, lax])).toBe(
+        `${AT} gives otherwise for its basis as undefined: give otherwise a value, or leave otherwise out`,
+      );
+      expect(refusal({ gdpr: "contract", otherwise: undefined }, [gdpr, lax, second])).toBe(
+        `${AT} gives otherwise for its basis as undefined, which leaves second unanswered: give otherwise a value`,
+      );
+      expect(refusal({}, [lax, loose])).toBe(
+        `${AT} gives its basis per law and names no law: give one under lax and loose`,
+      );
+    });
+
+    it("tells which laws may be left out where it tells to give one per law", () => {
+      expect(refusal("legal-obligation", [gdpr, lax, loose])).toBe(
+        `${AT} gives its basis "legal-obligation" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, lax: …, loose: … }, where lax and loose may be left out`,
+      );
+    });
+  });
+
   describe("of what rests on a rule or a contract of one law, under two or more", () => {
     // What of the field's value each word is.
     const giving = (field: LawField, word: string): unknown =>

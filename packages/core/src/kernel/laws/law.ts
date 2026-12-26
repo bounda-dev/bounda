@@ -1,7 +1,7 @@
 import type { DataLocation } from "../../modules/data-location.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { AppLawStatements, LawStatements, LawSubject } from "../../modules/law-statements.ts";
-import type { LawField, NormField } from "../../modules/per-law.ts";
+import type { LawField, NormField, OptionalField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode } from "../../modules/recipient.ts";
@@ -108,6 +108,8 @@ export interface KeptUnderLaw {
 export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   // What it has a notion of among what a declaration may give one per law.
   readonly fields: readonly LawField[];
+  // Those of `fields` it lets a declaration leave out.
+  readonly optional: readonly OptionalField[];
   // Of the words it admits, those that rest on a rule of its own, by the field: under two laws or
   // more, none is another law's too. Every value of `NORM_FIELDS` is one, and is not listed.
   readonly norms: LawNorms;
@@ -118,7 +120,7 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
    * the law does not admit, which the types would have refused.
    */
   readonly readCategory: (args: ReadCategoryArgs) => Values;
-  // Whether it asks a decision on those categories for its ground.
+  // Whether it takes a ground of a decision on those categories.
   readonly takesGround: (categories: readonly CategoryUnder<Values>[]) => boolean;
   // As `readCategory`, of an automated decision's ground.
   readonly readDecision: (args: ReadDecisionArgs<CategoryUnder<Values>>) => Ground;
@@ -177,6 +179,7 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
 export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly name: Name;
   readonly fields: readonly LawField[];
+  readonly optional: readonly OptionalField[];
   readonly norms: LawNorms;
   readonly undeclared: unknown;
   readonly readCategory: (args: ReadCategoryArgs) => unknown;

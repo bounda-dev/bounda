@@ -182,9 +182,11 @@ export const transfersOf: TransfersOfFunction = <
     },
     storeSafeguard: ({ path, safeguard }) => {
       if (safeguard === undefined || storeSafeguards.includes(safeguard as Store)) return;
+      // One the law knows and a store cannot rest on.
+      const occasional = safeguards.find((known) => known === safeguard);
       throw new ConfigurationError(
-        safeguard === "derogation"
-          ? `${path} rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${withArticles(storeSafeguards)}`
+        occasional !== undefined
+          ? `${path} rests keeping its data abroad on a ${occasional}, which article ${articles[occasional]} allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${withArticles(storeSafeguards)}`
           : safeguard === "adequacy"
             ? `${path} declares the safeguard "adequacy", which its location says: remove it where an adequacy decision covers the whole country, and where one covers some recipients alone, declare the safeguard that names it, one of ${withArticles(storeSafeguards.filter((known) => !isOther(known)))}`
             : `${path} declares the safeguard ${JSON.stringify(safeguard)}, which is none of ${withArticles(storeSafeguards)}`,
