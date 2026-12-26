@@ -24,6 +24,7 @@ import { acceptedFieldOf, clearAt, walkedFields } from "./accepted-declaration.t
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { endedWalks, latestOf } from "./declaration-ledger.ts";
+import type { EndedToldReader } from "./ended-told.ts";
 import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
@@ -191,6 +192,9 @@ export interface CreatePersonalDataBackfillArgs {
   readonly categories?: PersonalCategories;
   // By which a value past its days where it was ends with them rather than moving; none does without.
   readonly retentionDue?: RetentionDueFunction;
+  // What the ledger tells of what the moves this database took in from it ended, read before a walk
+  // judges any value of theirs; left out without a ledger.
+  readonly endedTold?: EndedToldReader | undefined;
   readonly placing?: Pick<ValuePlacing, "bring"> | undefined;
   // Tells the forget ledger how far the walks that ended went, resolving to whether it tells it
   // now; left out without a ledger.
@@ -421,6 +425,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   retentionDue,
   placing,
   walkEnded,
+  endedTold,
 }) => {
   const { checkpointStore } = storage;
   const rows = rowsOf(marks);
@@ -460,6 +465,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // starts asks the ledger, which may be another than the last one did.
   let told = endedWalks(null);
   let refused = false;
+  const instance = crypto.randomUUID();
+  let unheard = false;
 
   const reseal: ResealBatches = createResealBatches({
     storage,
@@ -474,6 +481,8 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     ...(sealedForGood === undefined ? {} : { sealedForGood }),
     ...(categories === undefined ? {} : { categories }),
     ...(retentionDue === undefined ? {} : { due: retentionDue }),
+    told: endedTold,
+    instance,
   });
 
   // Pages by offset, renewing the lease before each page and stopping, `null`, once another
@@ -737,6 +746,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         waiting: waiting.length === 0 ? 0 : Math.min(...waiting),
         skipped,
         ended: ended && waiting.length === 0,
+        instance,
       });
     };
     if ((await walked(storage)) === null) return false;
@@ -1073,6 +1083,28 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     return back;
   };
 
+  // Whether what the ledger tells of what the moves taken in from it ended is known: a value it
+  // would tell went on is not to be ended for the ledger being down.
+  const heardOf = async (
+    declaration: AcceptedDeclaration | null,
+    again: boolean,
+  ): Promise<boolean> => {
+    try {
+      await endedTold?.read(declaration, again);
+      unheard = false;
+      return true;
+    } catch (error) {
+      if (!unheard) {
+        logger.error(
+          "the forget ledger did not tell what the moves of personal data taken in from it ended: their values wait where they are until it does",
+          { error },
+        );
+      }
+      unheard = true;
+      return false;
+    }
+  };
+
   const pass = async (now: Date): Promise<number> => {
     const at = now.getTime();
     const heldUntil = await checkpointStore.get(rows.heldUntil);
@@ -1089,6 +1121,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     let { listed, heldBack } = await listRows();
     const started = await startedAt(at);
     const others = othersRunning(at, listed);
+    const settling = !others && !settled;
     if (others) {
       settled = false;
       othersSeen = true;
@@ -1110,6 +1143,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const walkedThrough = await checkpointStore.get(rows.position);
     if (walkBack !== null && walkBack.through !== walkedThrough) await abandon();
     const declaration = await storage.acceptedDeclaration.get();
+    if (!(await heardOf(declaration, settling))) {
+      settled = false;
+      restUntil = at + BACKFILL_FOLLOW_INTERVAL_MS;
+      return 0;
+    }
     const reached = await comeBack(walkedThrough, declaration);
     if (reached === "moved") return 0;
     const position = others ? reached : await rewind(reached, heldBack);

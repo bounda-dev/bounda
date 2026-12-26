@@ -68,6 +68,32 @@ export interface AcceptedFieldPlace {
    */
   readonly fromLedger?: true;
   /**
+   * Set once a walk brought every value here, one instance's from its first batch to its end, in a
+   * database that judged every earlier move of the field itself: `ended` stands for all the values
+   * the moves accepted at that time ended.
+   */
+  readonly whole?: true;
+  /**
+   * A digest of every value ended by the moves accepted when this one was, of any field, as past
+   * its days where it was. Zero from when the field moved, left out where some may not be counted,
+   * as those that code which counted none ended, and where a walk that went whole ended none.
+   */
+  readonly ended?: number;
+  /**
+   * Set where some of those values were of this field.
+   */
+  readonly own?: true;
+  /**
+   * Set in a restored copy whose own walk ended a value for a move the ledger told whole: once that
+   * walk ends, the database tells no more of what the move ended.
+   */
+  readonly endedAgain?: true;
+  /**
+   * The instance whose walk first brought a value here, or ended one, until a walk ends: one that
+   * another ends, as in a copy taken meanwhile, does not tell what this one ended.
+   */
+  readonly begun?: string;
+  /**
    * When the code first marked the field, set where it was then: what came before is of the fields
    * it may have been renamed from.
    */

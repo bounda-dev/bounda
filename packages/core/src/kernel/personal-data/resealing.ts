@@ -24,6 +24,7 @@ import {
 } from "../process/lifecycle.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { isRecord } from "../shared/merge-fields.ts";
+import { withEnded } from "./accepted-declaration.ts";
 import {
   categoryOf,
   createDisposableKey,
@@ -32,7 +33,8 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
-import { mergedEnded } from "./ended-moves.ts";
+import { endedUnder, mergedEnded } from "./ended-moves.ts";
+import { type EndedTold, endedDigest } from "./ended-told.ts";
 import {
   coverOf,
   type Forgetting,
@@ -53,7 +55,7 @@ import {
   redactedFeeds,
   undeclaredIn,
 } from "./older-shapes.ts";
-import { pastItsDays } from "./past-its-days.ts";
+import { pastItsDays, withinItsDays } from "./past-its-days.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
@@ -204,9 +206,27 @@ export interface ChosenKeys {
 }
 
 /**
+ * A move a value went through, by when it was accepted and the category it left.
+ */
+export interface DatabaseMove {
+  readonly acceptedAt: string;
+  readonly category: string;
+}
+
+/**
  * What a value sealed anew was sealed under, so it follows what happened to it there.
  */
 export interface SealedBefore {
+  /**
+   * The id of its field, left out where it gives others too, or nothing says.
+   */
+  readonly field?: string;
+  /**
+   * The moves the database accepted that may have ended the value on its way from the category
+   * given, `null` where nothing says: of a value its database judged when it moved it, a copy
+   * restored does not judge again.
+   */
+  readonly made?: (from: string, person: string, told: EndedTold) => readonly DatabaseMove[] | null;
   /**
    * What holds it, as the note of what a move ended names it; nothing is noted without it.
    */
@@ -328,6 +348,14 @@ export interface CreateResealKeysArgs {
    * taken as past its days.
    */
   readonly due?: RetentionDueFunction;
+  /**
+   * What the ledger tells of what the moves taken in from it ended; nothing when left out.
+   */
+  readonly told?: EndedTold | undefined;
+  /**
+   * The instance whose walk reseals, left out for what is not a walk.
+   */
+  readonly instance?: string | undefined;
 }
 
 export interface CreateResealKeysFunction {
@@ -406,12 +434,20 @@ const isKeptSource = (key: HeldPersonalKey): key is KeptSource => key.retainedSi
 // copy keeps the rest.
 const ENDED_RECORDS_LIMIT = 10_000;
 
+const NOTHING_TOLD: EndedTold = { names: () => false, complete: () => false };
+
 const recordsIn = (moves: readonly EndedMove[]): number =>
   moves.reduce((count, { records }) => count + records.length, 0);
 
 // Each person's forgettings, keys and discarded key are read once per transaction, which a store
 // whose transactions run one at a time keeps from changing while it runs.
-export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, due }) => {
+export const createResealKeys: CreateResealKeysFunction = ({
+  transaction,
+  keys,
+  due,
+  told = NOTHING_TOLD,
+  instance,
+}) => {
   const forgettings = cached<readonly Forgetting[]>();
   const held = new Map<string, Promise<PersonalKey | null>>();
   const retained = cached<readonly Retained[]>();
@@ -426,6 +462,8 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     readonly key: HeldPersonalKey;
     readonly record: string;
     readonly acceptedAt: string;
+    readonly silent: boolean;
+    readonly field: string | undefined;
   }[] = [];
   const takenOn = new Set<string>();
 
@@ -532,29 +570,62 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     );
   };
 
+  // Whether the database the value was moved in surely moved it on: it was within its days at each
+  // move that may have ended it, as of the category it was in then, even by what a copy knows of the
+  // person's activity.
+  const movedOnThere = async (
+    person: string,
+    held: readonly HeldPersonalKey[],
+    { made, ruleOf }: SealedBefore,
+  ): Promise<boolean> => {
+    const [first] = held;
+    if (due === undefined || first === undefined || made === undefined || ruleOf === undefined) {
+      return false;
+    }
+    if (held.some(({ category }) => category !== first.category)) return false;
+    const moves = made(first.category, person, told);
+    if (moves === null) return false;
+    for (const { acceptedAt, category } of moves) {
+      const there = held.map((one) => ({ ...one, category }));
+      const judged = { stores: transaction, due, person, held: there, acceptedAt, ruleOf };
+      if (!(await withinItsDays(judged))) return false;
+    }
+    return true;
+  };
+
   // Whether the value ends with the keys it opened under rather than starting the days of the
   // category it goes to.
   const endsWithItsKeys = async (
     person: string,
     category: string,
     held: readonly HeldPersonalKey[],
-    { acceptedAt, ruleOf }: SealedBefore,
-  ): Promise<boolean> =>
-    due !== undefined &&
-    acceptedAt !== null &&
-    ruleOf !== undefined &&
-    !held.every((one) => one.category === category) &&
-    pastItsDays({ stores: transaction, due, person, held, acceptedAt, ruleOf });
+    before: SealedBefore,
+  ): Promise<boolean> => {
+    const { acceptedAt, ruleOf } = before;
+    return (
+      due !== undefined &&
+      acceptedAt !== null &&
+      ruleOf !== undefined &&
+      !held.every((one) => one.category === category) &&
+      (await pastItsDays({ stores: transaction, due, person, held, acceptedAt, ruleOf })) &&
+      !(await movedOnThere(person, held, before))
+    );
+  };
 
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
 
   const noteEnded = async (unwritten?: ReadonlySet<string>): Promise<void> => {
     const persons = new Map<string, Map<string, EndedMove[]>>();
-    for (const { person, key: held, record, acceptedAt } of ended.splice(0)) {
+    const digests = new Map<string, { readonly acceptedAt: string; readonly digest: number }>();
+    const fields = new Map<string, Set<string | undefined>>();
+    for (const { person, key: held, record, acceptedAt, silent, field } of ended.splice(0)) {
       const { category, key, successor = key.fingerprint } = held;
       if (unwritten?.has(record)) continue;
-      if (takenOn.has(taken(person, category, record, acceptedAt))) continue;
+      const value = taken(person, category, record, acceptedAt);
+      digests.set(value, { acceptedAt, digest: endedDigest(person, category, record) });
+      fields.set(acceptedAt, (fields.get(acceptedAt) ?? new Set()).add(field));
+      if (silent || takenOn.has(value)) continue;
       const byKey = persons.get(person) ?? new Map<string, EndedMove[]>();
       persons.set(person, byKey);
       const moves = byKey.get(successor) ?? [];
@@ -563,6 +634,10 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     takenOn.clear();
     for (const [person, byKey] of persons) {
       const listed = await keys.list(person);
+      for (const { acceptedAt, category, records } of endedUnder(listed)) {
+        // Counted when it was noted, for another field of the record.
+        for (const record of records) digests.delete(taken(person, category, record, acceptedAt));
+      }
       let named = listed.reduce((count, { endedMoves = [] }) => count + recordsIn(endedMoves), 0);
       for (const { key, endedMoves = [] } of listed) {
         const moves = byKey.get(key.fingerprint);
@@ -574,6 +649,18 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
         named += more;
       }
     }
+    if (fields.size === 0) return;
+    const noted = withEnded(await transaction.acceptedDeclaration.get(), {
+      moves: [...fields].map(([acceptedAt, of]) => ({
+        acceptedAt,
+        fields: of,
+        digests: [...digests.values()].flatMap((one) =>
+          one.acceptedAt === acceptedAt ? [one.digest] : [],
+        ),
+      })),
+      instance,
+    });
+    if (noted !== null) await transaction.acceptedDeclaration.put(noted);
   };
 
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
@@ -607,8 +694,10 @@ export const createResealKeys: CreateResealKeysFunction = ({ transaction, keys, 
     const past = await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {
       for (const key of held) {
-        if (past && fromLedger !== true) ended.push({ person, key, record, acceptedAt });
-        else if (!past) takenOn.add(taken(person, key.category, record, acceptedAt));
+        if (past) {
+          const silent = fromLedger === true;
+          ended.push({ person, key, record, acceptedAt, silent, field: before.field });
+        } else takenOn.add(taken(person, key.category, record, acceptedAt));
       }
     }
     if (past) return thrownAway(person);

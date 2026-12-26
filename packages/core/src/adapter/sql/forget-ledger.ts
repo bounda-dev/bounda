@@ -69,14 +69,18 @@ const marksTableStatement = (
   marks: string,
   dialect: Pick<SqlDialect, "name">,
   key: string,
+  later = "",
 ): string =>
   `CREATE TABLE IF NOT EXISTS ${marks} (
     "tenant" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "value" BIGINT NOT NULL,
-    "raised_at" TEXT${byteOrder(dialect)} NOT NULL DEFAULT '${EPOCH}',
+    "raised_at" TEXT${byteOrder(dialect)} NOT NULL DEFAULT '${EPOCH}',${later}
     ${dialect.name === "postgresql" ? `CONSTRAINT ${quoteIdentifier(key)} ` : ""}PRIMARY KEY ("tenant", "name", "value", "raised_at")
   )`;
+
+// What the twenty-first version adds to each mark.
+const MARK_ENDED_COLUMNS = [`"ended" BIGINT`, `"ended_own" INTEGER`];
 
 const marksKeyOf = (marks: string): string => `${marks.slice(1, -1)}_pkey`;
 
@@ -145,6 +149,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
         forgetLedgerMarksTableFor(table),
         dialect,
         marksKeyOf(forgetLedgerMarksTableFor(table)),
+        MARK_ENDED_COLUMNS.map((column) => `\n    ${column},`).join(""),
       ),
       forgetLedgerFenceStatement(table),
       landingTableStatement(table),
@@ -191,6 +196,23 @@ export const forgetLedgerMarkTimeStatement: ForgetLedgerMarkTimeStatementFunctio
   { name },
 ) =>
   `ALTER TABLE ${forgetLedgerMarksTableFor(table)} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"raised_at" TEXT NOT NULL DEFAULT '${EPOCH}'`;
+
+export interface ForgetLedgerMarkEndedStatementsFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): readonly string[];
+}
+
+/**
+ * The twenty-first version: a mark of how far a walk of personal data went keeps what it ended,
+ * beside the ledger's own `table`, quoted. A mark raised before says nothing of it.
+ */
+export const forgetLedgerMarkEndedStatements: ForgetLedgerMarkEndedStatementsFunction = (
+  table,
+  { name },
+) =>
+  MARK_ENDED_COLUMNS.map(
+    (column) =>
+      `ALTER TABLE ${forgetLedgerMarksTableFor(table)} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}${column}`,
+  );
 
 export interface ForgetLedgerFenceTableForFunction {
   (table: string): string;
@@ -722,18 +744,25 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
     readMark: async (name) => {
       await prepared();
       const rows = await db.all(
-        `SELECT "value", "raised_at" FROM ${marks} WHERE "tenant" = ${p(1)} AND "name" = ${p(2)}`,
+        `SELECT "value", "raised_at", "ended", "ended_own" FROM ${marks} WHERE "tenant" = ${p(1)} AND "name" = ${p(2)}`,
         [tenant, name],
       );
       return rows
-        .map((row) => ({ value: Number(row.value), raisedAt: String(row.raised_at) }))
+        .map(
+          (row): ForgetLedgerMark => ({
+            value: Number(row.value),
+            raisedAt: String(row.raised_at),
+            ...(row.ended === null ? {} : { ended: Number(row.ended) }),
+            ...(row.ended_own === null ? {} : { endedOwn: true }),
+          }),
+        )
         .sort(byMarkValue);
     },
-    raiseMark: async (name, { value, raisedAt }) => {
+    raiseMark: async (name, { value, raisedAt, ended = null, endedOwn }) => {
       await prepared();
       await fenced.run(
-        `INSERT INTO ${marks} ("tenant", "name", "value", "raised_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("tenant", "name", "value", "raised_at") DO NOTHING`,
-        [tenant, name, value, raisedAt],
+        `INSERT INTO ${marks} ("tenant", "name", "value", "raised_at", "ended", "ended_own") VALUES (${[1, 2, 3, 4, 5, 6].map(p).join(", ")}) ON CONFLICT ("tenant", "name", "value", "raised_at") DO UPDATE SET "ended" = NULL, "ended_own" = NULL WHERE ${marks}."ended" IS NOT NULL AND (${marks}."ended" <> COALESCE(excluded."ended", -1) OR COALESCE(${marks}."ended_own", 0) <> COALESCE(excluded."ended_own", 0))`,
+        [tenant, name, value, raisedAt, ended, endedOwn === true ? 1 : null],
       );
     },
     pruneMarks: async (name, before) => {

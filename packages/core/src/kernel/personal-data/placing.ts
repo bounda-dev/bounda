@@ -27,6 +27,7 @@ import { lastActivity } from "./activity.ts";
 import { walkAgain, walkBegun, walkedStores, walkedThrough } from "./backfill.ts";
 import { categoryOf, isSealed, type PersonalKey, type SealedValue, seal } from "./crypto.ts";
 import { endedCommandId } from "./ended-moves.ts";
+import type { EndedTold } from "./ended-told.ts";
 import { COMMAND_FIELDS } from "./field-categories.ts";
 import { markedIn, renamedThrough, whereaboutsOf } from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
@@ -569,6 +570,7 @@ export interface CreateValuePlacingArgs extends PlacedValuesArgs {
   // Told once a transaction sealed values for good, as the backfill tells it.
   readonly sealedForGood: () => void;
   readonly retentionDue: RetentionDueFunction;
+  readonly endedTold?: EndedTold | undefined;
 }
 
 export interface CreateValuePlacingFunction {
@@ -633,6 +635,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   clock,
   sealedForGood,
   retentionDue,
+  endedTold,
   ...declared
 }) => {
   // What one transaction puts in place of the person, until `finish` tells what it came to.
@@ -666,7 +669,12 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       held: listed,
       moves: again?.endedMoves,
     });
-    const keys = createResealKeys({ transaction, keys: held, due: retentionDue });
+    const keys = createResealKeys({
+      transaction,
+      keys: held,
+      due: retentionDue,
+      told: endedTold,
+    });
     const ownKey = async ({ own, kept }: Again, category: string): Promise<PersonalKey> => {
       const key = own.get(category) ?? (await held.createKept(person, category, await kept()));
       own.set(category, key);
@@ -735,7 +743,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps,
       });
       if (placed === null) return null;
-      const before = sealedBeforeIn(transaction, () => placed.owner, record.id);
+      const before = sealedBeforeIn(transaction, () => placed.owner, {
+        ...record,
+        written: record.timestamp,
+      });
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       const sealing: FieldToSeal[] = [];

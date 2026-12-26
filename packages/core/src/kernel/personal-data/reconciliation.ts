@@ -286,6 +286,20 @@ export interface DueKeysOfFunction {
   (args: DueKeysOfArgs): (stores: DueStores) => Promise<readonly HeldPersonalKey[] | null>;
 }
 
+// Whether the entry only tells what another left out, whose event the stores hold: none is held
+// under its own id, which names that one.
+const tellsMore = async (
+  stores: Pick<DueStores, "eventStore">,
+  { personId, eventId, endedMoves = [] }: ForgetAgainEntry,
+): Promise<boolean> => {
+  if (eventId === undefined || endedMoves.length === 0) return false;
+  const { events } = await stores.eventStore.load({
+    aggregateType: BOUNDA_AGGREGATE,
+    aggregateId: personId,
+  });
+  return events.some(({ id }) => untoldEntryId(id, endedMoves) === eventId);
+};
+
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not have forgotten them
@@ -306,6 +320,9 @@ export const dueKeysOf: DueKeysOfFunction =
         eventId,
       });
       if (applied !== null) return null;
+    }
+    if (asked !== undefined && reaches !== undefined && (await tellsMore(stores, entry))) {
+      return (await reaches(stores, personId, asked, () => false, endedMoves)) ? [] : null;
     }
     const held = await stores.personalKeys.list(personId);
     const covered = namedKeysOf(coverage, held, fingerprints);
@@ -536,7 +553,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
               byKeys &&
               covered.length === 0 &&
               endedMoves !== undefined &&
-              (await dueWithoutEnded(transaction)) === null,
+              ((await tellsMore(transaction, entry)) ||
+                (await dueWithoutEnded(transaction)) === null),
             covers: (key) => coveredBy(asScope, [key]).length > 0,
             reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>

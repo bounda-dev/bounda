@@ -22,6 +22,7 @@ import {
   forgetLedgerImplementationStatement,
   forgetLedgerLandedStatements,
   forgetLedgerLatestSchema,
+  forgetLedgerMarkEndedStatements,
   forgetLedgerMarksStatement,
   forgetLedgerMarkTimeStatement,
   forgetLedgerPersonIndexStatement,
@@ -736,6 +737,14 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 20,
       migrate: (tx) => tx.run(forgetLedgerEndedMovesStatement(table, postgresqlDialect), []),
+    },
+    {
+      version: 21,
+      migrate: async (tx) => {
+        for (const statement of forgetLedgerMarkEndedStatements(table, postgresqlDialect)) {
+          await tx.run(statement, []);
+        }
+      },
     },
   ],
 });

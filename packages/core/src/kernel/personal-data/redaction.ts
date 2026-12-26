@@ -66,6 +66,7 @@ import {
   seal,
   unseal,
 } from "./crypto.ts";
+import type { EndedTold } from "./ended-told.ts";
 import {
   type ErrorText,
   type ErrorTextField,
@@ -77,7 +78,7 @@ import {
 } from "./errors.ts";
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
-import { rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
+import { recordAt, rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import {
   changedBy,
@@ -228,6 +229,8 @@ export interface RedactWithinArgs {
   readonly categories?: PersonalCategories | undefined;
   // By which a value past its days where it was ends with them rather than moving; none does without.
   readonly due?: RetentionDueFunction | undefined;
+  // What the ledger tells of what the moves this database took in from it ended.
+  readonly told?: EndedTold | undefined;
 }
 
 // Fields of an event sealed beside those a target names, which this code cannot tell apart from
@@ -1449,7 +1452,7 @@ const rewritingIn = (
     const opened = await plan.opened(keys.open);
     const chosen = await chosenFor(
       opened.sealing,
-      sealedBeforeIn(transaction, () => eventOwner(declared, event), event.id),
+      sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),
       (category, before) => keys.event(plan.person, category, event.position, before),
     );
     return opened.seal(keyOfChosen(chosen));
@@ -1529,6 +1532,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     transaction,
     keys: args.keys,
     ...(args.due === undefined ? {} : { due: args.due }),
+    told: args.told,
   });
   const reading = {
     open: resealKeys.open,

@@ -40,15 +40,18 @@ import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.t
 import { isSealed, type PersonalKey } from "./crypto.ts";
 import { isEarlierAnswer } from "./earlier-answers.ts";
 import { endedCommandId } from "./ended-moves.ts";
+import type { EndedTold } from "./ended-told.ts";
 import { sealUnderAll } from "./errors.ts";
 import { envelopesIn } from "./event-store.ts";
 import { commandOwner, eventOwner, STORED_AT } from "./field-categories.ts";
 import {
   addHeld,
+  commandAt,
   createHoldingOpen,
   type HeldMoves,
   type HoldingOpen,
   heldAt,
+  recordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
 } from "./held-moves.ts";
@@ -228,6 +231,9 @@ export interface CreateResealBatchesArgs {
   // What the code declares, which tells the moves that wait for an operator; none without.
   readonly categories?: PersonalCategories;
   readonly due?: RetentionDueFunction;
+  readonly told?: EndedTold | undefined;
+  // The instance walking.
+  readonly instance?: string | undefined;
 }
 
 export interface CreateResealBatchesFunction {
@@ -394,6 +400,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   sealedForGood,
   categories = null,
   due,
+  told: endedTold,
+  instance,
 }) => {
   // The answers found sealed under these marks, by key and expiry, which a record put again
   // after it expired changes: each is opened once, and forgotten once it expires.
@@ -478,6 +486,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           transaction,
           keys: wrapping.over(transaction.personalKeys),
           ...(due === undefined ? {} : { due }),
+          told: endedTold,
+          instance,
         });
         const sealed = await work(items, transaction, keys);
         await keys.noteEnded();
@@ -618,7 +628,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         const chosen = await chosenFor(
           opened.sealing,
-          sealedBeforeIn(transaction, () => eventOwner({ aggregates, processes }, event), event.id),
+          sealedBeforeIn(
+            transaction,
+            () => eventOwner({ aggregates, processes }, event),
+            recordAt(event),
+          ),
           (category, before, was) => keys.event(plan.person, category, event.position, before, was),
         );
         resealed.push({
@@ -662,7 +676,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
       }
       if (moved.length > 0) {
-        const told = walkedAhead(await transaction.acceptedDeclaration.get(), moved);
+        const told = walkedAhead(await transaction.acceptedDeclaration.get(), moved, instance);
         if (told !== null) await transaction.acceptedDeclaration.put(told);
       }
       // With the values, so a read model that projected them in the clear is never left serving
@@ -804,7 +818,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           sealedBeforeIn(
             transaction,
             () => commandOwnerOf(scheduledCommandOf(entry)),
-            endedCommandId(entry.dedupeKey),
+            commandAt(scheduledCommandOf(entry)),
           ),
           (category, before, was) =>
             keys.payload(plan.person, category, entry.scheduledAt ?? null, before, was),
@@ -847,7 +861,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const before = sealedBeforeIn(
           transaction,
           () => commandOwnerOf(scheduledCommandOf(entry)),
-          endedCommandId(entry.dedupeKey),
+          commandAt(scheduledCommandOf(entry)),
         );
         const written = await rewriteCommand(
           plan,
@@ -1049,7 +1063,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const before = sealedBeforeIn(
       transaction,
       () => commandOwnerOf(letterCommandOf(letter)),
-      endedCommandId(letter.eventId),
+      commandAt(letterCommandOf(letter)),
     );
     const rewriting =
       payloadAsRead &&

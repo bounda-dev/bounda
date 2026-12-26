@@ -1,17 +1,26 @@
 import type { StorageTransaction } from "../../adapter/adapter.ts";
-import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedDeclaration,
+  AcceptedField,
+} from "../../adapter/storage/accepted-declaration-store.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import type { StoredCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import {
   acceptedFieldOf,
   acceptedOf,
   fieldAcceptedAt,
   waitingMovesOf,
+  walkedPast,
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
-import { markedIn, placesOf, renamedThrough } from "./field-moves.ts";
-import type { FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
+import { endedCommandId } from "./ended-moves.ts";
+import type { EndedTold } from "./ended-told.ts";
+import { STORED_AT } from "./field-categories.ts";
+import { markedIn, placesOf, renamedThrough, takenBy } from "./field-moves.ts";
+import type { DatabaseMove, FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
 // one, `Infinity` when only a stored command or a dead letter does; `at`, when the declaration that
@@ -74,11 +83,98 @@ const declarationOf = (transaction: Accepting): Promise<AcceptedDeclaration | nu
   return read;
 };
 
+// What holds a value: its id, as `SealedBefore.record` names it, and when and where it was written.
+export interface RecordAt {
+  readonly id: string;
+  readonly written: string;
+  readonly position: number;
+  readonly schemaVersion: number;
+}
+
+export const recordAt = ({ id, timestamp, position, metadata }: StoredEvent): RecordAt => ({
+  id,
+  written: timestamp,
+  position,
+  schemaVersion: metadata.schemaVersion,
+});
+
+export const commandAt = ({ dedupeKey, timestamp, schemaVersion }: StoredCommand): RecordAt => ({
+  id: endedCommandId(dedupeKey),
+  written: timestamp,
+  position: STORED_AT,
+  schemaVersion,
+});
+
+interface DatabaseMovesArgs {
+  readonly declaration: AcceptedDeclaration | null;
+  readonly field: AcceptedField | undefined;
+  readonly from: string;
+  readonly record: RecordAt;
+  readonly person: string;
+  readonly told: EndedTold;
+}
+
+// The moves the database a copy was taken from may have ended a value the copy holds in `from` for,
+// each with a category it may have had it in until then: none when the ledger tells it went on
+// through every one. `null` when that says nothing of it, as of one written since its field moved,
+// or before the code marked its field in place of others, and of one an entry of the ledger names as
+// ended.
+const databaseMoves = ({
+  declaration,
+  field,
+  from,
+  record: { id, written, position, schemaVersion },
+  person,
+  told,
+}: DatabaseMovesArgs): readonly DatabaseMove[] | null => {
+  if (field === undefined || written > field.acceptedAt) return null;
+  const places = placesOf(field);
+  // Until then it is where another field was, which may not be this value's.
+  if (places.some(({ renamed }) => renamed !== undefined && written <= renamed)) return null;
+  const known = Object.keys(declaration?.categories ?? {});
+  if (places.some(({ acceptedAt, own }) => own && told.names(acceptedAt, person, id, known))) {
+    return null;
+  }
+  const moves: DatabaseMove[] = [];
+  let there: readonly string[] = [from];
+  let former: readonly string[] = [];
+  for (const place of places) {
+    const { categories, acceptedAt, fromLedger, whole, own } = place;
+    if (written > acceptedAt) {
+      former = categories;
+      continue;
+    }
+    const ended = fromLedger === true && whole === true;
+    if (!(ended && (own !== true || told.complete(acceptedAt)))) {
+      for (const category of there) {
+        if (!categories.includes(category)) moves.push({ acceptedAt, category });
+        // Brought there by the copy itself, which judged nothing: the database had it elsewhere.
+        else if (fromLedger === true) {
+          for (const other of former) {
+            if (!categories.includes(other)) moves.push({ acceptedAt, category: other });
+          }
+        }
+      }
+    }
+    const past = ended || walkedPast(place, position, schemaVersion);
+    there = [
+      ...new Set(
+        there.flatMap((category) => {
+          const into = takenBy(category, place);
+          return past ? [into] : [category, into];
+        }),
+      ),
+    ];
+    former = [...new Set([...(past ? [] : former), ...categories])];
+  }
+  return moves;
+};
+
 export interface SealedBeforeInFunction {
   (
     transaction: Accepting,
     owner: () => string | null,
-    record: string,
+    record: RecordAt,
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
@@ -127,7 +223,7 @@ const wasIn = (
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
-// its event, command or process share, as `eventOwner` gives it. `record` names what holds it.
+// its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner, record) =>
   async ({ field, category, from, split }) => {
@@ -138,7 +234,21 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     return {
-      record,
+      record: record.id,
+      ...(of === null || split !== undefined || field === undefined
+        ? {}
+        : {
+            field: `${of}:${field}`,
+            made: (there: string, person: string, moves: EndedTold) =>
+              databaseMoves({
+                declaration,
+                field: acceptedFieldOf(declaration, `${of}:${field}`),
+                from: there,
+                record,
+                person,
+                told: moves,
+              }),
+          }),
       from,
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(told ? { fromLedger: true } : {}),

@@ -54,3 +54,15 @@ export const pastItsDays: PastItsDaysFunction = async ({
     (own.length === held.length || (await due(stores, person, then, null, before)))
   );
 };
+
+// Whether they surely were not. A category accepted again since tells nothing of then either, nor
+// does a key whose activity since hides what there was by then.
+export const withinItsDays: PastItsDaysFunction = async (args) =>
+  args.held.every(({ category, lastActiveAt }) => {
+    const rule = args.ruleOf(category);
+    return (
+      rule !== undefined &&
+      rule.acceptedAt <= args.acceptedAt &&
+      (lastActiveAt === null || lastActiveAt <= args.acceptedAt)
+    );
+  }) && !(await pastItsDays(args));

@@ -71,6 +71,7 @@ export interface CreateBackfillArgs {
   readonly backfillLease: CreatePersonalDataBackfillArgs["lease"] | null;
   readonly marks: string | null;
   readonly reconciliation: Pick<ForgetLedgerSettling, "settle"> | undefined;
+  readonly endedTold: CreatePersonalDataBackfillArgs["endedTold"];
   readonly settledScrubs: Pick<SettledScrubs, "sealed">;
   readonly categories: PersonalCategories;
   readonly aggregates: AggregatesRuntime;
@@ -99,6 +100,7 @@ export const createBackfill: CreateBackfillFunction = ({
   marks,
   reconciliation,
   settledScrubs,
+  endedTold,
   categories,
   aggregates,
   processes: processDefinitions,
@@ -138,6 +140,7 @@ export const createBackfill: CreateBackfillFunction = ({
         retentionDue,
         placing,
         walkEnded,
+        endedTold,
         ...(reconciliation === undefined
           ? {}
           : {

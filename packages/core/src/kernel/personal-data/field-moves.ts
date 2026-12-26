@@ -73,9 +73,12 @@ export interface MovedToFunction {
 }
 
 // The field moved to `to`, after every place it was in, its values where `held` says, where the
-// field does when left out.
-export const movedTo: MovedToFunction = (field, to, at, held = whereaboutsOf(field)) =>
-  inPlace({ categories: to, acceptedAt: at, before: placesOf(field) }, held);
+// field does when left out. What its walks end counts from here on, in the database that accepts the
+// move alone: a copy told of it may lack values that one ended.
+export const movedTo: MovedToFunction = (field, to, at, held = whereaboutsOf(field)) => {
+  const moved = inPlace({ categories: to, acceptedAt: at, before: placesOf(field) }, held);
+  return moved.behind === undefined ? moved : { ...moved, ended: 0 };
+};
 
 export interface WithEarlierFunction {
   (field: AcceptedField, inCopy: AcceptedField | undefined): AcceptedField;

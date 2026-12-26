@@ -104,6 +104,7 @@ export {
   forgetLedgerLandedStatements,
   forgetLedgerLandingTableFor,
   forgetLedgerLatestSchema,
+  forgetLedgerMarkEndedStatements,
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,

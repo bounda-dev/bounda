@@ -10,6 +10,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createTestSealer, keysOver, newStoredKey, openedKey } from "../test-support.ts";
 import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
+import { addEnded, endedDigest } from "./ended-told.ts";
 import type { PersonalMarks } from "./marks.ts";
 import { commandPlaces, eventPlaces } from "./places.ts";
 import {
@@ -2447,7 +2448,7 @@ describe("createResealKeys of a value moved past its days", () => {
       accepted: number,
       ruleOf: (category: string) => AcceptedCategory | undefined = (name) => rules.get(name),
       record = "e-1",
-      told: Pick<SealedBefore, "fromLedger"> = {},
+      told: Pick<SealedBefore, "fromLedger" | "field" | "made"> = {},
     ) =>
       keys.event("ana", "census", 1, {
         ...told,
@@ -2519,6 +2520,98 @@ describe("createResealKeys of a value moved past its days", () => {
   });
 
   const ruleOf = (name: string): AcceptedCategory | undefined => rules.get(name);
+
+  // Of the moves its database made of it before the one that brings it here.
+  const goneBy = (
+    ...moves: readonly (readonly [string, number])[]
+  ): Pick<SealedBefore, "made"> => ({
+    made: () => moves.map(([category, day]) => ({ category, acceptedAt: at(day) })),
+  });
+
+  it("moves on one that was within its days at every move that may have ended it, in the category it was in then", async () => {
+    const { offers, moved, keys, noted } = await setup();
+    const past = ["offers", 40] as const;
+    const within = ["contact", 20] as const;
+    expect(await moved([offers], 40, ruleOf, "e-1", goneBy(within))).toMatchObject({
+      discarded: false,
+    });
+    expect(await moved([offers], 40, ruleOf, "e-1", goneBy())).toMatchObject({ discarded: false });
+    await keys.noteEnded();
+    expect(await noted()).toEqual({});
+    expect(await moved([offers], 40, ruleOf, "e-1", goneBy(within, past))).toMatchObject({
+      discarded: true,
+    });
+  });
+
+  it("ends one nothing says so of, or with a category accepted again since such a move", async () => {
+    const { offers, contact, moved } = await setup();
+    const ends = { discarded: true };
+    const within = goneBy(["contact", 20]);
+    expect(await moved([offers], 40, ruleOf, "e-1", { made: () => null })).toMatchObject(ends);
+    const again = (name: string): AcceptedCategory | undefined =>
+      name === "contact"
+        ? { ...(rules.get(name) as AcceptedCategory), acceptedAt: at(21) }
+        : rules.get(name);
+    expect(await moved([offers], 40, again, "e-1", within)).toMatchObject(ends);
+    expect(await moved([offers], 40, again, "e-1", goneBy(["nowhere", 20]))).toMatchObject(ends);
+    // Of keys of several categories, each went its own way.
+    expect(await moved([offers, contact], 40, ruleOf, "e-1", within)).toMatchObject(ends);
+  });
+
+  it("asks of its moves by what the ledger told it", async () => {
+    const { offers, moved } = await setup();
+    const asked: unknown[][] = [];
+    await moved([offers], 40, ruleOf, "e-1", {
+      made: (...args) => {
+        asked.push(args);
+        return [];
+      },
+    });
+    expect(asked).toEqual([
+      ["offers", "ana", { names: expect.any(Function), complete: expect.any(Function) }],
+    ]);
+    const [, , nothing] = asked[0] as Parameters<NonNullable<SealedBefore["made"]>>;
+    expect([nothing.names(at(0), "ana", "e-1", []), nothing.complete(at(0))]).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it("tells the declaration what each move ended, each value once, under the fields it was of", async () => {
+    const { offers, contact, keys, moved, storage } = await setup();
+    const place = { categories: ["census"], acceptedAt: at(40), ended: 0 };
+    const held = async () => (await storage.acceptedDeclaration.get())?.fields;
+    await storage.transact(({ acceptedDeclaration }) =>
+      acceptedDeclaration.put({
+        categories: {},
+        fields: { a: place, b: place, c: { ...place, acceptedAt: at(41) } },
+      }),
+    );
+    const sum = (...values: readonly (readonly [string, string])[]) =>
+      addEnded(
+        0,
+        values.map(([category, record]) => endedDigest("ana", category, record)),
+      );
+    await moved([offers, contact], 40, ruleOf, "e-1", { field: "a" });
+    await moved([offers], 40, ruleOf, "e-2", { field: "a" });
+    await moved([contact], 40, ruleOf, "e-3", { field: "b" });
+    await keys.noteEnded(new Set(["e-3"]));
+    const first = sum(["offers", "e-1"], ["contact", "e-1"], ["offers", "e-2"]);
+    expect(await held()).toEqual({
+      a: { ...place, ended: first, own: true },
+      b: { ...place, ended: first },
+      c: { ...place, acceptedAt: at(41) },
+    });
+    // Another field of a record already told, and one it takes in from the ledger, which no key names.
+    await moved([offers], 40, ruleOf, "e-1", { field: "b" });
+    await moved([offers], 40, ruleOf, "e-4", { field: "b", fromLedger: true });
+    await keys.noteEnded();
+    const second = addEnded(first, [endedDigest("ana", "offers", "e-4")]);
+    expect(await held()).toMatchObject({
+      a: { ended: second, own: true },
+      b: { ended: second, own: true },
+    });
+  });
 
   it("notes on each key the records it ended, beside those noted before, once they are written", async () => {
     const { offers, contact, keys, moved, noted } = await setup();

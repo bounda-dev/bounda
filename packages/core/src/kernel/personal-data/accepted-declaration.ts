@@ -30,6 +30,7 @@ import {
   readDeclarationLedger,
   wentFurther,
 } from "./declaration-ledger.ts";
+import { addEnded, type EndedToldReader } from "./ended-told.ts";
 import { COMMAND_FIELDS, STORED_AT } from "./field-categories.ts";
 import {
   type Brought,
@@ -243,9 +244,13 @@ const takenFromLedger = (field: AcceptedField, had: AcceptedField | undefined): 
 };
 
 // The field once a walk of the database itself went through it, which judged what every move up to
-// there ended.
+// there ended: what the ledger told of one it ended more for is told no longer.
 const judgedHere = (field: AcceptedField): AcceptedField => {
-  const here = <Place extends AcceptedFieldPlace>({ fromLedger: _, ...place }: Place) => place;
+  const here = <Place extends AcceptedFieldPlace>({ fromLedger: _, ...place }: Place) => {
+    if (place.endedAgain === undefined) return place;
+    const { endedAgain: __, whole: ___, ended: ____, own: _____, ...rest } = place;
+    return rest;
+  };
   return {
     ...here(field),
     ...(field.before === undefined ? {} : { before: field.before.map(here) }),
@@ -661,6 +666,8 @@ export interface WalkedFieldsArgs {
   // those it left so since `from`, by the owner of their fields.
   readonly waiting: number;
   readonly skipped: ReadonlyMap<string, SkippedEvents>;
+  // The instance walking.
+  readonly instance?: string | undefined;
 }
 
 // The events of the field's the walk left so: those known from before, but the ones it went through
@@ -709,6 +716,7 @@ export const walkedFields: WalkedFieldsFunction = ({
   waiting,
   skipped: now,
   ended,
+  instance,
 }) => {
   const walked: Record<string, AcceptedField> = {};
   const moves = waitingMovesOf(declaration, categories);
@@ -716,7 +724,7 @@ export const walkedFields: WalkedFieldsFunction = ({
     const field = acceptedFieldOf(declaration, id);
     if (field === undefined || markedIn(field) !== category) continue;
     if (field.behind === undefined && field.brought === undefined) continue;
-    const { behind = {}, brought, ahead, skipped, ...place } = field;
+    const { behind = {}, brought, ahead, skipped, begun, ended: sum, own, ...place } = field;
     const bringing = ended ? undefined : brought;
     const left = Object.entries(behind).filter(
       ([name]) => !ended || moves.has(JSON.stringify([name, category])),
@@ -737,9 +745,23 @@ export const walkedFields: WalkedFieldsFunction = ({
       JSON.stringify(over) === JSON.stringify(skipped);
     const told = ended && placesOf(field).some(({ fromLedger }) => fromLedger);
     if (stands && ahead === undefined && bringing === brought && !told) continue;
+    // What another instance ended here meanwhile, or the database of an earlier move did, this walk
+    // tells nothing of, nor of what code that counted none ended before it.
+    const counted =
+      sum !== undefined &&
+      (!ended ||
+        ((begun === undefined || begun === instance) &&
+          place.endedAgain === undefined &&
+          !place.before?.some(({ fromLedger }) => fromLedger)));
+    const whole = ended && counted && left.length === 0 && over === undefined;
+    const walking = begun ?? instance;
     walked[id] = {
       ...(told ? judgedHere(place) : place),
       ...(far === 0 ? {} : { walked: far }),
+      ...(whole ? { whole } : {}),
+      ...(counted && !(whole && sum === 0) ? { ended: sum } : {}),
+      ...(counted && own ? { own } : {}),
+      ...(ended || walking === undefined ? {} : { begun: walking }),
       ...(over === undefined ? {} : { skipped: over }),
       ...(left.length === 0 ? {} : { behind: Object.fromEntries(left) }),
       ...(bringing === undefined ? {} : { brought: bringing }),
@@ -750,25 +772,84 @@ export const walkedFields: WalkedFieldsFunction = ({
     : { ...declaration, fields: { ...declaration.fields, ...walked } };
 };
 
+const begunBy = <Place extends AcceptedFieldPlace>(
+  place: Place,
+  instance: string | undefined,
+): Place =>
+  instance === undefined || place.begun !== undefined ? place : { ...place, begun: instance };
+
+export interface WithEndedArgs {
+  // What each move ended, by when it was accepted: the digest of each value not told before, and
+  // the ids of their fields, `undefined` among them for one nothing says the field of.
+  readonly moves: readonly {
+    readonly acceptedAt: string;
+    readonly digests: readonly number[];
+    readonly fields: ReadonlySet<string | undefined>;
+  }[];
+  readonly instance?: string | undefined;
+}
+
+export interface WithEndedFunction {
+  (declaration: AcceptedDeclaration | null, args: WithEndedArgs): AcceptedDeclaration | null;
+}
+
+// The declaration once the transaction that ends the values tells which, under every place accepted
+// with the move, `null` when that changes nothing of it. What the ledger tells whole of one stays as
+// told, so a copy that stops halfway goes on by the same.
+export const withEnded: WithEndedFunction = (declaration, { moves, instance }) => {
+  if (declaration === null) return null;
+  const byTime = new Map(moves.map((move) => [move.acceptedAt, move]));
+  let changed = false;
+  const told = <Place extends AcceptedFieldPlace>(id: string, place: Place): Place => {
+    const move = byTime.get(place.acceptedAt);
+    if (move === undefined || (place.ended === undefined && !place.whole)) return place;
+    const mine = move.fields.has(id) || move.fields.has(undefined);
+    const again = place.fromLedger === true && place.whole === true;
+    if (again ? place.endedAgain : move.digests.length === 0 && (!mine || place.own)) return place;
+    changed = true;
+    return again
+      ? { ...place, endedAgain: true }
+      : {
+          ...begunBy(place, instance),
+          ended: addEnded(place.ended ?? 0, move.digests),
+          ...(mine ? { own: true } : {}),
+        };
+  };
+  const fields = Object.fromEntries(
+    Object.entries(declaration.fields ?? {}).map(([id, field]) => [
+      id,
+      {
+        ...told(id, field),
+        ...(field.before === undefined
+          ? {}
+          : { before: field.before.map((place) => told(id, place)) }),
+      },
+    ]),
+  );
+  return changed ? { ...declaration, fields } : null;
+};
+
 export interface WalkedAheadFunction {
   (
     declaration: AcceptedDeclaration | null,
     // Each value moved, by the id of its field, with the category it is in now and the position of
     // its event.
     moved: readonly { readonly id: string; readonly into: string; readonly position: number }[],
+    // The instance walking.
+    instance?: string,
   ): AcceptedDeclaration | null;
 }
 
 // The declaration once the transaction that moves the values tells which, `null` when that changes
 // nothing of it: a walk that stops before the end of its batch leaves the rest where it was.
-export const walkedAhead: WalkedAheadFunction = (declaration, moved) => {
+export const walkedAhead: WalkedAheadFunction = (declaration, moved, instance) => {
   const told: Record<string, AcceptedField> = {};
   for (const { id, into, position } of moved) {
     const field = told[id] ?? acceptedFieldOf(declaration, id);
     if (field?.behind === undefined || markedIn(field) !== into || walkedPast(field, position)) {
       continue;
     }
-    told[id] = { ...field, ahead: [...(field.ahead ?? []), position] };
+    told[id] = { ...begunBy(field, instance), ahead: [...(field.ahead ?? []), position] };
   }
   return declaration === null || Object.keys(told).length === 0
     ? null
@@ -876,6 +957,10 @@ export interface CreateDeclarationAcceptanceArgs extends ReadDeclarationLedgerAr
    * where the database it was taken from had them.
    */
   readonly walkAll: (checkpoints: CheckpointStore) => Promise<void>;
+  /**
+   * What is told of what the moves taken in from the ledger ended, read once they are.
+   */
+  readonly endedTold?: Pick<EndedToldReader, "read"> | undefined;
   readonly clock: Pick<Clock, "now">;
   readonly logger: Logger;
 }
@@ -891,6 +976,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
   formers,
   newKeys,
   walkAll,
+  endedTold,
   clock,
   logger,
 }) => {
@@ -1311,6 +1397,10 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     begun += 1;
     const mine = begun;
     await takeIn();
+    if (endedTold !== undefined) {
+      const accepted = await storage.acceptedDeclaration.get();
+      await fromLedger(() => endedTold.read(accepted, true));
+    }
     if (mine === begun) settled = true;
   };
   const settle = async (): Promise<void> => {

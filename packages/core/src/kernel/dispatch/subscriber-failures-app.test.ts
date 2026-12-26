@@ -508,7 +508,7 @@ describe("the status of the app", () => {
       { database: "storage", scope: "storage", version: 24, latest: 24 },
       { database: "storage", scope: "checkpoints", version: 6, latest: 6 },
       { database: "readModels.customers", scope: "checkpoints", version: 6, latest: 6 },
-      { database: "forgetLedger", scope: "forget-ledger", version: 20, latest: 20 },
+      { database: "forgetLedger", scope: "forget-ledger", version: 21, latest: 21 },
       { database: "tenantKeys", scope: "tenant-keys", version: 2, latest: 2 },
     ]);
     expect(status).toMatchObject({

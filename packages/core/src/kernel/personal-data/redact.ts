@@ -80,6 +80,7 @@ export interface Redactions {
   readonly rewrites: RewritesFunction;
   readonly categories?: RedactWithinArgs["categories"];
   readonly retentionDue?: RedactWithinArgs["due"];
+  readonly endedTold?: RedactWithinArgs["told"];
   // Told every value a redaction made unreadable, as it read before: a test's witness.
   readonly onRedacted?:
     | ((personId: string, values: readonly unknown[], key: PersonalKey) => void)
@@ -228,6 +229,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             rewrites: redactions.rewrites,
             categories: redactions.categories,
             due: redactions.retentionDue,
+            told: redactions.endedTold,
           }),
       }),
     // What a freeze committed of the intention, as the reconciliation does.
