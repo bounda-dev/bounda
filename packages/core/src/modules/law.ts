@@ -32,8 +32,10 @@ import type {
 // `transfer` is a `TransferVocabulary`: where sending data is a transfer under it, and what one
 // rests on. Its `norms` are the words among its own that rest on a rule of that law, which another law
 // that has the same word has no such rule for. `grounds` says a law asks a decision for its `ground`
-// where it decides on special categories of data alone. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
-// is how they hold an app under two.
+// where it decides on special categories of data alone, and `optional` names the fields, `basis` or
+// `ground`, it lets a declaration leave out. `law-errors.test.ts`, `optional-field-errors.test.ts`
+// and `recipient-errors.test.ts` add a law of their own to it, which is how they hold an app under
+// two.
 export interface LawVocabularies {
   readonly gdpr: {
     readonly basis: LegalBasis;

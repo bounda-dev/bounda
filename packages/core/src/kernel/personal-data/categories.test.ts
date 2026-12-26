@@ -1026,6 +1026,85 @@ describe("a declaration under two laws", () => {
   });
 });
 
+describe("a declaration under a law that lets a basis and a ground be left out", () => {
+  // It keeps what it is given, and nothing for what it is not.
+  const lax = lawSaying("lax", {
+    optional: ["basis", "ground"],
+    readCategory: ({ written: { basis } }) => ({
+      special: null,
+      criminal: null,
+      erasureExemption: null,
+      basis: (basis ?? null) as "contract" | null,
+    }),
+    readDecision: ({ ground }) => (ground ?? null) as never,
+  });
+  const said = {
+    retention: "30d",
+    purposes: ["Serve the person"],
+    holds: ["identifiers"],
+    sources: ["data-subject"],
+  };
+  const scoring = {
+    categories: ["orders"],
+    logic: "A score",
+    significance: "Credit",
+    consequences: "None",
+    profiling: true,
+  };
+  const built = (laws: Parameters<typeof underAsWritten>[1], basis: object, ground: object) =>
+    buildPersonalCategories({
+      module: underAsWritten(
+        {
+          categories: { orders: { ...said, ...basis } },
+          automatedDecisions: { scoring: { ...scoring, ...ground } },
+        } as unknown as PersonalDataModule,
+        laws,
+      ),
+      retention: null,
+    });
+
+  it("reads none under that law, alone or beside one that asks, of a category still a declared one", () => {
+    const alone = built([lax], {}, {});
+    const beside = built(
+      [gdpr, lax],
+      { basis: { gdpr: "legal-obligation" } },
+      { ground: { gdpr: "law" } },
+    );
+    for (const categories of [alone, beside]) {
+      const orders = categories.of("orders");
+      expect(categories.declared).toEqual([orders]);
+      expect(orders).toMatchObject({
+        purposes: ["Serve the person"],
+        holds: ["identifiers"],
+        under: { lax: { basis: null } },
+      });
+      expect(isDefaultCategory(orders as PersonalCategory)).toBe(false);
+      expect(categories.decisions[0]?.under.lax).toBeNull();
+      const [told] = lax
+        .export({
+          categories,
+          decisions: categories.decisions,
+        })
+        .rights.filter(({ right }) => right === "erasure");
+      expect(told?.categories).toContain("orders");
+    }
+    expect(beside.of("orders")?.under.gdpr).toMatchObject({ basis: "legal-obligation" });
+    expect(beside.of("orders")?.survives).toEqual(KEPT);
+  });
+
+  it("still refuses one left out altogether where another law asks", () => {
+    expect(() => built([gdpr, lax], {}, { ground: "contract" })).toThrow(
+      'bounda.personal-data.ts: category "orders", under gdpr, must name its basis, one of ',
+    );
+    expect(() => built([gdpr, lax], { basis: "contract" }, {})).toThrow(
+      'bounda.personal-data.ts: automated decision "scoring", under gdpr, must name its ground, one of ',
+    );
+    expect(() => built([gdpr, lax], { basis: "contract" }, { ground: { lax: "law" } })).toThrow(
+      'bounda.personal-data.ts: automated decision "scoring" gives its ground under lax and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named',
+    );
+  });
+});
+
 describe("a category held while an objection is weighed", () => {
   const built = buildPersonalCategories({
     retention: null,

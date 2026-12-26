@@ -38,6 +38,7 @@ const COMPLAINT: ExportedRight = { right: "complaint", article: "77", categories
 // the laws Bounda's own tests bring beside it.
 export const gdprReading: GdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
+  optional: [],
   norms: GDPR_NORMS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
   readCategory: gdprReadCategory,

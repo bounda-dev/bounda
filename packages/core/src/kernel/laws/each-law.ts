@@ -60,21 +60,25 @@ const ONE_LAW = `which ${RESTS_ON_ONE_LAW} and answers for no other`;
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
- * has no notion of the field, or is not among those `asked`. An object is one per law, whatever it
- * names; that of `special` or `criminal`, whose value is an object, when it has a key that is
- * `otherwise` or a law the app is under, or another that holds such a value, or any object where the
- * value's own key is missing.
+ * has no notion of the field, is not among those `asked`, or lets it be left out and is not named.
+ * An object is one per law, whatever it names; that of `special` or `criminal`, whose value is an
+ * object, when it has a key that is `otherwise` or a law the app is under, or another that holds
+ * such a value, or any object where the value's own key is missing.
  * Throws `ConfigurationError`, under two laws or more, for a value given alone, or as `otherwise`,
  * that rests on a rule or a contract of one law; for one per law while the app is under one; and
- * for one that is also given alone, names a law the app is not under or one that has no such notion, names none,
- * leaves a law unanswered, by leaving it out or by giving `undefined` for it, or gives an
- * `otherwise` beside no law or that answers for none, which the types would have refused.
+ * for one that is also given alone, names a law the app is not under or one that has no such
+ * notion, names none, leaves out a law that asks for it, gives `undefined`, or gives an `otherwise`
+ * beside no law or that answers for none, which the types would have refused.
  */
 export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, asked }) => {
   const having = asked?.laws ?? laws.filter((law) => law.fields.includes(field));
   const own = OWN_KEY[field];
+  const optional = having
+    .filter((law) => law.optional.some((left) => left === field))
+    .map(({ name }) => name as string);
+  const mayLeave = optional.length === 0 ? "" : `, where ${optional.join(" and ")} may be left out`;
   const eachOf = (value: string): string =>
-    `{ ${having.map(({ name }) => `${keyOf(name)}: ${value}`).join(", ")} }`;
+    `{ ${having.map(({ name }) => `${keyOf(name)}: ${value}`).join(", ")} }${mayLeave}`;
   const whole = own === undefined ? "…" : "{ … }";
   const wordOf = (value: unknown): unknown => {
     if (own === undefined) return value;
@@ -132,11 +136,14 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const empty = names.find((name) => said.get(name) === undefined);
   if (empty !== undefined) {
     throw new ConfigurationError(
-      `${at} gives its ${field} under ${empty} as undefined, which leaves ${empty} unanswered: give ${empty} a value`,
+      optional.includes(empty)
+        ? `${at} gives its ${field} under ${empty} as undefined: give ${empty} a value, or leave ${empty} out`
+        : `${at} gives its ${field} under ${empty} as undefined, which leaves ${empty} unanswered: give ${empty} a value`,
     );
   }
   const unanswered = having.filter(({ name }) => !names.includes(name));
   const unnamed = unanswered.map(({ name }) => name);
+  const lacking = unnamed.filter((name) => !optional.includes(name));
   if (OTHERWISE in given && unnamed.length > 0 && restsOnOneLaw(said.get(OTHERWISE), unanswered)) {
     throw new ConfigurationError(
       `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf(whole)}`,
@@ -157,14 +164,16 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
       `${at} gives otherwise for its ${field}, while it names every law that has one: leave otherwise out`,
     );
   }
-  if (!(OTHERWISE in given) && unnamed.length > 0) {
+  if (!(OTHERWISE in given) && lacking.length > 0) {
     throw new ConfigurationError(
-      `${at} gives its ${field} under ${names.join(" and ")} and leaves ${unnamed.join(" and ")} unanswered: add ${unnamed.join(" and ")}${isNormField(field) ? "" : ", or otherwise for the laws not named"}`,
+      `${at} gives its ${field} under ${names.join(" and ")} and leaves ${lacking.join(" and ")} unanswered: add ${lacking.join(" and ")}${isNormField(field) ? "" : ", or otherwise for the laws not named"}`,
     );
   }
   if (OTHERWISE in given && said.get(OTHERWISE) === undefined) {
     throw new ConfigurationError(
-      `${at} gives otherwise for its ${field} as undefined, which leaves ${unnamed.join(" and ")} unanswered: give otherwise a value`,
+      lacking.length === 0
+        ? `${at} gives otherwise for its ${field} as undefined: give otherwise a value, or leave otherwise out`
+        : `${at} gives otherwise for its ${field} as undefined, which leaves ${lacking.join(" and ")} unanswered: give otherwise a value`,
     );
   }
   return (law) => {
