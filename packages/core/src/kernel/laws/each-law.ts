@@ -72,8 +72,11 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const own = OWN_KEY[field];
   const eachOf = (value: string): string =>
     `{ ${having.map(({ name }) => `${name}: ${value}`).join(", ")} }`;
-  const wordOf = (value: unknown): unknown =>
-    own !== undefined && isRecord(value) ? value[own] : value;
+  const whole = own === undefined ? "…" : "{ … }";
+  const wordOf = (value: unknown): unknown => {
+    if (own === undefined) return value;
+    return isRecord(value) ? value[own] : undefined;
+  };
   const quoted = (value: unknown): string => {
     const word = wordOf(value);
     return typeof word === "string" ? ` "${word}"` : "";
@@ -90,7 +93,7 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
       restsOnOneLaw(given, having)
     ) {
       throw new ConfigurationError(
-        `${at} gives its ${field}${quoted(given)} alone, ${ONE_LAW}: give one per law, ${eachOf("…")}`,
+        `${at} gives its ${field}${quoted(given)} alone, ${ONE_LAW}: give one per law, ${eachOf(whole)}`,
       );
     }
     return alone;
@@ -133,7 +136,7 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const unnamed = unanswered.map(({ name }) => name);
   if (OTHERWISE in given && unnamed.length > 0 && restsOnOneLaw(said.get(OTHERWISE), unanswered)) {
     throw new ConfigurationError(
-      `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf("…")}`,
+      `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf(whole)}`,
     );
   }
   if (names.length === 0 && !(OTHERWISE in given)) {

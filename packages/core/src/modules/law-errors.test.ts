@@ -370,7 +370,7 @@ describe("what the compiler says, where it is declared, of a value under two law
       "an exemption given alone",
       "exemptAlone",
       "erasureExemption",
-      `Type 'string' is not assignable to type ${GDPR_ALONE("erasureExemption")}.`,
+      `Type '"archiving-research-or-statistics"' is not assignable to type 'UnderEachName<["gdpr"], "erasureExemption", "a category's erasureExemption rests on a rule or a contract of one law: give one per law, { gdpr: … }">'.`,
     ],
     [
       "a law the app is not under",
@@ -533,17 +533,17 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
     [
       "a condition that rests on a rule of one law, given alone",
       "normConditionAlone",
-      'bounda.personal-data.ts: category "orders" gives its special "public-health" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: … }',
+      'bounda.personal-data.ts: category "orders" gives its special "public-health" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: { … }, second: { … } }',
     ],
     [
       "such a condition under otherwise",
       "normConditionOtherwise",
-      'bounda.personal-data.ts: category "orders" gives otherwise "public-health" for its special, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: … }',
+      'bounda.personal-data.ts: category "orders" gives otherwise "public-health" for its special, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: { … }, second: { … } }',
     ],
     [
       "an authority given alone, which one law has a notion of",
       "authorityAlone",
-      'bounda.personal-data.ts: category "orders" gives its criminal "law" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: … }',
+      'bounda.personal-data.ts: category "orders" gives its criminal "law" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: { … } }',
     ],
     [
       "an exemption given alone",
@@ -623,7 +623,7 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
     [
       "an otherwise beside no law where one law has such a notion",
       "restAuthority",
-      'bounda.personal-data.ts: category "orders" gives otherwise "law" for its criminal, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: … }',
+      'bounda.personal-data.ts: category "orders" gives otherwise "law" for its criminal, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: { … } }',
     ],
     [
       "a law the app is not under, alone",

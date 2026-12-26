@@ -148,10 +148,12 @@ const TAKEN_UNDER_TWO = [
 ];
 
 // The module's own type, as the generated check reads it: its words are still words.
-const AS_TYPED = TAKEN_UNDER_TWO.map(
-  (name) =>
-    `export type ${name}Typed = Expect<NamesRecipient<"customer.mailer.${name}", { readonly recipient: typeof ${name} }>>;`,
-).join("\n");
+const AS_TYPED = [...TAKEN_UNDER_TWO, "alone"]
+  .map(
+    (name) =>
+      `export type ${name}Typed = Expect<NamesRecipient<"customer.mailer.${name}", { readonly recipient: typeof ${name} }>>;`,
+  )
+  .join("\n");
 
 // What an app reads of a recipient whose country it does not know.
 const READ = `
@@ -337,6 +339,13 @@ describe("what the compiler says of a recipient under two laws", () => {
     "gdpr takes a safeguard, second takes a safeguard",
     "gdpr: …, second: …",
   );
+  const UNDER_EACH = (laws: string, where: string, listed: string) =>
+    `'UnderEachName<[${laws}], "safeguard in a country where ${where}", "a recipient's safeguard rests on a rule or a contract of one law: give one per law, { ${listed} }">'`;
+  const EACH_ALONE = UNDER_EACH(
+    '"gdpr", "second"',
+    "gdpr takes a safeguard, second takes a safeguard",
+    "gdpr: …, second: …",
+  );
   const ALONE = (word: string, listed: string) =>
     `recipient gives its safeguard "${word}" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { ${listed} }`;
 
@@ -362,25 +371,25 @@ describe("what the compiler says of a recipient under two laws", () => {
     [
       "a safeguard one law alone has, given alone",
       "alone",
-      `Type 'string' is not assignable to type ${EACH_SAFEGUARD}.`,
+      `Type '"certification"' is not assignable to type ${EACH_ALONE}.`,
       ALONE("certification", "gdpr: …, second: …"),
     ],
     [
       "one both have, given alone: each law's is its own",
       "bothAdmit",
-      `Type 'string' is not assignable to type ${EACH_SAFEGUARD}.`,
+      `Type '"standard-contractual-clauses"' is not assignable to type ${EACH_ALONE}.`,
       ALONE("standard-contractual-clauses", "gdpr: …, second: …"),
     ],
     [
       "one given alone where one law takes one: that law",
       "oneTakesAlone",
-      `Type 'string' is not assignable to type ${SAFEGUARD('"gdpr"', "gdpr takes a safeguard or its own decision for US, second takes none", "gdpr: …")}.`,
+      `Type '"data-privacy-framework"' is not assignable to type ${UNDER_EACH('"gdpr"', "gdpr takes a safeguard or its own decision for US, second takes none", "gdpr: …")}.`,
       ALONE("data-privacy-framework", "gdpr: …"),
     ],
     [
       "one the law that takes one there does not admit, given alone",
       "aloneToOne",
-      `Type 'string' is not assignable to type ${SAFEGUARD('"second"', "gdpr takes none, second takes a safeguard", "second: …")}.`,
+      `Type '"certification"' is not assignable to type ${UNDER_EACH('"second"', "gdpr takes none, second takes a safeguard", "second: …")}.`,
       ALONE("certification", "second: …"),
     ],
     [
@@ -515,12 +524,22 @@ describe("what the compiler says of a recipient under two laws", () => {
   it("says nothing of a recipient that gives each law what it takes in its country", () => {
     expect([...(errors.get("two")?.keys() ?? [])].sort()).toEqual(
       [
+        "aloneTyped",
         "kindReadWrong",
         ...Object.keys(UNDER_TWO)
           .filter((name) => !TAKEN_UNDER_TWO.includes(name))
           .flatMap((name) => [name, `${name}Checked`]),
       ].sort(),
     );
+  });
+
+  it("quotes a safeguard given alone in the module's own type, as the module writes it", () => {
+    expect(said("two", "aloneTyped")).toEqual(
+      said("two", "aloneChecked")?.map((sentence) =>
+        sentence.replace("mailer.aloneChecked", "mailer.alone"),
+      ),
+    );
+    expect(said("two", "aloneTyped")?.[0]).toContain('safeguard \\"certification\\" alone');
   });
 
   it("reads what every recipient has, wherever it is", () => {

@@ -747,6 +747,9 @@ type QuotedWord<Field extends AskedField, Value> = Field extends keyof OwnKeys
     : ""
   : Quoted<Value>;
 
+// A value of the field, as a message leaves it to be written.
+type Whole<Field extends AskedField> = Field extends keyof OwnKeys ? "{ … }" : "…";
+
 type OneLawAlone = `which ${typeof RESTS_ON_ONE_LAW} and answers for no other`;
 
 // Given alone under two laws or more: a word that rests on one law alone, or, where two or more have
@@ -758,7 +761,7 @@ type AloneFault<
   Has extends readonly PrivacyLaw[],
 > =
   true extends RestsOnOneLaw<Has[number], Field, Value>
-    ? `${At} gives its ${Written<Field>}${QuotedWord<Field, Value>} alone, ${OneLawAlone}: give one per law, { ${Listed<Has>} }`
+    ? `${At} gives its ${Written<Field>}${QuotedWord<Field, Value>} alone, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }`
     : Has extends readonly [PrivacyLaw]
       ? never
       : Among<Has, Unadmitting<Has[number], Field, Value>> extends infer Refusing extends readonly [
@@ -844,7 +847,7 @@ type OtherwiseOnOneLawFault<
   Field extends AskedField,
   Rest,
   Has extends readonly PrivacyLaw[],
-> = `${At} gives otherwise${QuotedWord<Field, Rest>} for its ${Written<Field>}, ${OneLawAlone}: give one per law, { ${Listed<Has>} }`;
+> = `${At} gives otherwise${QuotedWord<Field, Rest>} for its ${Written<Field>}, ${OneLawAlone}: give one per law, { ${Listed<Has, Whole<Field>>} }`;
 
 // Given one per law: what `givenEachLaw` refuses at the start, in its order and its words, and a
 // value a law does not admit.

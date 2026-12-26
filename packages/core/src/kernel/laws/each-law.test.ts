@@ -217,12 +217,14 @@ describe("givenEachLaw", () => {
       (field, words) => {
         for (const word of words) {
           const value = giving(field, word);
+          const whole = value === word ? "…" : "{ … }";
+          const each = `{ gdpr: ${whole}, second: ${whole} }`;
           expect(refusal(value, undefined, field)).toBe(
-            `${AT} gives its ${field} "${word}" alone, ${RULE} { gdpr: …, second: … }`,
+            `${AT} gives its ${field} "${word}" alone, ${RULE} ${each}`,
           );
           for (const named of [{}, { gdpr: value }]) {
             expect(refusal({ ...named, otherwise: value }, undefined, field)).toBe(
-              `${AT} gives otherwise "${word}" for its ${field}, ${RULE} { gdpr: …, second: … }`,
+              `${AT} gives otherwise "${word}" for its ${field}, ${RULE} ${each}`,
             );
           }
           expect(given({ gdpr: value, second: value }, undefined, field)).toEqual([value, value]);
@@ -249,18 +251,23 @@ describe("givenEachLaw", () => {
 
     it("asks it of a law that has such a notion alone too, and of what is no word", () => {
       expect(refusal({ authority: "law" }, [gdpr, third], "criminal")).toBe(
-        `${AT} gives its criminal "law" alone, ${RULE} { gdpr: … }`,
+        `${AT} gives its criminal "law" alone, ${RULE} { gdpr: { … } }`,
       );
       expect(refusal({}, undefined, "criminal")).toBe(
-        `${AT} gives its criminal alone, ${RULE} { gdpr: …, second: … }`,
+        `${AT} gives its criminal alone, ${RULE} { gdpr: { … }, second: { … } }`,
       );
       expect(refusal(null, undefined, "erasureExemption")).toBe(
         `${AT} gives its erasureExemption alone, ${RULE} { gdpr: …, second: … }`,
       );
       expect(refusal({ gdpr: {}, otherwise: undefined }, undefined, "criminal")).toBe(
-        `${AT} gives otherwise for its criminal, ${RULE} { gdpr: …, second: … }`,
+        `${AT} gives otherwise for its criminal, ${RULE} { gdpr: { … }, second: { … } }`,
       );
       expect(given(undefined, undefined, "criminal")).toEqual([undefined, undefined]);
+      // The word without its object is no condition, which is each law's to refuse.
+      expect(given("public-health", undefined, "special")).toEqual([
+        "public-health",
+        "public-health",
+      ]);
       // No law has such a notion, so none is there to name.
       expect(
         given({ authority: "law" }, [third, lawSaying("fifth", { fields: [] })], "criminal"),

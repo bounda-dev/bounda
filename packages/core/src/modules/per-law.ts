@@ -349,10 +349,19 @@ type UnderSeveralLaws<
   _Says extends string = Write<Laws, Field>,
 > = Every | EachLaw<Laws[number], Field> | Otherwise<Laws, Field>;
 
+// What a field whose every value rests on one law takes. The second member takes nothing: beside it
+// the compiler reads a word given alone as that word, never as any `string`, so that the generated
+// check, which reads no store's options, can quote it. `_Says` is there to be printed.
+type UnderEachName<
+  Has extends readonly PrivacyLaw[],
+  Field extends AskedField,
+  _Says extends string = WriteEach<Has, Field>,
+> = EachLaw<Has[number], Field, _Says> | (Field extends SafeguardAt ? never : NoSafeguard<_Says>);
+
 // Where one law of several has such a notion.
 type UnderOneOfThem<Has extends readonly PrivacyLaw[], Field extends AskedField> =
   Written<Field> extends NormField
-    ? EachLaw<Has[number], Field, WriteEach<Has, Field>>
+    ? UnderEachName<Has, Field>
     : AdmitsForOthers<Has[number], Field> | Named<Has[number], Field>;
 
 /**
@@ -369,7 +378,7 @@ export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends AskedField>
         ? Admits<Has[0], Field>
         : UnderOneOfThem<Has, Field>
       : Written<Field> extends NormField
-        ? EachLaw<Has[number], Field, WriteEach<Has, Field>>
+        ? UnderEachName<Has, Field>
         : UnderSeveralLaws<Has, Field>
     : never;
 
