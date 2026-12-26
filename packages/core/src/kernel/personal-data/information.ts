@@ -3,7 +3,7 @@ import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
 } from "../../adapter/storage/personal-key-store.ts";
-import { decisionUnderLaws, type Law, underLaws } from "../laws/law.ts";
+import { decisionUnderLaws, type Law, statedUnder } from "../laws/law.ts";
 import type { Keeping } from "./accepted-declaration.ts";
 import { formatRetention, type PersonalCategories } from "./categories.ts";
 import type { ExportedCategory, PersonalDataExport } from "./export.ts";
@@ -78,7 +78,7 @@ export const personalDataInformation: PersonalDataInformationFunction = ({
       held: theirs.length > 0,
       keptUntil: live.length === 0 ? null : instant(until),
       restrictedUntil: instant(kept.length === 0 ? null : Math.max(...kept)),
-      laws: underLaws(laws, (law) => law.category(category)),
+      laws: statedUnder<"category">(laws, (law) => law.category(category)),
     };
   }
   const held = new Set(keys.map(({ category }) => category));
@@ -86,10 +86,7 @@ export const personalDataInformation: PersonalDataInformationFunction = ({
     decision.categories.some((category) => held.has(category)),
   );
   return {
-    laws: underLaws(laws, ({ rights, withheld }) => ({
-      rights: rights({ categories, decisions }),
-      withheld,
-    })),
+    laws: statedUnder<"export">(laws, (law) => law.export({ categories, decisions })),
     categories: exported,
     automatedDecisions: decisions.map((decision) => decisionUnderLaws(laws, decision)),
   };

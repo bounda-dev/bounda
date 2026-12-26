@@ -1194,7 +1194,7 @@ export interface LawSayingFunction {
 // A law for tests under a name of its own: it reads and tells what the GDPR does of what the
 // declaration gives it, but for what it is given to say.
 export const lawSaying: LawSayingFunction = (name, said) =>
-  lawOf(name, { ...gdprReading, ...said });
+  lawOf(name as "gdpr", { ...gdprReading, ...said });
 
 // A law for tests of an app under two: it requires nothing kept, lets nothing outlive a forgetting
 // and gives no objection.

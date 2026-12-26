@@ -1,4 +1,4 @@
-import type { GdprSpecialCategories } from "../../modules/gdpr.ts";
+import type { GdprSpecialCategories, GdprWithholding } from "../../modules/gdpr.ts";
 import type { ErasureExemption } from "../../modules/personal-data.ts";
 import {
   SPECIAL_CATEGORY_KINDS,
@@ -35,6 +35,8 @@ const specialOf = ({ holds, special }: CategoryUnder<GdprValues>): GdprSpecialCa
     : { kinds: [first, ...rest], condition: special.condition };
 };
 
+const WITHHELD: readonly GdprWithholding[] = [{ reason: "rights-of-others", article: "15(4)" }];
+
 // What the GDPR says, for the law of any name that says the same of what it is given: `gdpr`, and
 // the laws Bounda's own tests bring beside it.
 export const gdprReading: GdprReading = {
@@ -63,9 +65,8 @@ export const gdprReading: GdprReading = {
   placement: gdprPlacement,
   keepsUnderSafeguard: gdprKeepsUnderSafeguard,
   store: (storage, store) => ({ transfer: storeTransfer(storage, store) }),
-  rights: gdprRights,
-  withheld: [{ reason: "rights-of-others", article: "15(4)" }],
-  record: "30",
+  export: (held) => ({ rights: gdprRights(held), withheld: WITHHELD }),
+  record: { article: "30", withheld: WITHHELD },
   findings: [
     "unclassified",
     "looks-personal",
@@ -77,4 +78,4 @@ export const gdprReading: GdprReading = {
   ],
 };
 
-export const gdpr: Law = lawOf("gdpr", gdprReading);
+export const gdpr: Law<"gdpr"> = lawOf("gdpr", gdprReading);

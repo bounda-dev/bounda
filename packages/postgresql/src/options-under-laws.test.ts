@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 const REPO = join(import.meta.dirname, "../../..");
@@ -82,7 +82,10 @@ beforeAll(async () => {
     );
   });
   // Each error starts with where it is, the lines that go deeper indented under it.
-  errors = output.split(/\r?\n/).filter((line) => line !== "" && !line.startsWith(" "));
+  // Core's own sources, which the check brings with it, hold no statement of the second law.
+  errors = output
+    .split(/\r?\n/)
+    .filter((line) => /^\S/.test(line) && line.includes(basename(directory)));
 }, 120_000);
 
 afterAll(() => rm(directory, { recursive: true, force: true }));

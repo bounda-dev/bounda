@@ -5,7 +5,7 @@ import type {
   DisclosedPersonRecipient,
   PersonRecipient,
 } from "../../modules/recipient.ts";
-import { underLaws } from "../laws/law.ts";
+import { statedUnder } from "../laws/law.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { PersonalCategories, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
@@ -108,7 +108,9 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
           status: "declared",
           categories: [...declared.categories].sort(byText).map((name) => ({
             name: name as StoredCategoryName,
-            laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
+            laws: statedUnder<"recipientCategory">(categories.laws, (law) =>
+              law.recipientCategory(categories.of(name)),
+            ),
           })),
           firstDisclosedAt: null,
           lastDisclosedAt: null,
@@ -180,7 +182,9 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       persons,
       categories: [...named.keys()].sort(byText).map((name) => ({
         name: name as StoredCategoryName,
-        laws: underLaws(categories.laws, (law) => law.recipientCategory(categories.of(name))),
+        laws: statedUnder<"recipientCategory">(categories.laws, (law) =>
+          law.recipientCategory(categories.of(name)),
+        ),
         persons: named.get(name) as number,
       })),
     }))

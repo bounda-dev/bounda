@@ -36,7 +36,7 @@ export interface GdprValues {
   readonly erasureExemption: DeclaredErasureExemption | null;
 }
 
-export type GdprReading = LawReading<GdprValues, AutomatedDecisionGround>;
+export type GdprReading = LawReading<"gdpr", GdprValues, AutomatedDecisionGround>;
 
 interface GroundArgs {
   // What the category gives as its `special` or its `criminal`.

@@ -16,7 +16,7 @@ import type {
   PersonRecipient,
   UndisclosedPersonRecipient,
 } from "../../modules/recipient.ts";
-import { type Law, saidUnder, underLaws } from "../laws/law.ts";
+import { type Law, saidUnder, statedUnder } from "../laws/law.ts";
 import type { PersonalCategories, StoredCategoryName } from "../personal-data/categories.ts";
 import type { RecipientStatus } from "../status.ts";
 import { presumedOf, presumedOfMany } from "./addressing.ts";
@@ -156,7 +156,9 @@ const recipientsFrom = ({
   const concerned = (names: Iterable<string>): PersonRecipient["categories"] =>
     [...new Set(names)].sort().map((name) => ({
       name: name as StoredCategoryName,
-      laws: underLaws(asked, (law) => law.recipientCategory(categories.of(name))),
+      laws: statedUnder<"recipientCategory">(asked, (law) =>
+        law.recipientCategory(categories.of(name)),
+      ),
     }));
   const declared = ({ port, implementation }: RecipientAddress): boolean =>
     recipients.byPort[port]?.implementations.has(implementation) === true;

@@ -7,7 +7,7 @@ import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { DispatchOutcome } from "../../adapter/storage/idempotency-store.ts";
 import type { CausationContext, EventMetadata } from "../../contracts/metadata.ts";
 import type { TenantExportAccess } from "../../modules/audit.ts";
-import type { GdprRecipientCategory } from "../../modules/gdpr.ts";
+import type { AppLawStatements } from "../../modules/law-statements.ts";
 import type {
   PersonalCategoryName,
   ProcessingRestriction,
@@ -164,7 +164,7 @@ export interface TenantExportForgottenRecipient
    */
   readonly categories: readonly {
     readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-    readonly laws: { readonly gdpr: GdprRecipientCategory };
+    readonly laws: AppLawStatements<"recipientCategory">;
     readonly persons: number;
   }[];
 }

@@ -4,7 +4,10 @@ import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { lawSaying } from "../test-support.ts";
 import { gdprReading } from "./gdpr.ts";
 import type { GdprReading } from "./gdpr-declaration.ts";
-import { decisionUnderLaws, lawOf } from "./law.ts";
+import { decisionUnderLaws, lawOf, statedUnder } from "./law.ts";
+
+// The name of a law Bounda does not admit.
+const NAME = "own" as "gdpr";
 
 const fallback: DeclaredPersonalCategory = {
   ...buildPersonalCategories({ module: undefined, retention: null }).default,
@@ -44,7 +47,7 @@ const asked = () => {
       handed[key] = args;
       return (gdprReading[key] as (...given: unknown[]) => unknown)(...args);
     };
-  const law = lawOf("own", {
+  const law = lawOf(NAME, {
     ...gdprReading,
     readDecision: noting("readDecision") as GdprReading["readDecision"],
     keeps: noting("keeps") as GdprReading["keeps"],
@@ -54,14 +57,14 @@ const asked = () => {
     category: noting("category") as GdprReading["category"],
     decision: noting("decision") as GdprReading["decision"],
     recipientCategory: noting("recipientCategory") as GdprReading["recipientCategory"],
-    rights: noting("rights") as GdprReading["rights"],
+    export: noting("export") as GdprReading["export"],
   });
   return { law, handed };
 };
 
 describe("lawOf", () => {
   it("is the reading under the name it is given", () => {
-    const law = lawOf("own", gdprReading);
+    const law = lawOf(NAME, gdprReading);
     expect(law.name).toBe("own");
     expect(law).toMatchObject({
       fields: gdprReading.fields,
@@ -69,7 +72,6 @@ describe("lawOf", () => {
       readCategory: gdprReading.readCategory,
       recipient: gdprReading.recipient,
       store: gdprReading.store,
-      withheld: gdprReading.withheld,
       record: gdprReading.record,
       findings: gdprReading.findings,
     });
@@ -107,19 +109,36 @@ describe("lawOf", () => {
     const { under: _none, ...bare } = fallback;
     const defaulted = { ...bare, ...gdprReading.undeclared };
     expect(handed.readDecision).toEqual([{ ...args, categories: [seen, defaulted] }]);
-    law.rights({
+    law.export({
       categories: { all: [category, fallback], declared: [category] },
       decisions: [decision],
     });
-    expect(handed.rights).toEqual([
+    expect(handed.export).toEqual([
       { categories: { all: [seen, defaulted], declared: [seen] }, decisions: [decided] },
     ]);
   });
 });
 
+describe("statedUnder", () => {
+  it("is what each law says in its own words, by its name", () => {
+    const other = lawSaying("other", { record: { article: "5", withheld: [] } });
+    expect(
+      statedUnder<"record">([lawOf(NAME, gdprReading), other], ({ record }) => record),
+    ).toEqual({
+      own: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
+      other: { article: "5", withheld: [] },
+    });
+    expect(
+      statedUnder<"recipientCategory">([other], (law) => law.recipientCategory(category)),
+    ).toEqual({
+      other: { basis: "legal-obligation" },
+    });
+  });
+});
+
 describe("decisionUnderLaws", () => {
   it("tells a decision with what each law says of it, without what the declaration gave them", () => {
-    const told = decisionUnderLaws([lawOf("own", gdprReading), lawSaying("other", {})], decision);
+    const told = decisionUnderLaws([lawOf(NAME, gdprReading), lawSaying("other", {})], decision);
     expect(told).toEqual({
       ...made,
       laws: {

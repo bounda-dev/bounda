@@ -7,7 +7,8 @@ import type {
 } from "../adapter/storage/subscriber-failure-store.ts";
 import type { ResolvedConfig } from "../config/types.ts";
 import type { Logger } from "../contracts/logger.ts";
-import type { CountryCode, GdprRecipient } from "../modules/recipient.ts";
+import type { AppLawStatements } from "../modules/law-statements.ts";
+import type { CountryCode } from "../modules/recipient.ts";
 import type { AppLag, PersonalDataBackfillLag } from "./app.ts";
 import type { DeadLetterRetention, DeadLetterRetentionStatus } from "./dead-letters/retention.ts";
 import type {
@@ -211,7 +212,7 @@ export interface RecipientStatus {
       /**
        * What each law the app declares says of it.
        */
-      readonly laws: { readonly gdpr: GdprRecipient };
+      readonly laws: AppLawStatements<"recipient">;
     } | null;
     readonly categories: readonly string[];
   } | null;

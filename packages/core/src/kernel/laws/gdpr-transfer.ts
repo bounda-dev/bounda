@@ -69,11 +69,11 @@ const OTHER_SAFEGUARDS: readonly TransferSafeguard[] = TRANSFER_SAFEGUARDS.filte
   (safeguard) => !PARTIAL_SAFEGUARDS.has(safeguard),
 );
 
-type TakesSafeguard = LawReading<unknown, unknown>["takesSafeguard"];
+type TakesSafeguard = LawReading<"gdpr", unknown, unknown>["takesSafeguard"];
 
 export const gdprTakesSafeguard: TakesSafeguard = (country) => !isAdequate(regimeIn(country));
 
-type ReadRecipient = LawReading<unknown, unknown>["recipient"];
+type ReadRecipient = LawReading<"gdpr", unknown, unknown>["recipient"];
 
 export const gdprRecipient: ReadRecipient = ({ kind, country, safeguard, fail }) => {
   if (!RECIPIENT_KINDS.includes(kind as RecipientKind)) {

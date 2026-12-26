@@ -1,6 +1,6 @@
 import type { ResolvedConfig } from "../../config/types.ts";
 import type { Law, PlacedStore } from "../laws/law.ts";
-import { saidOfStore } from "../laws/store-safeguard.ts";
+import { storeStatements } from "../laws/store-statements.ts";
 import type { ExportedStore } from "./export.ts";
 
 export interface TransferredStoresArgs {
@@ -23,9 +23,7 @@ export const transferredStores: TransferredStoresFunction = ({ config, laws, per
     placed: PlacedStore,
   ): ExportedStore[] => {
     const { location } = placed;
-    const said = saidOfStore({ laws, storage: config.storage, store: placed }, (law, own) =>
-      law.store(config.storage, own),
-    );
+    const said = storeStatements({ laws, storage: config.storage, store: placed });
     return location === undefined || Object.values(said).every(({ transfer }) => transfer === null)
       ? []
       : [{ store, readModel, location, laws: said }];

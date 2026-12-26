@@ -8,8 +8,8 @@ import type {
   TenantForgottenEvent,
 } from "./bounda-events.ts";
 import type { LegalRegime } from "./data-location.ts";
-import type { GdprRecipientCategory } from "./gdpr.ts";
 import type { PrivacyLaw } from "./law.ts";
+import type { AppLawStatements, LawStatements } from "./law-statements.ts";
 import type {
   Admits,
   AskedField,
@@ -965,21 +965,21 @@ export interface GdprRecipient {
   readonly transfer: RecipientTransfer | null;
 }
 
+type SaidOfRecipient = { readonly [Law in PrivacyLaw]?: LawStatements[Law]["recipient"] };
+
 /**
  * What each law the app declared when it disclosed data says of the recipient, by the law's name,
  * kept as it was then. A law the disclosure does not name is one the app declared after it; one
  * whose `transfer` is `null` found no transfer in it.
  */
-export interface RecipientLaws {
-  readonly gdpr?: GdprRecipient;
-}
+export interface RecipientLaws extends SaidOfRecipient {}
 
 /**
  * What each law the project registers says of a recipient as its declaration reads now, by the
  * law's name: every one of them, since the declaration answers them all.
  */
 export type DeclaredRecipientLaws = {
-  readonly [Law in AppLaws[number] & keyof RecipientLaws]: NonNullable<RecipientLaws[Law]>;
+  readonly [Law in AppLaws[number]]: LawStatements[Law]["recipient"];
 };
 
 interface ListedRecipient {
@@ -998,7 +998,7 @@ interface ListedRecipient {
    */
   readonly categories: readonly {
     readonly name: PersonalCategoryName | RetiredPersonalCategoryName;
-    readonly laws: { readonly gdpr: GdprRecipientCategory };
+    readonly laws: AppLawStatements<"recipientCategory">;
   }[];
   /**
    * `false` for a recipient whose port or implementation the app no longer has, kept since data

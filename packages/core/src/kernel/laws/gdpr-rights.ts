@@ -40,7 +40,11 @@ const reaching = (
 const optional = (right: ExportedRight & { readonly categories: readonly string[] }) =>
   right.categories.length === 0 ? [] : [right];
 
-export const gdprRights: GdprReading["rights"] = ({ categories, decisions }) => {
+export interface GdprRightsFunction {
+  (...args: Parameters<GdprReading["export"]>): readonly ExportedRight[];
+}
+
+export const gdprRights: GdprRightsFunction = ({ categories, decisions }) => {
   const intervention = [
     ...new Set(
       decisions.filter(({ ground }) => ground !== "law").flatMap((decision) => decision.categories),

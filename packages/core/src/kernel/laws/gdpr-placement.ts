@@ -28,7 +28,7 @@ const OTHER_SAFEGUARDS = STORE_SAFEGUARDS.filter((safeguard) => !PARTIAL.has(saf
 const isStoreSafeguard = (value: unknown): value is StoreSafeguard =>
   STORE_SAFEGUARDS.some((safeguard) => safeguard === value);
 
-type ReadStoreSafeguard = LawReading<unknown, unknown>["storeSafeguard"];
+type ReadStoreSafeguard = LawReading<"gdpr", unknown, unknown>["storeSafeguard"];
 
 export const gdprStoreSafeguard: ReadStoreSafeguard = ({ path, safeguard }) => {
   if (safeguard === undefined || isStoreSafeguard(safeguard)) return;
@@ -48,14 +48,14 @@ const regimeText = (regime: LegalRegime): string =>
       ? "anywhere in the world"
       : `in the country ${regime}`;
 
-type KeepsUnderSafeguard = LawReading<unknown, unknown>["keepsUnderSafeguard"];
+type KeepsUnderSafeguard = LawReading<"gdpr", unknown, unknown>["keepsUnderSafeguard"];
 
 export const gdprKeepsUnderSafeguard: KeepsUnderSafeguard = (storage, location) => {
   const regime = regimeOf(location);
   return regime !== regimeOf(storage) && !isAdequate(regime);
 };
 
-type ReadPlacement = LawReading<unknown, unknown>["placement"];
+type ReadPlacement = LawReading<"gdpr", unknown, unknown>["placement"];
 
 export const gdprPlacement: ReadPlacement = ({ path, storage, location, safeguard, fix }) => {
   const home = regimeOf(storage);
