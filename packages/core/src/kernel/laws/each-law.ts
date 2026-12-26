@@ -63,8 +63,7 @@ const ONE_LAW = `which ${RESTS_ON_ONE_LAW} and answers for no other`;
  * value's own key is missing.
  * Throws `ConfigurationError`, under two laws or more, for a value given alone, or as `otherwise`,
  * that rests on a rule or a contract of one law; for one per law while the app is under one; and
- * for one that is
- * also given alone, names a law the app is not under or one that has no such notion, names none,
+ * for one that is also given alone, names a law the app is not under or one that has no such notion, names none,
  * leaves a law unanswered, by leaving it out or by giving `undefined` for it, or gives an
  * `otherwise` beside no law or that answers for none, which the types would have refused.
  */

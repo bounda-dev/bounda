@@ -674,8 +674,10 @@ type RecipientByCountry<Laws extends readonly PrivacyLaw[]> =
 
 // A recipient nothing declares, since none is in `never`, as the stores' own: it takes any safeguard,
 // so that the compiler tells the recipients apart by `country` before it says what is wrong with the
-// one given: `recipient-errors.test.ts` pins it.
-interface Unwritable<Laws extends readonly PrivacyLaw[]> {
+// one given: `recipient-errors.test.ts` pins it. It has every field of the others, or none could be
+// read of a recipient.
+interface Unwritable<Laws extends readonly PrivacyLaw[]> extends Omit<RecipientIdentity, "kind"> {
+  readonly kind: PerLaw<Laws, "kind">;
   readonly country: never;
   readonly safeguard?: string | { readonly [Key in Laws[number] | "otherwise"]?: unknown };
 }
@@ -690,9 +692,9 @@ type TakenSomewhere<Laws extends readonly PrivacyLaw[]> =
  * the generator's `Port.Recipient` is: its `kind` takes what those laws admit, alone and, under two
  * laws or more, one per law, under each law's name, where `otherwise` answers for the laws not named.
  * Its `safeguard` is alone under one law, and always one per law, never `otherwise`, under two or
- * more, since each rests on a contract or a rule of one law. A law is given a `safeguard` where it takes one: in a country outside its
- * territory that it does not take for adequate as a whole. Under the GDPR alone it is
- * `RecipientDeclaration`.
+ * more, since each rests on a contract or a rule of one law. A law is given a `safeguard` where it
+ * takes one: in a country outside its territory that it does not take for adequate as a whole.
+ * Under the GDPR alone it is `RecipientDeclaration`.
  */
 export type AppRecipientDeclaration = RecipientDeclarationUnder<AppLaws>;
 

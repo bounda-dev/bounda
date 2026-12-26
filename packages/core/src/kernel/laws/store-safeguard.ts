@@ -74,19 +74,22 @@ export interface SaidOfStoreFunction {
   ): { readonly [Name in PrivacyLaw]: Told };
 }
 
-// Each law told of a store with the safeguard the store gives that law, as the start reads it:
-// the one under its name, the one `otherwise` gives or the one given alone, never those of the
-// other laws, and under several none where both locations are known and it takes none. It refuses
-// nothing: the start judged every store in force, and nothing judges a former one, which may give
-// one per law from when the app was under several.
+// Each law told of a store with the safeguard the store gives that law. Under several, the one under
+// its name alone, and none where both locations are known and it takes none: one given alone or as
+// `otherwise` rests on a rule or a contract of a law nobody named. It refuses nothing: the start
+// judged every store in force, and nothing judges a former one, which may give one alone from when
+// the app was under one law, or one per law from when it was under several.
 export const saidOfStore: SaidOfStoreFunction = ({ laws, storage, store }, tell) => {
   const { location, safeguard: given } = store;
   const where = storage.location;
   const own = (law: Law): unknown => {
-    const placed = laws.length > 1 && location !== undefined && where !== undefined;
-    if (placed && !law.keepsUnderSafeguard(where, location)) return undefined;
+    const named = isRecord(given) ? given[law.name] : undefined;
+    if (laws.length > 1) {
+      const placed = location !== undefined && where !== undefined;
+      return placed && !law.keepsUnderSafeguard(where, location) ? undefined : named;
+    }
     if (!isRecord(given)) return given;
-    return law.name in given ? given[law.name] : given[OTHERWISE];
+    return law.name in given ? named : given[OTHERWISE];
   };
   return underLaws(laws, (law) => tell(law, { location, safeguard: own(law) }));
 };

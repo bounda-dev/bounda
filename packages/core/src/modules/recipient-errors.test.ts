@@ -153,11 +153,19 @@ const AS_TYPED = TAKEN_UNDER_TWO.map(
     `export type ${name}Typed = Expect<NamesRecipient<"customer.mailer.${name}", { readonly recipient: typeof ${name} }>>;`,
 ).join("\n");
 
+// What an app reads of a recipient whose country it does not know.
+const READ = `
+export const nameRead = (recipient: Recipient): string => recipient.name;
+export const kindRead: Recipient["kind"] = { gdpr: "processor", second: "service-provider" };
+export const formerlyRead = (recipient: Recipient): readonly string[] => recipient.formerly ?? [];
+export const kindReadWrong: Recipient["kind"] = "processor";
+`;
+
 const UNDER_NONE = { ungiven: UNDER_ONE.ungiven, given: UNDER_ONE.given };
 
 const PROJECTS = {
   one: { "declared.ts": cases(UNDER_ONE) },
-  two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}` },
+  two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
   none: { "registered.ts": NONE, "declared.ts": `${cases(UNDER_NONE)}\n${REGISTERED}` },
   anything: { "registered.ts": ANYTHING, "declared.ts": cases(UNDER_NONE) },
 } as const;
@@ -506,11 +514,20 @@ describe("what the compiler says of a recipient under two laws", () => {
 
   it("says nothing of a recipient that gives each law what it takes in its country", () => {
     expect([...(errors.get("two")?.keys() ?? [])].sort()).toEqual(
-      Object.keys(UNDER_TWO)
-        .filter((name) => !TAKEN_UNDER_TWO.includes(name))
-        .flatMap((name) => [name, `${name}Checked`])
-        .sort(),
+      [
+        "kindReadWrong",
+        ...Object.keys(UNDER_TWO)
+          .filter((name) => !TAKEN_UNDER_TWO.includes(name))
+          .flatMap((name) => [name, `${name}Checked`]),
+      ].sort(),
     );
+  });
+
+  it("reads what every recipient has, wherever it is", () => {
+    for (const name of ["nameRead", "kindRead", "formerlyRead"]) {
+      expect(said("two", name)).toBeUndefined();
+    }
+    expect(said("two", "kindReadWrong")).toHaveLength(1);
   });
 });
 

@@ -204,17 +204,29 @@ describe("saidOfStore", () => {
 
   it("tells each law of the store with the safeguard the store gives it", () => {
     expect(
-      given({ location: "in", safeguard: { gdpr: "certification", otherwise: "treaty" } }),
+      given({ location: "in", safeguard: { gdpr: "certification", second: "treaty" } }),
     ).toEqual({ gdpr: "certification", second: "treaty" });
-    expect(given({ location: "in", safeguard: "standard-contractual-clauses" })).toEqual({
-      gdpr: "standard-contractual-clauses",
-      second: "standard-contractual-clauses",
-    });
-    expect(given({ location: "us", safeguard: "data-privacy-framework" })).toEqual({
+    expect(given({ location: "us", safeguard: { gdpr: "data-privacy-framework" } })).toEqual({
       gdpr: "data-privacy-framework",
       second: null,
     });
     expect(given({ location: "de" })).toEqual({ gdpr: null, second: null });
+  });
+
+  it.each([
+    ["both are placed", { location: "in" }, { location: "eu" }],
+    ["the storage is not", { location: "in" }, {}],
+    ["the store is not", {}, { location: "eu" }],
+  ])("tells no law of several of a safeguard that names none, where %s", (_, store, storage) => {
+    // A word both laws have: nothing says whose clauses were signed.
+    const word = "standard-contractual-clauses";
+    expect(given({ ...store, safeguard: word }, both, storage)).toEqual({
+      gdpr: null,
+      second: null,
+    });
+    expect(
+      given({ ...store, safeguard: { gdpr: "certification", otherwise: word } }, both, storage),
+    ).toEqual({ gdpr: "certification", second: null });
   });
 
   it("refuses nothing, since nothing judges a former store: it is told as it is declared", () => {
@@ -239,21 +251,14 @@ describe("saidOfStore", () => {
     }
   });
 
-  it("gives one law the word the store declares, and each what it declares where nothing tells a transfer", () => {
+  it("gives one law the word the store declares, wherever it is", () => {
     expect(given({ location: "in", safeguard: "certification" }, [gdpr])).toEqual({
       gdpr: "certification",
     });
     expect(given({ location: "de", safeguard: "certification" }, [gdpr])).toEqual({
       gdpr: "certification",
     });
-    expect(given({ safeguard: "certification" })).toEqual({
-      gdpr: "certification",
-      second: "certification",
-    });
-    expect(given({ location: "in", safeguard: "treaty" }, both, {})).toEqual({
-      gdpr: "treaty",
-      second: "treaty",
-    });
+    expect(given({ safeguard: "certification" }, [gdpr])).toEqual({ gdpr: "certification" });
   });
 
   const EACH = { gdpr: "certification", second: "treaty" };
@@ -265,13 +270,6 @@ describe("saidOfStore", () => {
   ])("gives a law its own, never the other laws', where %s", (_, store, storage) => {
     expect(given(store, both, storage)).toEqual(EACH);
     const { safeguard: __, ...placed } = store;
-    expect(
-      given(
-        { ...placed, safeguard: { gdpr: "certification", otherwise: "treaty" } },
-        both,
-        storage,
-      ),
-    ).toEqual(EACH);
     // A law the store names nothing for is given none.
     expect(given({ ...placed, safeguard: { gdpr: "certification" } }, both, storage)).toEqual({
       gdpr: "certification",
