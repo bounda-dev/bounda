@@ -965,20 +965,22 @@ export interface GdprRecipient {
   readonly transfer: RecipientTransfer | null;
 }
 
+type SaidOfRecipient = { readonly [Law in PrivacyLaw]?: LawStatements[Law]["recipient"] };
+
 /**
  * What each law the app declared when it disclosed data says of the recipient, by the law's name,
  * kept as it was then. A law the disclosure does not name is one the app declared after it; one
  * whose `transfer` is `null` found no transfer in it.
  */
-export type RecipientLaws = {
-  readonly [Law in PrivacyLaw]?: LawStatements[Law]["recipient"];
-};
+export interface RecipientLaws extends SaidOfRecipient {}
 
 /**
  * What each law the project registers says of a recipient as its declaration reads now, by the
  * law's name: every one of them, since the declaration answers them all.
  */
-export type DeclaredRecipientLaws = AppLawStatements<"recipient">;
+export type DeclaredRecipientLaws = {
+  readonly [Law in AppLaws[number]]: LawStatements[Law]["recipient"];
+};
 
 interface ListedRecipient {
   /**
