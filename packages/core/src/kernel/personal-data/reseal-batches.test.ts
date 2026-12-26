@@ -831,7 +831,7 @@ describe("resealing a value past its days when its field moved", () => {
 
   // The nickname of c-1 in an event, a scheduled command and a dead letter, sealed in `default`,
   // whose days were over when the database accepted the field in `profile`. What the batch notes on
-  // the key is refused past its transaction, which fails to commit unless `commits`.
+  // the key is refused outside its transaction, which fails to commit unless `commits`.
   // On SQLite, whose transactions read what they wrote, as the batch does of a command.
   const overdue = async (commits: boolean) => {
     const storage = await createNodeSqliteAdapter().adapter.createStorage();
@@ -911,6 +911,12 @@ describe("resealing a value past its days when its field moved", () => {
     });
     const stopping: Storage = {
       ...storage,
+      personalKeys: {
+        ...storage.personalKeys,
+        noteEnded: async () => {
+          throw new Error("the process stopped");
+        },
+      },
       transact: (work) => {
         let over = false;
         return storage
