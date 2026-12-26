@@ -118,12 +118,16 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
    * the law does not admit, which the types would have refused.
    */
   readonly readCategory: (args: ReadCategoryArgs) => Values;
+  // Whether it asks a decision on those categories for its ground.
+  readonly takesGround: (categories: readonly CategoryUnder<Values>[]) => boolean;
   // As `readCategory`, of an automated decision's ground.
   readonly readDecision: (args: ReadDecisionArgs<CategoryUnder<Values>>) => Ground;
   readonly keeps: (category: CategoryUnder<Values>) => KeptUnderLaw;
   // Why the law has the category end whatever keeps it, as a consent withdrawn does, in words that
   // follow the law's name; `null` when nothing does.
   readonly ends: (category: CategoryUnder<Values>) => string | null;
+  // The bases an objection under article 21(1) is weighed on, as a declaration names them.
+  readonly weighed: readonly string[];
   // Whether an objection the law gives the person reaches the category.
   readonly objectable: (category: CategoryUnder<Values>) => boolean;
   // Whether such an objection is weighed for it, so that it can be held while it is.
@@ -160,6 +164,9 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
     args: ExportArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
   ) => LawStatements[Name]["export"];
   readonly record: LawStatements[Name]["record"];
+  // What data kept in an unknown place may have been transferred out of, with the article that asks
+  // the record to say so.
+  readonly transferred: string;
   readonly findings: readonly InventoryFindingKind[];
 }
 
@@ -173,9 +180,11 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly norms: LawNorms;
   readonly undeclared: unknown;
   readonly readCategory: (args: ReadCategoryArgs) => unknown;
+  readonly takesGround: (categories: readonly DeclaredPersonalCategory[]) => boolean;
   readonly readDecision: (args: ReadDecisionArgs) => unknown;
   readonly keeps: (category: DeclaredPersonalCategory) => KeptUnderLaw;
   readonly ends: (category: DeclaredPersonalCategory) => string | null;
+  readonly weighed: readonly string[];
   readonly objectable: (category: DeclaredPersonalCategory) => boolean;
   readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
   readonly category: (category: DeclaredPersonalCategory) => LawStatements[Name]["category"];
@@ -191,6 +200,9 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly store: (storage: PlacedStore, store: PlacedStore) => LawStatements[Name]["store"];
   readonly export: (args: ExportArgs) => LawStatements[Name]["export"];
   readonly record: LawStatements[Name]["record"];
+  // What data kept in an unknown place may have been transferred out of, with the article that asks
+  // the record to say so.
+  readonly transferred: string;
   readonly findings: readonly InventoryFindingKind[];
 }
 
@@ -218,6 +230,7 @@ export const lawOf: LawOfFunction = <Name extends PrivacyLaw, Values, Ground>(
   return {
     ...reading,
     name,
+    takesGround: (categories) => reading.takesGround(categories.map(seen)),
     readDecision: ({ categories, ...args }) =>
       reading.readDecision({ ...args, categories: categories.map(seen) }),
     keeps: (category) => reading.keeps(seen(category)),
@@ -260,7 +273,10 @@ export interface StatedUnderFunction {
 export const statedUnder: StatedUnderFunction = <Subject extends LawSubject>(
   laws: readonly Law[],
   state: <Name extends PrivacyLaw>(law: Law<Name>) => LawStatements[Name][Subject],
-) => underLaws(laws, state) as AppLawStatements<Subject>;
+) => {
+  const told: object = underLaws(laws, state);
+  return told as AppLawStatements<Subject>;
+};
 
 export interface SaidUnderFunction {
   <Said extends { readonly [Name in PrivacyLaw]?: unknown }>(

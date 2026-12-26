@@ -3,7 +3,7 @@
 "@bounda-dev/cli": minor
 ---
 
-**Under two laws or more, a category's basis, condition, authority and exemption, and a decision's ground, can be given one per law.** Each is a law's word, so `bounda.personal-data.ts` takes it alone, as before, or under each law's name, with `otherwise` for the laws not named: `basis: { gdpr: "legal-obligation", otherwise: "contract" }`. `"gdpr"` is still the only law `laws` admits, so nothing an app declares changes, and nothing the compiler says of it.
+**Under two laws or more, a category's basis, condition, authority and exemption, and a decision's ground, can be given one per law.** Each is a law's word, so `bounda.personal-data.ts` takes it alone, as before, or under each law's name, with `otherwise` for the laws not named: `basis: { gdpr: "legal-obligation", otherwise: "contract" }`. With the GDPR alone nothing an app declares changes, and nothing the compiler says of it.
 
 - The generator's `PersonalData.Categories` and `PersonalData.AutomatedDecisions` now follow the laws the file exports as `laws`: they are `PersonalDataCategoriesOf<…>` and `AutomatedDecisionsOf<…>` of the file, both new. Under one law they are `PersonalDataCategories` and `AutomatedDecisions`, as before. Run `bounda generate`.
 - `PersonalDataCategory`, `PersonalDataCategories`, `AutomatedDecision` and `AutomatedDecisions` are what they were: each value alone.

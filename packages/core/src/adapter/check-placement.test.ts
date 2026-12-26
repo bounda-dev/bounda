@@ -109,19 +109,21 @@ describe("checkPlacement", () => {
   it("refuses laws that name none, which would leave the store unjudged, a law Bounda does not admit, and one named twice", () => {
     expect(() => checkPlacement({ laws: [], ...placed({ location: "us" }, "eu") })).toThrow(
       new ConfigurationError(
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not []',
       ),
     );
     expect(() =>
       checkPlacement({ laws: ["ccpa" as never], ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
-      new ConfigurationError('laws names "ccpa", which Bounda does not admit; it admits "gdpr"'),
+      new ConfigurationError(
+        'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
+      ),
     );
     expect(() =>
       checkPlacement({ laws: "gdpr" as never, ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
       new ConfigurationError(
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not "gdpr"',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not "gdpr"',
       ),
     );
     expect(() =>

@@ -8,7 +8,8 @@ the other two compare the declaration with what the store holds.
 
 ## `bounda personal-data inventory`
 
-Prints the record of processing activities of article 30 of the GDPR, as far as the modules and the
+Prints the record of processing activities each law the app is under asks for, article 30 of the GDPR and
+of the UK GDPR, as far as the modules and the
 configuration say it ([The record of processing activities](/personal-data/processing-record/)).
 
 ```bash
@@ -63,7 +64,7 @@ Complete: every field is classified
 
 | Flag | What it does |
 | --- | --- |
-| `--law <law>` | A law to print the record of, among the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under), instead of every one: `gdpr`, the only one Bounda admits. Give it once for each law |
+| `--law <law>` | A law to print the record of, among the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under), instead of every one: `gdpr` or `uk-gdpr`. Give it once for each law |
 | `--json` | Print it as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it: one record, which says what each law asks under the law's name |
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep. Not with `--json` |
 

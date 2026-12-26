@@ -9,6 +9,15 @@ import type {
 } from "./gdpr.ts";
 import type { PrivacyLaw } from "./law.ts";
 import type { GdprRecipient } from "./recipient.ts";
+import type {
+  UkGdprAutomatedDecision,
+  UkGdprCategory,
+  UkGdprExport,
+  UkGdprRecipientCategory,
+  UkGdprRecord,
+  UkGdprStore,
+} from "./uk-gdpr.ts";
+import type { UkGdprRecipient } from "./uk-transfer.ts";
 
 /**
  * What each privacy law says in what an app reads of its personal data, by the law's name, each law
@@ -26,6 +35,15 @@ export interface LawStatements {
     readonly export: GdprExport;
     readonly record: GdprRecord;
   };
+  readonly "uk-gdpr": {
+    readonly category: UkGdprCategory;
+    readonly decision: UkGdprAutomatedDecision;
+    readonly recipient: UkGdprRecipient;
+    readonly recipientCategory: UkGdprRecipientCategory;
+    readonly store: UkGdprStore;
+    readonly export: UkGdprExport;
+    readonly record: UkGdprRecord;
+  };
 }
 
 // What every law is asked about.
@@ -34,10 +52,12 @@ export type LawSubject = keyof LawStatements[PrivacyLaw];
 /**
  * What the laws the project registers say of one `Subject`, by the law's name: the `laws` of an
  * export, of the record of processing, of a status and of each thing they list. The GDPR's alone
- * when no project is registered.
+ * when no project is registered. `Law` narrows them to some of those laws, as an export asked under
+ * them alone holds them.
  */
 // Through a conditional type, which leaves the object without the alias's name: a hover prints its
 // members.
-export type AppLawStatements<Subject extends LawSubject> = [Subject] extends [never]
-  ? never
-  : { readonly [Law in AppLaws[number]]: LawStatements[Law][Subject] };
+export type AppLawStatements<
+  Subject extends LawSubject,
+  Law extends PrivacyLaw = AppLaws[number],
+> = [Subject] extends [never] ? never : { readonly [Each in Law]: LawStatements[Each][Subject] };

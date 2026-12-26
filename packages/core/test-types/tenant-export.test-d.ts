@@ -17,7 +17,6 @@ import {
   type PersonRecipient,
   type ProcessingRestriction,
   type ReadTenantExportFunction,
-  type RecipientLaws,
   type RetiredPersonalCategoryName,
   readTenantExport,
   type StoredEvent,
@@ -173,7 +172,7 @@ describe("the tenant export", () => {
       readonly implementation: string;
       readonly name: string;
       readonly country: PersonRecipient["country"];
-      readonly laws: RecipientLaws;
+      readonly laws: { readonly gdpr?: GdprRecipient };
       readonly status: "disclosed" | "presumed";
       readonly declared: boolean;
       readonly persons: number;

@@ -159,7 +159,7 @@ interface Lifting {
 }
 
 export interface RestrictProcessingArgs extends RestrictionArgsBase {
-  readonly categories: Pick<PersonalCategories, "of" | "declared">;
+  readonly categories: Pick<PersonalCategories, "of" | "declared" | "laws">;
   /**
    * Where the restriction is recorded before it commits, as a forgetting is.
    */
@@ -719,13 +719,14 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
       (category) => !(known.of(category) as PersonalCategory).pendsObjection,
     );
     if (unweighed.length > 0) {
+      const bases = [...new Set(known.laws.flatMap((law) => law.weighed))];
+      const weighed = `${bases.slice(0, -1).join(", ")} or ${bases.at(-1)}`;
       throw new ValidationError(
-        `restrict holds objection-pending only for what an objection under article 21(1) reaches and is weighed for, on public-task or legitimate-interests and not for direct-marketing (article 18(1)(d)); ${unweighed.join(", ")} ${unweighed.length === 1 ? "is" : "are"} not${categories === null ? ": name the categories the objection reaches" : ""}`,
+        `restrict holds objection-pending only for what an objection under article 21(1) reaches and is weighed for, on ${weighed} and not for direct-marketing (article 18(1)(d)); ${unweighed.join(", ")} ${unweighed.length === 1 ? "is" : "are"} not${categories === null ? ": name the categories the objection reaches" : ""}`,
         [
           {
             path: ["categories"],
-            message:
-              "Expected categories on public-task or legitimate-interests, not for direct-marketing, or default",
+            message: `Expected categories on ${weighed}, not for direct-marketing, or default`,
           },
         ],
       );

@@ -3,6 +3,7 @@ import {
   type LawStatements,
   type PrivacyLaw,
   SPECIAL_CATEGORY_CONDITIONS,
+  type UkPolicyDocument,
 } from "@bounda-dev/core";
 import { formatTransfer } from "./transfer-output.ts";
 
@@ -68,29 +69,48 @@ type Special = NonNullable<LawStatements["gdpr"]["category"]["special"]>;
 const conditionOf = ({ condition }: Special): string =>
   `${condition} (article 9(2)(${String.fromCharCode(97 + SPECIAL_CATEGORY_CONDITIONS.indexOf(condition))}))`;
 
+const withheldFor = (
+  { withheld }: LawStatements["gdpr" | "uk-gdpr"]["record"],
+  reasons: readonly string[],
+): string =>
+  `article ${withheld
+    .filter(({ reason }) => reasons.includes(reason))
+    .map(({ article }) => article)
+    .join(", ")}`;
+
+const exemptionsOf = ({
+  erasureExemptions,
+}: LawStatements["gdpr" | "uk-gdpr"]["category"]): string | null =>
+  erasureExemptions.length === 0
+    ? null
+    : erasureExemptions
+        .map(({ exemption, article }) => `${exemption} (article ${article})`)
+        .join(", ");
+
+const COLUMNS = { basis: "Legal basis", retention: "Time limit for erasure" };
+
+const COMPLETE = {
+  line: "Complete: every field is classified",
+  sentence: "None: every field is classified.",
+};
+
 export const gdprPrinter: LawPrinter<"gdpr"> = {
   record: ({ article }) => ({
     title: `GDPR article ${article}`,
     heading: "Record of processing activities",
     opening: `What the app's code and configuration say for article ${article} of the GDPR. The controller, its representative and data protection officer, and the security measures outside the app are the controller's to add.`,
   }),
-  withheld: ({ withheld }, reasons) =>
-    `article ${withheld
-      .filter(({ reason }) => reasons.includes(reason))
-      .map(({ article }) => article)
-      .join(", ")}`,
-  category: ({ basis, special, criminal, erasureExemptions }) => ({
-    basis: basis ?? "no basis declared",
-    special: special === null ? null : `${special.kinds.join(", ")}, on ${conditionOf(special)}`,
-    criminal: criminal === null ? null : `under ${criminal.authority} (article 10)`,
-    exemptions:
-      erasureExemptions.length === 0
+  withheld: withheldFor,
+  category: (said) => ({
+    basis: said.basis ?? "no basis declared",
+    special:
+      said.special === null
         ? null
-        : erasureExemptions
-            .map(({ exemption, article }) => `${exemption} (article ${article})`)
-            .join(", "),
+        : `${said.special.kinds.join(", ")}, on ${conditionOf(said.special)}`,
+    criminal: said.criminal === null ? null : `under ${said.criminal.authority} (article 10)`,
+    exemptions: exemptionsOf(said),
   }),
-  columns: { basis: "Legal basis", retention: "Time limit for erasure" },
+  columns: COLUMNS,
   headings: {
     special: {
       line: "special categories (article 9)",
@@ -110,13 +130,56 @@ export const gdprPrinter: LawPrinter<"gdpr"> = {
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
   noTransfer: "inside the EEA",
-  complete: {
-    line: "Complete: every field is classified",
-    sentence: "None: every field is classified.",
-  },
+  complete: COMPLETE,
 };
 
-export const LAW_PRINTERS: LawPrinters = { gdpr: gdprPrinter };
+// What a rule is of, the article of the UK GDPR and the paragraph of Schedule 1 it must meet too.
+const restsOn = (article: string, paragraph: string | null): string =>
+  `article ${article}${paragraph === null ? "" : `; DPA 2018, schedule 1, paragraph ${paragraph}`}`;
+
+const documented = (document: UkPolicyDocument | null): string => {
+  if (document === null) return "";
+  return `, with an appropriate policy document${document.exception === null ? "" : `, but for ${document.exception}`}`;
+};
+
+export const ukGdprPrinter: LawPrinter<"uk-gdpr"> = {
+  record: ({ article }) => ({
+    title: `UK GDPR article ${article}`,
+    heading: "Record of processing activities (United Kingdom)",
+    opening: `What the app's code and configuration say for article ${article} of the UK GDPR. The controller, its representative and data protection officer, the appropriate policy documents the conditions below ask for, and the security measures outside the app are the controller's to add.`,
+  }),
+  withheld: withheldFor,
+  category: (said) => ({
+    basis: said.basis ?? "no basis declared",
+    special:
+      said.special === null
+        ? null
+        : `${said.special.kinds.join(", ")}, on ${said.special.condition} (${restsOn(said.special.article, said.special.paragraph)})${documented(said.special.policyDocument)}`,
+    criminal:
+      said.criminal === null
+        ? null
+        : `under ${said.criminal.authority} (${restsOn("10", said.criminal.paragraph)})${documented(said.criminal.policyDocument)}`,
+    exemptions: exemptionsOf(said),
+  }),
+  columns: COLUMNS,
+  headings: {
+    ...gdprPrinter.headings,
+    decidedOn: {
+      line: "special categories (article 22B)",
+      column: "Special categories (article 22B)",
+    },
+  },
+  decision: ({ ground }) => ground ?? "no special categories of data, so no ground asked",
+  store: ({ transfer }) => (transfer === null ? null : formatTransfer(transfer, "provider")),
+  recipient: ({ kind, transfer }) => ({
+    kind,
+    transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
+  }),
+  noTransfer: "inside the UK",
+  complete: COMPLETE,
+};
+
+export const LAW_PRINTERS: LawPrinters = { gdpr: gdprPrinter, "uk-gdpr": ukGdprPrinter };
 
 export interface LawsToldFunction {
   (laws: object): readonly PrivacyLaw[];

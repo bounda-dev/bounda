@@ -121,7 +121,51 @@ export const beyond = asked[1];
 export const anything = (law: any): PersonalDataExportLaws => ["gdpr", "gdpr", law];
 `;
 
+// What an export and a record asked under some of the app's laws hold: those laws, and no other.
+const NARROWED = `
+import type { ExportPersonalData, StreamPersonalData } from "@bounda-dev/core/export";
+import type { PersonalDataInventoryFunction } from "@bounda-dev/core/inventory";
+declare const exportPersonalData: ExportPersonalData;
+declare const streamPersonalData: StreamPersonalData;
+declare const inventory: PersonalDataInventoryFunction;
+declare const project: Omit<Parameters<PersonalDataInventoryFunction>[0], "laws">;
+declare const asked: ["gdpr"] | ["uk-gdpr"];
+const uk = await exportPersonalData("ana", { laws: ["uk-gdpr"] });
+const both = await exportPersonalData("ana", { laws: ["uk-gdpr", "gdpr"] });
+const either = await exportPersonalData("ana", { laws: asked });
+const parts = await streamPersonalData("ana", { laws: ["gdpr"] });
+const ukRecord = inventory({ ...project, laws: ["uk-gdpr"] });
+const record = inventory(project);
+export const ukAsked = uk.laws["uk-gdpr"].rights;
+export const ukCategory = uk.categories.default?.laws["uk-gdpr"].basis;
+export const ukDecision = uk.automatedDecisions[0]?.laws["uk-gdpr"].ground;
+export const ukStore = uk.stores[0]?.laws["uk-gdpr"].transfer;
+export const bothAsked = [both.laws.gdpr, both.laws["uk-gdpr"]];
+export const named = "gdpr" in either.laws ? either.laws.gdpr : either.laws["uk-gdpr"];
+export const ukRecorded = [ukRecord.laws["uk-gdpr"].article, ukRecord.categories[0]?.laws["uk-gdpr"].basis];
+export const recorded = [record.laws.gdpr.article, record.laws["uk-gdpr"].article];
+export const headers = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws.gdpr; };
+export const notAsked = uk.laws.gdpr;
+export const notAskedCategory = uk.categories.default?.laws.gdpr;
+export const notAskedDecision = uk.automatedDecisions[0]?.laws.gdpr;
+export const notAskedStore = uk.stores[0]?.laws.gdpr;
+export const notKnown = either.laws.gdpr;
+export const notRecorded = ukRecord.laws.gdpr;
+export const notRecordedCategory = ukRecord.categories[0]?.laws.gdpr;
+export const notStreamed = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws["uk-gdpr"]; };
+`;
+
+const GDPR_AND_UK = `
+import type {} from "@bounda-dev/core/register";
+declare module "@bounda-dev/core/register" {
+  interface Register {
+    readonly laws: ["gdpr", "uk-gdpr"];
+  }
+}
+`;
+
 const PROJECTS = {
+  narrowed: { "laws.ts": GDPR_AND_UK, "declared.ts": NARROWED },
   one: { "declared.ts": cases('["gdpr"]', UNDER_ONE, CHECKED_UNDER_ONE) },
   two: {
     "second.ts": SECOND,
@@ -160,6 +204,7 @@ beforeAll(async () => {
             paths: {
               "@bounda-dev/core": [source("../../modules/personal-data.ts")],
               "@bounda-dev/core/export": [source("export.ts")],
+              "@bounda-dev/core/inventory": [source("inventory.ts")],
               "@bounda-dev/core/law": [source("../../modules/law.ts")],
               "@bounda-dev/core/register": [source("../../register/index.ts")],
               "@bounda-dev/core/testing": [source("../../testing/expect-restricted.ts")],
@@ -220,7 +265,7 @@ describe("what the compiler says of an export asked under the GDPR alone", () =>
 
   it("refuses laws read as a list of any length, as privacyLawsOf answers them", () => {
     expect(said("one", "asRead")).toEqual([
-      "Type 'readonly \"gdpr\"[]' is not assignable to type 'readonly [\"gdpr\"]'.",
+      "Type 'readonly (keyof LawVocabularies)[]' is not assignable to type 'readonly [\"gdpr\"]'.",
       "Target requires 1 element(s) but source may have fewer.",
     ]);
   });
@@ -254,7 +299,7 @@ describe("what the compiler says of an export asked under two laws", () => {
   it("refuses one asked under none, and names the options that carry the laws where it is given others", () => {
     expect(said("two", "unasked")).toEqual(["Expected 2 arguments, but got 1."]);
     expect(said("two", "noLaws")).toEqual([
-      "Property 'laws' is missing in type '{ includeWithheld: true; }' but required in type 'PersonalDataExportUnderSeveralLaws'.",
+      "Property 'laws' is missing in type '{ includeWithheld: true; }' but required in type 'PersonalDataExportUnderSeveralLaws<PersonalDataExportLaws>'.",
     ]);
   });
 
@@ -296,5 +341,21 @@ describe("what code that holds the laws of an export does with them", () => {
       "Type '[\"gdpr\", string, any]' is not assignable to type 'readonly [\"gdpr\"]'.",
       "Source has 3 element(s) but target allows only 1.",
     ]);
+  });
+});
+
+describe("an export and a record asked under some of the app's laws", () => {
+  it("hold in their types what those laws say, and are refused the others'", () => {
+    expect(refused("narrowed")).toEqual([
+      "notAsked",
+      "notAskedCategory",
+      "notAskedDecision",
+      "notAskedStore",
+      "notKnown",
+      "notRecorded",
+      "notRecordedCategory",
+      "notStreamed",
+    ]);
+    expect(said("narrowed", "notAsked")?.[0]).toMatch(/^Property 'gdpr' does not exist on type /);
   });
 });

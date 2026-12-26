@@ -180,7 +180,7 @@ type AdmittedByEveryLaw<Words, _Says extends string> = Words | typeof unwritable
 type WriteWhole<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Field} alone takes the words every law admits, and none that ${typeof RESTS_ON_ONE_LAW}; to give one per law, give the whole of it under each: ${Field}: { ${Listed<Laws, "{ … }">} } or { ${Laws[0]}: { … }, otherwise: { … } }`;
+> = `a ${Declaring<Field>}'s ${Field} alone takes the words every law admits, and none that ${typeof RESTS_ON_ONE_LAW}; to give one per law, give the whole of it under each: ${Field}: { ${Listed<Laws, "{ … }">} } or { ${Key<Laws[0]>}: { … }, otherwise: { … } }`;
 
 // `Admitted` with each word inside it, where it is an object, told by what to write.
 type Told<Admitted, Says extends string> = Admitted extends object
@@ -310,14 +310,17 @@ export type Described<Names extends readonly string[]> = Names extends readonly 
     : `"${First}", ${Described<More>}`
   : never;
 
+// A law's name as an object's key is written.
+export type Key<Name extends string> = Name extends `${string}-${string}` ? `"${Name}"` : Name;
+
 // The laws as an object that gives one value under each would name them.
 export type Listed<
   Laws extends readonly string[],
   Value extends string = "…",
 > = Laws extends readonly [infer First extends string, ...infer More extends readonly string[]]
   ? More extends readonly []
-    ? `${First}: ${Value}`
-    : `${First}: ${Value}, ${Listed<More, Value>}`
+    ? `${Key<First>}: ${Value}`
+    : `${Key<First>}: ${Value}, ${Listed<More, Value>}`
   : never;
 
 // What declares the field.
@@ -333,7 +336,7 @@ type Declaring<Field extends AskedField> = Field extends "ground"
 type Write<
   Laws extends readonly PrivacyLaw[],
   Field extends AskedField,
-> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits${Field extends "kind" ? "" : ` and none of which ${typeof RESTS_ON_ONE_LAW}`}, or one per law: { ${Listed<Laws>} } or { ${Laws[0]}: …, otherwise: … }`;
+> = `a ${Declaring<Field>}'s ${Written<Field>} is one of those, which every law admits${Field extends "kind" ? "" : ` and none of which ${typeof RESTS_ON_ONE_LAW}`}, or one per law: { ${Listed<Laws>} } or { ${Key<Laws[0]>}: …, otherwise: … }`;
 
 // The same of a field whose every value rests on one law.
 type WriteEach<
@@ -373,13 +376,45 @@ type UnderOneOfThem<Has extends readonly PrivacyLaw[], Field extends AskedField>
  */
 export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends AskedField> =
   Having<Laws, Field> extends infer Has extends readonly PrivacyLaw[]
-    ? Has extends readonly [PrivacyLaw]
-      ? Laws extends readonly [PrivacyLaw]
-        ? Admits<Has[0], Field>
-        : UnderOneOfThem<Has, Field>
-      : Written<Field> extends NormField
-        ? UnderEachName<Has, Field>
-        : UnderSeveralLaws<Has, Field>
+    ? AnsweredBy<Laws, Has, Field>
+    : never;
+
+// The same, where the laws of `Has` alone answer for the field.
+type AnsweredBy<
+  Laws extends readonly PrivacyLaw[],
+  Has extends readonly PrivacyLaw[],
+  Field extends AskedField,
+> = Has extends readonly [PrivacyLaw]
+  ? Laws extends readonly [PrivacyLaw]
+    ? Admits<Has[0], Field>
+    : UnderOneOfThem<Has, Field>
+  : Written<Field> extends NormField
+    ? UnderEachName<Has, Field>
+    : UnderSeveralLaws<Has, Field>;
+
+// The laws of `Laws` that ask a decision for its ground: all that have such a notion where it is on
+// special categories of data under each law of `OnSpecial`, and without it those that always do.
+export type AskingGround<
+  Laws extends readonly PrivacyLaw[],
+  OnSpecial extends PrivacyLaw = never,
+> = Laws extends readonly [
+  infer Law extends PrivacyLaw,
+  ...infer More extends readonly PrivacyLaw[],
+]
+  ? Law extends OnSpecial
+    ? [...Having<[Law], "ground">, ...AskingGround<More, OnSpecial>]
+    : LawVocabularies[Law] extends { readonly grounds: "special" }
+      ? AskingGround<More, OnSpecial>
+      : [...Having<[Law], "ground">, ...AskingGround<More, OnSpecial>]
+  : [];
+
+// A decision's `ground` under `Laws`, whatever it decides on: as every law that has such a notion
+// takes it, or as those take it that ask one of every decision.
+export type GroundGiven<Laws extends readonly PrivacyLaw[]> =
+  AskingGround<Laws> extends infer Asking extends readonly PrivacyLaw[]
+    ? Asking extends readonly [] | Having<Laws, "ground">
+      ? PerLaw<Laws, "ground">
+      : PerLaw<Laws, "ground"> | AnsweredBy<Laws, Asking, "ground">
     : never;
 
 /**

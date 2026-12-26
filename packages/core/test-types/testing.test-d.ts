@@ -115,7 +115,7 @@ describe("expectForgotten", () => {
   it("looks for more values, an export taken before and more places", () => {
     expectTypeOf<ExpectForgottenOptions>().toEqualTypeOf<{
       readonly values?: readonly unknown[];
-      readonly before?: PersonalDataExport;
+      readonly before?: PersonalDataExport<never>;
       readonly places?: Readonly<Record<string, unknown>>;
       readonly categories?: readonly (
         | "default"

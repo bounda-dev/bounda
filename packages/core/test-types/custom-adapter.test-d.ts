@@ -1,4 +1,4 @@
-import type { GdprRecipient, RecipientLaws } from "@bounda-dev/core";
+import type { GdprRecipient, RecipientLaws, UkGdprRecipient } from "@bounda-dev/core";
 import type {
   AcceptedField,
   AcceptedFieldPlace,
@@ -98,7 +98,10 @@ describe("an adapter of your own", () => {
   });
 
   it("keeps what each law said of a disclosure's and a count's recipient, as the ledger does", () => {
-    expectTypeOf<RecipientLaws>().toEqualTypeOf<{ readonly gdpr?: GdprRecipient }>();
+    expectTypeOf<RecipientLaws>().toEqualTypeOf<{
+      readonly gdpr?: GdprRecipient;
+      readonly "uk-gdpr"?: UkGdprRecipient;
+    }>();
     expectTypeOf<Disclosure["laws"]>().toEqualTypeOf<RecipientLaws>();
     expectTypeOf<ForgottenRecipient["laws"]>().toEqualTypeOf<RecipientLaws>();
     expectTypeOf<LedgerDisclosure["laws"]>().toEqualTypeOf<RecipientLaws>();

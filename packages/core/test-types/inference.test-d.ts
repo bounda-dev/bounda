@@ -226,6 +226,13 @@ import type {
   Table,
   TenantKeyCopyAccess,
   TransferSafeguard,
+  UkGdprAutomatedDecision,
+  UkGdprCategory,
+  UkGdprExport,
+  UkGdprRecipient,
+  UkGdprRecipientCategory,
+  UkGdprRecord,
+  UkGdprStore,
   UndisclosedPersonRecipient,
   UnreadablePartsFunction,
   UnreadableRetentionStatus,
@@ -1332,8 +1339,13 @@ describe("personal data", () => {
     expectTypeOf<PersonalCategory>().toEqualTypeOf<"delivery" | "invoices" | "dietary">();
     expectTypeOf<PersonalDataDeclaration>().toEqualTypeOf<true>();
     expectTypeOf<PersonalData.Laws>().toEqualTypeOf<PersonalDataLaws>();
-    expectTypeOf<PersonalDataLaws>().toEqualTypeOf<readonly ["gdpr"]>();
-    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr">();
+    expectTypeOf<PersonalDataLaws>().toEqualTypeOf<
+      | readonly ["gdpr"]
+      | readonly ["uk-gdpr"]
+      | readonly ["gdpr", "uk-gdpr"]
+      | readonly ["uk-gdpr", "gdpr"]
+    >();
+    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr">();
     expectTypeOf(PRIVACY_LAWS).toEqualTypeOf<readonly PrivacyLaw[]>();
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
@@ -1626,6 +1638,15 @@ describe("personal data", () => {
         readonly export: GdprExport;
         readonly record: GdprRecord;
       };
+      readonly "uk-gdpr": {
+        readonly category: UkGdprCategory;
+        readonly decision: UkGdprAutomatedDecision;
+        readonly recipient: UkGdprRecipient;
+        readonly recipientCategory: UkGdprRecipientCategory;
+        readonly store: UkGdprStore;
+        readonly export: UkGdprExport;
+        readonly record: UkGdprRecord;
+      };
     }>();
     expectTypeOf<AppLawStatements<"store">>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
     expectTypeOf<GdprRecord>().toEqualTypeOf<{
@@ -1636,7 +1657,7 @@ describe("personal data", () => {
     expectTypeOf<InventoryAutomatedDecision["laws"]>().toEqualTypeOf<{
       readonly gdpr: GdprAutomatedDecision;
     }>();
-    expectTypeOf<InventoryFinding["askedBy"]>().toEqualTypeOf<readonly PrivacyLaw[]>();
+    expectTypeOf<InventoryFinding["askedBy"]>().toEqualTypeOf<readonly "gdpr"[]>();
     // The record is drawn for laws as an export is asked under them, and for every law without.
     expectTypeOf<PersonalDataInventoryArgs["laws"]>().toEqualTypeOf<
       readonly ["gdpr"] | undefined
@@ -1712,8 +1733,11 @@ describe("personal data", () => {
       | { readonly kind: "row"; readonly readModel: string; readonly row: ExportedRow }
     >();
     expectTypeOf(personalDataExportJson).toEqualTypeOf<
-      (parts: AsyncIterable<PersonalDataExportPart>) => ReadableStream<Uint8Array>
+      (parts: AsyncIterable<PersonalDataExportPart<never>>) => ReadableStream<Uint8Array>
     >();
+    // It takes the export's parts whatever laws it was asked under.
+    expectTypeOf<PersonalDataExportPart>().toExtend<PersonalDataExportPart<never>>();
+    expectTypeOf<PersonalDataExportPart<"uk-gdpr">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
       readonly holds: readonly PersonalDataKind[] | null;

@@ -1435,7 +1435,7 @@ describe("cloudflare() with a jurisdiction", () => {
     };
     const tenantOf = () => "default";
     const unknown = new ConfigurationError(
-      'laws names "ccpa", which Bounda does not admit; it admits "gdpr"',
+      'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
     );
     const declared = new ConfigurationError(`bounda.personal-data.ts: ${unknown.message}`);
     const laws = ["ccpa" as PrivacyLaw];
@@ -1455,15 +1455,85 @@ describe("cloudflare() with a jurisdiction", () => {
     expect(() => createWorker({ config, tenantOf, laws, registry: quietRegistry })).not.toThrow();
   });
 
+  it("takes, wherever the configuration is taken, a store under a safeguard the app's one law admits and the GDPR does not", async () => {
+    const laws = ["uk-gdpr"] as const;
+    const registry = {
+      ...quietRegistry,
+      personalData: { laws, categories: {}, automatedDecisions: {} },
+    } as unknown as typeof quietRegistry;
+    // The options are typed for the GDPR alone, which this project is under.
+    const idta = { location: "us", safeguard: "idta" } as unknown as { readonly location: "us" };
+    const tenant = `${fresh()}uk`;
+    const config: Config = {
+      storage: eu,
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({
+            from: "BOUNDA_MASTER_KEY",
+            location: "eu",
+          }),
+          tenantKeys: memory(idta),
+          formerTenantKeys: [memory(idta)],
+          forgetLedger: { store: memory(idta) },
+        },
+      },
+    };
+    const underGdpr = /declares the safeguard "idta", which is none of "data-privacy-framework"/;
+    const tenantOf = () => tenant;
+
+    const run = async (named: object) => {
+      logs.error.length = 0;
+      const worker = createWorker({ config, tenantOf, logger: recordingLogger, ...named });
+      await worker.scheduled?.({} as ScheduledController, env, createExecutionContext());
+      return [...logs.error];
+    };
+    expect(() => createWorker({ config, tenantOf })).toThrow(underGdpr);
+    expect(await run({ laws })).toEqual([]);
+    expect(await run({ registry })).toEqual([]);
+    expect(() => boundaNamespace({ config, env })).toThrow(underGdpr);
+    expect(boundaNamespace({ config, env, laws })).toBe(env.STORE);
+    expect(() => tenantStub({ config, env, tenant })).toThrow(underGdpr);
+    expect(tenantStub({ config, env, tenant, laws }).name).toBe(tenant);
+
+    // The object starts, and its keeper wakes it.
+    await runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), async (_bare, state) => {
+      const Store = createBoundaObject({ registry, config, clock });
+      const object = new Store(state, env);
+      await vi.waitFor(async () => expect((await object.lag()).ok).toBe(true));
+    });
+    const keepForMs = 4 * 60 * 60_000;
+    const failedWakes = await runInDurableObject(
+      env.BARE.get(env.BARE.idFromName(`tenant:${tenant}`)),
+      async (_bare, state) => {
+        const Keeper = createBoundaKeeper({ config, registry, logger: recordingLogger });
+        const object = new Keeper(state, env);
+        await object.retainLedger(tenant, keepForMs);
+        await object.appendLedger(tenant, [
+          {
+            personId: "c-1",
+            categories: null,
+            eventId: "e-1",
+            forgottenAt: new Date(Date.now() - keepForMs / 2 - 60_000).toISOString(),
+            reason: "requested",
+          },
+        ]);
+        logs.error.length = 0;
+        await object.alarm();
+        return [...logs.error];
+      },
+    );
+    expect(failedWakes).toEqual([]);
+  });
+
   it("refuses laws Bounda refuses whatever the configuration holds, with nothing in it for them to judge", async () => {
     const config: Config = { storage: cloudflare() };
     const tenantOf = () => "default";
     const refusals = [
       [
         [],
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not []',
       ],
-      [["nope"], 'laws names "nope", which Bounda does not admit; it admits "gdpr"'],
+      [["nope"], 'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr"'],
       [["gdpr", "gdpr"], 'laws names "gdpr" twice'],
     ] as const;
     for (const [named, message] of refusals) {
@@ -1480,7 +1550,7 @@ describe("cloudflare() with a jurisdiction", () => {
     const config: Config = { storage: cloudflare() };
     const tenantOf = () => "default";
     const none = new ConfigurationError(
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr"',
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"',
     );
     const lawless = { ...quietRegistry, personalData: {} } as unknown as Registry;
     expect(() => createWorker({ config, tenantOf, registry: lawless })).toThrow(none);

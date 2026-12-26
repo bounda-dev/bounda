@@ -14,12 +14,25 @@ import type {
   RecipientKind,
   TransferSafeguard,
 } from "./recipient.ts";
+import type {
+  UK_GDPR_NORMS,
+  UkCriminalOffenceData,
+  UkLegalBasis,
+  UkSpecialCategoryData,
+} from "./uk-gdpr.ts";
+import type {
+  UkAdequateCountry,
+  UkPartiallyAdequateCountry,
+  UkPartialSafeguard,
+  UkTransferSafeguard,
+} from "./uk-transfer.ts";
 
 // What each law Bounda admits has a say on in a declaration, by the law's name, and the words it
 // admits there: the keys are the laws, and a law has no key for what it has no notion of. Its
 // `transfer` is a `TransferVocabulary`: where sending data is a transfer under it, and what one
 // rests on. Its `norms` are the words among its own that rest on a rule of that law, which another law
-// that has the same word has no such rule for. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
+// that has the same word has no such rule for. `grounds` says a law asks a decision for its `ground`
+// where it decides on special categories of data alone. `law-errors.test.ts` and `recipient-errors.test.ts` add a law of their own to it, which
 // is how they hold an app under two.
 export interface LawVocabularies {
   readonly gdpr: {
@@ -44,19 +57,43 @@ export interface LawVocabularies {
       readonly occasional: "derogation";
     };
   };
+  readonly "uk-gdpr": {
+    readonly basis: UkLegalBasis;
+    readonly special: UkSpecialCategoryData;
+    readonly criminal: UkCriminalOffenceData;
+    readonly erasureExemption: DeclaredErasureExemption;
+    readonly ground: AutomatedDecisionGround;
+    readonly grounds: "special";
+    readonly kind: RecipientKind;
+    readonly norms: {
+      readonly basis: (typeof UK_GDPR_NORMS)["basis"][number];
+      readonly special: { readonly condition: (typeof UK_GDPR_NORMS)["special"][number] };
+      readonly ground: (typeof UK_GDPR_NORMS)["ground"][number];
+    };
+    readonly transfer: {
+      readonly within: "GB";
+      readonly adequate: UkAdequateCountry;
+      readonly partial: {
+        readonly [Country in UkPartiallyAdequateCountry]: UkPartialSafeguard<Country>;
+      };
+      readonly safeguard: Exclude<UkTransferSafeguard, UkPartialSafeguard>;
+      readonly occasional: "derogation";
+    };
+  };
 }
 
 /**
  * A privacy law Bounda admits: one whose rights, articles, legal bases and transfers it knows how
  * to tell, as `bounda.personal-data.ts` names it in `laws`. `gdpr` is the General Data Protection
- * Regulation, Regulation (EU) 2016/679.
+ * Regulation, Regulation (EU) 2016/679; `uk-gdpr` is that of the United Kingdom, with the Data
+ * Protection Act 2018.
  */
 export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.
  */
-export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr"];
+export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr"];
 
 // Every list of `All` that names at least one and none twice.
 export type Distinct<All extends string, Each extends string = All> = Each extends All

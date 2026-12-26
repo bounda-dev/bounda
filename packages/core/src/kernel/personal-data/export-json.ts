@@ -1,7 +1,7 @@
 import type { PersonalDataExportPart, PersonalDataExportRecord } from "./export.ts";
 
 export interface PersonalDataExportJsonFunction {
-  (parts: AsyncIterable<PersonalDataExportPart>): ReadableStream<Uint8Array>;
+  (parts: AsyncIterable<PersonalDataExportPart<never>>): ReadableStream<Uint8Array>;
 }
 
 const SECTIONS = [
@@ -103,7 +103,7 @@ const documentWriter = (names: readonly string[]) => {
 };
 
 async function* jsonChunks(
-  parts: AsyncIterable<PersonalDataExportPart>,
+  parts: AsyncIterable<PersonalDataExportPart<never>>,
 ): AsyncGenerator<string, void, undefined> {
   let writer: ReturnType<typeof documentWriter> | undefined;
   for await (const part of parts) {

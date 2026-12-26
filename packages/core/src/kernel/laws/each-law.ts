@@ -49,6 +49,9 @@ const isPerLaw = ({ given, own, declared }: IsPerLawArgs): boolean =>
       (key !== own && isRecord(value) && (own in value || !(own in given))),
   );
 
+// A law's name as an object's key is written.
+const keyOf = (name: string): string => (name.includes("-") ? `"${name}"` : name);
+
 const isNormField = (field: LawField): field is NormField =>
   NORM_FIELDS.some((norm) => norm === field);
 
@@ -71,7 +74,7 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const having = asked?.laws ?? laws.filter((law) => law.fields.includes(field));
   const own = OWN_KEY[field];
   const eachOf = (value: string): string =>
-    `{ ${having.map(({ name }) => `${name}: ${value}`).join(", ")} }`;
+    `{ ${having.map(({ name }) => `${keyOf(name)}: ${value}`).join(", ")} }`;
   const whole = own === undefined ? "…" : "{ … }";
   const wordOf = (value: unknown): unknown => {
     if (own === undefined) return value;

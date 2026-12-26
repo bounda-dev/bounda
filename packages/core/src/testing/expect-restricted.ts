@@ -96,7 +96,7 @@ const exportAsk = (laws: PersonalDataExportLaws | undefined): PersonalDataExport
   (laws === undefined ? [] : [{ laws }]) as PersonalDataExportAsk;
 
 // The values of every field the export marks restricted.
-const restrictedValues = (exported: PersonalDataExport): readonly unknown[] =>
+const restrictedValues = (exported: PersonalDataExport<never>): readonly unknown[] =>
   [
     ...exported.events,
     ...exported.scheduledCommands,

@@ -1,11 +1,19 @@
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { LawStatements } from "../../modules/law-statements.ts";
-import type { RecipientLaws } from "../../modules/recipient.ts";
-import { gdprKeptRecipient } from "./gdpr-recipient.ts";
+import { type RecipientLaws, TRANSFER_ARTICLES } from "../../modules/recipient.ts";
+import { UK_TRANSFER_ARTICLES } from "../../modules/uk-transfer.ts";
 import { isObject, type KeptRecipient } from "./kept-recipient.ts";
+import { keptTransfer } from "./kept-transfer.ts";
 
 const KEPT: { readonly [Law in PrivacyLaw]: KeptRecipient<LawStatements[Law]["recipient"]> } = {
-  gdpr: gdprKeptRecipient,
+  gdpr: keptTransfer({
+    articles: TRANSFER_ARTICLES,
+    decision: ["decision", "celex", "covers", "condition"],
+  }),
+  "uk-gdpr": keptTransfer({
+    articles: UK_TRANSFER_ARTICLES,
+    decision: ["decision", "covers", "condition"],
+  }),
 };
 
 const isLaw = (name: string): name is PrivacyLaw => Object.hasOwn(KEPT, name);

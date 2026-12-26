@@ -121,11 +121,13 @@ describe("where a store's placement is judged", () => {
     "has the laws %s is given judge it, and refuses a list that names none or one Bounda does not admit",
     async (_, run) => {
       await expect(run(placed, ["ccpa" as PrivacyLaw])).rejects.toThrow(
-        new ConfigurationError('laws names "ccpa", which Bounda does not admit; it admits "gdpr"'),
+        new ConfigurationError(
+          'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
+        ),
       );
       await expect(run(placed, [])).rejects.toThrow(
         new ConfigurationError(
-          'laws must be a list of the privacy laws the app is under, at least one of "gdpr", not []',
+          'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", not []',
         ),
       );
     },

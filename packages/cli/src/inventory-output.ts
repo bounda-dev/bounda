@@ -246,7 +246,7 @@ const categoriesUnder = (
   categories.map((category) => ({ category, words: printer.category(category.laws) }));
 
 const findingsOf = ({ findings }: PersonalDataInventory, law: PrivacyLaw) =>
-  findings.filter(({ askedBy }) => askedBy.includes(law));
+  findings.filter(({ askedBy }) => askedBy.some((name) => name === law));
 
 const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   const { headings } = printer;

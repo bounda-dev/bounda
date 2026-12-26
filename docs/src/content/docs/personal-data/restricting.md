@@ -49,7 +49,8 @@ Restricting them as a whole on a ground takes the place of the categories restri
 | `default`, which declares no basis | Yes |
 | On another basis | No |
 
-The objection of article 21(1), the one that is weighed, reaches no other basis. A person who no longer
+Under the UK GDPR those on a [recognised legitimate interest](/reference/uk-gdpr/#lawful-basis) can be
+held on it too. The objection of article 21(1), the one that is weighed, reaches no other basis. A person who no longer
 wants a category on `consent` withdraws the consent, and you forget it with
 `forget(person, { categories })`.
 

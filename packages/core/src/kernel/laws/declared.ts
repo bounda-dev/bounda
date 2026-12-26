@@ -5,8 +5,9 @@ import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { gdpr } from "./gdpr.ts";
 import type { Law } from "./law.ts";
+import { ukGdpr } from "./uk-gdpr.ts";
 
-const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr };
+const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr, "uk-gdpr": ukGdpr };
 
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
   PRIVACY_LAWS.includes(name as PrivacyLaw);

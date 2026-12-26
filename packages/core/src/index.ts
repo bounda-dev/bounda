@@ -102,13 +102,17 @@ export type {
   ExportedStore,
   ExportedSubscriberFailure,
   ExportedWithheld,
+  ExportPersonalData,
   PersonalDataExport,
   PersonalDataExportAsk,
   PersonalDataExportHeader,
   PersonalDataExportLaws,
   PersonalDataExportOptions,
   PersonalDataExportPart,
+  PersonalDataExportPartUnder,
+  PersonalDataExportUnder,
   PersonalDataExportUnderSeveralLaws,
+  StreamPersonalData,
 } from "./kernel/personal-data/export.ts";
 export { PERSONAL_DATA_EXPORT_VERSION } from "./kernel/personal-data/export.ts";
 export type { PersonalDataExportJsonFunction } from "./kernel/personal-data/export-json.ts";
@@ -138,6 +142,7 @@ export type {
   PersonalDataInventoryArgs,
   PersonalDataInventoryFunction,
   PersonalDataInventoryLaws,
+  PersonalDataInventoryUnder,
 } from "./kernel/personal-data/inventory.ts";
 export {
   PERSONAL_DATA_INVENTORY_VERSION,
