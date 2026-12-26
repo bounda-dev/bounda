@@ -21,6 +21,7 @@ import type {
   Written,
 } from "./per-law.ts";
 import type {
+  IsPerLaw,
   OneOf,
   PerLawFault,
   PersonalCategoryName,
@@ -892,11 +893,11 @@ type SafeguardFault<Given, Laws extends readonly PrivacyLaw[], Country extends C
 // A word given alone that the one law answering for the field does not admit.
 type SoleFault<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> =
   Having<Laws, Field> extends readonly [infer Law extends PrivacyLaw]
-    ? [Extract<keyof Value, Laws[number] | "otherwise">] extends [never]
-      ? Value extends Admits<Law, Field>
+    ? IsPerLaw<Field, Value, Laws> extends true
+      ? never
+      : Value extends Admits<Law, Field>
         ? never
         : `recipient gives its ${Written<Field>}${Quoted<Value>}, which ${Law} does not admit`
-      : never
     : never;
 
 type Ungiven<Laws extends readonly PrivacyLaw[], Country extends CountryCode> =

@@ -260,12 +260,20 @@ describe("saidOfStore", () => {
       gdpr: "certification",
       second: null,
     });
-    expect(given({ location: "in", safeguard: { gdpr: "certification" } }, [gdpr])).toEqual({
-      gdpr: { gdpr: "certification" },
-    });
   });
 
-  it("gives one law what the store declares, and each what it declares where nothing tells a transfer", () => {
+  it.each([
+    ["the one under its name", { gdpr: "certification", second: "treaty" }, "certification"],
+    ["its own before otherwise", { gdpr: "certification", otherwise: "treaty" }, "certification"],
+    ["the one of otherwise", { second: "treaty", otherwise: "certification" }, "certification"],
+    ["none where it gives the law none", { second: "treaty" }, null],
+  ])("tells one law, of a store that gives one per law, %s", (_, safeguard, said) => {
+    for (const store of [{ location: "in", safeguard }, { safeguard }]) {
+      expect(given(store, [gdpr])).toEqual({ gdpr: said });
+    }
+  });
+
+  it("gives one law the word the store declares, and each what it declares where nothing tells a transfer", () => {
     expect(given({ location: "in", safeguard: "certification" }, [gdpr])).toEqual({
       gdpr: "certification",
     });

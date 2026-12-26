@@ -118,6 +118,9 @@ const UNDER_TWO = {
   notAdmitted: `${AT}, country: "IN", safeguard: { gdpr: "treaty", second: "treaty" } }`,
   anotherCountrys: `${AT}, country: "JP", safeguard: { gdpr: "pipa", second: "bridge" } }`,
   notALaw: `${AT}, country: "IN", safeguard: { gdpr: "certification", third: "treaty" } }`,
+  otherLawAlone: `${AT}, country: "IN", safeguard: { third: "treaty" } }`,
+  otherLawToOne: `${AT}, country: "CH", safeguard: { third: "treaty" } }`,
+  restAlone: `${AT}, country: "IN", safeguard: { otherwise: "certification" } }`,
   kindAlone: '{ name: "Acme", kind: "processor", country: "FR" }',
   kindUnanswered: '{ name: "Acme", kind: { gdpr: "processor" }, country: "FR" }',
   bothAdmit: `${AT}, country: "IN", safeguard: "standard-contractual-clauses" }`,
@@ -395,6 +398,21 @@ describe("what the compiler says of a recipient under two laws", () => {
       "a law the app is not under",
       "notALaw",
       'recipient gives its safeguard for "third", which is not a law the app is under: laws names "gdpr", "second"',
+    ],
+    [
+      "a law the app is not under, alone",
+      "otherLawAlone",
+      'recipient gives its safeguard for "third", which is not a law the app is under: laws names "gdpr", "second"',
+    ],
+    [
+      "a law the app is not under, alone, where one law takes one",
+      "otherLawToOne",
+      'recipient gives its safeguard for "third", which is not a law the app is under: laws names "gdpr", "second"',
+    ],
+    [
+      "an otherwise beside no law",
+      "restAlone",
+      "recipient gives otherwise for its safeguard and names no law: give the value alone if every law admits it, or one per law, { gdpr: …, second: … }",
     ],
     [
       "a safeguard within one law's territory, which the other takes for adequate",
