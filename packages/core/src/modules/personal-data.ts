@@ -830,13 +830,17 @@ interface OwnKeys {
   readonly criminal: "authority";
 }
 
-// The keys of the value that hold an object.
+// The keys of the value that hold an object, a list being none.
 type HoldingObject<Value> = {
-  [Key in keyof Value]-?: Value[Key] extends object ? Key : never;
+  [Key in keyof Value]-?: Value[Key] extends readonly unknown[]
+    ? never
+    : Value[Key] extends object
+      ? Key
+      : never;
 }[keyof Value];
 
 // Whether a value is given one per law, as the start tells it: every object is, but one of
-// `special` or `criminal` that names no law and holds none under a key other than the value's own.
+// `special` or `criminal` that names no law, and has the value's own key or holds no object.
 export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> = [
   Value,
 ] extends [object]
@@ -845,7 +849,7 @@ export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly Priv
     : Field extends keyof OwnKeys
       ? [
           | Extract<keyof Value, Laws[number] | "otherwise">
-          | Exclude<HoldingObject<Value>, OwnKeys[Field]>,
+          | (OwnKeys[Field] extends keyof Value ? never : HoldingObject<Value>),
         ] extends [never]
         ? false
         : true

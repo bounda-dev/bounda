@@ -37,17 +37,15 @@ interface IsPerLawArgs {
 
 const isPerLaw = ({ given, own, declared }: IsPerLawArgs): boolean =>
   own === undefined ||
-  Object.entries(given).some(
-    ([key, value]) =>
-      key === OTHERWISE || declared.includes(key) || (key !== own && isRecord(value)),
-  );
+  Object.keys(given).some((key) => key === OTHERWISE || declared.includes(key)) ||
+  (!(own in given) && Object.values(given).some(isRecord));
 
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
  * has no notion of the field, or is not among those `asked`. An object is one per law, whatever it
  * names; that of `special` or `criminal`, whose value is an object, when it has a key that is
- * `otherwise` or a law the app is under, or another than the value's own that holds an object.
+ * `otherwise` or a law the app is under, or holds an object and not the value's own key.
  * Throws `ConfigurationError` for one given while the app is under one law, and for one that is
  * also given alone, names a law the app is not under or one that has no such notion, names none,
  * leaves a law unanswered, by leaving it out or by giving `undefined` for it, or gives an

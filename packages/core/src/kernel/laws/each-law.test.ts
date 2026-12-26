@@ -34,6 +34,11 @@ describe("givenEachLaw", () => {
     // Not one per law: the law reads the condition, and says what is wrong with it.
     const inside = { condition: { gdpr: "legal-claims", second: "legal-claims" } };
     expect(given(inside, [gdpr, second], "special")).toEqual([inside, inside]);
+    const annotated = { condition: "legal-claims", evidence: { form: "F-12" } };
+    expect(given(annotated, [gdpr, second], "special")).toEqual([annotated, annotated]);
+    expect(given(annotated, [gdpr], "special")).toEqual([annotated]);
+    const listed = { references: ["F-12"] };
+    expect(given(listed, [gdpr], "special")).toEqual([listed]);
     const misspelled = { condtion: "explicit-consent" };
     expect(given(misspelled, [gdpr, second], "special")).toEqual([misspelled, misspelled]);
     expect(given({}, [gdpr, second], "special")).toEqual([{}, {}]);
@@ -121,7 +126,6 @@ describe("givenEachLaw", () => {
     const own = { condition: "legal-claims" };
     const both = `${AT} gives its special both alone, by condition, and per law: give the whole of it under each law's name, { gdpr: { … }, second: { … } }`;
     expect(refusal({ ...own, gdpr: own }, [gdpr, second], "special")).toBe(both);
-    expect(refusal({ ...own, fifth: own }, [gdpr, second], "special")).toBe(both);
     expect(refusal({ authority: "law", otherwise: {} }, [gdpr, third], "criminal")).toBe(
       `${AT} gives its criminal both alone, by authority, and per law: give the whole of it under each law's name, { gdpr: { … } }`,
     );

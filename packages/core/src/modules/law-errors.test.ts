@@ -132,6 +132,8 @@ const UNDER_ONE = 'readonly laws: ["gdpr"]; readonly automatedDecisions: {}';
 const CHECKED_UNDER_ONE = {
   alone: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${ORDERS} } } }`,
   named: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract" }; ${ORDERS} } } }`,
+  annotated: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; evidence: { form: "F-12" } } } } }`,
+  annotatedInList: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; references: ["F-12"] } } } }`,
   rest: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { otherwise: "contract" }; ${ORDERS} } } }`,
   conditioned: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { gdpr: { condition: "legal-claims" } } } } }`,
   exemptionUnsaid: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${ORDERS}; erasureExemption: { gdpr: undefined } } } }`,
@@ -636,7 +638,7 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
   it("says nothing of a value given alone", () => {
     expect([...(errors.get("checkedunderone.ts")?.keys() ?? [])].sort()).toEqual(
       Object.keys(CHECKED_UNDER_ONE)
-        .filter((checked) => checked !== "alone")
+        .filter((checked) => !["alone", "annotated", "annotatedInList"].includes(checked))
         .sort(),
     );
   });
