@@ -299,17 +299,19 @@ export const withinTransactionContract: WithinTransactionContractFunction = ({ c
       const first = await start(config, clock);
       await commandsOf(first).registerCustomer?.({ customerId: "c-1", email: "c-1@example.com" });
       await first.runUntilIdle();
+      clock.advance(1.5 * HOUR);
       // As a backup restored from before the retention forgot the person leaves the two.
       await (await ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
         {
           personId: "c-1",
           categories: null,
           eventId: "retained-c-1",
-          forgottenAt: new Date(START.getTime() - FORGET_LEDGER_GRACE_MS - 60_000).toISOString(),
+          forgottenAt: new Date(
+            clock.now().getTime() - FORGET_LEDGER_GRACE_MS - 60_000,
+          ).toISOString(),
           reason: "retention",
         },
       ]);
-      clock.advance(1.5 * HOUR);
       const later = await start(config, clock);
       expect(calls).toEqual([]);
       const forgotten = (await later.events.read({ limit: 100 }))
