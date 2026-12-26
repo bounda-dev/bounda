@@ -245,6 +245,17 @@ const categoriesUnder = (
 ): readonly ToldCategory[] =>
   categories.map((category) => ({ category, words: printer.category(category.laws) }));
 
+// What a law adds of a recipient by the categories it may receive.
+const receivedBy = (
+  { categories }: PersonalDataInventory,
+  recipient: InventoryRecipient,
+  printer: LawWords,
+): string | null =>
+  printer.receiving(
+    recipient.laws,
+    categories.filter(({ name }) => recipient.categories.some((received) => received === name)),
+  );
+
 const findingsOf = ({ findings }: PersonalDataInventory, law: PrivacyLaw) =>
   findings.filter(({ askedBy }) => askedBy.some((name) => name === law));
 
@@ -253,7 +264,8 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   const said = categoriesUnder(inventory, printer);
   const recipientLine = (recipient: InventoryRecipient): string => {
     const { kind, transfer } = printer.recipient(recipient.laws);
-    return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${transfer}`}: ${recipient.categories.join(", ")}`;
+    const note = receivedBy(inventory, recipient, printer);
+    return `  ${recipient.port}.${recipient.implementation}  ${recipient.name}, ${kind} in ${recipient.country}${transfer === null ? "" : `, ${transfer}`}: ${recipient.categories.join(", ")}${note === null ? "" : `; ${note}`}`;
   };
   const lines: string[] = [
     `Personal data inventory (${printer.record(inventory.laws).title})`,
@@ -272,7 +284,9 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
       lines.push(`    returned by: ${category.ports.join(", ")}`);
     }
     if (special !== null) lines.push(`    ${headings.special.line}: ${special}`);
-    if (criminal !== null) lines.push(`    ${headings.criminal.line}: ${criminal}`);
+    if (headings.criminal !== null && criminal !== null) {
+      lines.push(`    ${headings.criminal.line}: ${criminal}`);
+    }
     if (category.processedFor.length > 0) {
       lines.push(`    processed for: ${processedForOf(category)}`);
     }
@@ -375,6 +389,8 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
       ["Port", "Implementation", "Recipient", "Kind", "Country", "Transfer", "Categories"],
       recipients.map((recipient) => {
         const { kind, transfer } = printer.recipient(recipient.laws);
+        const note = receivedBy(inventory, recipient, printer);
+        const received = recipient.categories.join(", ");
         return [
           `\`${recipient.port}\``,
           `\`${recipient.implementation}\``,
@@ -382,7 +398,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
           kind,
           recipient.country,
           transfer ?? printer.noTransfer,
-          recipient.categories.join(", "),
+          note === null ? received : `${received}; ${note}`,
         ];
       }),
     );
@@ -400,7 +416,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
         "Holds",
         columns.basis,
         headings.special.column,
-        headings.criminal.column,
+        ...(headings.criminal === null ? [] : [headings.criminal.column]),
         "Purposes",
         "Processed for",
         "Sources",
@@ -414,7 +430,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
         heldBy(category),
         words.basis,
         words.special ?? "none",
-        words.criminal ?? "none",
+        ...(headings.criminal === null ? [] : [words.criminal ?? "none"]),
         purposesOf(category),
         processedForOf(category),
         sourcesOf(category),

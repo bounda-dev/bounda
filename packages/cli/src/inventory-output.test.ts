@@ -979,3 +979,88 @@ describe("the record of an app under two laws", () => {
     ).toMatch(/\n## Findings\n\nNone: every field is classified\.$/);
   });
 });
+
+describe("the record of an app under the FADP", () => {
+  const category = (
+    name: string,
+    fadp: { readonly basis: string | null; readonly sensitive: object | null },
+  ) => ({
+    retired: false,
+    name,
+    laws: { fadp: { ...fadp, erasureExemptions: [] } },
+    purposes: ["Treat them"],
+    processedFor: [],
+    holds: ["health"],
+    sources: ["data-subject"],
+    ports: [],
+    retention: "1y",
+    fields: 1,
+  });
+  const record = {
+    ...empty,
+    laws: {
+      fadp: { article: "12", withheld: [{ reason: "rights-of-others", article: "26(1)(b)" }] },
+    },
+    categories: [
+      category("care", { basis: null, sensitive: { kinds: ["health"] } }),
+      category("contact", { basis: null, sensitive: null }),
+    ],
+    recipients: [
+      {
+        port: "patient.insurer",
+        implementation: "insurer",
+        chosen: true,
+        name: "Insurer",
+        laws: {
+          fadp: {
+            kind: "third-party",
+            transfer: {
+              safeguard: "adequacy",
+              article: "16(1)",
+              country: "FR",
+              regime: "EEA",
+              partialAdequacy: null,
+            },
+          },
+        },
+        country: "FR",
+        categories: ["care", "contact"],
+      },
+      {
+        port: "patient.mailer",
+        implementation: "mailer",
+        chosen: true,
+        name: "Mailer",
+        laws: { fadp: { kind: "third-party", transfer: null } },
+        country: "CH",
+        categories: ["contact"],
+      },
+    ],
+    records: [],
+  } as unknown as PersonalDataInventory;
+
+  it("says on the recipient's line which sensitive data it receives with no basis declared", () => {
+    const printed = formatInventory(record);
+    expect(printed).toContain("Personal data inventory (FADP article 12)");
+    expect(printed).toContain("    sensitive personal data (article 5(c)): health\n");
+    expect(printed).toContain(
+      "  patient.insurer.insurer  Insurer, third-party in FR, transferred to FR under adequacy (article 16(1)): care, contact; sensitive personal data disclosed to a third party with no basis declared (article 30(2)(c)): care\n",
+    );
+    expect(printed).toContain("  patient.mailer.mailer  Mailer, third-party in CH: contact\n");
+  });
+
+  it("has no column for criminal data in the Markdown, which it tells among the sensitive", () => {
+    const printed = formatInventoryMarkdown(record);
+    const rows = printed.split("\n");
+    const heading = rows.findIndex((row) => row.startsWith("| Category |"));
+    expect(rows[heading]).toContain(
+      "| Justification (article 31) | Sensitive personal data (article 5(c)) | Purposes |",
+    );
+    const cells = (row: string | undefined) => row?.split(" | ").length;
+    expect(cells(rows[heading + 2])).toBe(cells(rows[heading]));
+    expect(printed).toContain(
+      "| care, contact; sensitive personal data disclosed to a third party with no basis declared (article 30(2)(c)): care |",
+    );
+    expect(printed).toContain("| CH | inside Switzerland | contact |");
+  });
+});

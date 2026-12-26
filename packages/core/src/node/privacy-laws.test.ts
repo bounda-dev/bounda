@@ -47,17 +47,17 @@ describe("loadPrivacyLaws", () => {
     [
       "names none",
       "export const laws = [];\n",
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"',
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp"',
     ],
     [
       "exports none",
       "export const categories = {};\n",
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr"',
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp"',
     ],
     [
       "names one Bounda does not admit",
       'export const laws = ["gdpr", "ccpa"];\n',
-      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr"',
+      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"',
     ],
   ])("refuses, in the words of the app's start, a file that %s", async (_, source, refusal) => {
     await expect(loadPrivacyLaws({ root: await projectWith(source) })).rejects.toThrow(

@@ -720,9 +720,16 @@ export const restrictProcessing: RestrictProcessingFunction = async ({
     );
     if (unweighed.length > 0) {
       const bases = [...new Set(known.laws.flatMap((law) => law.weighed))];
+      const are = `${unweighed.join(", ")} ${unweighed.length === 1 ? "is" : "are"} not`;
+      if (bases.length === 0) {
+        throw new ValidationError(
+          `restrict holds objection-pending only for default, since no law the app is under weighs an objection for a category it declares; ${are}${categories === null ? ": name default" : ""}`,
+          [{ path: ["categories"], message: "Expected default alone" }],
+        );
+      }
       const weighed = `${bases.slice(0, -1).join(", ")} or ${bases.at(-1)}`;
       throw new ValidationError(
-        `restrict holds objection-pending only for what an objection under article 21(1) reaches and is weighed for, on ${weighed} and not for direct-marketing (article 18(1)(d)); ${unweighed.join(", ")} ${unweighed.length === 1 ? "is" : "are"} not${categories === null ? ": name the categories the objection reaches" : ""}`,
+        `restrict holds objection-pending only for what an objection under article 21(1) reaches and is weighed for, on ${weighed} and not for direct-marketing (article 18(1)(d)); ${are}${categories === null ? ": name the categories the objection reaches" : ""}`,
         [
           {
             path: ["categories"],

@@ -1,5 +1,10 @@
 import type { LegalRegime } from "../../modules/data-location.ts";
-import { RECIPIENT_KINDS, type RecipientKind } from "../../modules/recipient.ts";
+import {
+  COUNTRY_CODES,
+  type CountryCode,
+  RECIPIENT_KINDS,
+  type RecipientKind,
+} from "../../modules/recipient.ts";
 import { isObject, type KeptRecipient } from "./kept-recipient.ts";
 
 interface SaidRecipient<Safeguard extends string, Decision> {
@@ -90,6 +95,50 @@ export const keptTransfer: KeptTransferFunction = <Safeguard extends string, Fie
       const kind: unknown = Reflect.get(said, "kind");
       const transfer = transferOf(Reflect.get(said, "transfer"));
       return isKind(kind) && transfer !== undefined ? { kind, transfer } : null;
+    },
+  };
+};
+
+interface NamingCountry<Safeguard extends string, Decision> {
+  readonly kind: RecipientKind;
+  readonly transfer:
+    | (NonNullable<SaidRecipient<Safeguard, Decision>["transfer"]> & {
+        readonly country: CountryCode;
+      })
+    | null;
+}
+
+export interface KeptTransferToCountryFunction {
+  <Safeguard extends string, Field extends string>(
+    args: KeptTransferArgs<Safeguard, Field>,
+  ): KeptRecipient<NamingCountry<Safeguard, Readonly<Record<Field, string>>>>;
+}
+
+const isCountry = (value: unknown): value is CountryCode =>
+  COUNTRY_CODES.includes(value as CountryCode);
+
+// The same, of a law that has the country each transfer goes to named.
+export const keptTransferToCountry: KeptTransferToCountryFunction = (args) => {
+  const kept = keptTransfer(args);
+  return {
+    told: (said) => {
+      const { kind, transfer } = kept.told(said);
+      return {
+        kind,
+        transfer:
+          transfer === null || said.transfer === null
+            ? null
+            : { ...transfer, country: said.transfer.country },
+      };
+    },
+    read: (said) => {
+      const read = kept.read(said);
+      if (read === null || read.transfer === null)
+        return read === null ? null : { kind: read.kind, transfer: null };
+      const country: unknown = Reflect.get(Reflect.get(said, "transfer") as object, "country");
+      return isCountry(country)
+        ? { kind: read.kind, transfer: { ...read.transfer, country } }
+        : null;
     },
   };
 };

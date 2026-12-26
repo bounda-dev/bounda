@@ -1,5 +1,14 @@
 import type { AppLaws } from "../register/index.ts";
 import type {
+  FadpAutomatedDecision,
+  FadpCategory,
+  FadpExport,
+  FadpRecipientCategory,
+  FadpRecord,
+  FadpStore,
+} from "./fadp.ts";
+import type { FadpRecipient } from "./fadp-transfer.ts";
+import type {
   GdprAutomatedDecision,
   GdprCategory,
   GdprExport,
@@ -43,6 +52,15 @@ export interface LawStatements {
     readonly store: UkGdprStore;
     readonly export: UkGdprExport;
     readonly record: UkGdprRecord;
+  };
+  readonly fadp: {
+    readonly category: FadpCategory;
+    readonly decision: FadpAutomatedDecision;
+    readonly recipient: FadpRecipient;
+    readonly recipientCategory: FadpRecipientCategory;
+    readonly store: FadpStore;
+    readonly export: FadpExport;
+    readonly record: FadpRecord;
   };
 }
 

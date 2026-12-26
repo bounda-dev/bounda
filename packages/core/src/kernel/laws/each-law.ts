@@ -60,7 +60,8 @@ const ONE_LAW = `which ${RESTS_ON_ONE_LAW} and answers for no other`;
 /**
  * What a declaration gives each law as one field, unchecked: the value under the law's name, the
  * one `otherwise` gives for the laws not named, or the one given alone; `undefined` for a law that
- * has no notion of the field, is not among those `asked`, or lets it be left out and is not named.
+ * has no notion of the field, is not among those `asked`, or is left out where it lets the field be
+ * or, of an `erasureExemption`, has not the word another law is given.
  * An object is one per law, whatever it names; that of `special` or `criminal`, whose value is an
  * object, when it has a key that is `otherwise` or a law the app is under, or another that holds
  * such a value, or any object where the value's own key is missing.
@@ -76,7 +77,17 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const optional = having
     .filter((law) => law.optional.some((left) => left === field))
     .map(({ name }) => name as string);
-  const mayLeave = optional.length === 0 ? "" : `, where ${optional.join(" and ")} may be left out`;
+  const wordless = (word: unknown): readonly Law[] =>
+    field === "erasureExemption"
+      ? having.filter(({ claims }) => !claims.includes(word as string))
+      : [];
+  // As `MayLeave` says it in the types.
+  const mayLeave =
+    optional.length > 0
+      ? `, where ${optional.join(" and ")} may be left out`
+      : having.some(({ claims }) => claims.some((word) => wordless(word).length > 0))
+        ? ", where a law without the word may be left out"
+        : "";
   const eachOf = (value: string): string =>
     `{ ${having.map(({ name }) => `${keyOf(name)}: ${value}`).join(", ")} }${mayLeave}`;
   const whole = own === undefined ? "…" : "{ … }";
@@ -143,7 +154,17 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   }
   const unanswered = having.filter(({ name }) => !names.includes(name));
   const unnamed = unanswered.map(({ name }) => name);
-  const lacking = unnamed.filter((name) => !optional.includes(name));
+  // A word a law named is given and another has not is that law's alone to claim: whether the other
+  // keeps the category without it, `unkept` tells.
+  const excused = new Set(
+    names.flatMap((name) => {
+      const word = said.get(name);
+      return answering.get(name)?.claims.some((known) => known === word) ? wordless(word) : [];
+    }),
+  );
+  const lacking = unanswered
+    .filter((law) => !optional.includes(law.name) && !excused.has(law))
+    .map(({ name }) => name);
   if (OTHERWISE in given && unnamed.length > 0 && restsOnOneLaw(said.get(OTHERWISE), unanswered)) {
     throw new ConfigurationError(
       `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf(whole)}`,

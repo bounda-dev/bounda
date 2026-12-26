@@ -32,7 +32,7 @@ declare module "@bounda-dev/core/law" {
 }
 declare module "@bounda-dev/core" {
   interface LawReadings<Category> {
-    readonly second: { readonly requires: false; readonly ends: never; readonly weighs: false };
+    readonly second: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
   }
 }
 declare module "@bounda-dev/core/register" {
@@ -159,6 +159,22 @@ const UNDER_GDPR_AND_UK = {
   mixed: `${AT}, country: "US", safeguard: { gdpr: "uk-us-data-bridge", "uk-gdpr": "uk-us-data-bridge" } }`,
 };
 
+// Under the FADP alone.
+const UNDER_FADP = {
+  inside: `${AT}, country: "CH", safeguard: "treaty" }`,
+  adequate: `${AT}, country: "FR", safeguard: "treaty" }`,
+  european: `${AT}, country: "US", safeguard: "data-privacy-framework" }`,
+  clauses: `${AT}, country: "BR", safeguard: "standard-contractual-clauses" }`,
+  ungiven: `${AT}, country: "JP" }`,
+  given: `${AT}, country: "US", safeguard: "swiss-us-data-privacy-framework" }`,
+  nearby: `${AT}, country: "GB" }`,
+};
+const UNDER_GDPR_AND_FADP = {
+  each: `${AT}, country: "US", safeguard: { gdpr: "data-privacy-framework", fadp: "swiss-us-data-privacy-framework" } }`,
+  fadpAlone: `${AT}, country: "BR", safeguard: { fadp: "recognised-standard-clauses" } }`,
+  none: `${AT}, country: "CH" }`,
+};
+
 const registering = (laws: string): string => `
 import type {} from "@bounda-dev/core/register";
 declare module "@bounda-dev/core/register" {
@@ -201,6 +217,11 @@ const PROJECTS = {
   gdprAndUk: {
     "laws.ts": registering('["gdpr", "uk-gdpr"]'),
     "declared.ts": cases(UNDER_GDPR_AND_UK),
+  },
+  fadp: { "laws.ts": registering('["fadp"]'), "declared.ts": cases(UNDER_FADP) },
+  gdprAndFadp: {
+    "laws.ts": registering('["gdpr", "fadp"]'),
+    "declared.ts": cases(UNDER_GDPR_AND_FADP),
   },
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
@@ -686,5 +707,51 @@ describe("what the compiler says of a recipient under the GDPR and the UK GDPR",
     expect(said("gdprAndUk", `${name}Checked`)).toEqual(
       checked(`Implementation customer.mailer.${name}: ${sentence}`),
     );
+  });
+});
+
+describe("what the compiler says of a recipient under the FADP", () => {
+  it.each([
+    [
+      "a safeguard in Switzerland",
+      "inside",
+      "fadp takes no safeguard in CH, so recipient takes none: remove it",
+    ],
+    [
+      "a safeguard in the European Economic Area",
+      "adequate",
+      "fadp takes no safeguard in FR, so recipient takes none: remove it",
+    ],
+    [
+      "the word of the European decision for the United States",
+      "european",
+      'recipient gives its safeguard "data-privacy-framework", which fadp does not admit in US: give "swiss-us-data-privacy-framework" when its adequacy decision covers the recipient, or "recognised-standard-clauses" or another of articles 16 and 17',
+    ],
+    [
+      "the European clauses by the GDPR's word",
+      "clauses",
+      'recipient gives its safeguard "standard-contractual-clauses", which fadp does not admit in BR: give "recognised-standard-clauses" or another of articles 16 and 17',
+    ],
+    [
+      "none in a country adequate under the GDPR alone",
+      "ungiven",
+      'recipient gives no safeguard, and fadp takes one in JP: give "recognised-standard-clauses" or another of articles 16 and 17',
+    ],
+  ])("refuses %s", (_, name, sentence) => {
+    expect(said("fadp", name)).toHaveLength(1);
+    expect(said("fadp", `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
+  });
+
+  it("takes its own words, alone and beside the GDPR's", () => {
+    for (const name of ["given", "nearby"]) {
+      expect(said("fadp", name), name).toBeUndefined();
+      expect(said("fadp", `${name}Checked`), name).toBeUndefined();
+    }
+    for (const name of ["each", "fadpAlone", "none"]) {
+      expect(said("gdprAndFadp", name), name).toBeUndefined();
+      expect(said("gdprAndFadp", `${name}Checked`), name).toBeUndefined();
+    }
   });
 });

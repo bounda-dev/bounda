@@ -32,6 +32,7 @@ export const secondPrinter: LawPrinter<"gdpr"> = {
     kind: `a ${kind}`,
     transfer: transfer === null ? null : `sent abroad under ${transfer.safeguard}`,
   }),
+  receiving: () => null,
   noTransfer: "at home",
   complete: { line: "No finding", sentence: "No finding." },
 };

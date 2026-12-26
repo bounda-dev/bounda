@@ -5,6 +5,7 @@ import type {
   AppRegistry,
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
+import type { FadpErasureExemption } from "./fadp.ts";
 import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 import type {
   Admits,
@@ -18,6 +19,7 @@ import type {
   Having,
   Joined,
   Key,
+  Lacking,
   Listed,
   MayLeave,
   NormField,
@@ -324,11 +326,16 @@ export type PersonalDataCategory =
   | (DeclaredCategory & HoldsNoSpecial & WithCriminal);
 
 // `PersonalDataCategory` as `bounda.personal-data.ts` gives it under `Laws`.
-type PersonalDataCategoryUnder<Laws extends readonly PrivacyLaw[]> =
-  | (CategoryGiven<Laws> & HoldsNeither)
-  | (CategoryGiven<Laws> & HoldsAny & WithSpecialAndCriminal)
-  | (CategoryGiven<Laws> & HoldsNoCriminal & WithSpecial)
-  | (CategoryGiven<Laws> & HoldsNoSpecial & WithCriminal);
+type PersonalDataCategoryUnder<Laws extends readonly PrivacyLaw[]> = [
+  ...Having<Laws, "special">,
+  ...Having<Laws, "criminal">,
+] extends readonly []
+  ? CategoryGiven<Laws> & HoldsAny
+  :
+      | (CategoryGiven<Laws> & HoldsNeither)
+      | (CategoryGiven<Laws> & HoldsAny & WithSpecialAndCriminal)
+      | (CategoryGiven<Laws> & HoldsNoCriminal & WithSpecial)
+      | (CategoryGiven<Laws> & HoldsNoSpecial & WithCriminal);
 
 // Never what a category is: a `holds` of a unit type among the members is what makes the compiler
 // pick by it the one to explain a refused category by.
@@ -778,7 +785,9 @@ type Breaks<Category, Rule> = Rule extends "kept-on-consent"
           ? false
           : true
         : false
-      : Category extends { readonly erasureExemption: infer Exemption }
+      : Category extends {
+            readonly erasureExemption: infer Exemption extends DeclaredErasureExemption;
+          }
         ? Category extends { readonly basis: "consent" }
           ? true
           : Exemption extends "public-health"
@@ -865,6 +874,28 @@ type UkFaultsIn<Module> = "uk-gdpr" extends LawsOf<Module>[number]
         `bounda.personal-data.ts: category "${Name}"${UnderName<Module, "uk-gdpr">}`
       >;
     }[keyof CategoriesReadBy<Module, "uk-gdpr"> & string]
+  : never;
+
+// What the FADP refuses of a category, as its message says it, `never` when nothing.
+type FadpFault<Category, At extends string> = Category extends {
+  readonly erasureExemption: infer Exemption extends FadpErasureExemption;
+}
+  ? Category extends { readonly basis: "consent" }
+    ? `${At} is on consent, which a withdrawal leaves without a basis to keep it on, and cannot claim an erasureExemption`
+    : "archiving-research-or-statistics" extends Exemption
+      ? ServesArchival<Category> extends true
+        ? never
+        : `${At} claims archiving-research-or-statistics (article 31(2)(e)), which needs one of "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics" in processedFor`
+      : never
+  : never;
+
+type FadpFaultsIn<Module> = "fadp" extends LawsOf<Module>[number]
+  ? {
+      [Name in keyof CategoriesReadBy<Module, "fadp"> & string]: FadpFault<
+        CategoriesReadBy<Module, "fadp">[Name],
+        `bounda.personal-data.ts: category "${Name}"${UnderName<Module, "fadp">}`
+      >;
+    }[keyof CategoriesReadBy<Module, "fadp"> & string]
   : never;
 
 // The laws among `Law` that do not admit the value.
@@ -1022,20 +1053,20 @@ type PerLawFormFault<
               : true extends RestsOnOneLaw<Unnamed[number], Field, Rest>
                 ? OtherwiseOnOneLawFault<At, Field, Rest, Has>
                 : undefined extends Rest
-                  ? Demanding<Unnamed, Field> extends infer Lacking extends readonly [
+                  ? Lacking<Unnamed, Field, Value> extends infer Unanswered extends readonly [
                       PrivacyLaw,
                       ...PrivacyLaw[],
                     ]
-                    ? `${At} gives otherwise for its ${Written<Field>} as undefined, which leaves ${Joined<Lacking>} unanswered: give otherwise a value`
+                    ? `${At} gives otherwise for its ${Written<Field>} as undefined, which leaves ${Joined<Unanswered>} unanswered: give otherwise a value`
                     : `${At} gives otherwise for its ${Written<Field>} as undefined: give otherwise a value, or leave otherwise out`
                   :
                       | RefusedUnderName<At, Field, Value, Named[number]>
                       | RefusedOtherwise<At, Field, Rest, Unnamed>
-            : Demanding<Unnamed, Field> extends infer Lacking extends readonly [
+            : Lacking<Unnamed, Field, Value> extends infer Unanswered extends readonly [
                   PrivacyLaw,
                   ...PrivacyLaw[],
                 ]
-              ? `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Lacking>} unanswered: add ${Joined<Lacking>}${Written<Field> extends NormField ? "" : ", or otherwise for the laws not named"}`
+              ? `${At} gives its ${Written<Field>} under ${Joined<Named>} and leaves ${Joined<Unanswered>} unanswered: add ${Joined<Unanswered>}${Written<Field> extends NormField ? "" : ", or otherwise for the laws not named"}`
               : RefusedUnderName<At, Field, Value, Named[number]>
           : never
         : Value extends { readonly otherwise: infer Rest }
@@ -1125,7 +1156,9 @@ type PerLawFaultsOf<At extends string, Declared, Laws extends readonly PrivacyLa
   [Field in CategoryField]: Declared extends { readonly [Key in Field]: infer Value }
     ? [Value] extends [undefined]
       ? never
-      : PerLawFault<At, Field, Value, Laws>
+      : Having<Laws, Field> extends readonly []
+        ? `${At} gives its ${Field}, which no law the app is under has: leave ${Field} out`
+        : PerLawFault<At, Field, Value, Laws>
     : never;
 }[CategoryField];
 
@@ -1185,11 +1218,23 @@ type EachIsPerLaw<
     : never
   : never;
 
-// Under one law a fault is a value given per law, which one look at every value finds or rules
+// Whether a category of `Declared` gives a field no law has.
+type GivesUnheld<Declared, Laws extends readonly PrivacyLaw[]> = {
+  [Field in CategoryField]: Having<Laws, Field> extends readonly []
+    ? Declared[keyof Declared] extends infer Each
+      ? Each extends { readonly [Key in Field]: Given }
+        ? true
+        : never
+      : never
+    : never;
+}[CategoryField];
+
+// Under one law a fault is a value given per law, or for no law, which one look at every value finds or rules
 // out before each is told by its name.
 type PerLawFaultsIn<Module> =
   LawsOf<Module> extends readonly [PrivacyLaw]
     ? true extends
+        | GivesUnheld<CategoriesOf<Module>, LawsOf<Module>>
         | EachIsPerLaw<CategoriesOf<Module>, CategoryField, LawsOf<Module>>
         | EachIsPerLaw<DecisionsOf<Module>, "ground", LawsOf<Module>>
       ? EachPerLawFaultIn<Module>
@@ -1227,17 +1272,43 @@ type ContradictingIn<Module> = {
       : `bounda.personal-data.ts: category "${Name}" must be kept under ${Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>}, while ${Ending<CategoriesOf<Module>[Name], LawsOf<Module>[number], Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>>}: declare two categories`;
 }[keyof CategoriesOf<Module> & string];
 
+// The laws among `Law` that do not keep the category past a forgetting.
+type Erasing<Category, Law extends PrivacyLaw> = Law extends unknown
+  ? ReadingOf<Category, Law>["keeps"] extends true
+    ? never
+    : Law
+  : never;
+
+// The categories whose exemption, claimed under some laws, comes to nothing by a law it leaves out,
+// each as `unkept` says it at the start.
+type UnkeptIn<Module> = {
+  [Name in keyof CategoriesOf<Module> & string]: CategoriesOf<Module>[Name] extends {
+    readonly erasureExemption: infer Claimed extends object;
+  }
+    ? [Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>] extends [never]
+      ? Among<
+          LawsOf<Module>,
+          Erasing<CategoriesOf<Module>[Name], Exclude<LawsOf<Module>[number], keyof Claimed>>
+        > extends infer Lost extends readonly [string, ...string[]]
+        ? `bounda.personal-data.ts: category "${Name}" claims an erasureExemption under ${Joined<Among<LawsOf<Module>, keyof Claimed>>}, while ${Joined<Lost>} ${Lost extends readonly [string] ? "does" : "do"} not keep it, so a forgetting erases it: declare what keeps it under ${Joined<Lost>}, or leave erasureExemption out`
+        : never
+      : never
+    : never;
+}[keyof CategoriesOf<Module> & string];
+
 // What the module's categories break, as its message says it, `true` when nothing.
 type CategoryRules<Module> =
   RulesOf<Module, "gdpr"> extends true
     ? RulesOf<Module, "uk-gdpr"> extends true
-      ? [UkFaultsIn<Module>] extends [never]
+      ? [UkFaultsIn<Module> | FadpFaultsIn<Module>] extends [never]
         ? LawsOf<Module> extends readonly [PrivacyLaw]
           ? true
           : [ContradictingIn<Module>] extends [never]
-            ? true
+            ? [UnkeptIn<Module>] extends [never]
+              ? true
+              : OneOf<UnkeptIn<Module>>
             : OneOf<ContradictingIn<Module>>
-        : OneOf<UkFaultsIn<Module>>
+        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module>>
       : RulesOf<Module, "uk-gdpr">
     : RulesOf<Module, "gdpr">;
 
@@ -1267,8 +1338,8 @@ type LawRules<Module> = Module extends { readonly laws: infer Laws }
     ? true
     : number extends (Laws extends readonly unknown[] ? Laws["length"] : never)
       ? 'bounda.personal-data.ts exports laws that TypeScript widened, as it does to string[], so their type no longer says which they are: write ["gdpr"] satisfies PersonalData.Laws, or ["gdpr"] as const'
-      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr and uk-gdpr; type them with satisfies PersonalData.Laws"
-  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr and uk-gdpr';
+      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr and fadp; type them with satisfies PersonalData.Laws"
+  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr and fadp';
 
 /**
  * `true` when a `bounda.personal-data.ts` module exports `laws`, `categories` and
@@ -1399,22 +1470,40 @@ type UkEnds<Category> = [Ends<Category>] extends [never]
     : never
   : Ends<Category>;
 
+type FadpKeeps<Category> = Category extends { readonly basis: "consent" }
+  ? false
+  : Category extends
+        | { readonly basis: "legal-obligation" }
+        | { readonly erasureExemption: FadpErasureExemption }
+    ? true
+    : false;
+
 // What each law reads in a category as it is declared for that law, by the law's name: whether the
-// law requires it kept, why the law has it end whatever keeps it, `never` when it does not, and
+// law requires it kept, whether it lets it be kept past a forgetting, why the law has it end whatever keeps it, `never` when it does not, and
 // whether the law weighs an objection to it. `law-errors.test.ts` adds a law of its own to it.
 export interface LawReadings<Category> {
   readonly gdpr: {
     readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+    readonly keeps: KeptPastForgetting<Category>;
     readonly ends: Ends<Category>;
     readonly weighs: Weighs<Category, "public-task" | "legitimate-interests">;
   };
   readonly "uk-gdpr": {
     readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+    readonly keeps: KeptPastForgetting<Category>;
     readonly ends: UkEnds<Category>;
     readonly weighs: Weighs<
       Category,
       "public-task" | RecognisedLegitimateInterest | "legitimate-interests"
     >;
+  };
+  readonly fadp: {
+    readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+    readonly keeps: FadpKeeps<Category>;
+    readonly ends: Category extends { readonly basis: "consent" }
+      ? "it is on consent, which a withdrawal ends"
+      : never;
+    readonly weighs: false;
   };
 }
 

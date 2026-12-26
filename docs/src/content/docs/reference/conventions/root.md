@@ -38,8 +38,9 @@ name with other characters, a retention of no time, and blank words.
 ### `laws`
 
 The [privacy laws the app is under](/personal-data/categories/#the-laws-the-app-is-under):
-`"gdpr"`, `"uk-gdpr"` or both, as `["gdpr"]`. Refused: none, another one, or one twice. The tables below are
-the GDPR's words: [the UK GDPR](/reference/uk-gdpr/) has some of its own.
+one or more of `"gdpr"`, `"uk-gdpr"` and `"fadp"`, as `["gdpr"]`. Refused: none, another one, or one
+twice. The tables below are the GDPR's words: [the UK GDPR](/reference/uk-gdpr/) and [the Swiss
+FADP](/reference/fadp/) have some of their own, and the FADP asks for less.
 
 ### `categories`
 

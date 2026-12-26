@@ -3,11 +3,12 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { PRIVACY_LAWS, type PrivacyLaw } from "../../modules/law.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { fadp } from "./fadp.ts";
 import { gdpr } from "./gdpr.ts";
 import type { Law } from "./law.ts";
 import { ukGdpr } from "./uk-gdpr.ts";
 
-const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr, "uk-gdpr": ukGdpr };
+const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr, "uk-gdpr": ukGdpr, fadp };
 
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
   PRIVACY_LAWS.includes(name as PrivacyLaw);

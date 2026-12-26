@@ -36,9 +36,10 @@ declare module "@bounda-dev/core" {
       readonly ends: Category extends { readonly basis: "consent" } ? "it is on consent" : never;
       // Of a category that gives the law no basis alone, so that a test sees what it is given.
       readonly weighs: Category extends { readonly basis: {} } ? false : true;
+      readonly keeps: false;
     };
-    readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false };
-    readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false };
+    readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+    readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
   }
 }
 `;
