@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:leg="http://www.legislation.gov.uk/namespaces/legislation" xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata" xmlns:theme="http://www.legislation.gov.uk/namespaces/theme" xmlns:openSearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:parameters="http://a9.com/-/spec/opensearch/extensions/parameters/1.0/">
+			<id>http://www.legislation.gov.uk/search/data.feed?type=uksi&amp;text=17A%20%22UK%20GDPR%22</id>
+			<updated>2026-07-10T23:59:59Z</updated>
+			<title>Search Results</title>
+			<openSearch:Query role="request" searchTerms="17A &#34;UK GDPR&#34;" leg:type="uksi"> </openSearch:Query>
+			<openSearch:itemsPerPage>100</openSearch:itemsPerPage>
+			<openSearch:startIndex>1</openSearch:startIndex>
+			<leg:page>1</leg:page>
+			<leg:morePages>1</leg:morePages>
+			<leg:text><leg:and><leg:term>17A</leg:term><leg:term>UK GDPR</leg:term></leg:and></leg:text>
+			<openSearch:totalResults>8</openSearch:totalResults><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2019/419</id>
+			<title>The Data Protection, Privacy and Electronic Communications (Amendments etc) (EU Exit) Regulations 2019</title>
+			<updated>2025-03-04T08:15:34Z</updated>
+			<published>2022-02-24T00:00:00Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2019"/><ukm:Number Value="419"/><ukm:ISBN Value="9780111182680"/><ukm:CreationDate Date="2019-02-28"/><ukm:Subject Value="EXITING THE EUROPEAN UNION"/><ukm:Subject Value="DATA PROTECTION"/><ukm:Subject Value="ELECTRONIC COMMUNICATIONS"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2019/9780111178300"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">The Data Protection, Privacy and Electronic Communications (Amendments etc) (EU Exit) Regulations 2019</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2019"/><ukm:ISBN Value="9780111178300"/></ukm:Supersedes>
+			<category term="EXITING THE EUROPEAN UNION"/><category term="DATA PROTECTION"/><category term="ELECTRONIC COMMUNICATIONS"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2022/1213</id>
+			<title>The Data Protection (Adequacy) (Republic of Korea) Regulations 2022</title>
+			<updated>2024-03-01T15:37:58Z</updated>
+			<published>2022-11-23T09:50:48.301014Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2022"/><ukm:Number Value="1213"/><ukm:ISBN Value="9780348241501"/><ukm:CreationDate Date="2022-11-21"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2023/1028</id>
+			<title>The Data Protection (Adequacy) (United States of America) Regulations 2023</title>
+			<updated>2024-03-01T15:55:51Z</updated>
+			<published>2023-09-21T13:31:11.725153Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2023"/><ukm:Number Value="1028"/><ukm:ISBN Value="9780348251920"/><ukm:CreationDate Date="2023-09-20"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2015/1862</id>
+			<title>The National Health Service (General Medical Services Contracts) Regulations 2015</title>
+			<updated>2026-07-08T11:36:11Z</updated>
+			<published>2015-11-13T14:41:20.497Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2015"/><ukm:Number Value="1862"/><ukm:ISBN Value="9780111140758"/><ukm:CreationDate Date="2015-11-06"/><ukm:Subject Value="NATIONAL HEALTH SERVICE, ENGLAND"/>
+			<category term="NATIONAL HEALTH SERVICE, ENGLAND"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2015/1879</id>
+			<title>The National Health Service (Personal Medical Services Agreements) Regulations 2015</title>
+			<updated>2026-07-10T12:23:39Z</updated>
+			<published>2015-11-13T14:42:41.554Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2015"/><ukm:Number Value="1879"/><ukm:ISBN Value="9780111140765"/><ukm:CreationDate Date="2015-11-06"/><ukm:Subject Value="NATIONAL HEALTH SERVICE, ENGLAND"/>
+			<category term="NATIONAL HEALTH SERVICE, ENGLAND"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2010/2977</id>
+			<title>The Local Elections (Northern Ireland) Order 2010</title>
+			<updated>2026-03-11T16:48:14Z</updated>
+			<published>2011-11-24T00:00:00Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2010"/><ukm:Number Value="2977"/><ukm:ISBN Value="9780111505106"/><ukm:CreationDate Date="2010-12-15"/><ukm:Subject Value="NORTHERN IRELAND"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2010/9780111503232"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">The Local Elections (Northern Ireland) Order 2010</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2010"/><ukm:ISBN Value="9780111503232"/></ukm:Supersedes>
+			<category term="NORTHERN IRELAND"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/1993/1813</id>
+			<title>The Channel Tunnel (International Arrangements) Order 1993</title>
+			<updated>2025-10-28T13:28:27Z</updated>
+			<published>1993-07-16T00:00:00Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="1993"/><ukm:Number Value="1813"/><ukm:ISBN Value="0110348133"/><ukm:CreationDate Date="1993-07-16"/><ukm:Subject Value="CHANNEL TUNNEL"/>
+			<category term="Public order, justice and rights"/><category term="Legislation"/><category term="Safety in the home"/><category term="Law"/><category term="CHANNEL TUNNEL"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2022/1174</id>
+			<title>The Health and Social Care Act (Northern Ireland) 2022 (Consequential Amendments) Order 2022</title>
+			<updated>2023-02-27T11:31:13Z</updated>
+			<published>2022-11-10T16:34:08.465343Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2022"/><ukm:Number Value="1174"/><ukm:ISBN Value="9780348241082"/><ukm:CreationDate Date="2022-11-09"/><ukm:Subject Value="HEALTH SERVICES, NORTHERN IRELAND"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2022/9780348236637"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">The Health and Social Care Act (Northern Ireland) 2022 (Consequential Amendments) Order 2022</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2022"/><ukm:ISBN Value="9780348236637"/></ukm:Supersedes>
+			<category term="HEALTH SERVICES, NORTHERN IRELAND"/>
+		</entry>
+		</feed>

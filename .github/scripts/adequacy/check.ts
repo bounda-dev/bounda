@@ -52,13 +52,17 @@ export interface CheckInForceFunction {
 }
 
 // A workflow command's message is one line: GitHub reads `%`, CR and LF as escapes.
-const annotation = (title: string, message: string, level: "error" | "warning" = "error"): string =>
+export const annotation = (
+  title: string,
+  message: string,
+  level: "error" | "warning" = "error",
+): string =>
   `::${level} title=${title}::${message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
 
 const PAGE_HEADING = "## Adequacy decisions";
 const EUR_LEX_HEADING = "## Adequacy decisions on EUR-Lex";
 
-const failure = (title: string, message: string, heading = PAGE_HEADING): AdequacyCheck => ({
+export const failure = (title: string, message: string, heading = PAGE_HEADING): AdequacyCheck => ({
   failed: true,
   lines: [annotation(title, message)],
   summary: `${heading}\n\n${message}\n`,
