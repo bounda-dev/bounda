@@ -830,9 +830,12 @@ interface OwnKeys {
   readonly criminal: "authority";
 }
 
-// The keys of the value that hold an object, a list being none.
+// What the start takes for no object of keys, where the compiler may: a branded word is one to it.
+type NoRecord = string | readonly unknown[] | ((...args: never) => unknown);
+
+// The keys of the value that hold an object of keys.
 type HoldingObject<Value> = {
-  [Key in keyof Value]-?: Value[Key] extends readonly unknown[]
+  [Key in keyof Value]-?: Value[Key] extends NoRecord
     ? never
     : Value[Key] extends object
       ? Key
@@ -844,7 +847,7 @@ type HoldingObject<Value> = {
 export type IsPerLaw<Field extends AskedField, Value, Laws extends readonly PrivacyLaw[]> = [
   Value,
 ] extends [object]
-  ? [Value] extends [readonly unknown[]]
+  ? [Value] extends [NoRecord]
     ? false
     : Field extends keyof OwnKeys
       ? [
@@ -918,17 +921,17 @@ type EachPerLawFaultIn<Module> =
       >;
     }[keyof DecisionsOf<Module> & string];
 
-// The keys of the values a law has a say on, of every category or decision of `Declared`.
-type KeysGiven<
+// Whether each value a law has a say on, of every category or decision of `Declared`, is given one
+// per law.
+type EachIsPerLaw<
   Declared,
   Field extends CategoryField | "ground",
+  Laws extends readonly PrivacyLaw[],
 > = Declared[keyof Declared] extends infer Each
   ? Each extends unknown
-    ? Each[Field & keyof Each] extends infer Value
-      ? Value extends object
-        ? keyof Value
-        : never
-      : never
+    ? {
+        [Key in Field & keyof Each]: IsPerLaw<Key, Each[Key], Laws>;
+      }[Field & keyof Each]
     : never
   : never;
 
@@ -936,14 +939,11 @@ type KeysGiven<
 // out before each is told by its name.
 type PerLawFaultsIn<Module> =
   LawsOf<Module> extends readonly [PrivacyLaw]
-    ? [
-        Exclude<
-          KeysGiven<CategoriesOf<Module>, CategoryField> | KeysGiven<DecisionsOf<Module>, "ground">,
-          OwnKeys[keyof OwnKeys]
-        >,
-      ] extends [never]
-      ? never
-      : EachPerLawFaultIn<Module>
+    ? true extends
+        | EachIsPerLaw<CategoriesOf<Module>, CategoryField, LawsOf<Module>>
+        | EachIsPerLaw<DecisionsOf<Module>, "ground", LawsOf<Module>>
+      ? EachPerLawFaultIn<Module>
+      : never
     : EachPerLawFaultIn<Module>;
 
 type Requiring<Category, Law extends PrivacyLaw> = Law extends unknown

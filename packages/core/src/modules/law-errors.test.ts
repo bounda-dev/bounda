@@ -133,6 +133,10 @@ const CHECKED_UNDER_ONE = {
   alone: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${ORDERS} } } }`,
   named: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract" }; ${ORDERS} } } }`,
   annotated: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; evidence: { form: "F-12" } } } } }`,
+  branded: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract" & { readonly brand: "basis" }; ${ORDERS} } } }`,
+  annotatedByCall: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; reviewed: () => void } } } }`,
+  namesNone: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: {}; ${ORDERS} } } }`,
+  conditionAsBasis: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { condition: "contract" }; ${ORDERS} } } }`,
   annotatedInList: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; references: ["F-12"] } } } }`,
   rest: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { otherwise: "contract" }; ${ORDERS} } } }`,
   conditioned: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { gdpr: { condition: "legal-claims" } } } } }`,
@@ -610,6 +614,8 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
       "basis",
     ],
     ["a basis under a law the app is not under", "otherLaw", 'category "orders"', "basis"],
+    ["a basis that names nothing", "namesNone", 'category "orders"', "basis"],
+    ["a basis under another field's key", "conditionAsBasis", 'category "orders"', "basis"],
     [
       "a condition under a law the app is not under",
       "otherLawCondition",
@@ -638,7 +644,12 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
   it("says nothing of a value given alone", () => {
     expect([...(errors.get("checkedunderone.ts")?.keys() ?? [])].sort()).toEqual(
       Object.keys(CHECKED_UNDER_ONE)
-        .filter((checked) => !["alone", "annotated", "annotatedInList"].includes(checked))
+        .filter(
+          (checked) =>
+            !["alone", "branded", "annotated", "annotatedByCall", "annotatedInList"].includes(
+              checked,
+            ),
+        )
         .sort(),
     );
   });
