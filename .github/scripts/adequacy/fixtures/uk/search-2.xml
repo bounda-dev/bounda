@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:leg="http://www.legislation.gov.uk/namespaces/legislation" xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata" xmlns:theme="http://www.legislation.gov.uk/namespaces/theme" xmlns:openSearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:parameters="http://a9.com/-/spec/opensearch/extensions/parameters/1.0/">
+			<id>http://www.legislation.gov.uk/search/data.feed?type=uksi&amp;text=45A%20%22UK%20GDPR%22</id>
+			<updated>2026-11-19T23:59:59Z</updated>
+			<title>Search Results</title>
+			<openSearch:Query role="request" searchTerms="45A &#34;UK GDPR&#34;" leg:type="uksi"> </openSearch:Query>
+			<openSearch:itemsPerPage>100</openSearch:itemsPerPage>
+			<openSearch:startIndex>1</openSearch:startIndex>
+			<leg:page>1</leg:page>
+			<leg:morePages>1</leg:morePages>
+			<leg:text><leg:and><leg:term>45A</leg:term><leg:term>UK GDPR</leg:term></leg:and></leg:text>
+			<openSearch:totalResults>4</openSearch:totalResults><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2026/386</id>
+			<title>The Data (Use and Access) Act 2025 (Consequential Amendments and Transitional Provision) Regulations 2026</title>
+			<updated>2026-03-31T08:28:17Z</updated>
+			<published>2026-03-31T08:23:09.917586Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2026"/><ukm:Number Value="386"/><ukm:ISBN Value="9780348282139"/><ukm:CreationDate Date="2026-03-26"/><ukm:Subject Value="DATA PROTECTION"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2026/9780348279054"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">The Data (Use and Access) Act 2025 (Consequential Amendments and Transitional Provision) Regulations 2026</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2026"/><ukm:ISBN Value="9780348279054"/></ukm:Supersedes>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2017/692</id>
+			<title>The Money Laundering, Terrorist Financing and Transfer of Funds (Information on the Payer) Regulations 2017</title>
+			<updated>2026-07-03T12:10:08Z</updated>
+			<published>2017-06-22T15:44:06.494Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2017"/><ukm:Number Value="692"/><ukm:ISBN Value="9780111158500"/><ukm:CreationDate Date="2017-06-22"/><ukm:Subject Value="FINANCIAL SERVICES"/>
+			<category term="FINANCIAL SERVICES"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2001/341</id>
+			<title>The Representation of the People (England and Wales) Regulations 2001</title>
+			<updated>2026-11-17T13:15:02Z</updated>
+			<published>2001-02-09T00:00:00Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2001"/><ukm:Number Value="341"/><ukm:ISBN Value="0110192400"/><ukm:CreationDate Date="2001-02-09"/><ukm:Subject Value="REPRESENTATION OF THE PEOPLE"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2001/0110190513"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Representation of the People (England and Wales) Regulations 2001</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2001"/><ukm:ISBN Value="0110190513"/></ukm:Supersedes>
+			<category term="Voting"/><category term="Electoral registration"/><category term="Hearings"/><category term="General elections"/><category term="Registration of births"/><category term="REPRESENTATION OF THE PEOPLE"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2001/497</id>
+			<title>Representation of the People (Scotland) Regulations 2001</title>
+			<updated>2026-11-19T15:44:03Z</updated>
+			<published>2001-02-14T00:00:00Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2001"/><ukm:Number Value="497"/><ukm:ISBN Value="0110595920"/><ukm:AlternativeNumber Category="S" Value="2"/><ukm:CreationDate Date="2001-02-14"/><ukm:Subject Value="REPRESENTATION OF THE PEOPLE"/>
+			<ukm:Supersedes URI="http://www.legislation.gov.uk/id/ukdsi/2001/0110595629"><dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Representation of the People (Scotland) Regulations 2001</dc:title><ukm:DocumentMainType Value="UnitedKingdomDraftStatutoryInstrument"/><ukm:Year Value="2001"/><ukm:ISBN Value="0110595629"/><ukm:AlternativeNumber Category="" Value=""/></ukm:Supersedes>
+			<category term="Voting"/><category term="Electoral registration"/><category term="Hearings"/><category term="General elections"/><category term="Registration of births"/><category term="REPRESENTATION OF THE PEOPLE"/>
+		</entry>
+		</feed>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:leg="http://www.legislation.gov.uk/namespaces/legislation" xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata" xmlns:theme="http://www.legislation.gov.uk/namespaces/theme" xmlns:openSearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:parameters="http://a9.com/-/spec/opensearch/extensions/parameters/1.0/">
+			<id>http://www.legislation.gov.uk/search/data.feed?type=uksi&amp;title=adequacy</id>
+			<updated>2025-01-30T23:59:59Z</updated>
+			<title>Search Results</title>
+			<openSearch:Query role="request" leg:type="uksi" leg:title="adequacy"> </openSearch:Query>
+			<openSearch:itemsPerPage>100</openSearch:itemsPerPage>
+			<openSearch:startIndex>1</openSearch:startIndex>
+			<leg:page>1</leg:page>
+			<leg:morePages>1</leg:morePages>
+			<leg:title><leg:term>adequacy</leg:term></leg:title>
+			<openSearch:totalResults>5</openSearch:totalResults><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2025/89</id>
+			<title>The Data Protection (Law Enforcement) (Adequacy) (Isle of Man) Regulations 2025</title>
+			<updated>2025-02-20T00:10:00Z</updated>
+			<published>2025-01-30T13:12:03.060298Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2025"/><ukm:Number Value="89"/><ukm:ISBN Value="9780348268317"/><ukm:CreationDate Date="2025-01-27"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2023/1221</id>
+			<title>The Data Protection (Law Enforcement) (Adequacy) (Bailiwick of Jersey) Regulations 2023</title>
+			<updated>2023-12-13T00:10:00Z</updated>
+			<published>2023-11-22T12:09:25.531287Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2023"/><ukm:Number Value="1221"/><ukm:ISBN Value="9780348253818"/><ukm:CreationDate Date="2023-11-14"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2023/1028</id>
+			<title>The Data Protection (Adequacy) (United States of America) Regulations 2023</title>
+			<updated>2024-03-01T15:55:51Z</updated>
+			<published>2023-09-21T13:31:11.725153Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2023"/><ukm:Number Value="1028"/><ukm:ISBN Value="9780348251920"/><ukm:CreationDate Date="2023-09-20"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2023/744</id>
+			<title>The Data Protection (Law Enforcement) (Adequacy) (Bailiwick of Guernsey) Regulations 2023</title>
+			<updated>2023-07-27T23:10:00Z</updated>
+			<published>2023-07-07T10:49:35.618609Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2023"/><ukm:Number Value="744"/><ukm:ISBN Value="9780348249583"/><ukm:CreationDate Date="2023-07-03"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry><entry>
+			<id>http://www.legislation.gov.uk/id/uksi/2022/1213</id>
+			<title>The Data Protection (Adequacy) (Republic of Korea) Regulations 2022</title>
+			<updated>2024-03-01T15:37:58Z</updated>
+			<published>2022-11-23T09:50:48.301014Z</published>
+			<ukm:DocumentMainType Value="UnitedKingdomStatutoryInstrument"/><ukm:Year Value="2022"/><ukm:Number Value="1213"/><ukm:ISBN Value="9780348241501"/><ukm:CreationDate Date="2022-11-21"/><ukm:Subject Value="DATA PROTECTION"/>
+			<category term="DATA PROTECTION"/>
+		</entry>
+		</feed>

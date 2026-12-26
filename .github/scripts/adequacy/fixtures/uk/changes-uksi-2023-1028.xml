@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:leg="http://www.legislation.gov.uk/namespaces/legislation" xmlns:ukm="http://www.legislation.gov.uk/namespaces/metadata" xmlns:openSearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:parameters="http://a9.com/-/spec/opensearch/extensions/parameters/1.0/">
+			<id>http://www.legislation.gov.uk/changes/affected/uksi/2023/1028/data.feed?results-count=50&amp;sort=modified</id>
+			<updated>2026-12-22T02:45:58.648182Z</updated>
+			<title>Changes to Legislation</title>
+			<openSearch:itemsPerPage>50</openSearch:itemsPerPage>
+			<openSearch:startIndex>1</openSearch:startIndex>
+			<openSearch:Query role="request" ukm:affected-type="uksi" ukm:affected-year="2023" ukm:affected-number="1028"> </openSearch:Query>
+		<leg:page>1</leg:page><leg:morePages>0</leg:morePages><leg:totalPages>0</leg:totalPages><openSearch:totalResults>0</openSearch:totalResults>
+		</feed>

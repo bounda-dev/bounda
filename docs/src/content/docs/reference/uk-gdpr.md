@@ -184,8 +184,9 @@ export const recipient = {
 A law that takes none in a country is not named: a recipient in Brazil gives
 `safeguard: { "uk-gdpr": "idta" }`, since the GDPR takes Brazil for adequate.
 
-The weekly check of [the GDPR's lists](/personal-data/transfers/#when-the-decisions-change) does not
-read these yet.
+Bounda checks these lists every week too, against legislation.gov.uk, as it does
+[the GDPR's](/personal-data/transfers/#when-the-decisions-change): a country added or dropped, or
+regulations revoked, reaches them in the next release.
 
 ## What it tells
 

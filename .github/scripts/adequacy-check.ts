@@ -1,8 +1,11 @@
 // Holds `ADEQUATE_COUNTRIES` and `PARTIAL_ADEQUACY` against the European Commission's list of
 // adequacy decisions, and each decision against EUR-Lex's record of it, and fails on any difference:
-// `node .github/scripts/adequacy-check.ts [page.html [statuses.json acts-in-force.json]]`, which
-// reads each source from its file when one is given and fetches it otherwise.
+// `node .github/scripts/adequacy-check.ts [page.html [statuses.json acts-in-force.json [uk]]]`, which
+// reads each source from its file when one is given and fetches it otherwise. It holds the United
+// Kingdom's list, `UK_ADEQUATE_COUNTRIES` and `UK_PARTIAL_ADEQUACY`, against legislation.gov.uk the
+// same way; `uk` is a directory with its answers, named as in `adequacy/fixtures/uk`.
 import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { COUNTRY_CODES } from "../../packages/core/src/modules/recipient.ts";
 import {
@@ -23,11 +26,14 @@ import {
   SCOPES,
 } from "./adequacy/expected.ts";
 import { fetchPage, PageFetchError } from "./adequacy/fetch.ts";
+import { checkUk, ukFetchFailed } from "./adequacy/uk-check.ts";
+import { UK_EXPECTED } from "./adequacy/uk-expected.ts";
+import { effectsUrl, SCHEDULE_URL, SEARCH_URLS } from "./adequacy/uk-legislation.ts";
 
 const URL =
   "https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en";
 
-const [pageFile, statusesFile, actsFile] = process.argv.slice(2);
+const [pageFile, statusesFile, actsFile, ukDirectory] = process.argv.slice(2);
 
 const fetched = (url: string, accept: string): Promise<string> =>
   fetchPage({
@@ -81,7 +87,36 @@ const readEurLex = async (): Promise<AdequacyCheck> => {
   });
 };
 
-const checks = await Promise.all([readPage(), readEurLex()]);
+const readUk = async (): Promise<AdequacyCheck> => {
+  const read = async (url: string, accept: string, file: string): Promise<string> =>
+    ukDirectory === undefined
+      ? await fetched(url, accept)
+      : readFileSync(join(ukDirectory, file), "utf8");
+  const feed = "application/atom+xml";
+  try {
+    const [schedule, searches, effects] = await Promise.all([
+      read(SCHEDULE_URL, "application/xml", "schedule-21.xml"),
+      Promise.all(SEARCH_URLS.map((url, index) => read(url, feed, `search-${index + 1}.xml`))),
+      Promise.all(
+        Object.keys(UK_EXPECTED.regulations).map(async (path) => [
+          path,
+          await read(effectsUrl(path), feed, `changes-${path.replaceAll("/", "-")}.xml`),
+        ]),
+      ),
+    ]);
+    return checkUk({
+      schedule,
+      searches,
+      effects: Object.fromEntries(effects),
+      expected: UK_EXPECTED,
+    });
+  } catch (error) {
+    if (error instanceof PageFetchError) return ukFetchFailed(error.message);
+    throw error;
+  }
+};
+
+const checks = await Promise.all([readPage(), readEurLex(), readUk()]);
 const summaryFile = process.env.GITHUB_STEP_SUMMARY;
 for (const { lines, summary } of checks) {
   process.stdout.write(`${lines.join("\n")}\n`);

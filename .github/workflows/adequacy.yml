@@ -12,6 +12,13 @@ name: Adequacy decisions
 # or OTHER_ACTS in .github/scripts/adequacy/expected.ts, with a changeset for core. A source it
 # cannot read fails too, with its own message: fix the reader in .github/scripts/adequacy/page.ts
 # or eurlex.ts.
+#
+# UK_ADEQUATE_COUNTRIES and UK_PARTIAL_ADEQUACY are the United Kingdom's, held against
+# legislation.gov.uk: it fails when paragraph 4 or 5 of Schedule 21 to the Data Protection Act 2018,
+# or one of the regulations that approve transfers to a country, changes or is about to; when a
+# paragraph is added beside them; and when there is a new instrument that may approve others. On a
+# drift, update them, their JSDoc and docs/src/content/docs/reference/uk-gdpr.md, with a changeset
+# for core, and .github/scripts/adequacy/uk-expected.ts. Its reader is uk-legislation.ts.
 
 on:
   schedule:
@@ -23,7 +30,7 @@ permissions:
 
 jobs:
   check:
-    name: Adequacy decisions match the Commission's list and EUR-Lex
+    name: Adequacy decisions match the Commission's list, EUR-Lex and legislation.gov.uk
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
