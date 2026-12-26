@@ -82,7 +82,10 @@ beforeAll(async () => {
     );
   });
   // Each error starts with where it is, the lines that go deeper indented under it.
-  errors = output.split(/\r?\n/).filter((line) => line !== "" && !line.startsWith(" "));
+  // Core's own sources, which the check brings with it, hold no statement of the second law.
+  errors = output
+    .split(/\r?\n/)
+    .filter((line) => /^\S/.test(line) && !line.includes("packages/core/src/"));
 }, 120_000);
 
 afterAll(() => rm(directory, { recursive: true, force: true }));
