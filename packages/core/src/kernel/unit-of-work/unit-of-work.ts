@@ -24,7 +24,7 @@ export type UnitStores = Pick<
 >;
 
 // What a step before the commit reads of the store.
-type BeforeCommitStores = Pick<Storage, "personalKeys" | "acceptedDeclaration">;
+export type BeforeCommitStores = Pick<Storage, "personalKeys" | "acceptedDeclaration">;
 
 /**
  * What one attempt of a reaction changes in the store, held back until `commit`: the events its

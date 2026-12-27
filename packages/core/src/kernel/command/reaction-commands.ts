@@ -4,11 +4,7 @@ import type {
   ReactionDispatchResult,
   RejectedDispatch,
 } from "../../contracts/command.ts";
-import {
-  BoundaError,
-  ChainDepthExceededError,
-  ProcessingRestrictedError,
-} from "../../contracts/errors.ts";
+import { BoundaError, ChainDepthExceededError } from "../../contracts/errors.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
@@ -33,7 +29,7 @@ import { checkPersonId } from "../personal-data/transact.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createReactionCommandIds } from "../shared/idempotency-key.ts";
 import { errorDetails } from "../shared/retry.ts";
-import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
+import type { BeforeCommitStores, UnitStores } from "../unit-of-work/unit-of-work.ts";
 import { type CommandsFacadeRuntime, createCommandsFacade } from "./facade.ts";
 import type { CommandPipeline } from "./pipeline.ts";
 
@@ -80,8 +76,9 @@ export interface ReactionCommands {
    * Forgets the person when the run's attempt commits, in its transaction: once however often the
    * attempt runs, and once for a person named twice. Its intention goes to the forget ledger just
    * before the transaction opens, so an attempt whose transaction then fails leaves it for the
-   * next reconciliation, which commits it unless the person is restricted by then. Refused with `ProcessingRestrictedError`, which fails
-   * the run as a command's refusal does, while a restriction `restricted` does not open covers it.
+   * next reconciliation, which commits it unless the person was restricted since. Refused with
+   * `ProcessingRestrictedError`, which fails the run as a command's refusal does, while a
+   * restriction `restricted` does not open covers it.
    */
   forget(personId: string, options?: ForgetOptions): Promise<void>;
   /**
@@ -97,6 +94,12 @@ export interface ReactionCommands {
    * committed.
    */
   abandon(reason: unknown): void;
+}
+
+// A forgetting the run asked for, as its commit starts.
+interface PlannedForget {
+  readonly refuse: () => Promise<void>;
+  readonly intend: (storage: BeforeCommitStores) => Promise<void>;
 }
 
 export interface CreateReactionCommandsArgs {
@@ -176,6 +179,9 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
 }) => {
   const commandIds = createReactionCommandIds(idempotencyKey);
   const forgetting = new Set<string>();
+  const planned: PlannedForget[] = [];
+  // What `forget` threw that fails the run whatever the handler does with it.
+  const failedForgets = new Set<unknown>();
   const handler = new AbortController();
   // A second signal, so the commands are refused with the reason wrapped while the handler's
   // signal carries it as it is.
@@ -298,23 +304,36 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
     await checked(
       (outcome, error) => record(outcome, error, null),
       () => refuseHeld(within.persons),
-    );
+    ).catch((error: unknown) => {
+      failure ??= { error };
+      failedForgets.add(error);
+      throw error;
+    });
     const asked = JSON.stringify([personId, scope, reason]);
     if (forgetting.has(asked)) return;
     forgetting.add(asked);
     let intention: ForgetIntention | undefined;
-    within.beforeCommit(async (storage) => {
-      // A restriction made while the handler ran is met before the ledger takes anything.
-      await refuseHeld(within.persons);
-      intention = await intentions.intend({
-        personId,
-        reason,
-        scope,
-        ends: (await keepingOf(storage, personalCategories)).ends(reason),
-        keys: storage.personalKeys,
-        actor: context.actor,
-        waitsForLift: !opensRequested(basis),
+    if (planned.length === 0) {
+      within.beforeCommit(async (storage) => {
+        // A restriction made while the handler ran is met before the ledger takes the intention of
+        // any: the run forgets all it asked for or none.
+        for (const { refuse } of planned) await refuse();
+        for (const { intend } of planned) await intend(storage);
       });
+    }
+    planned.push({
+      refuse: () => refuseHeld(within.persons),
+      intend: async (storage) => {
+        intention = await intentions.intend({
+          personId,
+          reason,
+          scope,
+          ends: (await keepingOf(storage, personalCategories)).ends(reason),
+          keys: storage.personalKeys,
+          actor: context.actor,
+          waitsForLift: !opensRequested(basis),
+        });
+      },
     });
     within.atCommit(async (transaction) => {
       // One made since is met here. The ledger keeps the intention, which says it waits, so no
@@ -356,12 +375,10 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
     forget: (personId, options) => {
       const forgetting = forget(personId, options);
       const answer = forgetting.then(() => undefined);
-      // A handler that neither awaits it nor lets its refusal through still waits for the lift, as
-      // with a command refused.
+      // A handler that neither awaits it nor lets its failure through still fails, as with a
+      // command.
       forgetting.catch((error: unknown) => {
-        if (!(error instanceof ProcessingRestrictedError)) return;
-        failure ??= { error };
-        answer.catch(() => undefined);
+        if (failedForgets.has(error)) answer.catch(() => undefined);
       });
       dispatched.add(forgetting);
       return answer;

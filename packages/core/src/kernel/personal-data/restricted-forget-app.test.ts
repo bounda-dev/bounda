@@ -149,6 +149,7 @@ const setUp = async (
   await app.runUntilIdle();
   return {
     app,
+    run,
     accesses,
     pass: async (days: number) => {
       clock.set(new Date(clock.now().getTime() + days * DAY));
@@ -287,6 +288,96 @@ describe("a forget of a policy or a process while the person is restricted", () 
     await request();
     expect(await forgotten()).toBe(0);
     expect(await letters()).toEqual([[PROCESSING_RESTRICTED, "c-1"]]);
+  });
+
+  it("forgets nothing of a run that forgets twice when a restriction made meanwhile holds one of them", async () => {
+    let restrict: () => Promise<unknown> = async () => undefined;
+    const { store, entries } = ledgerThat(async () => undefined);
+    const { app, request, forgotten, letters, pass } = await setUp(
+      async (forget, personId) => {
+        await forget(personId, { categories: ["contact"] } as ForgetOptions);
+        await forget(personId, { categories: ["default"] } as ForgetOptions);
+        await restrict();
+      },
+      undefined,
+      { store },
+    );
+    restrict = () =>
+      app.restrict("c-1", restrictedAs({ ground: "legal-claims", categories: ["default"] }));
+    await request();
+    expect(await letters()).toEqual([[PROCESSING_RESTRICTED, "c-1"]]);
+    expect(entries.filter(({ waitsForLift }) => waitsForLift)).toEqual([]);
+    await pass(2);
+    expect(await forgotten()).toBe(0);
+    restrict = async () => undefined;
+    await app.unrestrict("c-1", { notice: "given" });
+    await app.runUntilIdle();
+    expect(await forgotten()).toBe(2);
+  });
+
+  it("forgets once nothing holds it, though an older letter of the person still waits for another restriction", async () => {
+    const { app, run, forgotten, letters } = await setUp((forget, personId) => {
+      const [id = "", category] = personId.split("_");
+      return forget(id, { categories: [category] } as unknown as ForgetOptions);
+    });
+    for (const [ground, category] of [
+      ["legal-claims", "contact"],
+      ["accuracy-contested", "default"],
+    ]) {
+      await app.restrict("c-1", restrictedAs({ ground, categories: [category] }));
+    }
+    for (const category of ["default", "contact"]) {
+      await run.requestErasure?.({ requestId: `for-c-1_${category}` });
+      await app.runUntilIdle();
+    }
+    await app.unrestrict("c-1", { notice: "given", ground: "legal-claims" });
+    await app.runUntilIdle();
+    expect(await forgotten()).toBe(1);
+    expect(await letters()).toEqual([[PROCESSING_RESTRICTED, "c-1"]]);
+  });
+
+  it("fails its run when who is restricted cannot be read, whatever the handler does with that", async () => {
+    for (const forgets of [
+      (forget, personId) => {
+        void forget(personId);
+      },
+      (forget, personId) => forget(personId).catch(() => undefined),
+    ] satisfies Forgets[]) {
+      let failing = false;
+      const inner = memory();
+      const adapter: Adapter = {
+        ...inner,
+        createStorage: async () => {
+          const storage = await inner.createStorage();
+          return {
+            ...storage,
+            persons: {
+              ...storage.persons,
+              restrictions: async (personId) => {
+                if (failing) {
+                  failing = false;
+                  throw new Error("connection reset");
+                }
+                return storage.persons.restrictions(personId);
+              },
+            },
+          };
+        },
+      };
+      let armed = true;
+      const { app, request, forgotten, pass } = await setUp(
+        (forget, personId) => {
+          failing = armed;
+          armed = false;
+          return forgets(forget, personId);
+        },
+        undefined,
+        { adapter },
+      );
+      await request();
+      await pass(1);
+      expect([await forgotten(), await app.deadLetters.count()]).toEqual([1, 0]);
+    }
   });
 
   // A ledger that runs `taken` once, after it takes the intention of a forgetting and before the

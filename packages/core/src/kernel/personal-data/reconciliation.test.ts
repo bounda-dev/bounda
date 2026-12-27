@@ -3477,6 +3477,8 @@ describe("the intention of a forgetting that waits for a lift", () => {
     for (const [asked, held, forgotten] of [
       [waiting, restriction(20), 0],
       [waiting, restriction(10), 0],
+      // Dated before it committed, or by a clock running behind.
+      [waiting, restriction(9.5), 0],
       [waiting, restriction(5), 1],
       [waiting, restriction(20, ["default"]), 0],
       [{ ...waiting, categories: ["other"] }, restriction(20, ["default"]), 1],
@@ -3517,6 +3519,30 @@ describe("the intention of a forgetting that waits for a lift", () => {
         forgotten,
       ]);
     }
+  });
+});
+
+describe("the intention of a forgetting that waits for a lift, beside an entry only newer code knows", () => {
+  it("waits alone for that code: the entries after it are applied", async () => {
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const newer = new ForgetLedgerEntryAheadError({ eventId: "x-1", field: "consent", type: null });
+    const { reconciliation, storage } = await setUp({
+      entries: [
+        { ...intended("c-1", "e-1", at(10)), waitsForLift: true },
+        entry("c-2", "e-2", at(20)),
+      ],
+      persons: ["c-1", "c-2"],
+      intentions: {
+        ...withoutLedger({ ids, clock }),
+        asked: async () => {
+          throw newer;
+        },
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
   });
 });
 

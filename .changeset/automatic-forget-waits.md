@@ -10,4 +10,6 @@ A process that a restriction held handles what arrived meanwhile before any of i
 
 A policy or a process that has to forget all the same exports the basis that allows it, as `export const restricted = "legal-claims"`. `forget` on the app and `bounda forget` never wait, as before.
 
+Lifting one of a person's restrictions now retries every dead letter it held. It stopped at the first one another restriction still held, and left those after it until the next lift.
+
 The forget ledger marks the intention of such a forgetting with a new field, `waitsForLift`, so that the reconciliation does not commit it over a restriction. `bounda migrate` adds its column. **A ledger of your own has to keep the field**, as every other of an entry.

@@ -14,7 +14,7 @@ import type { TenantKeyRecord } from "../../adapter/storage/tenant-key-store.ts"
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ErrorText, ResolvedConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ConfigurationError } from "../../contracts/errors.ts";
+import { ConfigurationError, ForgetLedgerEntryAheadError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { checkActor } from "../../contracts/metadata.ts";
 import type { ForgetLedgerPruneAccess } from "../../modules/audit.ts";
@@ -68,6 +68,7 @@ import {
   physicalStoreOf,
   storeOf,
 } from "./forget-ledger.ts";
+import { askedIn, type ChangeBeforeLift } from "./intention.ts";
 import { keySourcesOf } from "./key-hierarchy.ts";
 import { landedCursorOf } from "./landing.ts";
 import { createReaches } from "./placing.ts";
@@ -83,6 +84,7 @@ import {
   dueKeysOf,
   FORGET_LEDGER_PAGE,
   landedReadFrom,
+  restrictedSince,
   standOf,
   standsShortOf,
 } from "./reconciliation.ts";
@@ -287,6 +289,17 @@ export interface AppliesNowFunction {
   ): Promise<boolean>;
 }
 
+// The changes of the person's restrictions the ledger holds, read only for an entry that waits for a
+// lift; `null` when the person has an entry only newer code knows.
+const askedOnce = async (
+  ledger: Pick<ForgetLedger, "read">,
+  { personId, waitsForLift }: ForgetLedgerEntry,
+): Promise<readonly ChangeBeforeLift[] | null> => {
+  if (waitsForLift !== true) return [];
+  const asked = await askedIn(ledger, personId);
+  return asked instanceof ForgetLedgerEntryAheadError ? null : asked;
+};
+
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
 export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
@@ -327,7 +340,10 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     clock: { now: () => now },
     reaches: createReaches({ ...rules, retentionDue }),
   });
-  return (await due(storage)) !== null;
+  if ((await due(storage)) === null) return false;
+  const asked = await askedOnce(ledger, entry);
+  // Only newer code can tell what an entry of the person it wrote keeps restricted.
+  return asked === null || !(await restrictedSince(entry, async () => asked));
 };
 
 // Whether the next reconciliation of the database leaves the entry as it is, as `appliedEntryOf`

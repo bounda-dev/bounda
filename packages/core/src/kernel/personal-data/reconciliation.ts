@@ -48,6 +48,7 @@ import {
 } from "./forget.ts";
 import { holdAfter } from "./hold.ts";
 import {
+  type ChangeBeforeLift,
   commitsAfterLifts,
   coveredBy,
   type EndsKeptFunction,
@@ -321,17 +322,25 @@ const heldFromForgetting = (
   restrictions: HoldsForgettingArgs["restrictions"],
 ): boolean => holdsForgetting({ restrictions, categories, reason });
 
+export interface RestrictedSinceFunction {
+  (
+    entry: ForgetAgainEntry,
+    // The changes of a person's restrictions the ledger holds.
+    asked: (personId: string) => Promise<readonly ChangeBeforeLift[]>,
+  ): Promise<boolean>;
+}
+
 // Whether a restriction the ledger holds, made once the entry was written, keeps what it asked for:
 // the run that asked for it was refused or is still to ask again, and a copy restored from before
 // the restriction reads the entry first. One lifted since counts too, as the run asks again then.
-const restrictedSince = async (
-  intentions: Pick<ForgetIntentions, "asked">,
-  entry: ForgetAgainEntry,
-): Promise<boolean> => {
+// A restriction is dated before it commits, by the clock of its own instance, so one dated shortly
+// before the entry may have refused the run too.
+export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => {
   const { personId, forgottenAt } = entry;
   if (!waits(entry) || forgottenAt === undefined) return false;
-  const since = (await intentions.asked(personId)).flatMap(({ forgottenAt: at, restriction }) =>
-    restriction.type === PROCESSING_RESTRICTED_EVENT && Date.parse(at) >= Date.parse(forgottenAt)
+  const from = Date.parse(forgottenAt) - FORGET_LEDGER_GRACE_MS;
+  const since = (await asked(personId)).flatMap(({ forgottenAt: at, restriction }) =>
+    restriction.type === PROCESSING_RESTRICTED_EVENT && Date.parse(at) >= from
       ? (restriction.payload.categories ?? [null]).map((category) => ({
           ground: restriction.payload.ground,
           category,
@@ -501,7 +510,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
     byKeys ? { kind: "keys", fingerprints: covered.map(({ key }) => key.fingerprint) } : asScope;
   const due = await dueKeys(storage);
-  if (due === null || (await restrictedSince(intentions, entry))) return null;
+  if (due === null || (await restrictedSince(entry, intentions.asked))) return null;
   // Who asked for it, over who commits it again.
   const by = entry.actor ?? actor;
   const complete = eventId !== undefined && forgottenAt !== undefined && reason !== undefined;
@@ -839,8 +848,13 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     retentionDue,
     record,
     actor,
+  }).catch((error: unknown) => {
+    // Newer code wrote another entry of the person, which may keep them restricted: this one waits
+    // for that code, and the entries after it do not.
+    if (waits(entry) && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
+    throw error;
   });
-  if (again === null) return null;
+  if (again === null || "waits" in again) return again;
   logForgotten(logger, again);
   return "forgetting";
 };
