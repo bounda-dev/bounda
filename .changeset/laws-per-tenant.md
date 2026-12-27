@@ -2,6 +2,7 @@
 "@bounda-dev/core": minor
 "@bounda-dev/cli": minor
 "@bounda-dev/cloudflare": minor
+"@bounda-dev/react-router": minor
 ---
 
 **Each tenant under the laws of its own country.** `runtime.personalData.laws` says which of the laws `bounda.personal-data.ts` declares a tenant is under: a list, or a function of the tenant, the same on Node and on Cloudflare. Without it, every tenant is under all of them.
@@ -16,6 +17,7 @@ export default defineConfig({
 ```
 
 - The laws of a tenant decide what a forgetting keeps of its data, which laws an export can be asked under, what its exports, its record of processing, `recipientsOf` and `app.status()` say, and which places a store needs a safeguard for. A law the app does not declare, an empty list and a law named twice do not compile, nor start.
+- `await app.getLaws()`, on every client, says which laws the tenant is under: `app.exportPersonalData(id, { laws: await app.getLaws() })`.
 - The declaration is still checked against every law of the app.
 - Taking a law from a tenant, or giving it one, waits as any change of the declaration does: nothing is destroyed until you accept it, with `bounda personal-data changes --tenant`.
 - Every command with `--tenant` or `--all-tenants` acts under each tenant's laws. `bounda personal-data inventory --tenant` prints the tenant's record, and `personalDataInventory` takes a `tenant`; without one, the record is the whole app's.

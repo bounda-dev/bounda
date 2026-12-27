@@ -3,7 +3,7 @@ import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
 import { checkConfigNames } from "../config/names.ts";
 import { resolveConfig } from "../config/schema.ts";
-import type { Config, ResolvedConfig, RuntimeRole } from "../config/types.ts";
+import type { Config, ResolvedConfig, RuntimeRole, TenantLaws } from "../config/types.ts";
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
 import {
@@ -326,6 +326,13 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * an empty id, recording nothing.
    */
   recipientsOf(personId: string): Promise<readonly PersonRecipient[]>;
+  /**
+   * The privacy laws the tenant is under, in the order `bounda.personal-data.ts` names them: those
+   * `runtime.personalData.laws` gives it, or every one of the app without it. What an export can be
+   * asked under, so the code keeps no list of its own. Records nothing in the access log: none of it
+   * is personal data.
+   */
+  getLaws(): Promise<TenantLaws>;
   /**
    * Restricts the processing of a person's data on a ground of article 18(1), of some categories
    * or of the person as a whole: from then on it is only kept. A command that touches a person

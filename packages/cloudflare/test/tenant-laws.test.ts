@@ -45,6 +45,11 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     });
   });
 
+  it("answers which laws it is under", async () => {
+    expect(await storeOf("acme-br").getLaws()).toEqual(["lgpd"]);
+    expect(await storeOf("globex").as("dpo").getLaws()).toEqual(["gdpr", "lgpd"]);
+  });
+
   it("shares its stores and the master key with every tenant, so a Worker judges them under all the app's laws", () => {
     const storage = cloudflare({ jurisdiction: "eu", binding: "LAWS_STORE" });
     // What the types refuse: nothing it rests on under the LGPD.

@@ -116,6 +116,7 @@ your modules. Behind your own authentication, it also has what `createWorker` le
 | --- | --- |
 | A person's data | `forget`, `exportPersonalData`, `streamPersonalData`, `recipientsOf`, `restrict`, `unrestrict`, `redact` |
 | The tenant | `freezeTenant`, `unfreezeTenant`, `exportTenant`, `forgetTenant`, `rotateTenantKey`, `retireTenantKeys` |
+| The laws the tenant is under | `getLaws` |
 | The personal data declaration | `personalDataChanges`, `previewPersonalDataChanges`, `acceptPersonalDataChanges` |
 | Operating the store | `status()`, `getLag()`, `events`, `deadLetters`, `subscriberFailures`, `rebuildReadModel` |
 | Acting as someone | [`as`](#who-makes-a-request) |

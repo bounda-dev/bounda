@@ -74,6 +74,7 @@ export const recordingStub = (): {
         exports.push(["stream", ...args]);
         return { ok: true, value: new Blob([]).stream() };
       },
+      getLaws: answer,
       recipientsOf: async (...args) => {
         exports.push(args);
         return answer();

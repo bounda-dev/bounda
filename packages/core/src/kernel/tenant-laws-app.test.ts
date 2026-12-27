@@ -152,7 +152,10 @@ afterEach(async () => {
   for (const stop of stops.splice(0).reverse()) await stop();
 });
 
-const start = async (laws: readonly string[], adapter: Adapter = memory({ location: "eu" })) => {
+const start = async (
+  laws: readonly string[] | undefined,
+  adapter: Adapter = memory({ location: "eu" }),
+) => {
   const { app } = await createTestApp({
     registry: registryWith(),
     adapter,
@@ -160,7 +163,7 @@ const start = async (laws: readonly string[], adapter: Adapter = memory({ locati
     ports: BILLING,
   });
   stops.push(() => app.stop());
-  const [asked] = laws;
+  const [asked] = laws ?? BOTH;
   const held = async () =>
     (await app.exportPersonalData("ada", askedUnder(asked as string))).events[0]?.data;
   return { app, adapter, held };
@@ -216,6 +219,21 @@ describe("a tenant under some of the laws its app declares", () => {
     for await (const part of await app.exportTenant("default")) parts.push(part);
     expect(parts.filter(({ kind }) => kind === "recipient")).not.toEqual([]);
     expect(lawsTold(parts)).toEqual(["lgpd"]);
+  });
+
+  it("answers which laws it is under, in the order the app declares them, as an export takes them", async () => {
+    for (const [laws, answered] of [
+      [["lgpd"], ["lgpd"]],
+      [["lgpd", "gdpr"], BOTH],
+      [undefined, BOTH],
+    ]) {
+      const { app } = await start(laws as never);
+      expect(await app.getLaws()).toEqual(answered);
+      expect(await app.as("dpo").getLaws()).toEqual(answered);
+      await app.commands.register?.({ customerId: "ada" });
+      const exported = await app.exportPersonalData("ada", { laws: await app.getLaws() });
+      expect(Object.keys(exported.laws)).toEqual(answered);
+    }
   });
 
   it("is told of a disclosure made before it was moved to another law what that law said of it then", async () => {

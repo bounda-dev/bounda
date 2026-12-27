@@ -112,6 +112,7 @@ describe("cloudflareClients", () => {
       throw new Error(`no part was sent, got ${part.kind}`);
     }
     await client.recipientsOf("c-1");
+    await client.getLaws();
     await client.restrict("c-2", { ground: "accuracy-contested" });
     await client.unrestrict("c-2", { notice: "given" });
     await client.redact("c-2", { events: [redacted] });
@@ -141,6 +142,7 @@ describe("cloudflareClients", () => {
       ["acme", "exportPersonalData", "c-1", undefined, { includeWithheld: true }],
       ["acme", "streamPersonalData", "c-1", undefined, undefined],
       ["acme", "recipientsOf", "c-1", undefined],
+      ["acme", "getLaws"],
       ["acme", "restrict", "c-2", "read-your-writes", undefined, { ground: "accuracy-contested" }],
       ["acme", "unrestrict", "c-2", "read-your-writes", undefined, { notice: "given" }],
       ["acme", "redact", "c-2", "read-your-writes", undefined, { events: [redacted] }],

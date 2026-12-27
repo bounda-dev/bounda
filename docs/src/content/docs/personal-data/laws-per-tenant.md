@@ -80,6 +80,27 @@ walks every tenant, and a keeper serves any. So every store the configuration
 names, and the master key, are [judged](/adapters/cloudflare/data-location/#what-else-must-be-there)
 under every law of the app, whatever `runtime.personalData.laws` gives.
 
+## Asking which laws a tenant is under
+
+`getLaws()`, on the app and on every `BoundaClient`, in React Router and on Cloudflare too, resolves
+to them, in the order `bounda.personal-data.ts` names them. So the code that asks for an export is the
+same for every tenant, and keeps no list of its own:
+
+```ts
+const exported = await app.exportPersonalData("c-42", { laws: await app.getLaws() });
+```
+
+In an app under [`ccpa`](/reference/ccpa/#what-an-export-never-shows) and another law that does not
+compile, since an export under `ccpa` is asked alone. Ask for one under each:
+
+```ts
+for (const law of await app.getLaws()) {
+  const exported = await app.exportPersonalData("c-42", { laws: [law] });
+}
+```
+
+A [forgotten tenant](/personal-data/forgetting-a-tenant/) is refused it, as any other call.
+
 ## In the types
 
 The compiler cannot know which laws a tenant is under. In an app under two laws or more, what each

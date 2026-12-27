@@ -54,6 +54,7 @@ export const storeNamespace = (): FakeStoreNamespace => {
         return { ok: true, value: new Blob([]).stream() };
       },
       recipientsOf: record("recipientsOf"),
+      getLaws: record("getLaws"),
       restrict: record("restrict"),
       unrestrict: record("unrestrict"),
       redact: record("redact"),
