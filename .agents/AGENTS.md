@@ -116,8 +116,8 @@ The documentation is this repository's `docs/` (Starlight, served at `docs.bound
 
 ## Git
 
-- Branches: `feat/`, `fix/`, `chore/`, `docs/`, `refactor/`. Never commit to `main` directly.
+- Branches: `feat/`, `fix/`, `chore/`, `docs/`, `refactor/`, `test/`, never `claude/`, whatever name a session starts with. Never commit to `main` directly.
 - `pnpm check:affected` green before pushing: pull requests are squashed, so a commit on the way only needs the checks of what it changes. Conventional commit subjects.
-- Commits and PRs are authored solely by the repository owner. No `Co-Authored-By` or agent attribution footers.
+- Commits and PRs are authored solely by the repository owner. No `Co-Authored-By`, agent attribution footers or session links. A cloud session's proxy signs every description it writes; `.github/workflows/attribution.yml` takes that out when a pull request is opened or edited, and run by hand (`gh workflow run attribution.yml`) goes over all of them.
 - Pull requests land through GitHub's merge queue, which requires only the `CI passed` check: `gh pr merge <n> --squash --auto` queues one as soon as its checks are green, even while they still run, and the queue runs CI (`merge_group`) on it over the current main before it merges. The queue skips mutation testing, which the pull request already ran and main runs again once it lands.
 - **Stacked pull requests**: the repository deletes a head branch when its pull request merges, and GitHub then retargets the pull request stacked on it to the merged one's base, so no retarget or deletion is needed. Note the tip of every branch in the stack first, merge the lowest with `gh pr merge <n> --squash --auto` and wait until the queue has merged it, then rebase each branch above onto its new base from the old tip it was on (`git rebase --onto origin/main <old tip of the merged branch>` for the first, `--onto <rebased branch> <old tip of the branch below>` for the rest) and push them with `--force-with-lease`. Never close a stacked pull request to reopen it after a rebase: it cannot be reopened.

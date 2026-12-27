@@ -1,0 +1,100 @@
+name: Pull request attribution
+
+# A pull request is authored by the owner alone. The proxy between a Claude Code cloud session and
+# GitHub signs every description the session writes, and signs it again when the session takes the
+# line out, so this takes it out from GitHub's side: the lines that say an agent wrote the pull
+# request or link to its session, and nothing else. By hand, it goes over every pull request
+# there is, merged ones included.
+#
+# It checks nothing out and prints no text of a description, which anyone may write. A pull request
+# from a fork gets a read-only token, so its description is left as it is. GitHub starts nothing for
+# one that conflicts with its base, so it also runs on a push, which is what ends the conflict.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+  workflow_dispatch:
+
+# Two edits in a row: the last run reads the description as it is by then.
+concurrency:
+  group: attribution-${{ github.event.pull_request.number || 'all' }}
+
+permissions: {}
+
+jobs:
+  remove:
+    name: Remove agent attribution
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          node --input-type=module <<'EOF'
+          const { GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, PULL_REQUEST } = process.env;
+
+          const FOOTER = /^_?(?:🤖 )?Generated (?:by|with) \[Claude Code\]\([^)]*\)_?$/u;
+          const ATTRIBUTION = [
+            FOOTER,
+            /^_?Requested by .*\]\(https:\/\/claude\.ai\/[^)]*\)_?$/,
+            /^Co-Authored-By: Claude\b.*$/i,
+            /^(?:Claude-Session: )?https:\/\/claude\.ai\/code\/\S+$/i,
+          ];
+
+          const withoutAttribution = (body) => {
+            const lines = body.split("\n");
+            const kept = [];
+            let footerAt = -1;
+            for (const line of lines) {
+              const text = line.trim();
+              if (!ATTRIBUTION.some((pattern) => pattern.test(text))) kept.push(line);
+              else if (FOOTER.test(text)) footerAt = kept.length;
+            }
+            if (kept.length === lines.length) return body;
+            const text = kept.join("\n").trimEnd();
+            // The rule drawn above the footer goes with it.
+            const footerEnds = footerAt >= 0 && kept.slice(footerAt).every((line) => line.trim() === "");
+            return footerEnds ? text.replace(/(?:^|\n)---$/, "").trimEnd() : text;
+          };
+
+          const pulls = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pulls`;
+          const request = async (url, init) => {
+            const response = await fetch(url, {
+              ...init,
+              headers: {
+                accept: "application/vnd.github+json",
+                authorization: `Bearer ${GH_TOKEN}`,
+              },
+            });
+            if (!response.ok) throw new Error(`GitHub answered ${response.status} to ${url}`);
+            return response.json();
+          };
+          const everyPull = async (page = 1) => {
+            const found = await request(`${pulls}?state=all&per_page=100&page=${page}`);
+            return found.length < 100 ? found : [...found, ...(await everyPull(page + 1))];
+          };
+
+          const numbers = PULL_REQUEST
+            ? [PULL_REQUEST]
+            : (await everyPull())
+                .filter(({ body }) => withoutAttribution(body ?? "") !== (body ?? ""))
+                .map(({ number }) => number);
+          for (const number of numbers) {
+            // Read just before it is written, so an edit made since the list was read stays.
+            const { body } = await request(`${pulls}/${number}`);
+            const cleaned = withoutAttribution(body ?? "");
+            if (cleaned === (body ?? "")) continue;
+            await request(`${pulls}/${number}`, {
+              method: "PATCH",
+              body: JSON.stringify({ body: cleaned }),
+            });
+            console.log(`#${number}: attribution removed`);
+            // GitHub asks for a second between writes, and refuses a burst of them.
+            if (numbers.length > 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          EOF
