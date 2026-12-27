@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -18,18 +19,30 @@ import {
 
 const CLOSES = 20;
 
-// Guard Malloc makes freed memory fault on macOS, so a second close of a connection crashes there
-// every time; Windows faults on it now and then, and Linux not at all.
+// Freed memory that faults when read makes a second close of a connection end the process every
+// time. Without it Windows faults on it now and then, and Linux not at all. macOS brings Guard
+// Malloc; on Linux `guard-malloc.c` does the same, and only a machine that is not CI may lack the
+// compiler it takes.
 const GUARD_MALLOC = "/usr/lib/libgmalloc.dylib";
-const FREED_MEMORY_FAULTS: NodeJS.ProcessEnv =
-  process.platform === "darwin" && existsSync(GUARD_MALLOC)
-    ? { DYLD_INSERT_LIBRARIES: GUARD_MALLOC }
-    : {};
+const GUARDED_ON_MACOS = process.platform === "darwin" && existsSync(GUARD_MALLOC);
+const GUARDED_ON_LINUX =
+  process.platform === "linux" &&
+  (process.env.CI !== undefined || spawnSync("cc", ["--version"]).status === 0);
+
+let freedMemoryFaults: NodeJS.ProcessEnv = GUARDED_ON_MACOS
+  ? { DYLD_INSERT_LIBRARIES: GUARD_MALLOC }
+  : {};
 
 let directory: string;
 
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "bounda-close-"));
+  if (GUARDED_ON_LINUX) {
+    const library = join(directory, "guard-malloc.so");
+    const source = join(import.meta.dirname, "guard-malloc.c");
+    await promisify(execFile)("cc", ["-O2", "-shared", "-fPIC", "-o", library, source, "-ldl"]);
+    freedMemoryFaults = { LD_PRELOAD: library };
+  }
 });
 
 afterAll(async () => {
@@ -44,7 +57,7 @@ const run = (script: string): Promise<{ readonly ended: string; readonly printed
   new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--expose-gc", "--input-type=module", "-e", script], {
       cwd: import.meta.dirname,
-      env: { ...process.env, ...FREED_MEMORY_FAULTS },
+      env: { ...process.env, ...freedMemoryFaults },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let printed = "";
@@ -111,6 +124,24 @@ const exitWithConnectionsOpen = (path: string) =>
   });`);
 
 describe("closing a libSQL file", () => {
+  // What the two tests after it stand on. Once it fails because libSQL closes a connection once by
+  // itself, the patch can go.
+  it.runIf(GUARDED_ON_MACOS || GUARDED_ON_LINUX)(
+    "ends the process on the second close libSQL makes when nothing prevents it",
+    async () => {
+      const { ended } = await run(`import { setImmediate } from "node:timers/promises";
+      import { createClient } from "@libsql/client";
+      const client = createClient({ url: ":memory:" });
+      await client.execute("SELECT 1");
+      for (let round = 0; round < 3; round += 1) {
+        globalThis.gc();
+        await setImmediate();
+      }
+      client.close();`);
+      expect(ended).toMatch(/^ended with SIG(SEGV|BUS)/);
+    },
+  );
+
   it("closes each connection once, closed or dropped, even when nothing but its own handle holds it", async () => {
     expect(await closeAfterCollecting(join(directory, "closed.db"))).toBe("exited");
   });

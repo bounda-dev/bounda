@@ -302,24 +302,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter create-bounda exec vitest run --exclude src/run.e2e.test.ts
 
-  # The SQLite adapter works around a double close in libSQL's native module (src/close-once.ts).
-  # The second close reads freed memory, which faults on Windows only now and then and on Linux
-  # never; under macOS's Guard Malloc it faults every time, so here a regression fails for certain.
-  guard-malloc:
-    name: libSQL closes under Guard Malloc
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.packages), 'sqlite')
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - run: pnpm --filter @bounda-dev/core build
-      # The test runs without Guard Malloc where the library is missing or dyld will not load it into
-      # node, which would prove nothing.
-      - run: DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib node -e "" 2>&1 | grep -q GuardMalloc
-      - run: pnpm --filter @bounda-dev/sqlite exec vitest run src/close-once.test.ts
-
   # Mutation testing of the packages the change reaches, held to each one's break threshold: only
   # what the change can have made worse is tested (mutation.yml, where the nightly and weekly runs
   # test the rest). The merge queue skips it: the pull request ran it on the same changes, and
@@ -343,7 +325,7 @@ jobs:
   # does not reach them.
   passed:
     name: CI passed
-    needs: [check, test, test-report, docs, version, changes, windows, guard-malloc, mutation]
+    needs: [check, test, test-report, docs, version, changes, windows, mutation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
