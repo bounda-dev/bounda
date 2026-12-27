@@ -219,10 +219,10 @@ jobs:
           retention-days: 1
 
   # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
-  # no threshold: its report counts the mutants the mask hid as killed, and only its own files
-  # are its to tell, so the report job holds the score. It starts alongside ci.yml's `check`
-  # rather than after it: mutation is the longest job, and waiting would add `check`'s whole run
-  # to every pull request's.
+  # no threshold: its report counts the mutants the mask hid as killed, and only its own files,
+  # or its part of one, are its to tell, so the report job holds the score. It starts alongside
+  # ci.yml's `check` rather than after it: mutation is the longest job, and waiting would add
+  # `check`'s whole run to every pull request's.
   run:
     name: Run (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: plan

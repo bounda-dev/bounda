@@ -13,14 +13,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Killers } from "../../.github/scripts/mutation/killers.ts";
-import { mutantKey } from "../../.github/scripts/mutation/report.ts";
+import { inPart } from "../../.github/scripts/mutation/part.ts";
+import { type Location, mutantKey } from "../../.github/scripts/mutation/report.ts";
 
 // Stryker itself on a package of four functions, through the runner. What the runner stands on, how
 // Stryker's own keeps Vitest and how Vitest ends a run, no type promises: this run is where an
 // upgrade of either that changes it fails.
 
 interface Mutant {
-  readonly location: { readonly start: { readonly line: number } };
+  readonly location: Location;
   readonly replacement: string;
   readonly status: string;
   readonly statusReason?: string;
@@ -52,6 +53,11 @@ export const triple = (n: number): number => n * 3;
 const spin = async (done: boolean): Promise<void> => {
   while (!done) await Promise.resolve();
 };
+`;
+
+// Shared with another shard, and with no test that kills a mutant of it.
+const SHARED = `export const half = (n: number): number => n / 2;
+export const third = (n: number): number => n / 3;
 `;
 
 // Passes in the initial run only beside the other file, which waits for this one too.
@@ -95,6 +101,7 @@ const KILLERS: Killers = {
 
 let root = "";
 let mutants: readonly Mutant[] = [];
+let shared: readonly Mutant[] = [];
 let testNames: ReadonlyMap<string, string> = new Map();
 
 beforeAll(async () => {
@@ -107,6 +114,7 @@ beforeAll(async () => {
   for (const directory of ["src", "test"]) mkdirSync(join(root, directory));
   const write = (path: string, content: string): void => writeFileSync(join(root, path), content);
   write("src/math.ts", SOURCE);
+  write("src/shared.ts", SHARED);
   write("killers.json", JSON.stringify(KILLERS));
   write(
     "test/one.spec.ts",
@@ -119,7 +127,16 @@ it("ends", async () => expect(await spinUnless(1)).toBe(1));`,
   );
   write(
     "test/two.spec.ts",
-    meeting("two", "one", `it("doubles", () => expect(double(3)).toBe(6));`),
+    meeting(
+      "two",
+      "one",
+      `import { half, third } from "../src/shared.ts";
+it("doubles", () => expect(double(3)).toBe(6));
+it("runs what it shares", () => {
+  half(2);
+  third(3);
+});`,
+    ),
   );
   write(
     "vitest.config.ts",
@@ -143,6 +160,7 @@ export default defineConfig({
       concurrency: 1,
       timeoutMS: LIMIT_MS,
       killersFile: join(root, "killers.json"),
+      parts: { "src/shared.ts": { index: 0, of: 2 } },
     }),
   );
   await new Promise<void>((resolve, reject) => {
@@ -158,6 +176,7 @@ export default defineConfig({
     >;
   };
   mutants = report.files["src/math.ts"]?.mutants ?? [];
+  shared = report.files["src/shared.ts"]?.mutants ?? [];
   testNames = new Map(
     Object.values(report.testFiles).flatMap(({ tests }) => tests.map(({ id, name }) => [id, name])),
   );
@@ -201,5 +220,19 @@ describe("Stryker's Vitest runner", () => {
       ["() => undefined", "one triples"],
       ["n / 3", "two triples"],
     ]);
+  });
+
+  it("tests of a file shared with other shards only the mutants of its part", () => {
+    const own = shared.filter((mutant) => inPart({ index: 0, of: 2 }, mutant));
+    const others = shared.filter((mutant) => !own.includes(mutant));
+    expect(own.map(({ status }) => status)).toEqual(own.map(() => "Survived"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(others.length).toBeGreaterThan(0);
+    for (const { statusReason, status } of others) {
+      expect({ status, statusReason }).toEqual({
+        status: "Killed",
+        statusReason: "In the part of another shard",
+      });
+    }
   });
 });

@@ -6,6 +6,19 @@ export interface SourceFile {
   readonly source: string;
 }
 
+export interface SharesFilesFunction {
+  (directory: string): boolean;
+}
+
+// Whether the package's Stryker runner is the repository's own, which tests of a file only the
+// part a shard is given. Under Stryker's, each shard would test the whole of it.
+export const sharesFiles: SharesFilesFunction = (directory) => {
+  const { plugins = [] } = JSON.parse(
+    readFileSync(join(directory, "stryker.config.json"), "utf8"),
+  ) as { readonly plugins?: readonly string[] };
+  return plugins.some((plugin) => plugin.endsWith("scripts/stryker/runner.ts"));
+};
+
 export interface MutateFilesFunction {
   (directory: string): readonly string[];
 }

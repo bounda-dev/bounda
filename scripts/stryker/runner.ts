@@ -1,4 +1,4 @@
-// Stryker's Vitest runner with two waits and a search taken out of it, for the packages that name it
+// Stryker's Vitest runner with two waits, a search and the work of other shards taken out of it, for the packages that name it
 // in their `plugins`. Two keep Stryker's own: `cloudflare`, whose tests run in workerd, where the
 // heartbeat does not, and `cli`, some of whose tests time how the reader of modules grows, which
 // tests beside them on every core would disturb.
@@ -11,6 +11,9 @@
 // - Given a `killersFile`, as a shard of the mutation workflow has one, a mutant an earlier run
 //   killed meets first the test file that killed it. The others that cover it follow if it survives
 //   that one, so its verdict rests on the same tests.
+// - Given `parts`, as a shard that shares a file with others is, it tests only the mutants of the
+//   file in its part, and answers for the rest at once: the workflow takes their verdict from the
+//   shard that holds them.
 //
 // Stryker's limit allows for the time Vitest takes to load the test files by what the initial run
 // took beyond its tests, which several workers leave at nothing. Each package's `timeoutMS` holds
@@ -25,12 +28,22 @@ import {
 } from "@stryker-mutator/vitest-runner";
 import type { TestSequencer, TestSpecification, Vitest } from "vitest/node";
 import type { Killers } from "../../.github/scripts/mutation/killers.ts";
-import { type Location, mutantKey, type Position } from "../../.github/scripts/mutation/report.ts";
+import { inPart, type Parts } from "../../.github/scripts/mutation/part.ts";
+import {
+  type Location,
+  type MutantResult,
+  mutantKey,
+  type Position,
+} from "../../.github/scripts/mutation/report.ts";
 import { BEAT_MS, type Beat, watchStall } from "./stall.ts";
 
 export const strykerValidationSchema = {
   ...vitestSchema,
-  properties: { ...vitestSchema.properties, killersFile: { type: "string" } },
+  properties: {
+    ...vitestSchema.properties,
+    killersFile: { type: "string" },
+    parts: { type: "object" },
+  },
 };
 
 // What this module touches of the types of `@stryker-mutator/api`, which only Stryker's own packages
@@ -38,6 +51,9 @@ export const strykerValidationSchema = {
 interface MutantRunResult {
   readonly status: string;
   readonly reason?: string;
+  readonly killedBy?: readonly string[];
+  readonly failureMessage?: string;
+  readonly nrOfTests?: number;
 }
 
 interface MutantRunOptions {
@@ -60,7 +76,10 @@ interface Runner {
 }
 
 interface Injector {
-  readonly resolve: (token: "options") => { readonly killersFile?: string };
+  readonly resolve: (token: "options") => {
+    readonly killersFile?: string;
+    readonly parts?: Parts;
+  };
 }
 
 interface CreateRunnerFunction {
@@ -80,6 +99,14 @@ if (vitestPlugin === undefined) throw new Error("@stryker-mutator/vitest-runner 
 const TIMED_OUT: MutantRunResult = {
   status: "timeout",
   reason: "Blocked the event loop for longer than a test may take",
+};
+
+// Killed, so that Stryker does not list it among the survivors the shard found.
+const OTHERS: MutantRunResult = {
+  status: "killed",
+  killedBy: [],
+  failureMessage: "In the part of another shard",
+  nrOfTests: 0,
 };
 
 const vitestOf = ({ ctx }: Runner): Vitest => {
@@ -104,11 +131,22 @@ const slashed = (path: string): string => path.replaceAll("\\", "/");
 
 const fromOne = ({ line, column }: Position): Position => ({ line: line + 1, column: column + 1 });
 
-const killerIn = (killers: Killers, { activeMutant }: MutantRunOptions): string | undefined => {
+interface Reported {
+  readonly path: string;
+  readonly mutant: Pick<MutantResult, "mutatorName" | "replacement" | "location">;
+}
+
+// The mutant as a report names it.
+const reportedOf = ({ activeMutant }: MutantRunOptions): Reported => {
   const { fileName, location, mutatorName, replacement } = activeMutant;
-  const path = slashed(relative(process.cwd(), fileName));
-  const reported = { start: fromOne(location.start), end: fromOne(location.end) };
-  return killers[path]?.[mutantKey({ mutatorName, replacement, location: reported })];
+  return {
+    path: slashed(relative(process.cwd(), fileName)),
+    mutant: {
+      mutatorName,
+      replacement,
+      location: { start: fromOne(location.start), end: fromOne(location.end) },
+    },
+  };
 };
 
 // Runs first, of the files a run takes, the one `first` names, and the others in the order they had.
@@ -139,7 +177,7 @@ const putFirst = (vitest: Vitest, first: () => string | undefined): void => {
 
 const createRunner: CreateRunnerFunction = (injector) => {
   const runner = vitestPlugin.factory(injector);
-  const { killersFile } = injector.resolve("options");
+  const { killersFile, parts = {} } = injector.resolve("options");
   const killers =
     killersFile === undefined ? {} : (JSON.parse(readFileSync(killersFile, "utf8")) as Killers);
   let killer: string | undefined;
@@ -174,11 +212,13 @@ const createRunner: CreateRunnerFunction = (injector) => {
   };
 
   runner.mutantRun = async (options) => {
+    const { path, mutant } = reportedOf(options);
+    if (!inPart(parts[path], mutant)) return OTHERS;
     const vitest = vitestOf(runner);
     const timeoutMs = Math.max(
       ...vitest.projects.flatMap(({ config }) => [config.testTimeout, config.hookTimeout]),
     );
-    killer = killerIn(killers, options);
+    killer = killers[path]?.[mutantKey(mutant)];
     const watch = watchStall({ now: performance.now(), timeoutMs });
     onBeat = (beat) => watch.beat(beat, performance.now());
     let ending: Promise<void> | undefined;

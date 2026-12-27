@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SourceFile } from "./files.ts";
-import { mergeReports } from "./merge.ts";
-import type { Report } from "./report.ts";
+import { mergeReports, type ShardReport } from "./merge.ts";
+import { inPart } from "./part.ts";
+import type { MutantResult, Report } from "./report.ts";
 
 const tests = {
   "a.test.ts": {
@@ -315,5 +316,94 @@ describe("mergeReports", () => {
 
   it("refuses to merge nothing", () => {
     expect(() => mergeReports({ shards: [], previous: undefined, keep: [], testSource })).toThrow();
+  });
+
+  describe("of a file several shards share", () => {
+    const startingAt =
+      (line: number) =>
+      (status: string, test: string): MutantResult => ({
+        mutatorName: "BlockStatement",
+        replacement: "{}",
+        location: { start: { line, column: 1 }, end: { line: 5, column: 1 } },
+        status,
+        coveredBy: [test],
+      });
+    const lineIn = (index: number): number =>
+      [1, 2, 3, 4, 5, 6, 7, 8].find((line) =>
+        inPart({ index, of: 2 }, startingAt(line)("Killed", "0")),
+      ) ?? 0;
+    // A mutant of each part.
+    const one = startingAt(lineIn(0));
+    const other = startingAt(lineIn(1));
+    const report = (mutants: readonly MutantResult[], testFiles: Report["testFiles"]): Report => ({
+      files: { "one.ts": { source: "one.ts", mutants } },
+      ...(testFiles === undefined ? {} : { testFiles }),
+    });
+    const part = (index: number, held: Report): ShardReport => ({
+      report: held,
+      files: new Set(["one.ts"]),
+      parts: { "one.ts": { index, of: 2 } },
+    });
+    const merge = (shards: readonly ShardReport[], previous?: Report): Report =>
+      mergeReports({ shards, previous, keep: sources("one.ts"), testSource });
+    const verdicts = (merged: Report): readonly unknown[] => {
+      const names = new Map(
+        merged.testFiles?.["a.test.ts"]?.tests.map(({ id, name }) => [id, name]),
+      );
+      return (merged.files["one.ts"]?.mutants ?? []).map(({ status, coveredBy = [] }) => [
+        status,
+        ...coveredBy.map((id) => names.get(id)),
+      ]);
+    };
+
+    it("joins the parts, each with its own tests", () => {
+      const merged = merge([
+        part(0, report([one("Killed", "0")], tests)),
+        part(1, report([other("Survived", "7")], renumbered)),
+      ]);
+      expect(verdicts(merged)).toEqual([
+        ["Killed", "first"],
+        ["Survived", "second"],
+      ]);
+      expect(merged.files["one.ts"]?.mutants.map(({ id }) => id)).toEqual(["0", "1"]);
+    });
+
+    it("takes from the previous report the part of a shard that left none", () => {
+      const previous = report([one("Survived", "9"), other("Timeout", "7")], renumbered);
+      const merged = merge([part(0, report([one("Killed", "0")], tests))], previous);
+      expect(verdicts(merged)).toEqual([
+        ["Killed", "first"],
+        ["Timeout", "second"],
+      ]);
+    });
+
+    it("keeps the whole previous result when a part is missing and the file changed since", () => {
+      const before = report([one("Survived", "9"), other("Timeout", "7")], renumbered);
+      const previous: Report = {
+        ...before,
+        files: { "one.ts": { source: "before", mutants: before.files["one.ts"]?.mutants ?? [] } },
+      };
+      const merged = merge([part(0, report([one("Killed", "0")], tests))], previous);
+      expect(merged.files["one.ts"]?.source).toBe("before");
+      expect(verdicts(merged)).toEqual([
+        ["Survived", "first"],
+        ["Timeout", "second"],
+      ]);
+    });
+
+    it("holds with no mutant, as it is now, a file that lost them all", () => {
+      const none: Report = { files: {}, testFiles: tests };
+      const previous: Report = {
+        files: { "one.ts": { source: "before", mutants: [one("Killed", "0")] } },
+        testFiles: tests,
+      };
+      const merged = merge([part(0, none), part(1, none)], previous);
+      expect(merged.files["one.ts"]).toMatchObject({ source: "one.ts", mutants: [] });
+    });
+
+    it("leaves out a file no report holds whole", () => {
+      const merged = merge([part(0, report([one("Killed", "0")], tests))]);
+      expect(merged.files).toEqual({});
+    });
   });
 });

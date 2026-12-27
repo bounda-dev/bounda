@@ -668,6 +668,77 @@ describe("planFewestShards", () => {
     expect(plan.map(({ files }) => files)).toEqual([["big.ts"], ["a.ts", "b.ts", "c.ts"]]);
   });
 
+  // The minutes of a shard that runs `count` of those mutants.
+  const minutesFor = (count: number): number =>
+    slowest(planShards({ ...changed({ "a.ts": count }), shards: 1 }));
+
+  it("shares a file over the target out between shards where the runner can", () => {
+    const plan = planFewestShards({
+      ...changed({ "big.ts": 400, "a.ts": 100 }),
+      maxShards: 8,
+      targetMinutes: minutesFor(100),
+      splits: true,
+    });
+    expect(plan).toHaveLength(5);
+    expect(slowest(plan)).toBeCloseTo(minutesFor(100));
+    expect(plan.flatMap(({ parts }) => Object.values(parts))).toEqual(
+      [0, 1, 2, 3].map((index) => ({ index, of: 4 })),
+    );
+    // Every part's initial run instruments the whole file.
+    expect(
+      plan
+        .filter(({ parts }) => parts["big.ts"] !== undefined)
+        .map(({ instrumented }) => instrumented),
+    ).toEqual([400, 400, 400, 400]);
+    expect(plan.flatMap(({ files }) => files).filter((path) => path === "a.ts")).toHaveLength(1);
+  });
+
+  it("keeps whole a file within the target", () => {
+    const plan = planFewestShards({
+      ...even,
+      maxShards: 8,
+      targetMinutes: minutesFor(100),
+      splits: true,
+    });
+    expect(plan.map(({ files }) => files)).toEqual([["a.ts"], ["b.ts"], ["c.ts"], ["d.ts"]]);
+    expect(plan.map(({ parts }) => parts)).toEqual([{}, {}, {}, {}]);
+  });
+
+  it("gives no shard two parts of a file, however few the shards", () => {
+    const plan = planFewestShards({
+      ...changed({ "big.ts": 400, "a.ts": 300 }),
+      maxShards: 3,
+      targetMinutes: minutesFor(50),
+      splits: true,
+    });
+    expect(plan.map(({ files }) => files)).toEqual(
+      Array.from({ length: 3 }, () => ["a.ts", "big.ts"]),
+    );
+    for (const path of ["a.ts", "big.ts"]) {
+      expect(plan.map(({ parts }) => parts[path]?.index).sort()).toEqual([0, 1, 2]);
+    }
+  });
+
+  it("takes no more shards for a file of too few mutants to share", () => {
+    const plan = planFewestShards({
+      ...changed({ "one.ts": 9 }),
+      maxShards: 8,
+      targetMinutes: 0,
+      splits: true,
+    });
+    expect(plan.map(({ files }) => files)).toEqual([["one.ts"]]);
+  });
+
+  it("shares no file out into parts that work for less than their setup takes", () => {
+    const pace = { setupMinutes: 9, factor: 1 };
+    const small = { ...changed({ "small.ts": 50 }), maxShards: 8, targetMinutes: 8, splits: true };
+    expect(planFewestShards({ ...small, pace })).toHaveLength(1);
+    const large = planFewestShards({ ...small, ...changed({ "large.ts": 500 }), pace });
+    expect(large.length).toBeGreaterThan(1);
+    expect(large.length).toBeLessThan(8);
+    for (const { minutes } of large) expect(minutes).toBeGreaterThan(2 * pace.setupMinutes - 3);
+  });
+
   it("keeps the shards beside a file over the target within the target", () => {
     const plan = planFewestShards({
       ...changed({ "big.ts": 400, "a.ts": 100, "b.ts": 100, "c.ts": 100, "d.ts": 100 }),
