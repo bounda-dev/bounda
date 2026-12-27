@@ -156,6 +156,8 @@ export const retentionDueOf: RetentionDueOfFunction =
       );
     };
     if (!(await isDue())) return false;
+    // One a forgetting kept follows no activity since.
+    if (keys?.every(({ retainedSince }) => retainedSince !== null)) return true;
     // How far the retention subscriber's records reach, read on the stores given as the rest is: in
     // a transaction, a read of its database made outside it would wait for the transaction.
     const through = await stores.checkpointStore.get(RETENTION_SUBSCRIBER);
