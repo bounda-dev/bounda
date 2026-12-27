@@ -247,8 +247,8 @@ own](/personal-data/retention/#data-that-expires-on-a-date-of-its-own) behind a 
 ### A choice of what counts as activity
 
 Every event that names the person starts their retention again, a monthly statement or an edit by your
-staff included, so someone dormant may never expire. An event that marks no field for them does not,
-even a login. **To choose the events yourself, [forget from a
+staff included, so someone dormant may never expire. An event whose type marks no field does not, even
+their own login. **To choose the events yourself, [forget from a
 process](/personal-data/retention/#what-counts-as-activity).**
 
 ### A hold for a claim of your own

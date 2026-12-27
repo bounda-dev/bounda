@@ -50,7 +50,8 @@ its ports.
 For someone who acts in the app, add what they did:
 
 - [`app.events.read`](/guides/reading-the-stream/) hands out every event with its `metadata.actor`. Keep
-  those that are theirs. Personal fields come sealed, so nothing of the people they worked on is in them.
+  those that are theirs, and of each only its type and its time. The rest is about the people they worked
+  on: their ids are in the clear, and so is every field left unmarked.
 - The access log says what they opened, by its `actor`.
 
 ## The laws it is asked under

@@ -69,8 +69,8 @@ What an event says of the person decides it, never who caused it:
 
 | Event | Starts the clock again |
 | --- | --- |
-| It has a field marked `person`, or a field marked `personal` that holds a value | Yes, though the person did nothing: a monthly statement, a correction by your staff, an import |
-| It marks neither, as a `LoggedIn` with an empty payload | No, even on the person's own aggregate |
+| Its type marks a field `person` or `personal`, even one it leaves out | Yes, though the person did nothing: a monthly statement, a correction by your staff, an import |
+| Its type marks neither, as a `LoggedIn` with an empty payload | No, even on the person's own aggregate |
 
 So a dormant customer who gets a statement every month never expires, and one who only logs in may
 expire while they still use the app. To make the second count, give the event a field marked
@@ -85,7 +85,7 @@ the rest:
 import type { Process } from "./+types/index";
 
 export const config = ({ events }: Process.ConfigArgs) => ({
-  startedBy: [events.customer.CustomerRegistered],
+  startedBy: [events.customer.CustomerRegistered, events.customer.LoggedIn],
   timeout: "36500d",
 });
 
@@ -113,8 +113,15 @@ export const handler = async ({ aggregateId, forget }: Process.DeadlineArgs) => 
 out, the process ends after [seven days](/reference/configuration/runtime/#processestimeout) and its
 deadline never runs.
 
-Leave `runtime.personalData.retention` out, or longer than the deadline. A declared category still has
-its own retention, counted from any activity.
+Before you rely on it:
+
+- **It knows only who does something from then on.** A process does [not replay the
+  history](/guides/reacting-to-events/#reactions-start-when-they-are-deployed), so someone who left
+  before you deployed it has no deadline. Keep `runtime.personalData.retention`, longer than the
+  deadline, for them.
+- **It does not wait for a [restriction](/personal-data/restricting/)**, as the retention does. Its
+  `forget` erases someone who asked you to keep their data.
+- **A declared category** still has its own retention, counted from any activity.
 
 ## End of purpose
 
@@ -188,9 +195,10 @@ When each record has to go by its own date, keep its personal data out of the ev
 
 - The port's store holds the document with its date, and deletes it when the date comes.
 - The event holds the document's id.
-- Export and erasure do not reach that store by themselves. Declare the port among the
-  [recipients](/personal-data/recipients/) when it receives their data, so it is told of a forgetting,
-  and add what it holds to the person's export.
+- Export and erasure do not reach that store. File each document under its person's id, delete theirs from
+  a [policy](/guides/policies/) on `PersonalDataForgotten`, and add them to the person's export.
+- Do not count on the port being told as a [recipient](/personal-data/recipients/#what-was-disclosed):
+  what a command passes it straight from its own payload is not recorded as disclosed.
 
 ### Data you need for a claim of your own
 
