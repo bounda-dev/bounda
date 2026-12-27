@@ -66,7 +66,7 @@ describe("checkPlacement", () => {
     [
       "a derogation",
       { location: "us", safeguard: "derogation" },
-      /^readModels\.search rests keeping its data abroad on a derogation, /,
+      /^readModels\.search rests keeping its data abroad on "derogation", /,
     ],
     [
       "a word that is no safeguard",
@@ -109,21 +109,21 @@ describe("checkPlacement", () => {
   it("refuses laws that name none, which would leave the store unjudged, a law Bounda does not admit, and one named twice", () => {
     expect(() => checkPlacement({ laws: [], ...placed({ location: "us" }, "eu") })).toThrow(
       new ConfigurationError(
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", not []',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not []',
       ),
     );
     expect(() =>
       checkPlacement({ laws: ["ccpa" as never], ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
       new ConfigurationError(
-        'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"',
+        'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
       ),
     );
     expect(() =>
       checkPlacement({ laws: "gdpr" as never, ...placed({ location: "eu" }, "eu") }),
     ).toThrow(
       new ConfigurationError(
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", not "gdpr"',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not "gdpr"',
       ),
     );
     expect(() =>

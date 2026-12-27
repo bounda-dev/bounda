@@ -1,7 +1,7 @@
 import type { LawStatements } from "@bounda-dev/core";
 import { FADP_PARTIAL_ADEQUACY, UK_PARTIAL_ADEQUACY } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { fadpPrinter, ukGdprPrinter } from "./law-output.ts";
+import { fadpPrinter, lgpdPrinter, ukGdprPrinter } from "./law-output.ts";
 
 type Category = LawStatements["uk-gdpr"]["category"];
 
@@ -205,5 +205,91 @@ describe("the FADP's words in a record", () => {
     expect(
       fadpPrinter.receiving({ kind: "third-party", transfer: null }, categories.slice(1, 3)),
     ).toBeNull();
+  });
+});
+
+type BrazilianCategory = LawStatements["lgpd"]["category"];
+
+const brazilian = (said: Partial<BrazilianCategory>): BrazilianCategory => ({
+  basis: null,
+  sensitive: null,
+  erasureExemptions: [],
+  ...said,
+});
+
+describe("the LGPD's words in a record", () => {
+  it("name the law in the title, and the article behind what an export holds back", () => {
+    const { title, heading, opening } = lgpdPrinter.record({ article: "37", withheld: [] });
+    expect(title).toBe("LGPD article 37");
+    expect(heading).toBe("Record of processing operations (Brazil)");
+    expect(opening).toContain("the country of a store whose location names only an area");
+    expect(
+      lgpdPrinter.withheld(
+        { article: "37", withheld: [{ reason: "rights-of-others", article: "18" }] },
+        ["rights-of-others"],
+      ),
+    ).toBe("article 18");
+  });
+
+  it("say the basis of ordinary data, and the condition that stands in for it of sensitive data", () => {
+    expect(lgpdPrinter.headings.criminal).toBeNull();
+    expect(lgpdPrinter.category(brazilian({ basis: "credit-protection" }))).toEqual({
+      basis: "credit-protection",
+      special: null,
+      criminal: null,
+      exemptions: null,
+    });
+    expect(lgpdPrinter.category(brazilian({})).basis).toBe("no basis declared");
+    expect(
+      lgpdPrinter.category(
+        brazilian({
+          sensitive: {
+            kinds: ["health", "biometric-not-identifying"],
+            condition: "legal-claims",
+            article: "11(II)(d)",
+          },
+          erasureExemptions: [{ exemption: "legal-claims", article: "11(II)(d)" }],
+        }),
+      ),
+    ).toEqual({
+      basis: "none: the condition of article 11 stands in for it",
+      special: "health, biometric-not-identifying, on legal-claims (article 11(II)(d))",
+      criminal: null,
+      exemptions: "legal-claims (article 11(II)(d))",
+    });
+  });
+
+  it("say a decision is asked no ground, and note nothing of what a recipient receives", () => {
+    expect(lgpdPrinter.decision({ ground: null })).toBe("no ground asked");
+    expect(lgpdPrinter.receiving({ kind: "third-party", transfer: null }, [])).toBeNull();
+  });
+
+  it("name the country data goes to, one of the EEA included, and a store's when its location says it", () => {
+    const adequate = { safeguard: "adequacy", article: "33(I)", partialAdequacy: null } as const;
+    expect(
+      lgpdPrinter.recipient({
+        kind: "processor",
+        transfer: { ...adequate, country: "FR", regime: "EEA" },
+      }),
+    ).toEqual({
+      kind: "processor",
+      transfer: "transferred to FR under adequacy (article 33(I))",
+    });
+    expect(lgpdPrinter.recipient({ kind: "third-party", transfer: null }).transfer).toBeNull();
+    expect(lgpdPrinter.store({ transfer: { ...adequate, country: null, regime: "EEA" } })).toBe(
+      "transferred to the EEA under adequacy (article 33(I))",
+    );
+    expect(
+      lgpdPrinter.store({
+        transfer: {
+          safeguard: "brazilian-standard-clauses",
+          article: "33(II)(b)",
+          country: "US",
+          regime: "US",
+          partialAdequacy: null,
+        },
+      }),
+    ).toBe("transferred to US under brazilian-standard-clauses (article 33(II)(b))");
+    expect(lgpdPrinter.store({ transfer: null })).toBeNull();
   });
 });

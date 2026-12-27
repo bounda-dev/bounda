@@ -8,33 +8,62 @@ const REPO = join(import.meta.dirname, "../../../..");
 // With `/` on Windows too, as TypeScript reads a path.
 const module = (file: string) => join(import.meta.dirname, file).replaceAll("\\", "/");
 
+interface InventedLaw {
+  readonly vocabulary: string;
+  readonly reading: string;
+}
+
 // Laws Bounda does not admit: two that let a declaration leave out a category's basis and a
 // decision's ground, one that has no notion of either, one that asks for a condition on more
 // kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by, and
 // one that does so on kinds of its own.
-const LAWS = `
-import type {} from "@bounda-dev/core";
-import type {} from "@bounda-dev/core/law";
-declare module "@bounda-dev/core/law" {
-  interface LawVocabularies {
+const INVENTED = {
+  lax: {
+    vocabulary: `
     readonly lax: {
       readonly basis: "consent" | "contract" | "legal-obligation";
       readonly ground: "contract" | "explicit-consent";
       readonly optional: "basis" | "ground";
       readonly norms: { readonly basis: "legal-obligation" };
-    };
+    };`,
+    reading: `
+    readonly lax: {
+      readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+      readonly ends: Category extends { readonly basis: "consent" } ? "it is on consent" : never;
+      // Of a category that gives the law no basis alone, so that a test sees what it is given.
+      readonly weighs: Category extends { readonly basis: {} } ? false : true;
+      readonly keeps: false;
+    };`,
+  },
+  loose: {
+    vocabulary: `
     readonly loose: {
       readonly basis: "consent" | "contract";
       readonly ground: "contract";
       readonly optional: "basis" | "ground";
-    };
-    readonly silent: { readonly kind: "processor" };
+    };`,
+    reading: `
+    readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };`,
+  },
+  silent: {
+    vocabulary: `
+    readonly silent: { readonly kind: "processor" };`,
+    reading: `
+    readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };`,
+  },
+  narrow: {
+    vocabulary: `
     readonly narrow: {
       readonly basis: "consent" | "contract";
       readonly special: { readonly condition: "explicit-consent" };
       readonly specialKinds: "health" | "neural";
       readonly conditionForBasis: true;
-    };
+    };`,
+    reading: `
+    readonly narrow: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };`,
+  },
+  own: {
+    vocabulary: `
     readonly own: {
       readonly basis: "consent" | "contract" | "legal-obligation";
       readonly special: {
@@ -48,21 +77,8 @@ declare module "@bounda-dev/core/law" {
         readonly basis: "legal-obligation";
         readonly special: { readonly condition: "legal-obligation" };
       };
-    };
-  }
-}
-declare module "@bounda-dev/core" {
-  interface LawReadings<Category> {
-    readonly lax: {
-      readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
-      readonly ends: Category extends { readonly basis: "consent" } ? "it is on consent" : never;
-      // Of a category that gives the law no basis alone, so that a test sees what it is given.
-      readonly weighs: Category extends { readonly basis: {} } ? false : true;
-      readonly keeps: false;
-    };
-    readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
-    readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
-    readonly narrow: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+    };`,
+    reading: `
     readonly own: {
       readonly requires: Category extends
         | { readonly basis: "legal-obligation" }
@@ -75,10 +91,25 @@ declare module "@bounda-dev/core" {
       // Of a category that gives the law no basis, so that a test sees what it is given.
       readonly weighs: Category extends { readonly basis: {} } ? false : true;
       readonly keeps: false;
-    };
+    };`,
+  },
+} as const satisfies Readonly<Record<string, InventedLaw>>;
+
+const declaring = (laws: readonly (keyof typeof INVENTED)[]): readonly string[] =>
+  `
+import type {} from "@bounda-dev/core";
+import type {} from "@bounda-dev/core/law";
+declare module "@bounda-dev/core/law" {
+  interface LawVocabularies {${laws.map((law) => INVENTED[law].vocabulary).join("")}
   }
 }
-`;
+declare module "@bounda-dev/core" {
+  interface LawReadings<Category> {${laws.map((law) => INVENTED[law].reading).join("")}
+  }
+}
+`
+    .trim()
+    .split("\n");
 
 const SAID =
   'retention: "1y", purposes: ["Serve them"], sources: ["data-subject"], holds: ["identifiers"]';
@@ -337,27 +368,45 @@ const HELD_COMPILING = [
   "consentUnread",
 ];
 
+const CHECKING = [
+  'import type { DeclaresPersonalData, ObjectionPendingCategoriesOf } from "@bounda-dev/core";',
+  "type Expect<Check extends true> = Check;",
+  "type Same<Names, Expected> = [Names] extends [Expected] ? ([Expected] extends [Names] ? true : false) : false;",
+];
+const checkedLines = (declarations: Readonly<Record<string, string>>): readonly string[] =>
+  Object.entries(declarations).map(
+    ([name, declaration]) => `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
+  );
+
 const FILES: Readonly<Record<string, readonly string[]>> = {
-  "laws.ts": LAWS.trim().split("\n"),
   ...Object.fromEntries(
     Object.entries(PROJECTS).map(([name, project]) => [`${name}.ts`, linesOf(name, project)]),
   ),
   "checked.ts": [
-    'import type { DeclaresPersonalData, ObjectionPendingCategoriesOf } from "@bounda-dev/core";',
-    "type Expect<Check extends true> = Check;",
-    "type Same<Names, Expected> = [Names] extends [Expected] ? ([Expected] extends [Names] ? true : false) : false;",
-    ...Object.entries(CHECKED).map(
-      ([name, declaration]) =>
-        `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
-    ),
-    ...Object.entries(HELD).map(
-      ([name, declaration]) =>
-        `export type held${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
-    ),
-    `export type heldweighed = Expect<Same<ObjectionPendingCategoriesOf<${HELD.health}>, "shared">>;`,
+    ...CHECKING,
+    ...checkedLines(CHECKED),
     `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${WEIGHED}>, "unnamed">>;`,
   ],
+  "held.ts": [
+    ...CHECKING,
+    ...checkedLines(HELD),
+    `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${HELD.health}>, "shared">>;`,
+  ],
 };
+
+// Each compilation declares only the invented laws its files name: `PersonalDataLaws` spells out
+// every order of every set of laws, and with all of them at once the compiler runs out of memory.
+const COMPILATIONS = {
+  "leaving-out": {
+    laws: ["lax", "loose", "silent"],
+    files: ["both.ts", "one.ts", "lenient.ts", "british.ts", "silent.ts", "checked.ts"],
+  },
+  "beside-a-condition": {
+    laws: ["lax", "own"],
+    files: ["conditions.ts", "conditionAlone.ts", "conditionOfThree.ts", "conditionOrNone.ts"],
+  },
+  "by-condition": { laws: ["own", "narrow", "silent"], files: ["held.ts"] },
+} as const;
 
 // What the compiler says of each line, by its file and the name it declares: the deepest line of
 // each message.
@@ -378,24 +427,30 @@ beforeAll(async () => {
   for (const [file, lines] of Object.entries(FILES)) {
     await writeFile(join(directory, file), lines.join("\n"));
   }
-  await writeFile(
-    join(directory, "tsconfig.json"),
-    JSON.stringify({
-      extends: join(REPO, "tsconfig.base.json"),
-      compilerOptions: {
-        isolatedDeclarations: false,
-        declaration: false,
-        paths: {
-          "@bounda-dev/core": [module("personal-data.ts")],
-          "@bounda-dev/core/law": [module("law.ts")],
-        },
-      },
-      include: Object.keys(FILES),
+  const outputs = await Promise.all(
+    Object.entries(COMPILATIONS).map(async ([name, { laws, files }]) => {
+      const project = join(directory, `tsconfig.${name}.json`);
+      await writeFile(join(directory, `laws.${name}.ts`), declaring(laws).join("\n"));
+      await writeFile(
+        project,
+        JSON.stringify({
+          extends: join(REPO, "tsconfig.base.json"),
+          compilerOptions: {
+            isolatedDeclarations: false,
+            declaration: false,
+            paths: {
+              "@bounda-dev/core": [module("personal-data.ts")],
+              "@bounda-dev/core/law": [module("law.ts")],
+            },
+          },
+          include: [`laws.${name}.ts`, ...files],
+        }),
+      );
+      return compile(project);
     }),
   );
-  const output = await compile(join(directory, "tsconfig.json"));
   // Each error starts with where it is, the lines that go deeper indented under it.
-  for (const error of output.trim().split(/\r?\n(?! )/)) {
+  for (const error of outputs.flatMap((output) => output.trim().split(/\r?\n(?! )/))) {
     const [first = "", ...deeper] = error.split(/\r?\n/);
     // Core's own sources, which the check brings with it, hold no statement of these laws.
     if (/^[^(]+\(\d+,\d+\): error/.test(first) && !first.includes(basename(directory))) continue;
@@ -538,16 +593,12 @@ describe("what .bounda/types.ts says of a field a law lets a declaration leave o
     ]);
     // `weighed` among those that compile: a law left out reads no basis, not another law's.
     const compiling = ["unnamed", "named", "leftUnderOne", "leftUnderTwo", "british"];
-    expect(
-      refusedIn("checked.ts")
-        .filter((name) => !name.startsWith("held"))
-        .sort(),
-    ).toEqual(
+    expect(refusedIn("checked.ts").sort()).toEqual(
       Object.keys(CHECKED)
         .filter((name) => !compiling.includes(name))
         .sort(),
     );
-    expect(refusedIn("laws.ts")).toEqual([]);
+    expect([...errors.keys()].filter((key) => key.startsWith("laws."))).toEqual([]);
   });
 });
 
@@ -667,20 +718,15 @@ describe("what .bounda/types.ts says of a basis and a condition asked by what is
       `${AT} must be kept under gdpr, while under own it is on explicit-consent: declare two categories`,
     ],
   ])("names %s", (_, name, message) => {
-    expect(errors.get(`checked.ts held${name}`)).toEqual([
+    expect(errors.get(`held.ts ${name}`)).toEqual([
       `Type '${JSON.stringify(message)}' does not satisfy the constraint 'true'.`,
     ]);
   });
 
   it("refuses nothing else, and gives the law no basis it does not read", () => {
-    expect(
-      refusedIn("checked.ts")
-        .filter((name) => name.startsWith("held"))
-        .sort(),
-    ).toEqual(
+    expect(refusedIn("held.ts").sort()).toEqual(
       Object.keys(HELD)
         .filter((name) => !HELD_COMPILING.includes(name))
-        .map((name) => `held${name}`)
         .sort(),
     );
   });

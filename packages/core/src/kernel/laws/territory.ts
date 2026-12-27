@@ -37,15 +37,22 @@ export interface Territory<
     readonly territory: string;
     // Whose decisions they are: `the European Commission`.
     readonly authority: string;
+    // What the safeguards no store may rest on allow: `occasional transfers`.
+    readonly occasional: string;
   };
 }
+
+// What is told of such a decision, `never` for a law that has none.
+type ToldDecision<Decision extends PartialDecision> = [Decision] extends [never]
+  ? never
+  : Omit<Decision, "safeguard">;
 
 // What keeping or sending data somewhere rests on.
 export interface Transfer<Safeguard extends string, Decision extends PartialDecision> {
   readonly safeguard: "adequacy" | Safeguard;
   readonly article: string;
   readonly regime: LegalRegime;
-  readonly partialAdequacy: Omit<Decision, "safeguard"> | null;
+  readonly partialAdequacy: ToldDecision<Decision> | null;
 }
 
 export interface Transfers<
@@ -103,7 +110,7 @@ export const transfersOf: TransfersOfFunction = <
   storeSafeguards,
   partialSafeguards,
   articles,
-  words: { territory, authority },
+  words: { territory, authority, occasional: transfers },
 }: Territory<Safeguard, Decision, Store>): Transfers<Safeguard, Decision, Store> => {
   // Those any country takes: a partial decision's is its country's alone.
   const isOther = (safeguard: string): boolean => !partialSafeguards.includes(safeguard);
@@ -121,11 +128,11 @@ export const transfersOf: TransfersOfFunction = <
   const partialAdequacyFor = (
     regime: LegalRegime,
     safeguard: string,
-  ): Omit<Decision, "safeguard"> | null => {
+  ): ToldDecision<Decision> | null => {
     const partial = partialOf(regime);
     if (partial === null || partial.safeguard !== safeguard) return null;
     const { safeguard: _named, ...decision } = partial;
-    return decision;
+    return decision as ToldDecision<Decision>;
   };
 
   // `null` when it is no transfer, within the territory, and when nothing declared allows it, which
@@ -186,7 +193,7 @@ export const transfersOf: TransfersOfFunction = <
       const occasional = safeguards.find((known) => known === safeguard);
       throw new ConfigurationError(
         occasional !== undefined
-          ? `${path} rests keeping its data abroad on a ${occasional}, which article ${articles[occasional]} allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${withArticles(storeSafeguards)}`
+          ? `${path} rests keeping its data abroad on ${JSON.stringify(occasional)}, which article ${articles[occasional]} allows for ${transfers} alone, never for data kept there as long as the app runs: declare one of ${withArticles(storeSafeguards)}`
           : safeguard === "adequacy"
             ? `${path} declares the safeguard "adequacy", which its location says: remove it where an adequacy decision covers the whole country, and where one covers some recipients alone, declare the safeguard that names it, one of ${withArticles(storeSafeguards.filter((known) => !isOther(known)))}`
             : `${path} declares the safeguard ${JSON.stringify(safeguard)}, which is none of ${withArticles(storeSafeguards)}`,

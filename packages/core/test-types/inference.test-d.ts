@@ -117,6 +117,13 @@ import type {
   KeyRotationStatus,
   LawStatements,
   LegalBasis,
+  LgpdAutomatedDecision,
+  LgpdCategory,
+  LgpdExport,
+  LgpdRecipient,
+  LgpdRecipientCategory,
+  LgpdRecord,
+  LgpdStore,
   LiftedRestriction,
   Logger,
   LookupField,
@@ -1346,7 +1353,10 @@ describe("personal data", () => {
     expectTypeOf<PersonalCategory>().toEqualTypeOf<"delivery" | "invoices" | "dietary">();
     expectTypeOf<PersonalDataDeclaration>().toEqualTypeOf<true>();
     expectTypeOf<PersonalData.Laws>().toEqualTypeOf<PersonalDataLaws>();
-    expectTypeOf<PersonalDataLaws>().toEqualTypeOf<
+    expectTypeOf<PersonalDataLaws["length"]>().toEqualTypeOf<1 | 2 | 3 | 4>();
+    expectTypeOf<["lgpd", "fadp", "gdpr", "uk-gdpr"]>().toExtend<PersonalDataLaws>();
+    expectTypeOf<["gdpr", "lgpd", "gdpr"]>().not.toExtend<PersonalDataLaws>();
+    expectTypeOf<Extract<PersonalDataLaws, { readonly length: 1 | 2 }>>().toEqualTypeOf<
       | readonly ["gdpr"]
       | readonly ["uk-gdpr"]
       | readonly ["gdpr", "uk-gdpr"]
@@ -1356,14 +1366,15 @@ describe("personal data", () => {
       | readonly ["fadp", "gdpr"]
       | readonly ["uk-gdpr", "fadp"]
       | readonly ["fadp", "uk-gdpr"]
-      | readonly ["gdpr", "uk-gdpr", "fadp"]
-      | readonly ["gdpr", "fadp", "uk-gdpr"]
-      | readonly ["uk-gdpr", "gdpr", "fadp"]
-      | readonly ["uk-gdpr", "fadp", "gdpr"]
-      | readonly ["fadp", "gdpr", "uk-gdpr"]
-      | readonly ["fadp", "uk-gdpr", "gdpr"]
+      | readonly ["lgpd"]
+      | readonly ["gdpr", "lgpd"]
+      | readonly ["lgpd", "gdpr"]
+      | readonly ["uk-gdpr", "lgpd"]
+      | readonly ["lgpd", "uk-gdpr"]
+      | readonly ["fadp", "lgpd"]
+      | readonly ["lgpd", "fadp"]
     >();
-    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr" | "fadp">();
+    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr" | "fadp" | "lgpd">();
     expectTypeOf(PRIVACY_LAWS).toEqualTypeOf<readonly PrivacyLaw[]>();
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
@@ -1674,6 +1685,15 @@ describe("personal data", () => {
         readonly export: FadpExport;
         readonly record: FadpRecord;
       };
+      readonly lgpd: {
+        readonly category: LgpdCategory;
+        readonly decision: LgpdAutomatedDecision;
+        readonly recipient: LgpdRecipient;
+        readonly recipientCategory: LgpdRecipientCategory;
+        readonly store: LgpdStore;
+        readonly export: LgpdExport;
+        readonly record: LgpdRecord;
+      };
     }>();
     expectTypeOf<AppLawStatements<"store">>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
     expectTypeOf<GdprRecord>().toEqualTypeOf<{
@@ -1766,6 +1786,7 @@ describe("personal data", () => {
     expectTypeOf<PersonalDataExportPart>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<PersonalDataExportPart<"uk-gdpr">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<PersonalDataExportPart<"fadp">>().toExtend<PersonalDataExportPart<never>>();
+    expectTypeOf<PersonalDataExportPart<"lgpd">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
       readonly holds: readonly PersonalDataKind[] | null;

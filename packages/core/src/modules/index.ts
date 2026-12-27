@@ -189,6 +189,43 @@ export type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 export { PRIVACY_LAWS } from "./law.ts";
 export type { AppLawStatements, LawStatements } from "./law-statements.ts";
 export type {
+  LgpdAutomatedDecision,
+  LgpdBasis,
+  LgpdCategory,
+  LgpdCondition,
+  LgpdErasureExemption,
+  LgpdExport,
+  LgpdExportedErasureExemption,
+  LgpdExportedRight,
+  LgpdPersonalDataRight,
+  LgpdRecipientCategory,
+  LgpdRecord,
+  LgpdSensitiveData,
+  LgpdSensitiveKind,
+  LgpdSpecialData,
+  LgpdStore,
+  LgpdStoreTransfer,
+} from "./lgpd.ts";
+export {
+  LGPD_BASES,
+  LGPD_CONDITIONS,
+  LGPD_ERASURE_EXEMPTIONS,
+  LGPD_SENSITIVE_KINDS,
+} from "./lgpd.ts";
+export type {
+  LgpdAdequateCountry,
+  LgpdRecipient,
+  LgpdRecipientTransfer,
+  LgpdStoreSafeguard,
+  LgpdTransferSafeguard,
+} from "./lgpd-transfer.ts";
+export {
+  LGPD_ADEQUATE_COUNTRIES,
+  LGPD_STORE_SAFEGUARDS,
+  LGPD_TRANSFER_ARTICLES,
+  LGPD_TRANSFER_SAFEGUARDS,
+} from "./lgpd-transfer.ts";
+export type {
   LineageExport,
   LineageProblem,
   LineageProblemsArgs,

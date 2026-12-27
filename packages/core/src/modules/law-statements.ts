@@ -17,6 +17,15 @@ import type {
   GdprStore,
 } from "./gdpr.ts";
 import type { PrivacyLaw } from "./law.ts";
+import type {
+  LgpdAutomatedDecision,
+  LgpdCategory,
+  LgpdExport,
+  LgpdRecipientCategory,
+  LgpdRecord,
+  LgpdStore,
+} from "./lgpd.ts";
+import type { LgpdRecipient } from "./lgpd-transfer.ts";
 import type { GdprRecipient } from "./recipient.ts";
 import type {
   UkGdprAutomatedDecision,
@@ -61,6 +70,15 @@ export interface LawStatements {
     readonly store: FadpStore;
     readonly export: FadpExport;
     readonly record: FadpRecord;
+  };
+  readonly lgpd: {
+    readonly category: LgpdCategory;
+    readonly decision: LgpdAutomatedDecision;
+    readonly recipient: LgpdRecipient;
+    readonly recipientCategory: LgpdRecipientCategory;
+    readonly store: LgpdStore;
+    readonly export: LgpdExport;
+    readonly record: LgpdRecord;
   };
 }
 

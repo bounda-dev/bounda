@@ -1064,3 +1064,65 @@ describe("the record of an app under the FADP", () => {
     expect(printed).toContain("| CH | inside Switzerland | contact |");
   });
 });
+
+describe("the record of an app under the LGPD", () => {
+  const category = (
+    name: string,
+    lgpd: { readonly basis: string | null; readonly sensitive: object | null },
+  ) => ({
+    retired: false,
+    name,
+    laws: { lgpd: { ...lgpd, erasureExemptions: [] } },
+    purposes: ["Treat them"],
+    processedFor: [],
+    holds: ["health"],
+    sources: ["data-subject"],
+    ports: [],
+    retention: "1y",
+    fields: 1,
+  });
+  const record = {
+    ...empty,
+    laws: { lgpd: { article: "37", withheld: [{ reason: "rights-of-others", article: "18" }] } },
+    categories: [
+      category("care", {
+        basis: null,
+        sensitive: { kinds: ["health"], condition: "health-care", article: "11(II)(f)" },
+      }),
+      category("contact", { basis: "contract", sensitive: null }),
+    ],
+    recipients: [
+      {
+        port: "patient.mailer",
+        implementation: "mailer",
+        chosen: true,
+        name: "Mailer",
+        laws: { lgpd: { kind: "processor", transfer: null } },
+        country: "BR",
+        categories: ["contact"],
+      },
+    ],
+    records: [],
+  } as unknown as PersonalDataInventory;
+
+  it("says what sensitive data is processed on in place of a basis", () => {
+    const printed = formatInventory(record);
+    expect(printed).toContain("Personal data inventory (LGPD article 37)");
+    expect(printed).toContain(
+      "    sensitive personal data (article 11): health, on health-care (article 11(II)(f))\n",
+    );
+    expect(printed).toContain("  patient.mailer.mailer  Mailer, processor in BR: contact\n");
+  });
+
+  it("has a row as wide as its heading in the Markdown, with no column for criminal data", () => {
+    const printed = formatInventoryMarkdown(record);
+    const rows = printed.split("\n");
+    const heading = rows.findIndex((row) => row.startsWith("| Category |"));
+    expect(rows[heading]).toContain(
+      "| Legal basis (article 7) | Sensitive personal data (article 11) | Purposes |",
+    );
+    const cells = (row: string | undefined) => row?.split(" | ").length;
+    expect(cells(rows[heading + 2])).toBe(cells(rows[heading]));
+    expect(printed).toContain("| BR | inside Brazil | contact |");
+  });
+});

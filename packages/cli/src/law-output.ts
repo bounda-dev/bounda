@@ -235,10 +235,55 @@ export const fadpPrinter: LawPrinter<"fadp"> = {
   complete: COMPLETE,
 };
 
+export const lgpdPrinter: LawPrinter<"lgpd"> = {
+  record: ({ article }) => ({
+    title: `LGPD article ${article}`,
+    heading: "Record of processing operations (Brazil)",
+    opening: `What the app's code and configuration say for article ${article} of the Brazilian General Data Protection Law (LGPD). The controller, its data protection officer, the country of a store whose location names only an area, and the security measures outside the app are the controller's to add.`,
+  }),
+  withheld: withheldFor,
+  category: (said) => ({
+    basis:
+      said.basis ??
+      (said.sensitive === null
+        ? "no basis declared"
+        : "none: the condition of article 11 stands in for it"),
+    special:
+      said.sensitive === null
+        ? null
+        : `${said.sensitive.kinds.join(", ")}, on ${said.sensitive.condition} (article ${said.sensitive.article})`,
+    criminal: null,
+    exemptions: exemptionsOf(said),
+  }),
+  columns: { basis: "Legal basis (article 7)", retention: "Retention period" },
+  headings: {
+    special: {
+      line: "sensitive personal data (article 11)",
+      column: "Sensitive personal data (article 11)",
+    },
+    criminal: null,
+    exemptions: { line: "kept past erasure", column: "Kept past erasure" },
+    decidedOn: {
+      line: "sensitive personal data (article 11)",
+      column: "Sensitive personal data (article 11)",
+    },
+  },
+  decision: () => "no ground asked",
+  store: ({ transfer }) => (transfer === null ? null : formatTransfer(transfer, "provider")),
+  recipient: ({ kind, transfer }) => ({
+    kind,
+    transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
+  }),
+  receiving: () => null,
+  noTransfer: "inside Brazil",
+  complete: COMPLETE,
+};
+
 export const LAW_PRINTERS: LawPrinters = {
   gdpr: gdprPrinter,
   "uk-gdpr": ukGdprPrinter,
   fadp: fadpPrinter,
+  lgpd: lgpdPrinter,
 };
 
 export interface LawsToldFunction {

@@ -21,7 +21,11 @@ export const gdprTransfers: Transfers<TransferSafeguard, PartialAdequacyDecision
     storeSafeguards: STORE_SAFEGUARDS,
     partialSafeguards: Object.values(PARTIAL_ADEQUACY).map(({ safeguard }) => safeguard),
     articles: TRANSFER_ARTICLES,
-    words: { territory: "the European Economic Area", authority: "the European Commission" },
+    words: {
+      territory: "the European Economic Area",
+      authority: "the European Commission",
+      occasional: "occasional transfers",
+    },
   });
 
 export interface TransferToFunction {
