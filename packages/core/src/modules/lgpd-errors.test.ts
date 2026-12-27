@@ -56,6 +56,16 @@ const CASES: Readonly<Record<string, readonly [declaration: string, says: string
     brazilian(`${HEALTH}; special: { condition: "made-public" }`),
     UNKNOWN,
   ],
+  "sensitive data on the rights of a contract": [
+    brazilian(`${HEALTH}; special: { condition: "contract-rights" }`),
+    true,
+  ],
+  "beside the GDPR, an exemption that the rights of a contract do not keep": [
+    both(
+      `basis: "contract"; ${HEALTH}; special: { gdpr: { condition: "public-health" }; lgpd: { condition: "contract-rights" } }; erasureExemption: { gdpr: "public-health" }`,
+    ),
+    `${CATEGORY} claims an erasureExemption under gdpr, while lgpd does not keep it, so a forgetting erases it: declare what keeps it under lgpd, or leave erasureExemption out`,
+  ],
   "biometric data that does not identify": [brazilian(`${VOICE}; ${CLAIMS}`), true],
   "a condition on data that is not sensitive": [
     brazilian(`basis: "contract"; ${PLAIN}; ${CLAIMS}`),
