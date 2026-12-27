@@ -58,11 +58,7 @@ export type InventoryHolderKind = "event" | "command" | "process-state" | "read-
  * table.
  */
 export type InventoryStore =
-  | "event-store"
-  | "snapshots"
-  | "scheduled-commands"
-  | "dead-letters"
-  | "read-model";
+  "event-store" | "snapshots" | "scheduled-commands" | "dead-letters" | "read-model";
 
 /**
  * How a personal field is kept: `sealed` under the key of its person and category;

@@ -207,8 +207,7 @@ export interface ReadModelTransactArgs<Row extends object, T> {
 }
 
 export type ReadModelTransacted<T> =
-  | { readonly acquired: true; readonly value: T }
-  | { readonly acquired: false };
+  { readonly acquired: true; readonly value: T } | { readonly acquired: false };
 
 /**
  * A read model being rebuilt from scratch, next to the live one. Projections write into `table`

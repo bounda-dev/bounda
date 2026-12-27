@@ -86,8 +86,7 @@ type MethodsDeclaration<Port> = {
  * other, mapped to `false` or what it returns. Checked by `.bounda/types.ts`.
  */
 export type ReturnsPersonalData<Port> =
-  | false
-  | (Port extends Method ? DeclarationOf<Port> : MethodsDeclaration<Port>);
+  false | (Port extends Method ? DeclarationOf<Port> : MethodsDeclaration<Port>);
 
 /**
  * The shape of a port module that exports `returnsPersonalData`, which the generated registry

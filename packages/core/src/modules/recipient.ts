@@ -1093,5 +1093,4 @@ export interface UndisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[num
  * was asked under.
  */
 export type PersonRecipient<Law extends PrivacyLaw = AppLaws[number]> =
-  | DisclosedPersonRecipient<Law>
-  | UndisclosedPersonRecipient<Law>;
+  DisclosedPersonRecipient<Law> | UndisclosedPersonRecipient<Law>;

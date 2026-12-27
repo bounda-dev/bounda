@@ -256,8 +256,7 @@ export const UK_SUBSTANTIAL_PUBLIC_INTERESTS: readonly UkSubstantialPublicIntere
  * condition of Part 2 of Schedule 1 to the Data Protection Act 2018 takes under its own name.
  */
 export type UkSpecialCategoryCondition =
-  | Exclude<SpecialCategoryCondition, "substantial-public-interest">
-  | UkSubstantialPublicInterest;
+  Exclude<SpecialCategoryCondition, "substantial-public-interest"> | UkSubstantialPublicInterest;
 
 /**
  * Every condition, in the order of article 9(2) of the UK GDPR, those of point (g) in the order of

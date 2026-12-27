@@ -87,9 +87,7 @@ export const LEGAL_BASES: readonly LegalBasis[] = [
  * data of theirs (`"derived"`), or a source by its name, a `third-party` or a `public` one.
  */
 export type PersonalDataSource =
-  | "data-subject"
-  | "derived"
-  | { readonly kind: "third-party" | "public"; readonly name: string };
+  "data-subject" | "derived" | { readonly kind: "third-party" | "public"; readonly name: string };
 
 /**
  * The condition of article 9(2) that lifts the prohibition on processing special categories, by
@@ -1724,10 +1722,7 @@ type DeclaresEachCategory<Module> =
  * weighs nothing.
  */
 export type RestrictionGround =
-  | "accuracy-contested"
-  | "unlawful-processing"
-  | "legal-claims"
-  | "objection-pending";
+  "accuracy-contested" | "unlawful-processing" | "legal-claims" | "objection-pending";
 
 /**
  * Every ground, in the order of article 18(1).
@@ -1747,11 +1742,7 @@ export const RESTRICTION_GROUNDS: readonly RestrictionGround[] = [
  * as each category's declaration names it, and nothing a person asked to restrict.
  */
 export type RestrictionBasis =
-  | "consent"
-  | "legal-claims"
-  | "protection-of-rights"
-  | "public-interest"
-  | "erasure-exemption";
+  "consent" | "legal-claims" | "protection-of-rights" | "public-interest" | "erasure-exemption";
 
 /**
  * Every basis: those of article 18(2), then `erasure-exemption`.

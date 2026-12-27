@@ -36,14 +36,7 @@ type Category = "cards" | "contact" | "both" | undefined;
 // What a deploy makes of the card: its field as it was, under another name by an upcast, read into
 // a text with the name or into the name itself, dropped with nothing said, or its event, its command and its process retired, or the whole aggregate.
 type Shape =
-  | "same"
-  | "renamed"
-  | "joined"
-  | "folded"
-  | "dropped"
-  | "unread"
-  | "retired"
-  | "aggregateRetired";
+  "same" | "renamed" | "joined" | "folded" | "dropped" | "unread" | "retired" | "aggregateRetired";
 
 interface Deploy {
   readonly card?: Category;

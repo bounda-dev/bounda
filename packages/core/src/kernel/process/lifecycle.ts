@@ -406,8 +406,7 @@ export const deadlineContext: DeadlineContextFunction = (process, instanceId, in
 };
 
 export type FailedOn =
-  | { readonly eventId: string }
-  | { readonly deadline: string; readonly at: string };
+  { readonly eventId: string } | { readonly deadline: string; readonly at: string };
 
 /**
  * Builds the lifecycle events the runner writes, in the shapes `foldProcess` reads.

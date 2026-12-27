@@ -81,8 +81,7 @@ export interface ClaimForgettingRecordArgs {
 
 // Taken, or not: held by another until a time, or `null` with nothing left to record.
 export type ClaimedForgettingRecord =
-  | { readonly claimed: UnrecordedForgetting }
-  | { readonly heldUntil: Date | null };
+  { readonly claimed: UnrecordedForgetting } | { readonly heldUntil: Date | null };
 
 const NOTHING_TO_RECORD: ClaimedForgettingRecord = { heldUntil: null };
 

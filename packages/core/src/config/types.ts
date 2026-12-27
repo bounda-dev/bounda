@@ -152,8 +152,7 @@ export type ProjectConfig = Config | ((args: TenantConfigArgs) => Config);
  * configuration that gives each tenant stores of its own needs.
  */
 export type ProjectTenants =
-  | readonly string[]
-  | (() => readonly string[] | Promise<readonly string[]>);
+  readonly string[] | (() => readonly string[] | Promise<readonly string[]>);
 
 /**
  * Runtime settings for personal data. App-wide only: a person's events span aggregates, so their

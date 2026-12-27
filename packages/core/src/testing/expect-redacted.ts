@@ -71,9 +71,7 @@ export interface ExpectRedactedOptions {
  * of a class `witnessObjects` watches, a witness, or an adapter.
  */
 export type ExpectRedactedTarget =
-  | { exportPersonalData(personId: string, ...rest: never[]): Promise<unknown> }
-  | Witness
-  | Adapter;
+  { exportPersonalData(personId: string, ...rest: never[]): Promise<unknown> } | Witness | Adapter;
 
 export interface ExpectRedactedFunction {
   (target: ExpectRedactedTarget, personId: string, options?: ExpectRedactedOptions): Promise<void>;

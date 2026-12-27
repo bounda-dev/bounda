@@ -102,9 +102,7 @@ export interface ExpectForgottenOptions {
  * of a class `witnessObjects` watches, a witness, or an adapter.
  */
 export type ExpectForgottenTarget =
-  | { forget(personId: string, ...rest: never[]): Promise<unknown> }
-  | Witness
-  | Adapter;
+  { forget(personId: string, ...rest: never[]): Promise<unknown> } | Witness | Adapter;
 
 export interface ExpectForgottenFunction {
   (

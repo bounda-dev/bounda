@@ -14,8 +14,7 @@ export interface StandIn<Name extends string = string, Port = unknown> {
  * or one for each of several implementations, the first the one the app sends through.
  */
 export type StandIns<Name extends string = string, Port = unknown> =
-  | StandIn<Name, Port>
-  | readonly [StandIn<Name, Port>, ...StandIn<Name, Port>[]];
+  StandIn<Name, Port> | readonly [StandIn<Name, Port>, ...StandIn<Name, Port>[]];
 
 export interface StandInForFunction {
   <const Name extends string, Port>(implementation: Name, port: Port): StandIn<Name, Port>;
