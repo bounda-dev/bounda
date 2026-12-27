@@ -118,7 +118,8 @@ Before you rely on it:
 - **It knows only who does something from then on.** A process does [not replay the
   history](/guides/reacting-to-events/#reactions-start-when-they-are-deployed), so someone who left
   before you deployed it has no deadline. Keep `runtime.personalData.retention`, longer than the
-  deadline, for them.
+  deadline, for them. It goes on counting by the table above, so give every event the process counts
+  a field marked `person`, or it forgets whoever only logs in.
 - **It does not wait for a [restriction](/personal-data/restricting/)**, as the retention does. Its
   `forget` erases someone who asked you to keep their data.
 - **A declared category** still has its own retention, counted from any activity.
@@ -195,8 +196,12 @@ When each record has to go by its own date, keep its personal data out of the ev
 
 - The port's store holds the document with its date, and deletes it when the date comes.
 - The event holds the document's id.
-- Export and erasure do not reach that store. File each document under its person's id, delete theirs from
-  a [policy](/guides/policies/) on `PersonalDataForgotten`, and add them to the person's export.
+- Export and erasure do not reach that store. File each document under its person's id, and add theirs to
+  the person's export.
+- Delete theirs from a [policy](/guides/policies/) on `PersonalDataForgotten`, but only what may go then.
+  That event also tells of [one category forgotten alone](/personal-data/forgetting/#what-the-event-says),
+  such as the profile, and knows nothing of a duty to keep what the port holds. Leave a document the law
+  requires to its own date.
 - Do not count on the port being told as a [recipient](/personal-data/recipients/#what-was-disclosed):
   what a command passes it straight from its own payload is not recorded as disclosed.
 
