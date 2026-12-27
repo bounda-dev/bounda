@@ -12,14 +12,14 @@ const drifts = (html: string, expected = LGPD_EXPECTED): readonly string[] => {
 };
 
 const unread = (text: string): string =>
-  `+ "${text}": the ANPD's page says it, and Bounda has not read it; if it recognises a country, or ends that, update LGPD_ADEQUATE_COUNTRIES and RECOGNITIONS, and add it to OTHER_SENTENCES otherwise`;
+  `+ "${text}": the ANPD's page says it, and lgpd-page.txt does not; add it there, and if it recognises a country, or ends or narrows that, update LGPD_ADEQUATE_COUNTRIES and LGPD_RECOGNITIONS`;
 
 const gone = (text: string): string =>
-  `- "${text}": in RECOGNITIONS or OTHER_SENTENCES, and the ANPD's page no longer says it`;
+  `- "${text}": in lgpd-page.txt, and the ANPD's page no longer says it; take it out of there, and if it recognised a country, update LGPD_ADEQUATE_COUNTRIES and LGPD_RECOGNITIONS`;
 
 describe("checkLgpd", () => {
   it("passes on the page as Bounda knows it", () => {
-    const line = `The ANPD's page on international transfers says of adequacy what it said, in ${LGPD_EXPECTED.sentences.size} sentences: LGPD_ADEQUATE_COUNTRIES matches it.`;
+    const line = `The ANPD's page on international transfers says what it said, in ${LGPD_EXPECTED.sentences.length} sentences: LGPD_ADEQUATE_COUNTRIES matches it.`;
     expect(checkLgpd({ html: page, expected: LGPD_EXPECTED })).toEqual({
       failed: false,
       lines: [line],
@@ -33,7 +33,7 @@ describe("checkLgpd", () => {
   });
 
   it("fails when a sentence that recognises the European Union changes", () => {
-    const [first = ""] = LGPD_EXPECTED.sentences.keys();
+    const [first = ""] = Object.keys(LGPD_EXPECTED.recognitions);
     expect(page).toContain(
       "a União Europeia foi considerada como organismo internacional adequado",
     );
@@ -52,16 +52,32 @@ describe("checkLgpd", () => {
     ]);
   });
 
-  it("passes when a sentence that says nothing of adequacy changes", () => {
-    const reworded = page.replace("Para acesso a informações, denúncias", "Para denúncias");
-    expect(reworded).not.toBe(page);
-    expect(checkLgpd({ html: reworded, expected: LGPD_EXPECTED }).failed).toBe(false);
+  it("fails when a decision is suspended in a sentence of its own", () => {
+    const suspended = page.replace("</main>", "<p>A decisão foi suspensa.</p></main>");
+    expect(drifts(suspended)).toEqual([unread("A decisão foi suspensa.")]);
+  });
+
+  it("passes when the markup changes and the words do not", () => {
+    const html = page
+      .replace(/ (?:class|style|id|role)="[^"]*"/g, "")
+      .replace(/<a [^>]*>|<\/a>/g, "");
+    expect(html).not.toBe(page);
+    expect(checkLgpd({ html, expected: LGPD_EXPECTED }).failed).toBe(false);
+  });
+
+  it("holds the sentences that recognise a country as the page has them", () => {
+    const { recognitions, sentences } = LGPD_EXPECTED;
+    expect(Object.keys(recognitions)).toHaveLength(3);
+    for (const sentence of Object.keys(recognitions)) expect(sentences).toContain(sentence);
   });
 
   it("fails when Bounda's list and what the sentences recognise differ", () => {
-    const { countries, sentences } = LGPD_EXPECTED;
+    const { countries } = LGPD_EXPECTED;
     expect(
-      drifts(page, { sentences, countries: [...countries.filter((code) => code !== "NO"), "CH"] }),
+      drifts(page, {
+        ...LGPD_EXPECTED,
+        countries: [...countries.filter((code) => code !== "NO"), "CH"],
+      }),
     ).toEqual([
       "+ Norway (NO): the ANPD recognises it, missing from LGPD_ADEQUATE_COUNTRIES",
       "- Switzerland (CH): in LGPD_ADEQUATE_COUNTRIES, and no sentence of the ANPD's page recognises it",
@@ -83,6 +99,19 @@ describe("checkLgpd", () => {
       lines: [`::error title=ANPD unreadable::${message}`],
       summary: `## Brazil's adequacy list\n\n${message}\n`,
     });
+  });
+
+  it("takes another page of the site for unreadable", () => {
+    const { failed, lines } = checkLgpd({
+      html: "<title>ANPD</title><main><p>Página não encontrada</p></main>",
+      expected: LGPD_EXPECTED,
+    });
+    expect(failed).toBe(true);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^::error title=ANPD unreadable::.* it says nothing the page said \(received \d+ characters titled "ANPD"\)\./,
+      ),
+    ]);
   });
 });
 

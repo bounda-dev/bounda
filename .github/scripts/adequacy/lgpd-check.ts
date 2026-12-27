@@ -30,6 +30,10 @@ export const checkLgpd: CheckLgpdFunction = ({ html, expected }) => {
   let sentences: readonly string[];
   try {
     sentences = readTransfersPage(html);
+    // Another page of the site, served in its place.
+    if (!sentences.some((sentence) => expected.sentences.includes(sentence))) {
+      throw new UnreadableSourceError("it says nothing the page said");
+    }
   } catch (error) {
     if (!(error instanceof UnreadableSourceError)) throw error;
     return failure(
@@ -40,7 +44,7 @@ export const checkLgpd: CheckLgpdFunction = ({ html, expected }) => {
   }
   const drifts = compareLgpd({ sentences, expected }).map(describeLgpdDrift);
   if (drifts.length === 0) {
-    const line = `The ANPD's page on international transfers says of adequacy what it said, in ${sentences.length} sentences: LGPD_ADEQUATE_COUNTRIES matches it.`;
+    const line = `The ANPD's page on international transfers says what it said, in ${sentences.length} sentences: LGPD_ADEQUATE_COUNTRIES matches it.`;
     return { failed: false, lines: [line], summary: `${HEADING}\n\n${line}\n` };
   }
   return {

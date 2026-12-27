@@ -1,12 +1,14 @@
-// Holds what the ANPD's page says of adequacy against the countries Bounda takes for adequate under
+// Holds what the ANPD's page says against the countries Bounda takes for adequate under
 // the LGPD, and says each difference.
 import type { CountryCode } from "../../../packages/core/src/modules/recipient.ts";
 import { countryName } from "./entry.ts";
 
 export interface LgpdExpected {
   readonly countries: readonly CountryCode[];
-  // Every sentence of the page that could recognise a country, with those it does.
-  readonly sentences: ReadonlyMap<string, readonly CountryCode[]>;
+  // Every sentence of the page.
+  readonly sentences: readonly string[];
+  // Those of them that recognise a country, with the countries each does.
+  readonly recognitions: Readonly<Record<string, readonly CountryCode[]>>;
 }
 
 export type LgpdDrift =
@@ -33,11 +35,11 @@ export const compareLgpd: CompareLgpdFunction = ({ sentences, expected }) => {
   const drifts: LgpdDrift[] = [];
   const recognised = new Set<CountryCode>();
   for (const text of sentences) {
-    const countries = expected.sentences.get(text);
-    if (countries === undefined) drifts.push({ kind: "new-sentence", text });
+    if (!expected.sentences.includes(text)) drifts.push({ kind: "new-sentence", text });
+    const countries = Object.hasOwn(expected.recognitions, text) ? expected.recognitions[text] : [];
     for (const country of countries ?? []) recognised.add(country);
   }
-  for (const text of expected.sentences.keys()) {
+  for (const text of expected.sentences) {
     if (!sentences.includes(text)) drifts.push({ kind: "missing-sentence", text });
   }
   const listed = new Set(expected.countries);
@@ -55,9 +57,9 @@ const labelOf = (country: CountryCode): string => `${countryName(country)} (${co
 export const describeLgpdDrift: DescribeLgpdDriftFunction = (drift) => {
   switch (drift.kind) {
     case "new-sentence":
-      return `+ "${drift.text}": the ANPD's page says it, and Bounda has not read it; if it recognises a country, or ends that, update LGPD_ADEQUATE_COUNTRIES and RECOGNITIONS, and add it to OTHER_SENTENCES otherwise`;
+      return `+ "${drift.text}": the ANPD's page says it, and lgpd-page.txt does not; add it there, and if it recognises a country, or ends or narrows that, update LGPD_ADEQUATE_COUNTRIES and LGPD_RECOGNITIONS`;
     case "missing-sentence":
-      return `- "${drift.text}": in RECOGNITIONS or OTHER_SENTENCES, and the ANPD's page no longer says it`;
+      return `- "${drift.text}": in lgpd-page.txt, and the ANPD's page no longer says it; take it out of there, and if it recognised a country, update LGPD_ADEQUATE_COUNTRIES and LGPD_RECOGNITIONS`;
     case "added":
       return `+ ${labelOf(drift.country)}: the ANPD recognises it, missing from LGPD_ADEQUATE_COUNTRIES`;
     case "dropped":

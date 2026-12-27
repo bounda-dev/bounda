@@ -17,24 +17,9 @@ describe("readTransfersPage", () => {
     ]);
   });
 
-  it("keeps a sentence that speaks of adequacy, names a country or cites a resolution", () => {
-    const sentences = [
-      "Países com nível adequado",
-      "A decisão foi revogada.",
-      "O Conselho reconheceu outra organização.",
-      "Argentina",
-      "Mianmar",
-      "Resolução nº 40, de 3 de março de 2027",
-    ];
+  it("leaves out no sentence, whatever its words", () => {
+    const sentences = ["EUA", "Mercosul", "A decisão foi suspensa.", "Lista de países"];
     expect(read(sentences.map((text) => `<li>${text}</li>`).join(""))).toEqual(sentences);
-  });
-
-  it("leaves out the rest, Brazil and a name inside a word included", () => {
-    expect(
-      read(
-        "<p>É adequado.</p><p>A lei do Brasil. Fale com o canal. Um peruano. A Resolução visa.</p>",
-      ),
-    ).toEqual(["É adequado."]);
   });
 
   it("parts sentences by blocks and by their end, never at an abbreviation", () => {
@@ -62,13 +47,12 @@ describe("readTransfersPage", () => {
     ).toEqual(["Adequado 4"]);
   });
 
-  it("refuses a page without one main element, or that says nothing of adequacy", () => {
+  it("refuses a page without one main element", () => {
     expect(() => readTransfersPage("<html><body>Just a moment</body></html>")).toThrow(
       "it has 0 main elements, not one",
     );
     expect(() => readTransfersPage("<main>Adequado</main><main></main>")).toThrow(
       "it has 2 main elements, not one",
     );
-    expect(() => read("<p>Página não encontrada</p>")).toThrow("it says nothing of adequacy");
   });
 });

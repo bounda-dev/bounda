@@ -27,11 +27,11 @@ name: Adequacy decisions
 # with a changeset for core, and .github/scripts/adequacy/fadp-expected.ts. Its reader is fedlex.ts.
 #
 # LGPD_ADEQUATE_COUNTRIES is Brazil's, held against the page of its authority, the ANPD, on
-# international transfers, which says in prose whom it has recognised: it fails when a sentence of the
-# page that could recognise a country comes, goes or changes. On a drift, read the page and the
-# resolution it names; if the countries changed, update them, their JSDoc and
-# docs/src/content/docs/reference/lgpd.md, with a changeset for core. Update
-# .github/scripts/adequacy/lgpd-expected.ts either way. Its reader is anpd.ts.
+# international transfers, which says in prose whom it has recognised: it fails when any sentence
+# of the page comes, goes or changes, since no choice of words tells which could matter. On a drift,
+# update .github/scripts/adequacy/lgpd-page.txt; and if a country was recognised, or no longer is,
+# lgpd-expected.ts beside it, LGPD_ADEQUATE_COUNTRIES, its JSDoc and
+# docs/src/content/docs/reference/lgpd.md, with a changeset for core. Its reader is anpd.ts.
 
 on:
   schedule:

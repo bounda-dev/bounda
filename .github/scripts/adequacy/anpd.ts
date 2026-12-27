@@ -1,12 +1,12 @@
 // Reads the page of the ANPD, Brazil's data protection authority, on international transfers, where
-// it undertakes to list the countries it recognises (Resolution CD/ANPD 19/2024, annex I, article
-// 31). It gives no list yet: it says in prose, more than once, whom it has recognised. So this reads
-// every sentence that could say so, by its words alone, never by class or structure.
-import { COUNTRY_CODES } from "../../../packages/core/src/modules/recipient.ts";
+// it undertakes to list the countries it recognises. It gives no list yet: it says in prose, more
+// than once, whom it has recognised. Nothing tells beforehand in what words it will recognise
+// another, or suspend or narrow a decision, so every sentence of the page is read and none left out.
 import { UnreadableSourceError } from "./eurlex.ts";
 import { textOf } from "./xml.ts";
 
-// The Portuguese page: the ANPD's own list of resolutions left number 32 out for all of 2026.
+// The Portuguese page. The ANPD's own list of resolutions is no source: in December 2026 it still
+// left out number 32, of January, which recognises the European Union.
 export const TRANSFERS_URL =
   "https://www.gov.br/anpd/pt-br/assuntos/assuntos-internacionais/transferencia-internacional-de-dados";
 
@@ -14,21 +14,6 @@ export interface ReadTransfersPageFunction {
   // Each sentence once, in the order of the page.
   (html: string): readonly string[];
 }
-
-const portugueseNames = new Intl.DisplayNames(["pt-BR"], { type: "region" });
-
-const COUNTRY_NAMES = COUNTRY_CODES.filter((code) => code !== "BR").map(
-  // "Mianmar (Birmânia)" is Mianmar.
-  (code) => (portugueseNames.of(code) ?? code).replace(/ \(.*\)$/, ""),
-);
-
-const NAMES_A_COUNTRY = new RegExp(`(?<!\\p{L})(?:${COUNTRY_NAMES.join("|")})(?!\\p{L})`, "u");
-
-// A recognition, or its end, says so in these words, names a country or cites its resolution.
-const couldRecognise = (sentence: string): boolean =>
-  /adequa[dç]|reconhec|revog/i.test(sentence) ||
-  /resoluç(?:ão|ões)\b.*\d/i.test(sentence) ||
-  NAMES_A_COUNTRY.test(sentence);
 
 const BLOCK =
   /<\/?(?:blockquote|br|dd|div|dl|dt|h[1-6]|li|ol|p|table|tbody|td|th|thead|tr|ul)\b[^>]*>/gi;
@@ -50,9 +35,6 @@ export const readTransfersPage: ReadTransfersPageFunction = (html) => {
   const sentences = main
     .split(BLOCK)
     .flatMap((block) => textOf(block).split(SENTENCE_END))
-    .filter(couldRecognise);
-  if (sentences.length === 0) {
-    throw new UnreadableSourceError("it says nothing of adequacy");
-  }
+    .filter((sentence) => sentence !== "");
   return [...new Set(sentences)];
 };
