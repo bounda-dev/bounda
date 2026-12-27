@@ -42,12 +42,14 @@ export interface DescribeFadpDriftFunction {
 export const compareFadp: CompareFadpFunction = ({ annex, index, expected }) => {
   const drifts: FadpDrift[] = [];
   const seen = new Set<CountryCode>();
-  for (const { name, condition } of annex.entries) {
+  for (const { name, condition: beside } of annex.entries) {
     const entry = readEntry(name, index);
-    if (entry.kind !== "country" || entry.scope !== "") {
-      drifts.push({ kind: "unknown", name, condition });
+    if (entry.kind !== "country") {
+      drifts.push({ kind: "unknown", name, condition: beside });
       continue;
     }
+    // Words after the name, in its own cell, say whom the entry covers as those beside it do.
+    const condition = [entry.scope, beside].filter((words) => words !== "").join(" ");
     const country = entry.code;
     if (seen.has(country)) {
       drifts.push({ kind: "duplicate", country });
@@ -96,7 +98,7 @@ export const describeFadpDrift: DescribeFadpDriftFunction = (drift) => {
     case "duplicate":
       return `! ${labelOf(drift.country)}: annex 1 lists it more than once`;
     case "added":
-      return `+ ${labelOf(drift.country)}${beside(drift.condition)}: annex 1 lists it, missing from ${drift.condition === "" ? "FADP_ADEQUATE_COUNTRIES" : "FADP_PARTIAL_ADEQUACY"}`;
+      return `+ ${labelOf(drift.country)}${beside(drift.condition)}: annex 1 lists it, missing from ${drift.condition === "" ? "FADP_ADEQUATE_COUNTRIES, or in FADP_TERRITORIES as one it does not name" : "FADP_PARTIAL_ADEQUACY"}`;
     case "dropped":
       return `- ${labelOf(drift.country)}: in FADP_ADEQUATE_COUNTRIES or FADP_PARTIAL_ADEQUACY, and annex 1 no longer lists it`;
     case "condition":

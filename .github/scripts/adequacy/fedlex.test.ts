@@ -128,13 +128,54 @@ describe("readAnnex", () => {
 
   it("refuses an ordinance without annex 1, or one whose annex is no table of entries", () => {
     expect(() => read(ordinance.replaceAll("annex_1/", "annex_3/"))).toThrow(
-      unreadable("its XML holds no annex 1"),
+      unreadable("its XML holds 0 annexes 1, not one"),
     );
     expect(() => read(ordinance.replace("</table>", "</table><table></table>"))).toThrow(
       unreadable("annex 1 holds 2 tables, not one"),
     );
     expect(() => read(ordinance.replace(/(<table\b[^>]*>)[\s\S]*<\/table>/, "$1</table>"))).toThrow(
       unreadable("the table of annex 1 has no row"),
+    );
+  });
+
+  it("refuses a second annex 1, which would go unread", () => {
+    const annex = /<component>[\s\S]*?<\/component>/.exec(ordinance)?.[0] ?? "";
+    expect(() => read(ordinance.replace("</components>", `${annex}</components>`))).toThrow(
+      unreadable("its XML holds 2 annexes 1, not one"),
+    );
+  });
+
+  it("refuses what stands in the table outside its rows and their cells", () => {
+    const inTable = (added: string) => () =>
+      read(ordinance.replace("</table>", `${added}</table>`));
+    expect(inTable("<caption>Nur Private</caption>")).toThrow(
+      unreadable('annex 1 has something between its rows: "<caption>Nur Private</caption>"'),
+    );
+    expect(inTable("<tr><td>45</td><td>Japan</td><td/>")).toThrow(
+      unreadable('annex 1 has something between its rows: "<tr><td>45</td><td>Japan</td><td/>"'),
+    );
+    expect(inTable("<tr><td>45</td><td>Japan</td><td/><th>Nur Private</th></tr>")).toThrow(
+      unreadable('annex 1 has something between its cells: "<th>Nur Private</th>"'),
+    );
+  });
+
+  it("passes over what is commented out", () => {
+    const { entries } = read(ordinance.replace(/<tr>[\s\S]*?<\/tr>/, "<!--$&-->"));
+    expect(entries).toHaveLength(43);
+  });
+
+  it("takes a footnote that stands alone for a condition, and refuses one on a name", () => {
+    const note = "<authorialNote><p>Nur Private</p></authorialNote>";
+    const added = (cells: string) =>
+      read(ordinance.replace("</table>", `<tr>${cells}</tr></table>`)).entries.at(-1);
+    expect(added(`<td>45</td><td>Japan</td><td>${note}</td>`)).toEqual({
+      name: "Japan",
+      condition: "Nur Private",
+    });
+    expect(() => added(`<td>45</td><td>Japan***${note}</td><td/>`)).toThrow(
+      unreadable(
+        'annex 1 has a row that is no number, name and condition: ["45","Japan***Nur Private",""]',
+      ),
     );
   });
 

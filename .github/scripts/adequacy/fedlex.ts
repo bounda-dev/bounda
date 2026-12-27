@@ -37,7 +37,7 @@ export interface Version {
 export interface AnnexEntry {
   // As the annex writes it, less the asterisks that lead to its notes.
   readonly name: string;
-  // The words beside it, less their footnotes; empty when it has none.
+  // The words beside it, less the footnotes within them; empty when it has none.
   readonly condition: string;
 }
 
@@ -97,47 +97,71 @@ export const versionInForce: VersionInForceFunction = (body, today) => {
   return { from, url };
 };
 
-const TABLE = /<table\b[^>]*>([\s\S]*?)<\/table>/g;
+const FOOTNOTE = /<authorialNote\b[\s\S]*?<\/authorialNote>/g;
+
+const withoutFootnotes = (xml: string): string => xml.replace(FOOTNOTE, "");
+
+interface PiecesOfArgs {
+  readonly xml: string;
+  readonly piece: RegExp;
+  readonly name: string;
+}
+
+// What each match of `piece` holds. Anything between them would go unread, so it is refused.
+const piecesOf = ({ xml, piece, name }: PiecesOfArgs): readonly string[] => {
+  const left = xml.replace(piece, "").trim();
+  if (left !== "") {
+    throw new UnreadableSourceError(
+      `annex 1 has something between its ${name}: ${JSON.stringify(left.slice(0, 200))}`,
+    );
+  }
+  return [...xml.matchAll(piece)].map(([, held = ""]) => held);
+};
 
 const cellsOf = (row: string): readonly string[] =>
-  [...row.matchAll(/<td\b[^>]*?(?:\/>|>([\s\S]*?)<\/td>)/g)].map(([, cell = ""]) => textOf(cell));
+  piecesOf({ xml: row, piece: /<td\b[^>]*?(?:\/>|>([\s\S]*?)<\/td>)/g, name: "cells" });
 
 // A mark that leads to no note known here is none of these, so its row is unreadable.
 const NAME = /^[\p{L}\p{M} '’().,&-]+$/u;
 
 const entryOf = (row: string): AnnexEntry => {
   const cells = cellsOf(row);
-  const [number = "", marked = "", condition = ""] = cells;
-  const name = marked.replace(/\s*\*{1,3}$/, "");
-  if (cells.length !== 3 || !/^\d+[a-z]*$/.test(number) || !NAME.test(name)) {
+  const [number = "", marked = "", beside = ""] = cells;
+  const name = textOf(marked).replace(/\s*\*{1,3}$/, "");
+  if (cells.length !== 3 || !/^\d+[a-z]*$/.test(textOf(number)) || !NAME.test(name)) {
     throw new UnreadableSourceError(
-      `annex 1 has a row that is no number, name and condition: ${JSON.stringify(cells)}`,
+      `annex 1 has a row that is no number, name and condition: ${JSON.stringify(cells.map(textOf))}`,
     );
   }
-  return { name, condition };
+  // The footnotes within a condition say where a text is found. One that stands alone may be the
+  // condition itself.
+  return { name, condition: textOf(withoutFootnotes(beside)) || textOf(beside) };
 };
 
 export const readAnnex: ReadAnnexFunction = (xml, { from }) => {
   if (!xml.includes(`<FRBRdate date="${from}" name="jolux:dateApplicability"/>`)) {
     throw new UnreadableSourceError(`its XML is not of the version of ${from}`);
   }
-  const annex = [...xml.matchAll(/<component>[\s\S]*?<\/component>/g)]
+  const annexes = [
+    ...xml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<component>[\s\S]*?<\/component>/g),
+  ]
     .map(([component]) => component)
-    .find((component) => component.includes('eId="annex_1/'));
-  if (annex === undefined) throw new UnreadableSourceError("its XML holds no annex 1");
-  // A footnote says where a text is found, or which act amended the annex.
-  const text = annex.replace(/<authorialNote\b[\s\S]*?<\/authorialNote>/g, "");
-  const tables = [...text.matchAll(TABLE)];
-  const [, table = ""] = tables[0] ?? [];
+    .filter((component) => component.includes('eId="annex_1/'));
+  const [annex = ""] = annexes;
+  if (annexes.length !== 1) {
+    throw new UnreadableSourceError(`its XML holds ${annexes.length} annexes 1, not one`);
+  }
+  const tables = [...annex.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)];
+  const [[whole, table = ""] = [""]] = tables;
   if (tables.length !== 1) {
     throw new UnreadableSourceError(`annex 1 holds ${tables.length} tables, not one`);
   }
-  const entries = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(([, row = ""]) =>
-    entryOf(row),
-  );
+  const entries = piecesOf({
+    xml: table,
+    piece: /<tr\b[^>]*>([\s\S]*?)<\/tr>/g,
+    name: "rows",
+  }).map(entryOf);
   if (entries.length === 0) throw new UnreadableSourceError("the table of annex 1 has no row");
-  return {
-    entries,
-    around: textOf(text.replace(TABLE, " ").replace(/<\/(?:block|heading|num|p)>/g, " ")),
-  };
+  const around = withoutFootnotes(annex.replace(whole, " "));
+  return { entries, around: textOf(around.replace(/<\/(?:block|heading|num|p)>/g, " ")) };
 };

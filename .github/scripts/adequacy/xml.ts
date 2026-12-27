@@ -25,5 +25,6 @@ export const decode: DecodeFunction = (text) =>
 
 export const textOf: TextOfFunction = (xml) =>
   decode(xml.replace(/<[^>]*>/g, ""))
+    .normalize("NFC")
     .replace(/\s+/g, " ")
     .trim();

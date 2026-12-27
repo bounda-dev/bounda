@@ -63,7 +63,7 @@ describe("checkFadp", () => {
 
   it("fails when a country enters the annex, whole or with a condition", async () => {
     expect(await drifts(withRow(row("Japan***")))).toEqual([
-      "+ Japan (JP): annex 1 lists it, missing from FADP_ADEQUATE_COUNTRIES",
+      "+ Japan (JP): annex 1 lists it, missing from FADP_ADEQUATE_COUNTRIES, or in FADP_TERRITORIES as one it does not name",
     ]);
     expect(await drifts(withRow(row("Brasilien", "<p>Nur Private.</p>")))).toEqual([
       '+ Brazil (BR), with "Nur Private.": annex 1 lists it, missing from FADP_PARTIAL_ADEQUACY',
@@ -88,6 +88,10 @@ describe("checkFadp", () => {
     );
     expect(await drifts(narrowed)).toEqual([
       `~ Uruguay (UY): beside its name annex 1 says "Nur Private." where it said nothing; ${then}`,
+    ]);
+    const inItsName = ordinance.replace(/(<p>Uruguay)\*+/, "$1 (nur Private)");
+    expect(await drifts(inItsName)).toEqual([
+      `~ Uruguay (UY): beside its name annex 1 says "(nur Private)" where it said nothing; ${then}`,
     ]);
     const whole = ordinance.replace(rowOf("Vereinigte Staaten"), row("Vereinigte Staaten***"));
     expect(await drifts(whole)).toEqual([
