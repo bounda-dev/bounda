@@ -87,13 +87,7 @@ export interface CreateAggregateLoaderFunction {
  * both loaded from it; only the second compared the result with the whole stream.
  */
 export type SnapshotOutcome =
-  | "missing"
-  | "stale"
-  | "unreadable"
-  | "ahead"
-  | "used"
-  | "verified"
-  | "mismatch";
+  "missing" | "stale" | "unreadable" | "ahead" | "used" | "verified" | "mismatch";
 
 /**
  * A snapshot is used only when its fingerprint is the aggregate's, it reads back and the stream

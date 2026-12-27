@@ -1,13 +1,7 @@
 import { SealedElsewhereError } from "../../contracts/errors.ts";
 
 type Kind =
-  | "event"
-  | "command"
-  | "deadLetter"
-  | "subscriberFailure"
-  | "answer"
-  | "snapshot"
-  | "readModel";
+  "event" | "command" | "deadLetter" | "subscriberFailure" | "answer" | "snapshot" | "readModel";
 
 /**
  * Where a sealed value is kept: the kind of record, what tells the record from every other of its

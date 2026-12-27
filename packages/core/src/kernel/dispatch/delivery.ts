@@ -14,12 +14,7 @@ import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
  * the retention of personal data, or copy each forgetting to the forget ledger.
  */
 export type SubscriberKind =
-  | "projection"
-  | "policy"
-  | "process"
-  | "snapshot"
-  | "retention"
-  | "forget-ledger";
+  "projection" | "policy" | "process" | "snapshot" | "retention" | "forget-ledger";
 
 /**
  * `process` resolves to how many leading events of the batch are done; the rest is delivered
@@ -141,8 +136,7 @@ export interface CheckpointClaim {
 }
 
 export type Claimed<T> =
-  | { readonly acquired: true; readonly value: T }
-  | { readonly acquired: false };
+  { readonly acquired: true; readonly value: T } | { readonly acquired: false };
 
 export interface ClaimArgs<Claim extends CheckpointClaim, T> {
   readonly wait: boolean;

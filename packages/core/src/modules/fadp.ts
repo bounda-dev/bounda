@@ -13,11 +13,7 @@ import type { CountryCode } from "./recipient.ts";
  * `basis` out.
  */
 export type FadpBasis =
-  | "consent"
-  | "legal-obligation"
-  | "vital-interests"
-  | "legitimate-interests"
-  | "contract";
+  "consent" | "legal-obligation" | "vital-interests" | "legitimate-interests" | "contract";
 
 /**
  * Every basis, in the order of article 31 of the FADP.
@@ -37,9 +33,7 @@ export const FADP_BASES: readonly FadpBasis[] = [
  * on `consent`.
  */
 export type FadpErasureExemption =
-  | "legal-claims"
-  | "public-interest"
-  | "archiving-research-or-statistics";
+  "legal-claims" | "public-interest" | "archiving-research-or-statistics";
 
 /**
  * Every exemption a category may claim under `fadp`, in the order of article 31.

@@ -64,12 +64,7 @@ export const CCPA_UNADMITTED_KINDS: readonly CcpaUnadmittedKind[] = ["sale", "sh
  * compensation, or `healthcare` services; and `other` for any other, which gives them no right over it.
  */
 export type CcpaDecisionSubject =
-  | "financial-services"
-  | "housing"
-  | "education"
-  | "employment"
-  | "healthcare"
-  | "other";
+  "financial-services" | "housing" | "education" | "employment" | "healthcare" | "other";
 
 /**
  * Every subject of a decision: the significant ones, in the order of the regulations, then `other`.

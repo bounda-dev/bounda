@@ -4,6 +4,7 @@ import { masterKey } from "@bounda-dev/core/config";
 import { memory } from "@bounda-dev/core/memory";
 import { cloudflare } from "../src/definition.ts";
 import { createBoundaKeeper, createBoundaObject, createWorker } from "../src/index.ts";
+import type { BoundaKeeperClass } from "../src/keeper.ts";
 import { durableObjectForgetLedger, durableObjectTenantKeys } from "../src/keeper-stores.ts";
 import { kvTenantKeys } from "../src/tenant-keys.ts";
 import {
@@ -24,6 +25,26 @@ const keys = {
   keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
   tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
 };
+
+// A keeper whose alarm is armed and read as ever, but fires only when a test calls it. Its tests
+// append entries already due on the wall clock, whose alarm workerd fires as soon as the event loop
+// turns: it would prune them, or wake their tenant's object, beside what the test does.
+const alarmHeld = (Keeper: BoundaKeeperClass): BoundaKeeperClass =>
+  class extends Keeper {
+    constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+      let at: number | null = null;
+      Object.assign(ctx.storage, {
+        setAlarm: async (time: number | Date) => {
+          at = Number(time);
+        },
+        getAlarm: async () => at,
+        deleteAlarm: async () => {
+          at = null;
+        },
+      } satisfies Partial<DurableObjectStorage>);
+      super(ctx, env);
+    }
+  };
 
 // The keys of a class's objects with their forget ledger, in the Worker's memory as a test app
 // keeps it, one for each class: no test restores what it would answer for.
@@ -249,11 +270,13 @@ export const UnboundSplitKeeper = createBoundaKeeper({
 /**
  * The keeper of every tenant's key and ledger kept in no jurisdiction.
  */
-export const Keeper = createBoundaKeeper({
-  config: { storage: cloudflare() },
-  registry: quietRegistry,
-  logger: recordingLogger,
-});
+export const Keeper = alarmHeld(
+  createBoundaKeeper({
+    config: { storage: cloudflare() },
+    registry: quietRegistry,
+    logger: recordingLogger,
+  }),
+);
 
 const kept = cloudflare({ binding: "KEPT_STORE" });
 
@@ -341,10 +364,12 @@ export const movedWorker = createWorker({ config: movedConfig, tenantOf: () => "
 
 const ledgerMoved = cloudflare({ binding: "LEDGER_MOVED_STORE" });
 
-export const FormerLedgerKeeper = createBoundaKeeper({
-  config: { storage: ledgerMoved },
-  registry: quietRegistry,
-});
+export const FormerLedgerKeeper = alarmHeld(
+  createBoundaKeeper({
+    config: { storage: ledgerMoved },
+    registry: quietRegistry,
+  }),
+);
 
 export const LedgerKeeper = createBoundaKeeper({
   config: { storage: ledgerMoved },
@@ -386,10 +411,12 @@ export const KEPT_FOR_MS = 30 * 24 * 60 * 60_000;
 
 const keptFor = cloudflare({ binding: "KEPT_FOR_STORE" });
 
-export const KeptForKeeper = createBoundaKeeper({
-  config: { storage: keptFor },
-  registry: quietRegistry,
-});
+export const KeptForKeeper = alarmHeld(
+  createBoundaKeeper({
+    config: { storage: keptFor },
+    registry: quietRegistry,
+  }),
+);
 
 /**
  * An app whose tenants' ledgers the keeper keeps for `KEPT_FOR_MS`, on the wall clock, as the
@@ -415,17 +442,21 @@ export const KeptForStore = createBoundaObject({
  * A keeper whose tenants' objects refuse to start, and one whose Worker has no binding for them:
  * neither wakes a tenant's object.
  */
-export const RefusedKeeper = createBoundaKeeper({
-  config: { storage: cloudflare({ binding: "OLDER_STORE" }) },
-  registry: quietRegistry,
-  logger: recordingLogger,
-});
+export const RefusedKeeper = alarmHeld(
+  createBoundaKeeper({
+    config: { storage: cloudflare({ binding: "OLDER_STORE" }) },
+    registry: quietRegistry,
+    logger: recordingLogger,
+  }),
+);
 
-export const UnboundKeeper = createBoundaKeeper({
-  config: { storage: cloudflare({ binding: "NO_STORE" }) },
-  registry: quietRegistry,
-  logger: recordingLogger,
-});
+export const UnboundKeeper = alarmHeld(
+  createBoundaKeeper({
+    config: { storage: cloudflare({ binding: "NO_STORE" }) },
+    registry: quietRegistry,
+    logger: recordingLogger,
+  }),
+);
 
 /**
  * An object with no app in it: an empty SQLite for the storage contracts.

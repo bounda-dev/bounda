@@ -7,10 +7,7 @@ import type { Registry } from "./registry.ts";
  * The lifecycle events of a process that carry its state, whose personal fields `redact` reaches.
  */
 export type ProcessStateEventType =
-  | "ProcessStarted"
-  | "ProcessHandled"
-  | "ProcessDeadlineReached"
-  | "ProcessTimedOut";
+  "ProcessStarted" | "ProcessHandled" | "ProcessDeadlineReached" | "ProcessTimedOut";
 
 /**
  * One event `redact` reaches: the event as the person's export lists it, by its stream, type and

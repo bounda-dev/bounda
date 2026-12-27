@@ -32,8 +32,7 @@ export interface SubscriberFailureRetentionStanding {
  * store could not be read.
  */
 export type SubscriberFailureRetentionStatus =
-  | SubscriberFailureRetentionStanding
-  | UnreadableRetentionStatus;
+  SubscriberFailureRetentionStanding | UnreadableRetentionStatus;
 
 export interface SubscriberFailureRetention {
   /**

@@ -8,7 +8,7 @@ catalogMode: strict
 catalog:
   "@arethetypeswrong/cli": 0.18.5
   "@astrojs/starlight": 0.42.11
-  "@biomejs/biome": 2.6.10
+  "@biomejs/biome": 2.6.12
   "@cloudflare/vite-plugin": 1.72.2
   "@cloudflare/vitest-plugin": 1.11.3
   "@cloudflare/workers-types": 5.20261209.1

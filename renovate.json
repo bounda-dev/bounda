@@ -84,6 +84,12 @@
       "enabled": false
     },
     {
+      "description": "TypeScript 7.1 moved and changed the API the generator infers state with (packages/cli/src/generate/state/infer.ts): 7.0 until it is ported.",
+      "matchDepTypes": ["pnpm.catalog.default"],
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7.1"
+    },
+    {
       "description": "astro check accepts TypeScript up to 6, so the docs catalog stays on that major.",
       "matchDepTypes": ["pnpm.catalog.docs"],
       "matchPackageNames": ["typescript"],

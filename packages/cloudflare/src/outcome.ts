@@ -53,8 +53,7 @@ export interface RpcRefusal {
  * What every method of a Bounda object answers over RPC: its value, or the refusal it threw.
  */
 export type RpcOutcome<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly refusal: RpcRefusal };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: RpcRefusal };
 
 export interface SettleFunction {
   <T>(work: () => Promise<T>): Promise<RpcOutcome<T>>;
