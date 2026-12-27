@@ -733,6 +733,11 @@ describe("createKeyRotation", () => {
         .map(({ subscriber }) => subscriber)
         .filter((subscriber) => subscriber.startsWith(ROTATED_PREFIX));
     const [first] = await rotated();
+    const leased = async () =>
+      (await checkpoints.list())
+        .map(({ subscriber }) => subscriber)
+        .filter((subscriber) => subscriber.startsWith(ROTATION_LEASE_PREFIX));
+    const [firstLease] = await leased();
     const logger = recordingLogger();
     const next = rotationOver({
       keys: store,
@@ -750,12 +755,14 @@ describe("createKeyRotation", () => {
       "no key is wrapped under an older version of the tenant's key any more; retire them",
     ]);
     await checkpoints.set("some-subscriber", 1);
-    clock.advance(ROTATION_MARK_EXPIRY_MS);
+    // Past the expiry of the first set's lease too, which its position is.
+    clock.advance(ROTATION_MARK_EXPIRY_MS + LEASE_MS);
     expect(await next.sweep(clock.now())).toBe(0);
     expect(await checkpoints.get("some-subscriber")).toBe(1);
     const marks = await rotated();
     expect(marks).toHaveLength(1);
     expect(marks).not.toContain(first);
+    expect(await leased()).not.toContain(firstLease);
     expect(logger.logged).toHaveLength(1);
     const { keys, reads } = counted(store);
     const same = rotationOver({
@@ -867,6 +874,33 @@ describe("createKeyRotation", () => {
     clock.advance(HOLD_MS - 1);
     expect(await rotation.sweep(clock.now())).toBe(0);
     expect(logger.logged).toHaveLength(2);
+  });
+
+  it("waits as long as the first time again after a pass that found nothing left", async () => {
+    const { store, checkpoints, clock } = await setUp();
+    let listable = false;
+    const rotation = rotationOver({
+      keys: {
+        ...store,
+        listWrappedUnder: async (args) => {
+          if (!listable) throw new Error("unreachable");
+          return store.listWrappedUnder(args);
+        },
+      },
+      checkpoints,
+      wrapper: fakeWrapper("new", ["old"]),
+    });
+    await rotation.sweep(clock.now());
+    clock.advance(HOLD_MS);
+    listable = true;
+    expect(await rotation.sweep(clock.now())).toBe(0);
+    clock.advance(ROTATION_CHECK_INTERVAL_MS);
+    listable = false;
+    await rotation.sweep(clock.now());
+    clock.advance(HOLD_MS);
+    listable = true;
+    await addUnder(store, "old", "c-1");
+    expect(await rotation.sweep(clock.now())).toBe(1);
   });
 
   it("waits longer while holds cannot be written, and as long as the first again after a pass that kept them", async () => {
