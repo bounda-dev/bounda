@@ -23,7 +23,15 @@ import {
   ccpaSensitiveIn,
 } from "./ccpa-declaration.ts";
 import { heldAmong } from "./declaration.ts";
-import { type CategoryUnder, type DecisionUnder, type ExportArgs, type Law, lawOf } from "./law.ts";
+import {
+  type CategoryUnder,
+  type DecisionUnder,
+  type ExportArgs,
+  exemptionsKeeping,
+  type Law,
+  lawOf,
+  type ToldUnder,
+} from "./law.ts";
 
 type Category = CategoryUnder<CcpaValues>;
 
@@ -136,7 +144,9 @@ const WITHHELD: readonly CcpaWithholding[] = [
 ];
 
 interface RightsFunction {
-  (held: ExportArgs<Category, DecisionUnder<CcpaDecisionSubject>>): readonly CcpaExportedRight[];
+  (
+    held: ExportArgs<ToldUnder<CcpaValues>, DecisionUnder<CcpaDecisionSubject>>,
+  ): readonly CcpaExportedRight[];
 }
 
 const rights: RightsFunction = ({ categories: { all }, decisions }) => {
@@ -148,7 +158,7 @@ const rights: RightsFunction = ({ categories: { all }, decisions }) => {
     ),
   ];
   const deletable = all
-    .filter((category) => exemptionsOf(category).length === 0)
+    .filter((category) => exemptionsKeeping(category, exemptionsOf(category)).length === 0)
     .map(({ name }) => name);
   return [
     { right: "know", article: "1798.110", categories: null },
@@ -201,7 +211,7 @@ export const ccpaReading: CcpaReading = {
     basis: category.basis,
     enumerated: enumeratedOf(category),
     sensitive: sensitiveOf(category),
-    erasureExemptions: exemptionsOf(category),
+    erasureExemptions: exemptionsKeeping(category, exemptionsOf(category)),
   }),
   decision: ({ ground: about }) => ({ about }),
   takesSafeguard: () => false,
@@ -237,6 +247,7 @@ export const ccpaReading: CcpaReading = {
     "unmarkable",
     "no-basis",
     "error-text",
+    "void-exemption",
   ],
 };
 

@@ -35,7 +35,9 @@ declare module "@bounda-dev/core/register" {
 const HEAD = `
 import type { PersonalDataExportAsk } from "@bounda-dev/core/export";
 import type { PersonalDataLaws, PrivacyLaw } from "@bounda-dev/core/law";
+import type { TenantLaws } from "@bounda-dev/core/config";
 import type { ExpectRestrictedFunction } from "@bounda-dev/core/testing";
+declare const tenants: TenantLaws;
 declare const read: readonly PrivacyLaw[];
 declare const client: {
   exportPersonalData(personId: string, ...options: PersonalDataExportAsk): Promise<void>;
@@ -124,7 +126,9 @@ export const anything = (law: any): PersonalDataExportLaws => ["gdpr", "gdpr", l
 // What an export and a record asked under some of the app's laws hold: those laws, and no other.
 const NARROWED = `
 import type { ExportPersonalData, StreamPersonalData } from "@bounda-dev/core/export";
+import type { TenantLaws } from "@bounda-dev/core/config";
 import type { PersonalDataInventoryFunction } from "@bounda-dev/core/inventory";
+declare const getLaws: () => Promise<TenantLaws>;
 declare const exportPersonalData: ExportPersonalData;
 declare const streamPersonalData: StreamPersonalData;
 declare const inventory: PersonalDataInventoryFunction;
@@ -136,6 +140,9 @@ const either = await exportPersonalData("ana", { laws: asked });
 const parts = await streamPersonalData("ana", { laws: ["gdpr"] });
 const ukRecord = inventory({ ...project, laws: ["uk-gdpr"] });
 const record = inventory(project);
+export const tenants = await exportPersonalData("ana", { laws: await getLaws() });
+export const tenantsNamed = "gdpr" in tenants.laws ? tenants.laws.gdpr : undefined;
+export const eachOfThem = async () => { for (const law of await getLaws()) await exportPersonalData("ana", { laws: [law] }); };
 export const ukAsked = uk.laws["uk-gdpr"].rights;
 export const ukCategory = uk.categories.default?.laws["uk-gdpr"].basis;
 export const ukDecision = uk.automatedDecisions[0]?.laws["uk-gdpr"].ground;
@@ -143,7 +150,7 @@ export const ukStore = uk.stores[0]?.laws["uk-gdpr"].transfer;
 export const bothAsked = [both.laws.gdpr, both.laws["uk-gdpr"]];
 export const named = "gdpr" in either.laws ? either.laws.gdpr : either.laws["uk-gdpr"];
 export const ukRecorded = [ukRecord.laws["uk-gdpr"].article, ukRecord.categories[0]?.laws["uk-gdpr"].basis];
-export const recorded = [record.laws.gdpr.article, record.laws["uk-gdpr"].article];
+export const recorded = [record.laws.gdpr?.article, record.laws["uk-gdpr"]?.article];
 export const headers = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws.gdpr; };
 export const notAsked = uk.laws.gdpr;
 export const notAskedCategory = uk.categories.default?.laws.gdpr;
@@ -151,6 +158,8 @@ export const notAskedDecision = uk.automatedDecisions[0]?.laws.gdpr;
 export const notAskedStore = uk.stores[0]?.laws.gdpr;
 export const notKnown = either.laws.gdpr;
 export const notRecorded = ukRecord.laws.gdpr;
+export const notEveryTenants = record.laws.gdpr.article;
+export const notEveryTenantsCategory = record.categories[0]?.laws["uk-gdpr"].basis;
 export const notRecordedCategory = ukRecord.categories[0]?.laws.gdpr;
 export const notStreamed = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws["uk-gdpr"]; };
 `;
@@ -178,6 +187,8 @@ const UNDER_THREE = {
   togetherLast: '"ana", { laws: ["gdpr", "second"] }',
   all: '"ana", { laws: ["gdpr", "uk-gdpr", "second"] }',
   aloneTwice: '"ana", { laws: ["second", "second"] }',
+  allOfThem: '"ana", { laws: tenants }',
+  eachOfThem: '"ana", { laws: [tenants[0]] }',
 };
 
 const PROJECTS = {
@@ -223,6 +234,7 @@ beforeAll(async () => {
             declaration: project === "reader",
             paths: {
               "@bounda-dev/core": [source("../../modules/personal-data.ts")],
+              "@bounda-dev/core/config": [source("../../config/index.ts")],
               "@bounda-dev/core/export": [source("export.ts")],
               "@bounda-dev/core/inventory": [source("inventory.ts")],
               "@bounda-dev/core/law": [source("../../modules/law.ts")],
@@ -350,7 +362,14 @@ describe("what the compiler says of an export asked under two laws", () => {
 
 describe("what the compiler says of an export under a law asked for alone", () => {
   it("takes it by itself and the others together, and refuses it beside any", () => {
-    expect(refused("alone")).toEqual(["all", "aloneTwice", "together", "togetherLast"]);
+    expect(refused("alone")).toEqual([
+      "all",
+      // A tenant may be under the one asked for alone beside another: it is asked law by law.
+      "allOfThem",
+      "aloneTwice",
+      "together",
+      "togetherLast",
+    ]);
     expect(said("alone", "togetherLast")).toEqual([
       'Type \'"second"\' is not assignable to type \'"gdpr" | "uk-gdpr" | undefined\'.',
     ]);
@@ -385,10 +404,16 @@ describe("an export and a record asked under some of the app's laws", () => {
       "notAskedCategory",
       "notAskedDecision",
       "notAskedStore",
+      "notEveryTenants",
+      "notEveryTenantsCategory",
       "notKnown",
       "notRecorded",
       "notRecordedCategory",
       "notStreamed",
+    ]);
+    // Under every law of the app's no one says which of them the tenant is under.
+    expect(said("narrowed", "notEveryTenants")).toEqual([
+      "'record.laws.gdpr' is possibly 'undefined'.",
     ]);
     expect(said("narrowed", "notAsked")?.[0]).toMatch(/^Property 'gdpr' does not exist on type /);
   });

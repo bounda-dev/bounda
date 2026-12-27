@@ -22,10 +22,14 @@ export type Category = "default" | "invoices" | "contracts" | "records" | "conta
  * alone, or also under a law that requires nothing kept and lets nothing outlive a forgetting:
  * what the GDPR requires stays kept under both, and what it only lets be kept does not. Under both,
  * `invoices` and `contracts` give each law its own basis, one by each law's name and the other with
- * `otherwise`; under the GDPR alone each gives it alone, as one law takes it.
+ * `otherwise`; under the GDPR alone each gives it alone, as one law takes it. The tenant is under
+ * all of them, or under the other one once it has left one of both: without the GDPR nothing
+ * requires `invoices` nor `contracts` kept, and a forgetting takes them.
  */
 export interface Declaration {
   readonly laws: Laws;
+  // The law the tenant left, of two; `null` for none.
+  readonly left: Laws[number] | null;
   readonly records: { readonly exempt: boolean; readonly retention: "6y" | "30d" };
   readonly contact: { readonly retention: "1y" | "30d" };
   // How long the app keeps a person nobody names, `null` for ever.
@@ -43,12 +47,20 @@ const LAWS = { gdpr, "keeps-nothing": keepsNothing };
 
 export const FIRST: Declaration = {
   laws: GDPR_ALONE,
+  left: null,
   records: { exempt: true, retention: "6y" },
   contact: { retention: "1y" },
   idle: null,
   address: "records",
   follows: "erasure-exemption",
 };
+
+// The laws the tenant is under: an app under one leaves its tenants none to leave.
+export const lawsLeft = ({
+  laws,
+  left,
+}: Pick<Declaration, "laws" | "left">): readonly Laws[number][] =>
+  laws.length === 1 ? laws : laws.filter((law) => law !== left);
 
 interface EntryRow {
   readonly entryId: string;

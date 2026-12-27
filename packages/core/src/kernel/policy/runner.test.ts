@@ -95,7 +95,7 @@ const policiesOf = (registry: Registry) =>
       registry,
       ports: choosePorts(
         registry,
-        resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+        resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
       ),
     }),
   });
@@ -657,7 +657,11 @@ describe("policy ports", () => {
     expect(() =>
       choosePorts(
         withMailer,
-        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }, [gdpr]),
+        resolveConfig(
+          { storage: memory(), ports: { order: { notifier: "memory" } } },
+          [gdpr],
+          null,
+        ),
       ),
     ).toThrow(
       'Aggregate "order", port "mailer": choose an implementation with ports.order.mailer. Available: "smtp", "memory"',

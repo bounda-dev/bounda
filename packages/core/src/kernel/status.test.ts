@@ -33,6 +33,7 @@ describe("databasesOf", () => {
           readModels: { orders: alsoStorage, reports, totals: reports, notes: memory() },
         },
         [gdpr],
+        null,
       ),
     ).map(({ database, scopes }) => [database, scopes]);
     expect(names).toEqual([
@@ -56,6 +57,7 @@ describe("databasesOf", () => {
             runtime: { personalData: { tenantKeys } },
           },
           [gdpr],
+          null,
         ),
       ).map(({ database, scopes }) => [database, scopes]);
     expect(scopesOf(createNodeSqliteAdapter(join(directory, "reports.db")).adapter)).toEqual([
@@ -86,9 +88,11 @@ const down = (part: string) => async (): Promise<never> => {
 };
 
 // A definition without factories, as a Cloudflare one is outside its object: no tables to read.
-const tableless = resolveConfig({ storage: { kind: "bounda-adapter", name: "x", options: {} } }, [
-  gdpr,
-]);
+const tableless = resolveConfig(
+  { storage: { kind: "bounda-adapter", name: "x", options: {} } },
+  [gdpr],
+  null,
+);
 
 const lagOf = (subscribers: StatusLag["subscribers"]): StatusLag => ({
   lastPosition: 9,
@@ -199,7 +203,7 @@ describe("readAppStatus", () => {
     const storage = createNodeSqliteAdapter(join(directory, "storage.db")).adapter;
     const reports = createNodeSqliteAdapter(join(directory, "reports.db")).adapter;
     const brokenReports: Adapter = { ...reports, schemaVersions: down("the reports database") };
-    const config = resolveConfig({ storage, readModels: { reports: brokenReports } }, [gdpr]);
+    const config = resolveConfig({ storage, readModels: { reports: brokenReports } }, [gdpr], null);
     const { logger, entries } = createRecordingLogger();
     const status = await readAppStatus({
       failureUnderCurrentName: async (failure) => failure,

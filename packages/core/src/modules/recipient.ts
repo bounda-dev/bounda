@@ -11,7 +11,7 @@ import type { CcpaUnadmittedKind, NO_SALE } from "./ccpa.ts";
 import type { LegalRegime } from "./data-location.ts";
 import type { FadpPartiallyAdequateCountry, FadpPartialSafeguard } from "./fadp-transfer.ts";
 import type { PrivacyLaw } from "./law.ts";
-import type { AppLawStatements, LawStatements } from "./law-statements.ts";
+import type { AppLawStatements, LawStatements, ToldLaw } from "./law-statements.ts";
 import type {
   Admits,
   Having,
@@ -1049,12 +1049,13 @@ type SaidOfRecipient = { readonly [Law in PrivacyLaw]?: LawStatements[Law]["reci
 export interface RecipientLaws extends SaidOfRecipient {}
 
 /**
- * What each law the project registers says of a recipient as its declaration reads now, by the
- * law's name: every one of them, since the declaration answers them all.
+ * What each law the tenant is under says of a recipient as its declaration reads now, by the law's
+ * name: under two laws of the app's or more, one the tenant is not under is missing.
  */
-export type DeclaredRecipientLaws<Laws extends PrivacyLaw = AppLaws[number]> = {
-  readonly [Law in Laws]: LawStatements[Law]["recipient"];
-};
+export type DeclaredRecipientLaws<Law extends PrivacyLaw = never> = AppLawStatements<
+  "recipient",
+  Law
+>;
 
 interface ListedRecipient<Law extends PrivacyLaw> {
   /**
@@ -1086,10 +1087,10 @@ interface ListedRecipient<Law extends PrivacyLaw> {
  * disclosure, kept as it was, so a recipient comes once under each transfer its disclosures were
  * recorded with, and when the first and the last one were recorded, as ISO timestamps.
  */
-export interface DisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[number]>
+export interface DisclosedPersonRecipient<Law extends PrivacyLaw = never>
   extends ListedRecipient<Law> {
   readonly status: "disclosed";
-  readonly laws: Pick<RecipientLaws, Law>;
+  readonly laws: Pick<RecipientLaws, ToldLaw<Law>>;
   readonly firstDisclosedAt: string;
   readonly lastDisclosedAt: string;
 }
@@ -1100,7 +1101,7 @@ export interface DisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[numbe
  * may receive data of a category the person has. What each law says of it is what the declaration
  * reads now.
  */
-export interface UndisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[number]>
+export interface UndisclosedPersonRecipient<Law extends PrivacyLaw = never>
   extends ListedRecipient<Law> {
   readonly status: "presumed" | "declared";
   readonly laws: DeclaredRecipientLaws<Law>;
@@ -1111,8 +1112,8 @@ export interface UndisclosedPersonRecipient<Law extends PrivacyLaw = AppLaws[num
 /**
  * One recipient a person's data went to, or may go to, as the export and `recipientsOf` list it:
  * article 15(1)(c) and the last sentence of article 19. Its `status` says which, and with it
- * whether every law the app is under answers in `laws`; in an export, every law of `Law`, those it
- * was asked under.
+ * whether every law the tenant is under answers in `laws`; in an export, every law of `Law`, those
+ * it was asked under.
  */
-export type PersonRecipient<Law extends PrivacyLaw = AppLaws[number]> =
+export type PersonRecipient<Law extends PrivacyLaw = never> =
   DisclosedPersonRecipient<Law> | UndisclosedPersonRecipient<Law>;

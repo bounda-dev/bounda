@@ -3,7 +3,7 @@ import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ForgetLedgerEntry } from "../adapter/storage/forget-ledger.ts";
 import { checkConfigNames } from "../config/names.ts";
 import { resolveConfig } from "../config/schema.ts";
-import type { Config, ResolvedConfig, RuntimeRole } from "../config/types.ts";
+import type { Config, ResolvedConfig, RuntimeRole, TenantLaws } from "../config/types.ts";
 import { type Clock, systemClock } from "../contracts/clock.ts";
 import type { CommandRejection, DispatchResult, StoredDispatch } from "../contracts/command.ts";
 import {
@@ -326,6 +326,13 @@ export interface BoundaClient<R extends Registry = AppRegistry> {
    * an empty id, recording nothing.
    */
   recipientsOf(personId: string): Promise<readonly PersonRecipient[]>;
+  /**
+   * The privacy laws the tenant is under, in the order `bounda.personal-data.ts` names them: those
+   * `runtime.personalData.laws` gives it, or every one of the app without it. What an export can be
+   * asked under, so the code keeps no list of its own. Records nothing in the access log: none of it
+   * is personal data.
+   */
+  getLaws(): Promise<TenantLaws>;
   /**
    * Restricts the processing of a person's data on a ground of article 18(1), of some categories
    * or of the person as a whole: from then on it is only kept. A command that touches a person
@@ -990,7 +997,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   // Every law the app declares, which each configuration is resolved under; what the tenant is
   // under is what its resolved configuration names.
   const laws = lawsOf(registry.personalData);
-  const unkeyed = resolveConfig(rawConfig, laws);
+  const unkeyed = resolveConfig(rawConfig, laws, tenantId);
   checkConfigNames({ registry, config: unkeyed });
   const { errorText } = unkeyed.runtime.telemetry;
   // Told of every write a freeze refused, once the app knows of its tenant's fence.
@@ -1047,7 +1054,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       if (filesStore?.close !== undefined) await filesStore.close();
     });
     const keyedConfig = files.config;
-    const resolved = resolveConfig(keyedConfig, laws);
+    const resolved = resolveConfig(keyedConfig, laws, tenantId);
     // The storage's own, or the one that opens its file under the tenant's keys.
     const adapter = adapterOf(resolved);
     const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
@@ -1620,6 +1627,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         tracer: appTracer,
         registry,
         config: keyedConfig,
+        tenant: tenantId,
         name,
         logger,
         wrapping,
@@ -1991,7 +1999,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         // read as it held them last.
         recipients: async () => {
           await pendingDeclarations.refresh().catch(() => undefined);
-          return recipientStatuses({ storage: written, recipients });
+          return recipientStatuses({ storage: written, recipients, laws: personalCategories.laws });
         },
         frozenTenant: async () => {
           const fence = await adapted.fence.read();

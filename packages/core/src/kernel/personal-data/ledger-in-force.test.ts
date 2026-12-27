@@ -157,6 +157,7 @@ describe("the forget ledger in force", () => {
         runtime: { personalData: { forgetLedger: { store: named } } },
       },
       [gdpr],
+      null,
     );
     for (const declared of [null, "The registry marks fields personal() or person()"]) {
       expect(withForgetLedgerInForce({ config, declared, fallback })).toBe(config);
@@ -164,12 +165,12 @@ describe("the forget ledger in force", () => {
   });
 
   it("is none for an app that declares no personal data and names none", () => {
-    const config = resolveConfig({ storage: memory() }, [gdpr]);
+    const config = resolveConfig({ storage: memory() }, [gdpr], null);
     expect(withForgetLedgerInForce({ config, declared: null, fallback })).toBe(config);
   });
 
   it("is the fallback, with the defaults, for an app that declares personal data and names none", () => {
-    const config = resolveConfig({ storage: memory() }, [gdpr]);
+    const config = resolveConfig({ storage: memory() }, [gdpr], null);
     const kept = withForgetLedgerInForce({ config, declared: "declared", fallback });
     expect(kept.runtime.personalData.forgetLedger).toEqual({
       store: fallback,
@@ -186,7 +187,7 @@ describe("the forget ledger in force", () => {
     const refusal = (config: Config) => {
       try {
         withForgetLedgerInForce({
-          config: resolveConfig(config, [gdpr]),
+          config: resolveConfig(config, [gdpr], null),
           declared: "bounda.personal-data.ts declares categories",
           fallback: undefined,
         });

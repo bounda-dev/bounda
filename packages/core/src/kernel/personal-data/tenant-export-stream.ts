@@ -25,6 +25,7 @@ import {
   scheduledCommandOf,
 } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { type Law, saidUnder } from "../laws/law.ts";
 import { DELAYED_POLICY_COMMAND, type DelayedPolicyPayload } from "../policy/delayed.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { PROCESS_DEADLINE_COMMAND, type ProcessDeadlinePayload } from "../process/deadlines.ts";
@@ -214,6 +215,17 @@ const built = async <Item>(
   }
   return records;
 };
+
+// The ledger keeps what every law the app declares said of a disclosure: a tenant is handed what its
+// own said.
+const toldUnder = (entry: ForgetLedgerEntry, laws: readonly Law[]): ForgetLedgerEntry =>
+  // One a ledger of the app's own kept from before disclosures said what each law does is handed as it is.
+  entry.disclosure?.laws == null
+    ? entry
+    : {
+        ...entry,
+        disclosure: { ...entry.disclosure, laws: saidUnder(entry.disclosure.laws, laws) },
+      };
 
 // Resolves once the header is read and `onPage` let it through, so a refusal rejects before
 // anything is handed out. The export is of the stream up to the head its header names: a stream
@@ -711,7 +723,7 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
       });
       yield page.map((entry) => ({
         kind: "forgetLedgerEntry",
-        entry: handedOutEntry({ aggregates, processes }, entry),
+        entry: toldUnder(handedOutEntry({ aggregates, processes }, entry), categories.laws),
       }));
       if (page.length < batchSize) return;
       after = page.at(-1);

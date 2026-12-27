@@ -15,6 +15,7 @@ import {
   registry,
   SNAPSHOT_EVERY,
   slicedRegistry,
+  twoLawsRegistry,
 } from "./app.ts";
 import { clock } from "./clock.ts";
 import { holdAlarm } from "./hold-alarm.ts";
@@ -86,6 +87,29 @@ export const RetainedStore = createBoundaObject({
 export const CategorizedStore = createBoundaObject({
   registry: categorizedRegistry,
   config: { storage: cloudflare(), runtime: { personalData: ledgered() } },
+  clock,
+});
+
+const LAWS: Readonly<Record<string, readonly ["gdpr"] | readonly ["lgpd"]>> = {
+  "acme-es": ["gdpr"],
+  "acme-br": ["lgpd"],
+};
+
+/**
+ * An app under two laws, some of whose tenants are under one of them alone.
+ */
+export const LawsStore = createBoundaObject({
+  registry: twoLawsRegistry,
+  config: {
+    storage: cloudflare(),
+    runtime: {
+      personalData: {
+        ...ledgered(),
+        // This package's types are of an app under the GDPR alone.
+        laws: ({ tenant }) => LAWS[tenant] as readonly ["gdpr"] | undefined,
+      },
+    },
+  },
   clock,
 });
 

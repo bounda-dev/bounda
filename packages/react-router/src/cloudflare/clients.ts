@@ -55,6 +55,7 @@ const lazyStub = (stubOf: () => Promise<BoundaStub>): BoundaStub => ({
   exportPersonalData: async (...args) => (await stubOf()).exportPersonalData(...args),
   streamPersonalData: async (...args) => (await stubOf()).streamPersonalData(...args),
   recipientsOf: async (...args) => (await stubOf()).recipientsOf(...args),
+  getLaws: async () => (await stubOf()).getLaws(),
   restrict: async (...args) => (await stubOf()).restrict(...args),
   unrestrict: async (...args) => (await stubOf()).unrestrict(...args),
   redact: async (...args) => (await stubOf()).redact(...args),

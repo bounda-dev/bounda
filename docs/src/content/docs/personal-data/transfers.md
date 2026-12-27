@@ -181,7 +181,8 @@ laws by name. Given neither, they judge under the GDPR alone, as an app without 
 `bounda.personal-data.ts` is.
 
 Where the app is under several laws, each judges every store, and a refusal names the law it is
-under: `readModels.search, under gdpr, keeps its data in "us" without a safeguard`.
+under: `readModels.search, under gdpr, keeps its data in "us" without a safeguard`. A tenant
+[under fewer laws](/personal-data/laws-per-tenant/#what-it-changes) is judged under its own.
 
 ## Countries a decision covers whole
 

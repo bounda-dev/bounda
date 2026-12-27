@@ -363,7 +363,7 @@ Each recipient has these fields:
 | `laws.gdpr.transfer` | `null` inside the European Economic Area. Otherwise its `safeguard`, the `article` it rests on, the `regime` the data goes to, and the `partialAdequacy` it rests on, if any |
 
 Its `status` types the rest. A `presumed` or a `declared` recipient is told as its declaration says
-now, so every law the app is under answers in its `laws`, and it has no dates. A `disclosed` one has
+now, so every law the tenant is under answers in its `laws`, and it has no dates. A `disclosed` one has
 both dates, and its `laws` are those [kept with the
 disclosure](/personal-data/recipients-over-time/#what-a-disclosure-keeps): a law the app declared
 since is not among them.

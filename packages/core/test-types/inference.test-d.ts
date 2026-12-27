@@ -1920,6 +1920,7 @@ describe("personal data", () => {
     expectTypeOf<BoundaClient["recipientsOf"]>().toEqualTypeOf<
       (personId: string) => Promise<readonly PersonRecipient[]>
     >();
+    expectTypeOf<BoundaClient["getLaws"]>().toEqualTypeOf<() => Promise<readonly ["gdpr"]>>();
     expectTypeOf<PersonRecipient>().toEqualTypeOf<
       DisclosedPersonRecipient | UndisclosedPersonRecipient
     >();

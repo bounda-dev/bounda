@@ -72,9 +72,11 @@ describe("the forget ledgers' stores left behind", () => {
   it("are, without the project, the tenant's former stores, each once, opened for the tenant", async () => {
     const named = storeHolding("acme");
     const former = storeHolding("acme", "globex");
-    const config = resolveConfig(ledgerConfig(named.source, [former.source, former.source]), [
-      gdpr,
-    ]);
+    const config = resolveConfig(
+      ledgerConfig(named.source, [former.source, former.source]),
+      [gdpr],
+      null,
+    );
     const left = await reachLedgersLeft({
       laws: [gdpr],
       project: undefined,
@@ -114,6 +116,7 @@ describe("the forget ledgers' stores left behind", () => {
         },
       },
       [gdpr],
+      null,
     );
     const left = await reachLedgersLeft({
       laws: [gdpr],
@@ -149,6 +152,7 @@ describe("the forget ledgers' stores left behind", () => {
         }),
       ]),
       [gdpr],
+      null,
     );
     const left = await reachLedgersLeft({
       laws: [gdpr],
@@ -189,7 +193,7 @@ describe("the forget ledgers' stores left behind", () => {
     const left = await reachLedgersLeft({
       laws: [gdpr],
       project: { config, tenants: async () => ["initech", "globex", "hooli"] },
-      config: resolveConfig(config({ tenant: "acme" }), [gdpr]),
+      config: resolveConfig(config({ tenant: "acme" }), [gdpr], null),
       env: {},
       tenant: "acme",
       named: null,
@@ -216,7 +220,7 @@ describe("the forget ledgers' stores left behind", () => {
     const left = await reachLedgersLeft({
       laws: [gdpr],
       project: { config },
-      config: resolveConfig(config({ tenant: "acme" }), [gdpr]),
+      config: resolveConfig(config({ tenant: "acme" }), [gdpr], null),
       env: {},
       tenant: "acme",
       named: null,

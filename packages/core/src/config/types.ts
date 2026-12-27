@@ -3,8 +3,8 @@ import type { DurationInput, Retention, RetentionInput } from "../contracts/dura
 import type { ForgetLedgerSource } from "../kernel/personal-data/forget-ledger.ts";
 import type { KeyWrapperDefinition } from "../kernel/personal-data/key-wrapper.ts";
 import type { TenantKeySource } from "../kernel/personal-data/tenant-key-source.ts";
-import type { PrivacyLaw } from "../modules/law.ts";
-import type { AppPortsConfig } from "../register/index.ts";
+import type { Distinct, PrivacyLaw } from "../modules/law.ts";
+import type { AppLaws, AppPortsConfig } from "../register/index.ts";
 
 /**
  * How failed policy and process handlers and scheduled commands are retried.
@@ -156,10 +156,29 @@ export type ProjectTenants =
   readonly string[] | (() => readonly string[] | Promise<readonly string[]>);
 
 /**
+ * The laws one tenant is under, as `runtime.personalData.laws` takes them: some of those the
+ * current project's `bounda.personal-data.ts` declares, at least one and none twice, in any order.
+ */
+export type TenantLaws = Distinct<AppLaws[number]>;
+
+/**
  * Runtime settings for personal data. App-wide only: a person's events span aggregates, so their
  * inactivity is one clock, not one per aggregate.
  */
 export interface PersonalDataConfig {
+  /**
+   * The privacy laws the tenant is under, some of those `bounda.personal-data.ts` declares in
+   * `laws`: a list, or a function of the tenant that returns one. The declaration is checked under
+   * every law the app declares, and only the tenant's decide what is done with its data: what
+   * outlives a forgetting, which objections are weighed, what an export, the record of processing
+   * and `recipientsOf` say, and where each store may be kept. A tenant that leaves a law, or comes
+   * under one, changes what its database accepted, so nothing that law kept is destroyed until
+   * `acceptPersonalDataChanges`. Without it, or where the function returns nothing, every law the
+   * app declares. Where no tenant is known, as in a Cloudflare Worker, a function is not called and
+   * every law applies. The app does not start, with `ConfigurationError`, for a law it does not
+   * declare, an empty list, or one named twice.
+   */
+  readonly laws?: TenantLaws | ((args: TenantConfigArgs) => TenantLaws | undefined) | undefined;
   /**
    * How long a person may go without an event of the app's aggregates naming them before the
    * runtime forgets them, as `forget` does, with `reason: "retention"`. A person whose processing

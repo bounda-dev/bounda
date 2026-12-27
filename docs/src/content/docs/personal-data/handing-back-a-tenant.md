@@ -75,7 +75,7 @@ time: the earliest or latest disclosure of a forgotten person is that person's o
 forgetting erased (see [the GDPR reference](/reference/gdpr/erasure/)). With a [forget
 ledger](/personal-data/forget-ledger/), the first disclosure of each category of a person to a recipient under
 each identity and transfer is also among the `forgetLedgerEntry` parts, for as long as the ledger keeps it, with the recipient's
-identity and country then and, in `laws`, the `transfer` it rested on as the ledger kept it when it was
+identity and country then and, in `laws`, for each law the tenant is under, the `transfer` it rested on as the ledger kept it when it was
 first recorded, `null` in the European Economic Area: its `safeguard`, `article`, `regime` and `partialAdequacy` of that day,
 never derived again from what the country is now.
 

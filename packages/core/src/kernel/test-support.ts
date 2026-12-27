@@ -468,6 +468,7 @@ export const createKernelHarness: CreateKernelHarnessFunction = async ({
       ...overrides,
     },
     [gdpr],
+    null,
   );
   const { byAggregate } = await createPorts({
     registry,

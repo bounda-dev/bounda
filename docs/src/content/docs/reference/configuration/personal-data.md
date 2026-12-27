@@ -44,6 +44,21 @@ it, or a category's own, nobody is forgotten for inactivity and nothing is recor
 
 See [retention](/personal-data/retention/).
 
+## `laws`
+
+The privacy laws a tenant is under, among those `bounda.personal-data.ts` declares. Every one of them,
+by default. A list, or a function of the tenant that returns one, or `undefined` for every law:
+
+```ts
+laws: ({ tenant }) => LAWS[tenant],
+```
+
+- It is typed as `TenantLaws`, from `@bounda-dev/core/config`.
+- A law the app does not declare, an empty list or one with a law twice fails the start with
+  `ConfigurationError`.
+
+See [laws per tenant](/personal-data/laws-per-tenant/).
+
 ## `keyWrapper`
 
 The master key, which wraps every tenant's key, so no copy of the database opens a personal field

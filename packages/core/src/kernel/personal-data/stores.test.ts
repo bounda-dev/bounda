@@ -31,6 +31,7 @@ it("tells each law of a store kept abroad with the safeguard the store gives tha
       },
     },
     laws,
+    null,
   );
   const said = [
     ["gdpr", "certification", "46(2)(f)"],

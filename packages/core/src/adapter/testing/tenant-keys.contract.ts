@@ -456,6 +456,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             },
           },
           [gdpr],
+          null,
         );
         expect(
           await removeKeyCopiesOf({
@@ -510,6 +511,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
             },
           },
           [gdpr],
+          null,
         );
         const { removed, refused, unreached } = await removeKeyCopiesOf({
           laws: [gdpr],
@@ -567,6 +569,7 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
               runtime: { personalData: { tenantKeys: twoKeys, formerTenantKeys: [oneKeys] } },
             },
             [gdpr],
+            null,
           ),
           env: {},
           tenant: "acme",

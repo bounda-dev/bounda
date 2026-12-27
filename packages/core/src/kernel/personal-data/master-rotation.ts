@@ -208,7 +208,7 @@ const NEEDS_KEYS =
 
 // The master key and the tenant key store the configuration names, both built from `env`.
 const opened = async ({ config, env, laws }: ListTenantsUnderPreviousMasterArgs) => {
-  const resolved = resolveConfig(config, lawsGiven({ laws }));
+  const resolved = resolveConfig(config, lawsGiven({ laws }), null);
   const { keyWrapper, tenantKeys } = resolved.runtime.personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
@@ -357,7 +357,7 @@ export const rewrapTenantKeys: RewrapTenantKeysFunction = async ({
   const first = tenantIdOf(named);
   const firstConfig = configForTenant({ config, tenant: first });
   const laws = lawsGiven({ laws: names });
-  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig, laws).runtime.personalData;
+  const { keyWrapper, tenantKeys } = resolveConfig(firstConfig, laws, first).runtime.personalData;
   if (keyWrapper === null || tenantKeys === null) {
     throw runtimeText(new ConfigurationError(NEEDS_KEYS));
   }

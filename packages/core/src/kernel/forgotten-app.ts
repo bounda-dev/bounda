@@ -337,6 +337,7 @@ export const forgottenApp = <R extends Registry>({
         exportPersonalData: reject,
         streamPersonalData: reject,
         recipientsOf: reject,
+        getLaws: reject,
         restrict: reject,
         unrestrict: reject,
         redact: reject,

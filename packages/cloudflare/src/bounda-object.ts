@@ -52,10 +52,10 @@ import {
   type Witness,
   withErrorText,
 } from "@bounda-dev/core";
-import type { Config } from "@bounda-dev/core/config";
+import type { Config, TenantLaws } from "@bounda-dev/core/config";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { RedactRequest } from "./client.ts";
-import { cloudflareStorageOf, isCloudflareDefinition } from "./definition.ts";
+import { checkEveryStore, cloudflareStorageOf, isCloudflareDefinition } from "./definition.ts";
 import { checkObjectJurisdiction } from "./jurisdiction.ts";
 import { workersLogger } from "./logger.ts";
 import { objectClock } from "./object-clock.ts";
@@ -193,6 +193,10 @@ export interface BoundaObjectMethods {
    * The recipients of a person's data, as `BoundaClient.recipientsOf` lists them.
    */
   recipientsOf(personId: string, actor?: string): Promise<RpcOutcome<readonly PersonRecipient[]>>;
+  /**
+   * The privacy laws the object's tenant is under, as `BoundaClient.getLaws` gives them.
+   */
+  getLaws(): Promise<RpcOutcome<TenantLaws>>;
   /**
    * Restricts the processing of a person's data, as `BoundaClient.restrict` does, waiting for the
    * read models that handle it as `forget` does.
@@ -383,7 +387,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     async #open(env: Cloudflare.Env): Promise<void> {
       checkGeneratedRegistry(registry);
       const laws = privacyLawsOf({ registry });
-      const { binding, jurisdiction } = cloudflareStorageOf(config, laws).options;
+      const { binding, jurisdiction } = checkEveryStore(config, laws).options;
       checkObjectJurisdiction({
         id: this.ctx.id,
         jurisdiction,
@@ -657,6 +661,10 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       actor?: string,
     ): Promise<RpcOutcome<readonly PersonRecipient[]>> {
       return settle(async () => (await this.#as(actor)).recipientsOf(personId));
+    }
+
+    getLaws(): Promise<RpcOutcome<TenantLaws>> {
+      return settle(async () => (await this.#as(undefined)).getLaws());
     }
 
     forget(

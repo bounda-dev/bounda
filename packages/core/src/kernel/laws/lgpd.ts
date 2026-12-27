@@ -10,7 +10,15 @@ import {
   type LgpdSensitiveData,
 } from "../../modules/lgpd.ts";
 import { heldAmong } from "./declaration.ts";
-import { type CategoryUnder, type DecisionUnder, type ExportArgs, type Law, lawOf } from "./law.ts";
+import {
+  type CategoryUnder,
+  type DecisionUnder,
+  type ExportArgs,
+  exemptionsKeeping,
+  type Law,
+  lawOf,
+  type ToldUnder,
+} from "./law.ts";
 import { type LgpdReading, type LgpdValues, lgpdReadCategory } from "./lgpd-declaration.ts";
 import { lgpdTransfers } from "./lgpd-transfer.ts";
 
@@ -88,7 +96,7 @@ const onContract = ({ basis, special }: Category): boolean =>
 const saysNothing = ({ basis, special }: Category): boolean => basis === null && special === null;
 
 interface RightsFunction {
-  (held: ExportArgs<Category, DecisionUnder<null>>): readonly LgpdExportedRight[];
+  (held: ExportArgs<ToldUnder<LgpdValues>, DecisionUnder<null>>): readonly LgpdExportedRight[];
 }
 
 const rights: RightsFunction = ({ categories: { all }, decisions }) => {
@@ -161,7 +169,7 @@ export const lgpdReading: LgpdReading = {
   category: (category) => ({
     basis: category.basis,
     sensitive: sensitiveOf(category),
-    erasureExemptions: exemptionsOf(category),
+    erasureExemptions: exemptionsKeeping(category, exemptionsOf(category)),
   }),
   decision: () => ({ ground: null }),
   takesSafeguard: lgpdTransfers.takesSafeguard,
@@ -185,6 +193,7 @@ export const lgpdReading: LgpdReading = {
     "no-basis",
     "error-text",
     "no-location",
+    "void-exemption",
   ],
 };
 

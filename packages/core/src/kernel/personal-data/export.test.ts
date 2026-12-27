@@ -243,7 +243,11 @@ const setup = async (from: Registry = registry) => {
   // A read model of its own adapter, as `readModels` in the configuration may give it.
   const readModels = await buildReadModels({
     registry: from,
-    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }, [gdpr]),
+    config: resolveConfig(
+      { storage: memory(), readModels: { orderNotes: memory() } },
+      [gdpr],
+      null,
+    ),
     logger: silentLogger,
   });
   const written = await memory().createStorage();

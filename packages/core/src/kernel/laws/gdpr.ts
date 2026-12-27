@@ -10,7 +10,7 @@ import {
   gdprReadDecision,
 } from "./gdpr-declaration.ts";
 import { gdprTransfers } from "./gdpr-transfer.ts";
-import { type CategoryUnder, type Law, lawOf } from "./law.ts";
+import { type CategoryUnder, exemptionsKeeping, type Law, lawOf } from "./law.ts";
 import { onConsent, rightsOf } from "./rights.ts";
 
 // Those of what it holds that article 9(1) lists, with the condition it declares for them.
@@ -60,7 +60,7 @@ export const gdprReading: GdprReading = {
     basis: category.basis,
     special: specialOf(category),
     criminal: category.criminal,
-    erasureExemptions: exemptionsTold(category),
+    erasureExemptions: exemptionsKeeping(category, exemptionsTold(category)),
   }),
   decision: ({ ground }) => ({ ground }),
   takesSafeguard: gdprTransfers.takesSafeguard,
@@ -81,6 +81,7 @@ export const gdprReading: GdprReading = {
     "no-basis",
     "error-text",
     "no-location",
+    "void-exemption",
   ],
 };
 

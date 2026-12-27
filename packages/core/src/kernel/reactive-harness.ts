@@ -116,6 +116,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
       ...overrides,
     },
     lawsOf(registry.personalData),
+    null,
   );
   const ids = createSequentialIdGenerator();
   const ports = await createPorts({

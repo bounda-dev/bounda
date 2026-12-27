@@ -279,6 +279,7 @@ describe("process deadlines at boot", () => {
       ports: { order: { notifier: "memory" } },
     },
     [gdpr],
+    null,
   );
   const processesOf = (registry: Registry, resolved: ResolvedConfig) =>
     buildProcesses({

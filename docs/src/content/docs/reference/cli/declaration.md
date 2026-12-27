@@ -65,6 +65,7 @@ Complete: every field is classified
 | Flag | What it does |
 | --- | --- |
 | `--law <law>` | A law to print the record of, among the [laws the app is under](/personal-data/categories/#the-laws-the-app-is-under), instead of every one: `gdpr`, `uk-gdpr`, `fadp`, `lgpd` or `ccpa`. Give it once for each law |
+| `--tenant <name>` | Print the record of this tenant, under [its own laws](/personal-data/laws-per-tenant/). Without it, or `BOUNDA_TENANT`, the record is the whole app's |
 | `--json` | Print it as JSON, as `personalDataInventory` from `@bounda-dev/core` returns it: one record, which says what each law asks under the law's name |
 | `--markdown` | Print it as a Markdown document, for the controller to complete and keep. Not with `--json` |
 
@@ -80,7 +81,7 @@ records of those laws alone, in that same order whatever order they are given in
 | --- | --- |
 | `0` | The record is complete |
 | `1` | The record has [findings](#findings-of-the-inventory), printed with it. Or the command line is wrong |
-| `2` | The project could not be loaded; `--law` names a law the app is not under, or one twice; or the app would refuse to start on its configuration, as on a read model kept in another [location](/personal-data/transfers/) than `storage` without the [safeguard](/personal-data/transfers/#in-another-jurisdiction) it takes |
+| `2` | The project could not be loaded; `--law` names a law the app, or the tenant named, is not under, or one twice; or the app would refuse to start on its configuration, as on a read model kept in another [location](/personal-data/transfers/) than `storage` without the [safeguard](/personal-data/transfers/#in-another-jurisdiction) it takes |
 
 **On Cloudflare** it runs as anywhere: it reads the modules that import the Workers runtime without
 running them.
@@ -125,7 +126,10 @@ What keeps the record from being complete, one a line:
 - a personal field in the default category, which declares no legal basis;
 - logs that carry the [text of errors](/reference/observability/#error-text);
 - a store of personal data that declares no location, so the record cannot say whether it is a
-  transfer.
+  transfer;
+- an erasure exemption claimed under one of the tenant's laws that [keeps
+  nothing](/personal-data/laws-per-tenant/#an-exemption-that-comes-to-nothing), since another of them erases
+  the category.
 
 ## `bounda personal-data changes`
 

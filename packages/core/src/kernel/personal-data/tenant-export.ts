@@ -154,11 +154,12 @@ export interface TenantExportForgottenRecipient
   readonly status: "disclosed" | "presumed";
   /**
    * How many persons it was listed with until a forgetting, and was not after: each of them had
-   * all their data that it was listed with forgotten.
+   * all their data that it was listed with forgotten. A person it was listed with on terms that
+   * differed only under a law the tenant is no longer under is counted once for each.
    */
   readonly persons: number;
   /**
-   * Each category a forgetting took a person off it for, with what each law the app declares says
+   * Each category a forgetting took a person off it for, with what each law the tenant is under says
    * of it, and how many persons: a person forgotten in part is counted under the categories
    * forgotten, and under `persons` once nothing of theirs is left.
    */

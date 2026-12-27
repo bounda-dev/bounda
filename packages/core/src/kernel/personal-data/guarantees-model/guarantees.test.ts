@@ -63,6 +63,14 @@ const CHANGE = fc.oneof(
   { weight: 1, arbitrary: fc.record({ idle: fc.constantFrom("3y", null) }) },
   { weight: 1, arbitrary: fc.record({ follows: fc.constantFrom("erasure-exemption", null) }) },
   { weight: 2, arbitrary: fc.record({ laws: fc.constantFrom(GDPR_ALONE, BOTH) }) },
+  // A law the tenant leaves, and all of them given back.
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      laws: fc.constant(BOTH),
+      left: fc.constantFrom("gdpr" as const, "keeps-nothing" as const, null),
+    }),
+  },
 );
 
 const STEP: fc.Arbitrary<Step> = fc.oneof(
@@ -385,6 +393,63 @@ const PINNED: readonly Pinned[] = [
       deploy({ laws: GDPR_ALONE }),
       forget(),
       by("file"),
+    ],
+  },
+  {
+    name: "destroys nothing a law the tenant left keeps until that is accepted",
+    steps: [
+      deploy({ laws: BOTH }),
+      by("invoice"),
+      forget(),
+      deploy({ left: "gdpr" }),
+      by("invoice"),
+      forget(),
+      { do: "accept" },
+      by("invoice"),
+      forget(),
+    ],
+  },
+  {
+    name: "keeps again what a law the tenant left and is given back keeps, with nothing to accept",
+    steps: [
+      deploy({ laws: BOTH }),
+      by("invoice"),
+      forget(),
+      deploy({ left: "gdpr" }),
+      deploy({ left: null }),
+      forget(),
+      by("invoice"),
+      forget(),
+      wait(400),
+    ],
+  },
+  {
+    name: "keeps what a law lets it keep once the tenant left the one that ended it",
+    steps: [
+      by("file"),
+      deploy({ laws: BOTH }),
+      { do: "accept" },
+      deploy({ left: "keeps-nothing" }),
+      forget(),
+      deploy({ left: null }),
+      { do: "accept" },
+      by("file"),
+      forget(),
+    ],
+  },
+  {
+    name: "ends in a copy restored what ended once the tenant left the law that kept it",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, laws: BOTH },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      deploy({ left: "gdpr" }),
+      { do: "accept" },
+      forget(),
+      deploy({ left: null }),
+      { do: "restore" },
+      by("invoice"),
     ],
   },
   {

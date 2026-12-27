@@ -1,7 +1,7 @@
 import type { ExportedRight } from "../../modules/gdpr.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
-import { type Declared, erasureExemptionsOf } from "./declaration.ts";
-import type { DecisionUnder, ExportArgs } from "./law.ts";
+import { type Declared, type DeclaredValues, erasureExemptionsOf } from "./declaration.ts";
+import { type DecisionUnder, type ExportArgs, exemptionsKeeping, type ToldUnder } from "./law.ts";
 
 interface CategoryTestFunction {
   (category: Declared): boolean;
@@ -39,7 +39,9 @@ export interface RightsArgs<Ground> {
 export interface RightsOfFunction {
   <Ground>(
     args: RightsArgs<Ground>,
-  ): (held: ExportArgs<Declared, DecisionUnder<Ground>>) => readonly ExportedRight[];
+  ): (
+    held: ExportArgs<ToldUnder<DeclaredValues>, DecisionUnder<Ground>>,
+  ) => readonly ExportedRight[];
 }
 
 const optional = (right: ExportedRight & { readonly categories: readonly string[] }) =>
@@ -60,7 +62,9 @@ export const rightsOf: RightsOfFunction =
         right: "erasure",
         article: "17",
         categories: categories.all
-          .filter((category) => erasureExemptionsOf(category).length === 0)
+          .filter(
+            (category) => exemptionsKeeping(category, erasureExemptionsOf(category)).length === 0,
+          )
           .map(({ name }) => name),
       },
       { right: "restriction", article: "18", categories: null },

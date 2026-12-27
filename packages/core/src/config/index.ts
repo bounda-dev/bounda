@@ -68,4 +68,5 @@ export type {
   SubscriberFailuresConfig,
   TelemetryConfig,
   TenantConfigArgs,
+  TenantLaws,
 } from "./types.ts";

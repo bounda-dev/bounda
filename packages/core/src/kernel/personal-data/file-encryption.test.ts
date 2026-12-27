@@ -52,6 +52,7 @@ describe("createFileEncryptions", () => {
           readModels: { rows: rows.adapter, plain: memory() },
         },
         [gdpr],
+        null,
       ),
       clock: createFixedClock(),
       logger: createRecordingLogger().logger,
@@ -67,7 +68,7 @@ describe("createFileEncryptions", () => {
     const clock = createFixedClock();
     const recording = createRecordingLogger();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr], null),
       clock,
       logger: recording.logger,
     });
@@ -119,7 +120,7 @@ describe("createFileEncryptions", () => {
     };
     const recording = createRecordingLogger();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: failing }, [gdpr]),
+      config: resolveConfig({ storage: failing }, [gdpr], null),
       clock: createFixedClock(),
       logger: recording.logger,
     });
@@ -143,7 +144,7 @@ describe("createFileEncryptions", () => {
     const storage = fileIn("data/acme.db", "current");
     const clock = createFixedClock();
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr], null),
       clock,
       logger: createRecordingLogger().logger,
     });
@@ -161,7 +162,7 @@ describe("createFileEncryptions", () => {
     const storage = fileIn("data/acme.db", "earlier");
     const clock = createFixedClock(new Date("2026-01-01T00:10:00.000Z"));
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: storage.adapter }, [gdpr]),
+      config: resolveConfig({ storage: storage.adapter }, [gdpr], null),
       clock,
       logger: createRecordingLogger().logger,
     });
@@ -175,9 +176,11 @@ describe("createFileEncryptions", () => {
     const clear = fileIn("data/acme.db", "clear");
     const earlier = fileIn("data/rows.db", "earlier");
     const files = createFileEncryptions({
-      config: resolveConfig({ storage: clear.adapter, readModels: { rows: earlier.adapter } }, [
-        gdpr,
-      ]),
+      config: resolveConfig(
+        { storage: clear.adapter, readModels: { rows: earlier.adapter } },
+        [gdpr],
+        null,
+      ),
       clock: createFixedClock(),
       logger: createRecordingLogger().logger,
     });

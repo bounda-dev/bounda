@@ -5,7 +5,7 @@ import type {
   DisclosedPersonRecipient,
   PersonRecipient,
 } from "../../modules/recipient.ts";
-import { statedUnder } from "../laws/law.ts";
+import { saidUnder, statedUnder } from "../laws/law.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import type { PersonalCategories, StoredCategoryName } from "./categories.ts";
 import type { TenantExportForgottenRecipient, TenantExportRecipient } from "./tenant-export.ts";
@@ -101,7 +101,11 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
       const identities = new Set(listed.map(identityOf));
       for (const declared of recipients.all) {
         if (declared.recipient === null) continue;
-        const recipient = { port: declared.port, ...declared.recipient };
+        const recipient = {
+          port: declared.port,
+          ...declared.recipient,
+          laws: saidUnder(declared.recipient.laws, categories.laws),
+        };
         if (identities.has(identityOf(recipient))) continue;
         listed.push({
           ...recipient,
@@ -166,7 +170,8 @@ export const forgottenRecipients: ForgottenRecipientsFunction = ({
       implementation,
       name: row.recipient,
       country: row.country as CountryCode,
-      laws: row.laws,
+      // What a law the tenant left said then is kept, and told no more: two that differ in it are one.
+      laws: saidUnder(row.laws, categories.laws),
       status: row.status,
       declared: recipients.byPort[port]?.implementations.has(implementation) === true,
     };

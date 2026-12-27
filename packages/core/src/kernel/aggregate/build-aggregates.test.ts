@@ -12,7 +12,7 @@ import { foldState } from "./fold-state.ts";
 
 const ports = choosePorts(
   orderRegistry,
-  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr]),
+  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr], null),
 );
 
 describe("buildAggregates", () => {
@@ -193,6 +193,7 @@ describe("buildAggregates", () => {
         runtime: { overrides: { order: { snapshot: { every: 50, verify: 0.5, version: 3 } } } },
       },
       [gdpr],
+      null,
     );
     expect(buildAggregates({ registry, ports, config }).byName.order?.snapshot).toEqual({
       every: 50,
@@ -200,9 +201,11 @@ describe("buildAggregates", () => {
       fingerprint: "abc:3",
     });
     expect(buildAggregates({ registry, ports }).byName.order?.snapshot).toBeNull();
-    const without = resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [
-      gdpr,
-    ]);
+    const without = resolveConfig(
+      { storage: memory(), ports: { order: { notifier: "silent" } } },
+      [gdpr],
+      null,
+    );
     expect(buildAggregates({ registry, ports, config: without }).byName.order?.snapshot).toBeNull();
   });
 
@@ -214,6 +217,7 @@ describe("buildAggregates", () => {
         runtime: { overrides: { order: { snapshot: { every: 50 } } } },
       },
       [gdpr],
+      null,
     );
     expect(() => buildAggregates({ registry: orderRegistry, ports, config })).toThrow(
       new ConfigurationError(

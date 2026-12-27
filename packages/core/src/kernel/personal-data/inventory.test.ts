@@ -217,7 +217,7 @@ describe("personalDataInventory", () => {
       gdpr: { article: "30", withheld: [{ reason: "rights-of-others", article: "15(4)" }] },
     });
     expect(personalDataInventory({ registry, config, laws: ["gdpr"] })).toEqual(inventory);
-    const expected = 'one or more of "gdpr", the laws the app is under, each once';
+    const expected = 'one or more of "gdpr", each once';
     for (const laws of [["pipeda"], [], ["gdpr", "gdpr"], "gdpr"]) {
       expect(() => personalDataInventory({ registry, config, laws: laws as never })).toThrow(
         new ValidationError(
@@ -717,7 +717,7 @@ describe("personalDataInventory", () => {
       whole.findings.map(({ askedBy }) => askedBy),
     );
     expect(() => drawn(["gdpr", "third"])).toThrow(
-      'personalDataInventory needs the laws the record is drawn for: one or more of "gdpr", "second", the laws the app is under, each once',
+      'personalDataInventory needs the laws the record is drawn for: one or more of "gdpr", "second", each once',
     );
     for (const law of ["gdpr", "second"]) {
       expect(drawn([law])).toEqual({

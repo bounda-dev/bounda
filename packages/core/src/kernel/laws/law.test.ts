@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
+import type { DeclaredDecision, PersonalCategory } from "../personal-data/categories.ts";
 import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { lawSaying } from "../test-support.ts";
 import { gdprReading } from "./gdpr.ts";
 import type { GdprReading } from "./gdpr-declaration.ts";
-import { decisionUnderLaws, lawOf, statedUnder } from "./law.ts";
+import { decisionUnderLaws, exemptionsKeeping, lawOf, statedUnder } from "./law.ts";
 
 // The name of a law Bounda does not admit.
 const NAME = "own" as "gdpr";
 
-const fallback: DeclaredPersonalCategory = {
+const fallback: PersonalCategory = {
   ...buildPersonalCategories({ module: undefined, retention: null }).default,
   under: { own: gdprReading.undeclared },
 };
@@ -18,7 +18,7 @@ const OWN = { basis: "consent", special: null, criminal: null, erasureExemption:
 const OTHERS = { ...OWN, basis: "legal-obligation" } as const;
 
 // A category two laws read apart, and what the law named `own` sees of it.
-const category: DeclaredPersonalCategory = {
+const category: PersonalCategory = {
   ...fallback,
   name: "orders",
   under: { own: OWN, other: OTHERS },
@@ -147,5 +147,15 @@ describe("decisionUnderLaws", () => {
       },
     });
     expect(told).not.toHaveProperty("under");
+  });
+});
+
+describe("exemptionsKeeping", () => {
+  const exemptions = [{ exemption: "legal-claims" }];
+  const left = (request: boolean) => ({ survives: { request, objection: false, tenant: false } });
+
+  it("is what a law spares of a category a forgetting keeps, and nothing of one it erases", () => {
+    expect(exemptionsKeeping(left(true), exemptions)).toBe(exemptions);
+    expect(exemptionsKeeping(left(false), exemptions)).toEqual([]);
   });
 });

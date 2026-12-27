@@ -36,7 +36,7 @@ export interface CreateBoundaArgs {
    * request refused before an object serves it, for a tenant the middleware's `tenant` does not
    * name or an actor its `actor` does not. Left out, or without `bounda.audit.ts`, the records go
    * to `logger` at `info`. The privacy laws its `bounda.personal-data.ts` names judge where the
-   * configuration keeps the tenant key store and the forget ledger, as the objects do when they
+   * configuration keeps its stores and the key wrapper, as the objects do when they
    * start; left out, or without that file, the GDPR alone does.
    */
   readonly registry?: Registry | undefined;

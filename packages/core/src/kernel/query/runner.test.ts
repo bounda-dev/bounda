@@ -110,7 +110,7 @@ const registry: Registry = {
 const unrestricted = { restrictions: async () => [] };
 
 const setup = async (ports: ModulePorts = {}, vouch?: QueryVouch) => {
-  const config = resolveConfig({ storage: memory() }, [gdpr]);
+  const config = resolveConfig({ storage: memory() }, [gdpr], null);
   const readModels = await buildReadModels({ registry, config, logger: silentLogger });
   const table = readModels.byName.orderSummary?.storage.table as unknown as Table<Row>;
   await table.insert({ orderId: "o-1", customerId: "c-1", total: 10 });
@@ -260,7 +260,7 @@ describe("buildQueries", () => {
     };
     const readModels = await buildReadModels({
       registry: duplicated,
-      config: resolveConfig({ storage: memory() }, [gdpr]),
+      config: resolveConfig({ storage: memory() }, [gdpr], null),
       logger: silentLogger,
     });
     expect(() => buildQueries({ readModels })).toThrow(
@@ -282,7 +282,7 @@ describe("buildQueries", () => {
     };
     const readModels = await buildReadModels({
       registry: broken,
-      config: resolveConfig({ storage: memory() }, [gdpr]),
+      config: resolveConfig({ storage: memory() }, [gdpr], null),
       logger: silentLogger,
     });
     expect(() => buildQueries({ readModels })).toThrow(
@@ -311,7 +311,7 @@ describe("buildQueries", () => {
             },
           },
         },
-        config: resolveConfig({ storage: memory() }, [gdpr]),
+        config: resolveConfig({ storage: memory() }, [gdpr], null),
         logger: silentLogger,
       });
     for (const field of ["client", "table", "actor"]) {
@@ -341,7 +341,7 @@ describe("buildQueries", () => {
           },
         },
       },
-      config: resolveConfig({ storage: memory() }, [gdpr]),
+      config: resolveConfig({ storage: memory() }, [gdpr], null),
       logger: silentLogger,
     });
     const runner = createQueryRunner({

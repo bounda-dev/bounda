@@ -147,7 +147,7 @@ export type StreamPersonalData = AppLaws extends readonly [PrivacyLaw]
  * their last activity, `null` when nothing forgets it for inactivity, and, for them, until when;
  * and, in `laws`, what each law the app declares says of it.
  */
-export interface ExportedCategory<Law extends PrivacyLaw = AppLaws[number]> {
+export interface ExportedCategory<Law extends PrivacyLaw = never> {
   /**
    * Whether the app retired it: it collects nothing in it any more, and keeps what it collected
    * before under its retention and exemptions.
@@ -187,7 +187,7 @@ export interface ExportedCategory<Law extends PrivacyLaw = AppLaws[number]> {
  * tenant's key, which every key of the person is wrapped under; `forget-ledger`, the record of
  * whom the app forgot or disclosed data of, by id.
  */
-export interface ExportedStore<Law extends PrivacyLaw = AppLaws[number]> {
+export interface ExportedStore<Law extends PrivacyLaw = never> {
   readonly store: "read-model" | "master-key" | "tenant-keys" | "forget-ledger";
   /**
    * `null` unless `store` is `read-model`.
@@ -207,7 +207,7 @@ export interface ExportedStore<Law extends PrivacyLaw = AppLaws[number]> {
  * on special categories of data, the measures that safeguard them (article 22(4)). Its ground is in
  * `laws`, by the law that asks for one.
  */
-export interface ExportedAutomatedDecision<Law extends PrivacyLaw = AppLaws[number]>
+export interface ExportedAutomatedDecision<Law extends PrivacyLaw = never>
   extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
   readonly laws: AppLawStatements<"decision", Law>;
@@ -381,9 +381,10 @@ export const PERSONAL_DATA_EXPORT_VERSION: 4 = 4;
  * the fields marked `personal` of theirs opened, and the rows of every read model with a field
  * marked `.person()` that name them. Fields left unmarked are not personal data to Bounda and stay
  * out, as do the rows of read models without such a field and whatever left the store. `Law` is the
- * laws it was asked under, whose words alone it holds: every law of the app's where left out.
+ * laws it was asked under, whose words alone it holds; left out under two laws or more, what one
+ * says may be missing.
  */
-export interface PersonalDataExport<Law extends PrivacyLaw = AppLaws[number]> {
+export interface PersonalDataExport<Law extends PrivacyLaw = never> {
   /**
    * The version of the format the export is written in, which a reader checks before it reads
    * anything else: one that changes what a section holds, or adds one, is a new one. An export
@@ -454,7 +455,7 @@ export interface PersonalDataExport<Law extends PrivacyLaw = AppLaws[number]> {
  * What a streamed export hands out before any record: everything of `PersonalDataExport` but its
  * records, and the read models whose rows follow, in the order they come.
  */
-export interface PersonalDataExportHeader<Law extends PrivacyLaw = AppLaws[number]>
+export interface PersonalDataExportHeader<Law extends PrivacyLaw = never>
   extends Pick<
     PersonalDataExport<Law>,
     | "version"
@@ -476,7 +477,7 @@ export interface PersonalDataExportHeader<Law extends PrivacyLaw = AppLaws[numbe
  * sections of `PersonalDataExport`: redactions, events, scheduled commands, dead letters,
  * subscriber failures, answers, and the rows of each read model, the header's `readModels` in turn.
  */
-export type PersonalDataExportPart<Law extends PrivacyLaw = AppLaws[number]> =
+export type PersonalDataExportPart<Law extends PrivacyLaw = never> =
   | { readonly kind: "header"; readonly header: PersonalDataExportHeader<Law> }
   | { readonly kind: "redaction"; readonly redaction: ExportedRedaction }
   | { readonly kind: "event"; readonly event: ExportedEvent }

@@ -24,5 +24,7 @@ export interface CheckPlacementFunction {
  * where keeping the data is no transfer, and none, or one the law does not admit there, where it
  * takes one. Also refuses `laws` that name none, one Bounda does not admit, or one twice.
  */
-export const checkPlacement: CheckPlacementFunction = ({ laws, ...placed }) =>
-  judgePlacement({ ...placed, laws: lawsNamed(laws) });
+export const checkPlacement: CheckPlacementFunction = ({ laws: names, ...placed }) => {
+  const laws = lawsNamed(names);
+  judgePlacement({ ...placed, laws, active: laws });
+};

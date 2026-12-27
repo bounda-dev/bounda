@@ -284,6 +284,17 @@ describe("forgottenRecipients", () => {
     expect(forgottenOf([])).toEqual([]);
   });
 
+  it("tells what the tenant's laws said alone, two counts that differ in a law it left as one", () => {
+    const { gdpr } = postmark.laws;
+    const lgpd = { kind: "processor", transfer: null } as const;
+    expect(
+      forgottenOf([
+        counted({ persons: 3, laws: { gdpr, lgpd } }),
+        counted({ persons: 2, laws: { gdpr } }),
+      ]),
+    ).toEqual([{ ...postmark, persons: 5, categories: [] }]);
+  });
+
   it("puts the counts of one identity and status together, each category with its basis", () => {
     expect(
       forgottenOf([

@@ -38,8 +38,10 @@ import {
 } from "./defaults.ts";
 import { checkFormerLedgers } from "./former-ledgers.ts";
 import { checkLocations } from "./locations.ts";
+import { tenantLawsOf } from "./tenant-laws.ts";
 import type {
   Config,
+  PersonalDataConfig,
   ResolvedAggregateRuntime,
   ResolvedCommandsConfig,
   ResolvedConfig,
@@ -174,6 +176,15 @@ const runtime = z.strictObject({
     .optional(),
   personalData: z
     .strictObject({
+      laws: z
+        .custom<NonNullable<PersonalDataConfig["laws"]>>(
+          (given) => Array.isArray(given) || typeof given === "function",
+          {
+            message:
+              "Expected a list of some of the laws bounda.personal-data.ts declares, or a function of the tenant that returns one",
+          },
+        )
+        .optional(),
       retention: retention.optional(),
       keyWrapper: z
         .custom<KeyWrapperDefinition>(isKeyWrapperDefinition, {
@@ -271,17 +282,19 @@ const formatIssues = (issues: readonly z.core.$ZodIssue[]): string =>
   issues.map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`).join("\n");
 
 export interface ResolveConfigFunction {
-  // `laws` are those the app is under: each judges where every store is kept.
-  (config: Config, laws: readonly Law[]): ResolvedConfig;
+  // `laws` are those the app declares, and `tenant` whose configuration it is, `null` where none is
+  // known: every law then applies unless the configuration names some whoever the tenant is.
+  (config: Config, laws: readonly Law[], tenant: string | null): ResolvedConfig;
 }
 
-export const resolveConfig: ResolveConfigFunction = (config, laws) => {
+export const resolveConfig: ResolveConfigFunction = (config, laws, tenant) => {
   const result = configSchema.safeParse(config);
   if (!result.success) {
     throw new ConfigurationError(`Invalid bounda.config.ts:\n${formatIssues(result.error.issues)}`);
   }
   const parsed = result.data;
   const names = laws.map(({ name }) => name);
+  const active = tenantLawsOf({ given: parsed.runtime?.personalData?.laws, laws, tenant });
   for (const definition of [parsed.storage, ...Object.values(parsed.readModels ?? {})]) {
     definition.check?.(config, names);
   }
@@ -297,6 +310,7 @@ export const resolveConfig: ResolveConfigFunction = (config, laws) => {
     forgetLedger: parsed.runtime?.personalData?.forgetLedger?.store,
     keyWrapper: parsed.runtime?.personalData?.keyWrapper,
     laws,
+    active,
   });
   const baseCommands = resolveCommands(parsed.runtime?.commands, DEFAULT_COMMANDS);
   const basePolicies = resolvePolicies(parsed.runtime?.policies, DEFAULT_POLICIES);
@@ -351,7 +365,7 @@ export const resolveConfig: ResolveConfigFunction = (config, laws) => {
         },
       },
       personalData: {
-        laws: names,
+        laws: active.map(({ name }) => name),
         retention: parsed.runtime?.personalData?.retention ?? null,
         keyWrapper: parsed.runtime?.personalData?.keyWrapper ?? null,
         tenantKeys: parsed.runtime?.personalData?.tenantKeys ?? null,

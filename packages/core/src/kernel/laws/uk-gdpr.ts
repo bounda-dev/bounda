@@ -11,7 +11,7 @@ import {
 } from "../../modules/uk-gdpr.ts";
 import { DECLARED_EXEMPTIONS, specialKindsOf } from "./declaration.ts";
 import { erasureOf, exemptionsTold } from "./erasure.ts";
-import { type CategoryUnder, type Law, lawOf } from "./law.ts";
+import { type CategoryUnder, exemptionsKeeping, type Law, lawOf } from "./law.ts";
 import { onConsent, rightsOf } from "./rights.ts";
 import {
   criminalUnderSchedule1,
@@ -112,7 +112,7 @@ export const ukGdprReading: UkGdprReading = {
     basis: category.basis,
     special: specialOf(category),
     criminal: criminalOf(category),
-    erasureExemptions: exemptionsTold(category),
+    erasureExemptions: exemptionsKeeping(category, exemptionsTold(category)),
   }),
   decision: ({ ground }) => ({ ground }),
   takesSafeguard: ukTransfers.takesSafeguard,
@@ -133,6 +133,7 @@ export const ukGdprReading: UkGdprReading = {
     "no-basis",
     "error-text",
     "no-location",
+    "void-exemption",
   ],
 };
 

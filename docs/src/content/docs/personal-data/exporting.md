@@ -67,9 +67,12 @@ person:
 const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
 ```
 
-- `laws` names one or more of the app's laws, each once. `streamPersonalData` takes it too.
-- An export under every law of the app takes the `laws` that `bounda.personal-data.ts` exports. A
-  list read while the app runs, as `privacyLawsOf` and `loadPrivacyLaws` answer it, does not compile
+- `laws` names one or more of the app's laws, each once. `streamPersonalData` takes it too. A tenant
+  [under fewer laws](/personal-data/laws-per-tenant/) is refused any other of the app's, with a
+  `ValidationError` that names those it is under.
+- An export under every law of the tenant takes [`await
+  app.getLaws()`](/personal-data/laws-per-tenant/#asking-which-laws-a-tenant-is-under). Another list
+  read while the app runs, as `privacyLawsOf` and `loadPrivacyLaws` answer it, does not compile
   there: the compiler does not know which laws it names.
 - Without it the call does not compile, and the app [refuses](#when-it-is-refused) it.
 - The document says nothing under a law not asked: every `laws` in it holds the laws asked, in the
@@ -149,7 +152,7 @@ const response = new Response(personalDataExportJson(await client.streamPersonal
 | What happened | `exportPersonalData` | `streamPersonalData` |
 |---|---|---|
 | The id is empty: `ValidationError` | Rejects | Rejects before it hands anything out |
-| [`laws`](#the-laws-it-is-asked-under) is missing under two laws or more, or is not a list of the app's laws, each once: `ValidationError` | Rejects | Rejects before it hands anything out |
+| [`laws`](#the-laws-it-is-asked-under) is missing under two laws or more, or is not a list of the tenant's laws, each once: `ValidationError` | Rejects | Rejects before it hands anything out |
 | The [tenant was forgotten](/personal-data/forgetting-a-tenant/): `TenantForgottenError` | Rejects | Rejects before it hands anything out |
 | The person was forgotten, restricted, lifted or redacted while it read: `ConcurrencyError`, code `CONCURRENCY_CONFLICT` | Reads them again, up to `runtime.commands.concurrencyRetries` more times, as a command does. Then it rejects | The reading rejects at once |
 

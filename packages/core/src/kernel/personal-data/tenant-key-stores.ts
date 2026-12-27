@@ -1148,7 +1148,7 @@ export const listTenantsWithKeyCopies: ListTenantsWithKeyCopiesFunction = async 
   env,
   laws,
 }) => {
-  const resolved = resolveConfig(config, lawsGiven({ laws }));
+  const resolved = resolveConfig(config, lawsGiven({ laws }), null);
   const { storage } = resolved;
   const opener = openerIn(env);
   const listed = new Set<string>();

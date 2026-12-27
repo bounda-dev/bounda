@@ -10,6 +10,7 @@ import type {
   KeptForStore,
   KeptKeeper,
   KeptStore,
+  LawsStore,
   LedgerKeeper,
   LedgerMovedStore,
   MovedStore,
@@ -40,6 +41,7 @@ declare global {
       readonly REGION_STORE: DurableObjectNamespace<InstanceType<typeof RegionStore>>;
       readonly RETAINED_STORE: DurableObjectNamespace<InstanceType<typeof RetainedStore>>;
       readonly CATEGORIZED_STORE: DurableObjectNamespace<InstanceType<typeof CategorizedStore>>;
+      readonly LAWS_STORE: DurableObjectNamespace<InstanceType<typeof LawsStore>>;
       readonly WRAPPED_STORE: DurableObjectNamespace<InstanceType<typeof WrappedStore>>;
       readonly SNAPSHOT_STORE: DurableObjectNamespace<InstanceType<typeof SnapshotStore>>;
       readonly WITNESSED_STORE: DurableObjectNamespace<InstanceType<typeof WitnessedStore>>;

@@ -1062,7 +1062,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
         const left = await reachLedgersLeft({
           laws: [gdpr],
           project,
-          config: resolveConfig(config({ tenant: "tenant-a" }), [gdpr]),
+          config: resolveConfig(config({ tenant: "tenant-a" }), [gdpr], null),
           env: {},
           tenant: "tenant-a",
           named: null,
@@ -1113,6 +1113,7 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
               runtime: { personalData: { formerForgetLedgers: [source] } },
             },
             [gdpr],
+            null,
           ),
           env: {},
           tenant: "tenant-a",

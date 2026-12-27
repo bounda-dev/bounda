@@ -16,7 +16,15 @@ import {
   fadpReadDecision,
 } from "./fadp-declaration.ts";
 import { fadpTransfers } from "./fadp-transfer.ts";
-import { type CategoryUnder, type DecisionUnder, type ExportArgs, type Law, lawOf } from "./law.ts";
+import {
+  type CategoryUnder,
+  type DecisionUnder,
+  type ExportArgs,
+  exemptionsKeeping,
+  type Law,
+  lawOf,
+  type ToldUnder,
+} from "./law.ts";
 
 type Category = CategoryUnder<FadpValues>;
 
@@ -44,7 +52,7 @@ const WITHHELD: readonly GdprWithholding[] = [{ reason: "rights-of-others", arti
 
 interface RightsFunction {
   (
-    held: ExportArgs<Category, DecisionUnder<FadpAutomatedDecisionGround | null>>,
+    held: ExportArgs<ToldUnder<FadpValues>, DecisionUnder<FadpAutomatedDecisionGround | null>>,
   ): readonly FadpExportedRight[];
 }
 
@@ -69,7 +77,7 @@ const rights: RightsFunction = ({ categories: { all }, decisions }) => [
     right: "erasure",
     article: "32(2)(c)",
     categories: all
-      .filter((category) => exemptionsOf(category).length === 0)
+      .filter((category) => exemptionsKeeping(category, exemptionsOf(category)).length === 0)
       .map(({ name }) => name),
   },
   { right: "prohibition-of-processing", article: "32(2)(a)", categories: null },
@@ -115,7 +123,7 @@ export const fadpReading: FadpReading = {
   category: (category) => ({
     basis: category.basis,
     sensitive: sensitiveOf(category),
-    erasureExemptions: exemptionsOf(category),
+    erasureExemptions: exemptionsKeeping(category, exemptionsOf(category)),
   }),
   decision: ({ ground }) => ({ ground }),
   takesSafeguard: fadpTransfers.takesSafeguard,
@@ -138,6 +146,7 @@ export const fadpReading: FadpReading = {
     "no-basis",
     "error-text",
     "no-location",
+    "void-exemption",
   ],
 };
 

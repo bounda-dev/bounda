@@ -17,6 +17,7 @@
       { "name": "REGION_STORE", "class_name": "RegionStore" },
       { "name": "RETAINED_STORE", "class_name": "RetainedStore" },
       { "name": "CATEGORIZED_STORE", "class_name": "CategorizedStore" },
+      { "name": "LAWS_STORE", "class_name": "LawsStore" },
       { "name": "WRAPPED_STORE", "class_name": "WrappedStore" },
       { "name": "SNAPSHOT_STORE", "class_name": "SnapshotStore" },
       { "name": "WITNESSED_STORE", "class_name": "WitnessedStore" },
@@ -63,6 +64,7 @@
       "tag": "v17",
       "new_sqlite_classes": ["KeptForStore", "KeptForKeeper", "RefusedKeeper", "UnboundKeeper"]
     },
-    { "tag": "v18", "new_sqlite_classes": ["CategorizedStore"] }
+    { "tag": "v18", "new_sqlite_classes": ["CategorizedStore"] },
+    { "tag": "v19", "new_sqlite_classes": ["LawsStore"] }
   ]
 }

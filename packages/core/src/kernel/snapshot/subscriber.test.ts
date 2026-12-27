@@ -47,6 +47,7 @@ const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = 
       },
     },
     [gdpr],
+    null,
   );
   const aggregate = buildAggregates({ registry, ports: choosePorts(registry, config), config })
     .byName[name];

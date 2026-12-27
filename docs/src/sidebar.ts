@@ -110,7 +110,10 @@ export const SECTIONS: readonly DocsSection[] = [
           },
           {
             slug: "personal-data/categories",
-            details: [{ slug: "personal-data/changing-the-declaration" }],
+            details: [
+              { slug: "personal-data/laws-per-tenant" },
+              { slug: "personal-data/changing-the-declaration" },
+            ],
           },
           { slug: "personal-data/retention" },
           { slug: "personal-data/read-models", label: "In read models" },

@@ -1,5 +1,5 @@
 import type { Storage } from "../../adapter/adapter.ts";
-import type { ErrorText, ResolvedConfig } from "../../config/types.ts";
+import type { ErrorText, ResolvedConfig, TenantLaws } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -9,6 +9,7 @@ import type {
   CallOutcome,
   RetireTenantKeysAccess,
 } from "../../modules/audit.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { PersonRecipient } from "../../modules/recipient.ts";
 import type { CommandsFacade, QueriesFacade, Registry } from "../../modules/registry.ts";
 import type { LetterNames } from "../aggregate/lineage.ts";
@@ -251,6 +252,9 @@ export const createClient: CreateClientFunction = <R extends Registry>({
               }),
             ),
         }),
+      // Those the app's start checked `runtime.personalData.laws` against, at least one.
+      getLaws: async () =>
+        personalCategories.laws.map(({ name }) => name) as readonly PrivacyLaw[] as TenantLaws,
       recipientsOf: (personId) =>
         tracedOperation({
           tracer: appTracer,
@@ -549,6 +553,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       exportPersonalData: (personId, options) => gate.exportPersonalData(personId, options),
       streamPersonalData: (personId, options) => gate.streamPersonalData(personId, options),
       recipientsOf: (personId) => gate.recipientsOf(personId),
+      getLaws: () => gate.getLaws(),
       restrict: (personId, options) => gate.restrict(personId, options),
       unrestrict: (personId, options) => gate.unrestrict(personId, options),
       redact: (personId, options) => gate.redact(personId, options),

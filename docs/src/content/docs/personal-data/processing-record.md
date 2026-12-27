@@ -30,7 +30,8 @@ basis in a finding of its own. Version 3 says of each category whether it is
 and which kinds each field [was found not to](#a-name-that-says-what-the-field-does-not-hold), `isNot`, names
 the `implementation` that declares each recipient, and whether it is the one `chosen`, and says in `laws`, as the export does, what each law says of
 the record and of each thing it lists, and in each finding's `askedBy` whose record it keeps from
-being complete. The record lists:
+being complete. The record is the whole app's; `--tenant`, or `tenant` in code, draws the one of a tenant
+[under fewer laws](/personal-data/laws-per-tenant/). The record lists:
 
 - each [category](/personal-data/categories/), with the kinds of data it [holds](/personal-data/categories/#what-a-category-holds), its basis,
   the [special categories of data and the criminal

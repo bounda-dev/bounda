@@ -37,6 +37,7 @@ import {
   type TenantKeyVersions,
   type UnrestrictOptions,
 } from "@bounda-dev/core";
+import type { TenantLaws } from "@bounda-dev/core/config";
 import { unwrap } from "./outcome.ts";
 import { partsOf } from "./parts.ts";
 
@@ -93,6 +94,7 @@ export interface BoundaStub {
     options?: PersonalDataExportOptions,
   ): PromiseLike<unknown>;
   recipientsOf(personId: string, actor?: string): PromiseLike<unknown>;
+  getLaws(): PromiseLike<unknown>;
   restrict(
     personId: string,
     consistency: Consistency | undefined,
@@ -219,6 +221,7 @@ export const connect: ConnectFunction = <R extends Registry = AppRegistry>(
       ),
     recipientsOf: (personId) =>
       unwrap<readonly PersonRecipient[]>(stub.recipientsOf(personId, actor)),
+    getLaws: () => unwrap<TenantLaws>(stub.getLaws()),
     restrict: (personId, options) =>
       unwrap<StoredDispatch>(stub.restrict(personId, consistency, actor, options)),
     unrestrict: (personId, options) =>

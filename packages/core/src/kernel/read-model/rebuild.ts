@@ -323,7 +323,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   const args = { ...given, registry: validateRegistry(given.registry) };
   const tenant = tenantIdOf(named);
   const laws = lawsOf(args.registry.personalData);
-  const config = resolveConfig(args.config, laws);
+  const config = resolveConfig(args.config, laws, tenant);
   const adapter = withFactories(config.storage);
   const sources = keySourcesOf({ storage: adapter, personalData: config.runtime.personalData });
   const master =
@@ -344,7 +344,9 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
   });
   let storage: Storage;
   try {
-    storage = await withFactories(resolveConfig(files.config, laws).storage).createStorage();
+    storage = await withFactories(
+      resolveConfig(files.config, laws, tenant).storage,
+    ).createStorage();
   } catch (error) {
     await files.store?.close?.().catch(() => undefined);
     throw error;
@@ -374,6 +376,7 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
         tracer,
         ...args,
         config: files.config,
+        tenant,
         wrapping: hierarchy?.wrapping ?? keylessWrapping(),
         storage,
         pendingRecipients: hierarchy?.tenantKeys.pendingRecipients() ?? [],
@@ -387,6 +390,8 @@ export const rebuildReadModel: RebuildReadModelFunction = async ({
 };
 
 interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" | "tenant"> {
+  // Whose configuration `config` is.
+  readonly tenant: string;
   readonly wrapping: PersonalKeyWrapping;
   readonly tracer: TracerFunction;
   /**
@@ -454,6 +459,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
   const {
     registry: givenRegistry,
     config: rawConfig,
+    tenant,
     name,
     logger: rawLogger = silentLogger,
     wrapping,
@@ -468,7 +474,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
   if (maxEvents !== undefined && !(maxEvents >= 1)) {
     throw new ConfigurationError(`maxEvents must be at least 1, got ${maxEvents}`);
   }
-  const config = resolveConfig(rawConfig, lawsOf(registry.personalData));
+  const config = resolveConfig(rawConfig, lawsOf(registry.personalData), tenant);
   const { errorText } = config.runtime.telemetry;
   const logger = guardedLogger(rawLogger, errorText);
   checkConfigNames({ registry, config });

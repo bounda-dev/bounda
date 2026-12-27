@@ -829,6 +829,21 @@ interface InventoryOptions extends ProjectOptions {
   readonly markdown: boolean;
 }
 
+// Without a tenant named the record is of the whole app: a configuration that is a function of the
+// tenant answers for the default one, whose laws are not everyone's.
+const recordedConfig = ({
+  config,
+  projectConfig,
+  tenant,
+}: Pick<
+  Awaited<ReturnType<typeof loadProject>>,
+  "config" | "projectConfig" | "tenant"
+>): Config => {
+  if (tenant !== undefined || typeof projectConfig !== "function") return config;
+  const { laws: _laws, ...personalData } = config.runtime?.personalData ?? {};
+  return { ...config, runtime: { ...config.runtime, personalData } };
+};
+
 // Read from the modules and the configuration alone: nothing opens the database, nor runs what
 // a Cloudflare project imports from its runtime.
 const runInventory = async (
@@ -844,7 +859,8 @@ const runInventory = async (
   try {
     inventory = personalDataInventory({
       registry: project.registry,
-      config: project.config,
+      config: recordedConfig(project),
+      ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
       // What is no law of the app is the record's to refuse.
       ...(options.law === undefined ? {} : { laws: options.law as PersonalDataInventoryLaws }),
     });
@@ -2014,7 +2030,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--law <law>",
-        "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
+        "a law to print the record of, among those the tenant is under, or the app is when no tenant is named: once for each, instead of every one",
         eachLaw,
       )
       .addOption(new Option("--json", "print it as JSON").default(false).conflicts("markdown"))
@@ -2040,7 +2056,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--law <law>",
-        "a law the export is asked under, among those bounda.personal-data.ts declares: once for each, and at least once where it declares two or more",
+        "a law the export is asked under, among those the tenant is under: once for each, and at least once where they are two or more",
         eachLaw,
       ),
   ).action(async (personId: string, options: ExportOptions) => {

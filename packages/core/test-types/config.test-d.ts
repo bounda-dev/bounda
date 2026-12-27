@@ -122,6 +122,7 @@ import {
   type ResolvedConfig,
   type StoreDefinitionOptions,
   type TenantKeyStoreDefinition,
+  type TenantLaws,
   type WithForgetLedger,
 } from "@bounda-dev/core/config";
 import { type MemoryAdapter, type MemoryOptions, memory } from "@bounda-dev/core/memory";
@@ -1007,6 +1008,42 @@ describe("runtimeText", () => {
     expectTypeOf(runtimeText).toEqualTypeOf<RuntimeTextFunction>();
     // @ts-expect-error only an error is vouched for
     runtimeText("The Worker has no binding KEEPER");
+  });
+});
+
+describe("the laws of a tenant", () => {
+  it("are given as a list or by a function of the tenant, and are the one law of an app under one", () => {
+    expectTypeOf<TenantLaws>().toEqualTypeOf<readonly ["gdpr"]>();
+    const LAWS: Readonly<Record<string, TenantLaws>> = { "acme-es": ["gdpr"] };
+    const storage = memory();
+    const forgetLedger = { store: memory() };
+    defineConfig({ storage, ports, runtime: { personalData: { forgetLedger, laws: ["gdpr"] } } });
+    defineConfig({
+      storage,
+      ports,
+      runtime: {
+        personalData: {
+          forgetLedger,
+          laws: ({ tenant }) => {
+            expectTypeOf(tenant).toEqualTypeOf<string>();
+            return LAWS[tenant];
+          },
+        },
+      },
+    });
+    defineConfig(({ tenant }) => ({
+      storage,
+      ports,
+      runtime: { personalData: { forgetLedger, laws: LAWS[tenant] } },
+    }));
+    // @ts-expect-error: a law the app does not declare
+    defineConfig({ storage, ports, runtime: { personalData: { forgetLedger, laws: ["lgpd"] } } });
+    // @ts-expect-error: at least one
+    defineConfig({ storage, ports, runtime: { personalData: { forgetLedger, laws: [] } } });
+    // The laws in force are resolved to a list whatever gave them.
+    expectTypeOf<ResolvedConfig["runtime"]["personalData"]["laws"]>().toEqualTypeOf<
+      readonly PrivacyLaw[]
+    >();
   });
 });
 

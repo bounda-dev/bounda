@@ -28,7 +28,7 @@ const refusal = (declared: readonly Law[], laws: unknown): unknown => {
 };
 
 const refused = (...names: readonly string[]) => {
-  const expected = `one or more of ${names.map((name) => `"${name}"`).join(", ")}, the laws the app is under, each once`;
+  const expected = `one or more of ${names.map((name) => `"${name}"`).join(", ")}, each once`;
   return [
     `exportPersonalData needs the laws it is asked under: ${expected}`,
     [{ path: ["laws"], message: `Expected ${expected}` }],

@@ -16,7 +16,7 @@ import type { AggregateRuntime } from "./runtime.ts";
 
 const ports = choosePorts(
   orderRegistry,
-  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr]),
+  resolveConfig({ storage: memory(), ports: { order: { notifier: "silent" } } }, [gdpr], null),
 );
 const aggregate = buildAggregates({ registry: orderRegistry, ports }).byName.order;
 if (aggregate === undefined) throw new Error("no order aggregate");

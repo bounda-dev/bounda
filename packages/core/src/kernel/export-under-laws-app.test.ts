@@ -101,11 +101,11 @@ describe("an export under one law", () => {
     await expect(app.exportPersonalData("ana", askedUnder("second"))).rejects.toMatchObject({
       name: "ValidationError",
       message:
-        'exportPersonalData needs the laws the export is asked under: one or more of "gdpr", the laws the app is under, each once',
+        'exportPersonalData needs the laws the export is asked under: one or more of "gdpr", each once',
       issues: [
         {
           path: ["laws"],
-          message: 'Expected one or more of "gdpr", the laws the app is under, each once',
+          message: 'Expected one or more of "gdpr", each once',
         },
       ],
     });
@@ -113,7 +113,7 @@ describe("an export under one law", () => {
       issues: [
         {
           path: ["laws"],
-          message: 'Expected one or more of "gdpr", the laws the app is under, each once',
+          message: 'Expected one or more of "gdpr", each once',
         },
       ],
     });
@@ -164,11 +164,11 @@ describe("an export under two laws", () => {
     const refused = {
       name: "ValidationError",
       message:
-        'exportPersonalData needs the laws the export is asked under: one or more of "gdpr", "second", the laws the app is under, each once',
+        'exportPersonalData needs the laws the export is asked under: one or more of "gdpr", "second", each once',
       issues: [
         {
           path: ["laws"],
-          message: 'Expected one or more of "gdpr", "second", the laws the app is under, each once',
+          message: 'Expected one or more of "gdpr", "second", each once',
         },
       ],
     };

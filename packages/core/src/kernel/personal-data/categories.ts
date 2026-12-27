@@ -67,6 +67,10 @@ export interface DeclaredPersonalCategory {
    */
   readonly under: Readonly<Record<string, unknown>>;
   /**
+   * The laws, by name, it claims an `erasureExemption` under.
+   */
+  readonly claiming: readonly string[];
+  /**
    * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
    * marked in it before stays under its retention and exemptions.
    */
@@ -197,6 +201,8 @@ const processedForOf = (processedFor: unknown, at: string): SpecificPurpose[] =>
   return purposes;
 };
 
+const namesOf = (laws: readonly Law[]): string => laws.map(({ name }) => name).join(" and ");
+
 // What declares it as a law's own message names it: under which law, where the app is under more
 // than one.
 const underLaw = (at: string, law: Law, laws: readonly Law[]): string =>
@@ -313,6 +319,7 @@ const declaredIn = (
       holds,
       processedFor,
       retired: retired === true,
+      claiming: laws.filter((law) => erasureExemption(law) !== undefined).map(({ name }) => name),
       under: Object.fromEntries(
         laws.map((law) => [
           law.name,
@@ -335,8 +342,13 @@ const declaredIn = (
       throw new ConfigurationError(`${underLaw(at, mixing.law, laws)} ${mixing.why}`);
     const contradicted = contradiction(laws, declared);
     if (contradicted !== null) throw new ConfigurationError(`${at} ${contradicted}`);
-    const erased = unkept({ laws, category: declared, claimed: erasureExemption });
-    if (erased !== null) throw new ConfigurationError(`${at} ${erased}`);
+    const erased = unkept(laws, declared);
+    if (erased !== null) {
+      const names = namesOf(erased.erasing);
+      throw new ConfigurationError(
+        `${at} claims an erasureExemption under ${namesOf(erased.claiming)}, while ${names} ${erased.erasing.length === 1 ? "does" : "do"} not keep it, so a forgetting erases it: declare what keeps it under ${names}, or leave erasureExemption out`,
+      );
+    }
     return declared;
   });
 };
@@ -468,6 +480,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
       holds: null,
       processedFor: [],
       retired: false,
+      claiming: [],
       under: Object.fromEntries(declaredLaws.map((law) => [law.name, law.undeclared])),
     }),
     pendsObjection: true,

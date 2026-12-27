@@ -110,7 +110,7 @@ const placed =
 const none = { versions: [], files: [] };
 
 // The app's own configuration, which a walk given the project reads none of.
-const unused = resolveConfig({ storage: memory() }, [gdpr]);
+const unused = resolveConfig({ storage: memory() }, [gdpr], null);
 
 const put = async (store: TenantKeyStore, tenant: string, held: TenantKeyRecord) => {
   expect(await store.put(tenant, held, null)).toBe(true);
@@ -1513,7 +1513,7 @@ describe("removeKeyCopiesOf without the project", () => {
   const own = (
     personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>,
     storage: Adapter = memory(),
-  ) => resolveConfig({ storage, runtime: { personalData } }, [gdpr]);
+  ) => resolveConfig({ storage, runtime: { personalData } }, [gdpr], null);
 
   it("judges a copy in a former store against the store in force, and passes over the store in force named again", async () => {
     const [old, current] = [createMemoryTenantKeyStore(), createMemoryTenantKeyStore()];
@@ -1927,7 +1927,7 @@ describe("the only record of a tenant, in stores its configuration does not name
 
 describe("moveFormerTenantKey", () => {
   const own = (personalData: NonNullable<NonNullable<Config["runtime"]>["personalData"]>) =>
-    resolveConfig({ storage: memory(), runtime: { personalData } }, [gdpr]);
+    resolveConfig({ storage: memory(), runtime: { personalData } }, [gdpr], null);
   const counting = (store: TenantKeyStore) => {
     const opened = { count: 0 };
     return {
@@ -2017,6 +2017,7 @@ describe("moveFormerTenantKey", () => {
           runtime: { personalData: { formerTenantKeys: [former.source] } },
         },
         [gdpr],
+        null,
       ),
       env,
       tenant: "acme",

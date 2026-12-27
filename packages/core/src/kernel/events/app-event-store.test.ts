@@ -102,7 +102,11 @@ describe("appStorage", () => {
       },
       readModels: {},
     } satisfies HandBuiltRegistry);
-    const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]);
+    const config = resolveConfig(
+      { storage: memory(), ports: defaultPorts(registry) },
+      [gdpr],
+      null,
+    );
     const written = await memory().createStorage();
     const held = [
       ["o-1", "OrderPlaced"],

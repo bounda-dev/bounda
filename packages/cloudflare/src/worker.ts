@@ -18,7 +18,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
-import { cloudflareStorageOf } from "./definition.ts";
+import { checkEveryStore, cloudflareStorageOf } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
@@ -72,7 +72,7 @@ export interface CreateWorkerArgs {
    * The registry the objects run, whose `bounda.audit.ts` receives the host log: each request the
    * Worker refuses before an object serves it. Left out, or without `bounda.audit.ts`, the records
    * go to `logger`. The privacy laws its `bounda.personal-data.ts` names judge where the
-   * configuration keeps the tenant key store and the forget ledger, as the objects do when they
+   * configuration keeps its stores and the key wrapper, as the objects do when they
    * start, the GDPR alone when it has no such file; without a registry, `laws` do.
    */
   readonly registry?: Registry;
@@ -214,7 +214,7 @@ const route = (pathname: string): { readonly kind: string; readonly name: string
  * its record, as `removeKeyCopies` does, moving first into the store in force the only record of
  * a tenant it holds none of. There is no authentication and no operator
  * endpoint: it is a starting point, and an app with users writes its own `fetch` over `connect`. Throws `ConfigurationError` when `registry`'s `bounda.audit.ts` does not export `onHostRejection`, when
- * `storage` is not `cloudflare()`, when the tenant key store or the forget ledger is kept where the
+ * `storage` is not `cloudflare()`, when a store or the key wrapper is kept where the
  * app's laws do not allow it, or for a `consistency` it does not know.
  */
 export const createWorker: CreateWorkerFunction = ({
@@ -228,7 +228,10 @@ export const createWorker: CreateWorkerFunction = ({
   laws: named,
 }) => {
   const laws = privacyLawsOf({ registry, laws: named });
-  const { binding } = cloudflareStorageOf(config, laws).options;
+  // Told no laws, it leaves to each object, which knows them, every store but the keys' and the
+  // ledger's: the GDPR alone may refuse what the app's laws allow, and requests need none of them.
+  const told = registry !== undefined || named !== undefined;
+  const { binding } = (told ? checkEveryStore : cloudflareStorageOf)(config, laws).options;
   checkConsistency(consistency);
   // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.
   hostLogOf({ registry, env: {}, logger });

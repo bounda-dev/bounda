@@ -430,6 +430,25 @@ export const categorizedRegistry = {
   readModels: {},
 } as unknown as Registry;
 
+/**
+ * The same customer in an app under two laws, of which the GDPR alone requires `records` kept.
+ */
+export const twoLawsRegistry = {
+  ...categorizedRegistry,
+  personalData: {
+    laws: ["gdpr", "lgpd"],
+    automatedDecisions: {},
+    categories: {
+      contact: { basis: "consent", retention: "1y", ...said },
+      records: {
+        basis: { gdpr: "legal-obligation", otherwise: "contract" },
+        retention: "6y",
+        ...said,
+      },
+    },
+  },
+} as unknown as Registry;
+
 const placeOrder = quietRegistry.aggregates.order.commands.placeOrder.module.handler;
 
 /**

@@ -12,8 +12,10 @@ export interface CheckLocationsArgs {
   readonly tenantKeys: TenantKeySource | undefined;
   readonly forgetLedger: ForgetLedgerSource | undefined;
   readonly keyWrapper: KeyWrapperDefinition | undefined;
-  // The laws the app is under, each judging every store's placement.
+  // The laws the app declares, which every safeguard is read under, and those of them the tenant is
+  // under, each judging every store's placement.
   readonly laws: readonly Law[];
+  readonly active: readonly Law[];
 }
 
 export interface CheckLocationsFunction {
@@ -49,6 +51,7 @@ export const checkLocations: CheckLocationsFunction = ({
   forgetLedger,
   keyWrapper,
   laws,
+  active,
 }) => {
   const where = checkStorageLocation(storage);
   const kept: Kept[] = [
@@ -86,5 +89,7 @@ export const checkLocations: CheckLocationsFunction = ({
           },
         ]),
   ];
-  for (const { path, holder, fix } of kept) judgePlacement({ path, holder, where, fix, laws });
+  for (const { path, holder, fix } of kept) {
+    judgePlacement({ path, holder, where, fix, laws, active });
+  }
 };
