@@ -29,6 +29,11 @@ under.
 - Deciding that a ground of 17(1) applies.
 - What the app writes outside the store, its logs among them.
 - Data in fields you did not mark.
+- [Ids that belong to one person each](/personal-data/marking/#whose-id-it-is). Two persons who share one
+  are erased together.
+- The [person's own id](/reference/limitations/#a-persons-id-after-a-forgetting), which stays, so it must
+  say nothing about them. The records of the [access
+  log](/personal-data/access-log/#records-that-name-a-person) hold it too.
 - The [ids of who acted](/concepts/ids-causation-and-correlation/#who-acts) in the metadata of
   events, which stay.
 - Telling other controllers, when the app made the data public, 17(2). No port declaration covers
@@ -68,7 +73,9 @@ necessary:
 
 - **On `consent`, nothing is kept.** Withdrawing it leaves no basis to keep anything on, 17(1)(b).
   `erasureExemption` on it does not compile.
-- **Legal claims over other data** are yours: do not call `forget`, or do not name the category.
+- **Legal claims over other data** are yours: do not call `forget`, or do not name the category. The
+  [retention](/personal-data/retention/#data-you-need-for-a-claim-of-your-own) still forgets it when it
+  ends, so copy what an open claim needs before then.
 - **After an [upheld objection](/reference/gdpr/rights/#objection-article-21)** less is kept. 17(3)
   spares data from erasure, and does not allow processing what the person objected to.
 - **The person is told.** The export's `rights` leave the category out of erasure. The export and

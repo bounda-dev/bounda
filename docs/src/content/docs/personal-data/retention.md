@@ -24,7 +24,8 @@ aggregate, because a person's events span aggregates: a customer who places an o
 a customer, whatever aggregate the order is.
 
 Activity is an event of the app's aggregates that names the person, by its field marked `person`
-or its aggregate's id, as the [export](/personal-data/exporting/) finds them. The runtime's own
+or its aggregate's id, as the [export](/personal-data/exporting/) finds them. [Which events
+count](#what-counts-as-activity) is worth a look before you choose a retention. The runtime's own
 events on `bounda:<personId>` are not activity: restricting or lifting a restriction does not
 start the clock again, and neither does forgetting, which the runtime records instead. A person
 active again after being forgotten starts a new clock from that activity; their old events stay
@@ -61,6 +62,59 @@ sweep in that instance instead, for as long and growing the same way.
 A host without a polling worker learns of it from `app.nextDueAt()`, which names the earliest
 retention deadline with the scheduled commands, so a [Durable Object](/adapters/cloudflare/)
 arms its alarm for it.
+
+### What counts as activity
+
+What an event says of the person decides it, never who caused it:
+
+| Event | Starts the clock again |
+| --- | --- |
+| It has a field marked `person`, or a field marked `personal` that holds a value | Yes, though the person did nothing: a monthly statement, a correction by your staff, an import |
+| It marks neither, as a `LoggedIn` with an empty payload | No, even on the person's own aggregate |
+
+So a dormant customer who gets a statement every month never expires, and one who only logs in may
+expire while they still use the app. To make the second count, give the event a field marked
+[`person`](/personal-data/marking/) that holds their id.
+
+To choose yourself what counts, let a process forget them instead. It moves a
+[deadline](/guides/deadlines-and-delays/#deadlines) at each event you take for activity, and ignores
+the rest:
+
+```ts
+// app/domain/customer/processes/dormancy/index.ts
+import type { Process } from "./+types/index";
+
+export const config = ({ events }: Process.ConfigArgs) => ({
+  startedBy: [events.customer.CustomerRegistered],
+  timeout: "36500d",
+});
+
+export const state = ({ z, deadline }: Process.StateArgs) => z.object({ dormant: deadline() });
+```
+
+```ts
+// on-customer-registered.ts, and the same in on-logged-in.ts
+import type { Process } from "./+types/on-customer-registered";
+
+export const handler = ({ after }: Process.HandlerArgs) => ({ dormant: after("730d") });
+```
+
+```ts
+// at-dormant.ts
+import type { Process } from "./+types/at-dormant";
+
+export const handler = async ({ aggregateId, forget }: Process.DeadlineArgs) => {
+  await forget(aggregateId);
+  return { dormant: null };
+};
+```
+
+`timeout` is how long the process itself lives, so it is longer than anyone stays a customer. Left
+out, the process ends after [seven days](/reference/configuration/runtime/#processestimeout) and its
+deadline never runs.
+
+Leave `runtime.personalData.retention` out, or longer than the deadline. A declared category still has
+its own retention, counted from any activity.
 
 ## End of purpose
 
@@ -122,3 +176,32 @@ go on being forgotten when their own retention ends:
 | --- | --- | --- |
 | A category | of that category, or of them as a whole | Once no restriction covers it, whatever others remain |
 | The app's, which forgets the person as a whole | of any category, or of them as a whole | Once none remains |
+
+### Data that expires on a date of its own
+
+A retention counts from the person's last activity, for everything a category holds of them at once.
+It does not age each record. With `invoices` kept `6y`, the invoice of ten years ago is still there
+while its customer keeps buying, though the law that asked for it no longer does.
+
+When each record has to go by its own date, keep its personal data out of the events, behind a
+[port](/guides/calling-the-outside-world/):
+
+- The port's store holds the document with its date, and deletes it when the date comes.
+- The event holds the document's id.
+- Export and erasure do not reach that store by themselves. Declare the port among the
+  [recipients](/personal-data/recipients/) when it receives their data, so it is told of a forgetting,
+  and add what it holds to the person's export.
+
+### Data you need for a claim of your own
+
+The retention does not know that you are in a dispute with someone. When it ends, their data goes,
+though article 17(3)(e) of the GDPR would let you keep it for your claim.
+
+- **For the claims that may come**, choose a retention that covers the time you have to bring or answer
+  one, counted from the person's last activity.
+- **For one already open**, copy what it needs to the file of the case, in a store of its own, before
+  the retention ends.
+
+`restrict` with `legal-claims` does hold the retention, but it is not made for this. Its ground,
+18(1)(c), is a claim of the person's. It refuses the commands that touch them, and tells their
+recipients.
