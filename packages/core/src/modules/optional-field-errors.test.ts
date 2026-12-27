@@ -593,7 +593,7 @@ describe("what .bounda/types.ts says of a field a law lets a declaration leave o
     ]);
     // `weighed` among those that compile: a law left out reads no basis, not another law's.
     const compiling = ["unnamed", "named", "leftUnderOne", "leftUnderTwo", "british"];
-    expect(refusedIn("checked.ts").sort()).toEqual(
+    expect([...refusedIn("checked.ts")].sort()).toEqual(
       Object.keys(CHECKED)
         .filter((name) => !compiling.includes(name))
         .sort(),
@@ -724,7 +724,7 @@ describe("what .bounda/types.ts says of a basis and a condition asked by what is
   });
 
   it("refuses nothing else, and gives the law no basis it does not read", () => {
-    expect(refusedIn("held.ts").sort()).toEqual(
+    expect([...refusedIn("held.ts")].sort()).toEqual(
       Object.keys(HELD)
         .filter((name) => !HELD_COMPILING.includes(name))
         .sort(),

@@ -1388,14 +1388,19 @@ type GroundFaultOf<Module, Name extends string, Decision> = Decision extends {
     ? `bounda.personal-data.ts: automated decision "${Name}" gives its ground, which no law the app is under has: leave ground out`
     : AskingGround<LawsOf<Module>, OnSpecialIn<Module, Decision>> extends infer Asking extends
           readonly PrivacyLaw[]
-      ? PerLawFault<
-          `bounda.personal-data.ts: automated decision "${Name}"`,
-          "ground",
-          Ground,
-          LawsOf<Module>,
-          Asking extends Having<LawsOf<Module>, "ground"> ? "has no ground of its own" : NoGround,
-          Asking
-        >
+      ? Asking extends readonly []
+        ? // Under one law, that law's own rules say it.
+          LawsOf<Module> extends readonly [PrivacyLaw]
+          ? never
+          : `bounda.personal-data.ts: automated decision "${Name}" gives its ground, while it decides on no special categories of data, which alone need one under the laws the app is under: leave ground out`
+        : PerLawFault<
+            `bounda.personal-data.ts: automated decision "${Name}"`,
+            "ground",
+            Ground,
+            LawsOf<Module>,
+            Asking extends Having<LawsOf<Module>, "ground"> ? "has no ground of its own" : NoGround,
+            Asking
+          >
       : never
   : never;
 

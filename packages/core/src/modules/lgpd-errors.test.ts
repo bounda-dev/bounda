@@ -22,6 +22,8 @@ const brazilian = (category: string, decision?: string) =>
   declaration('"lgpd"', category, decision);
 const both = (category: string, decision?: string) =>
   declaration('"gdpr", "lgpd"', category, decision);
+const british = (category: string, decision?: string) =>
+  declaration('"uk-gdpr", "lgpd"', category, decision);
 const four = (category: string) => declaration('"gdpr", "uk-gdpr", "fadp", "lgpd"', category);
 
 const CLAIMS = 'special: { condition: "legal-claims" }';
@@ -30,6 +32,7 @@ const VOICE_ON_CLAIMS = 'special: { lgpd: { condition: "legal-claims" } }';
 
 const CATEGORY = 'bounda.personal-data.ts: category "used"';
 const DECISION = 'bounda.personal-data.ts: automated decision "scoring"';
+const UNGROUNDED = `${DECISION} gives its ground, while it decides on no special categories of data, which alone need one under the laws the app is under: leave ground out`;
 // As far as the compiler prints it.
 const UNKNOWN =
   "bounda.personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, without holds, the kinds of data it contains, or naming one there Bounda does not know, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an e...";
@@ -137,6 +140,25 @@ const CASES: Readonly<Record<string, readonly [declaration: string, says: string
   ],
   "beside the GDPR, a ground, which it alone reads": [
     both(`basis: "contract"; ${PLAIN}`, 'ground: { gdpr: "law" }'),
+    true,
+  ],
+  "beside the UK GDPR, a ground on no special data, which neither asks for": [
+    british(`basis: "contract"; ${PLAIN}`, 'ground: "contract"'),
+    UNGROUNDED,
+  ],
+  "beside the UK GDPR, such a ground under its name": [
+    british(`basis: "contract"; ${PLAIN}`, 'ground: { "uk-gdpr": "contract" }'),
+    UNGROUNDED,
+  ],
+  "beside the UK GDPR, a decision on no special data without one": [
+    british(`basis: "contract"; ${PLAIN}`, 'measures: "A person reviews it"'),
+    true,
+  ],
+  "beside the UK GDPR, a ground on special data": [
+    british(
+      `basis: "consent"; ${HEALTH}; special: { condition: "explicit-consent" }`,
+      'ground: { "uk-gdpr": "explicit-consent" }; measures: "A person reviews it"',
+    ),
     true,
   ],
   "what the GDPR requires kept and lgpd ends": [

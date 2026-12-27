@@ -119,13 +119,16 @@ What is sensitive (article 5(II)) follows from what the category
 | `legal-obligation` | II(a) | An obligation of Brazilian law |
 | `public-policy` | II(b) | The public administration alone |
 | `research-body` | II(c) | A study by a research body |
-| `legal-claims` | II(d) | |
+| `legal-claims` | II(d) | Exercising rights, those of a contract included |
 | `vital-interests` | II(e) | |
 | `health-care` | II(f) | Health professionals, health services and health authorities alone |
 | `authentication-fraud-prevention` | II(g) | Identifying the person in an electronic system |
 
 - **The condition takes the place of the basis.** `lgpd` reads no `basis` beside it: in an app under it
   alone, or given to `lgpd` by its name, one is refused. One given alone is the other laws'.
+- **No condition names a contract with the person but `legal-claims`**, for exercising the rights it
+  gives. It [keeps the category past a forgetting](#what-a-forgetting-keeps), so give it only to what
+  those rights need, and `explicit-consent` to the rest.
 - **It is asked for what this law calls sensitive.** For a category of `biometric-not-identifying`, no
   other law asks for one: `special: { lgpd: { condition: "explicit-consent" } }`.
 - **Criminal data has no rules of its own**, so there is no `criminal`: it has a basis, as ordinary
@@ -164,7 +167,7 @@ be](/personal-data/categories/#what-rests-on-a-rule-of-one-law), unless one requ
 | --- | --- |
 | `legal-obligation` | Kept |
 | `public-task` | Erased, unless what it gives `lgpd` keeps it, such as `public-policy` |
-| Special data on `legal-claims` | Kept while it is on `legal-claims` for `lgpd` too |
+| Special data on `legal-claims` | Kept while its condition for `lgpd` keeps it, as `legal-claims` does |
 | Special data on `public-health` | Erased, unless its condition for `lgpd` keeps it |
 | A claim of `public-health` | The app does not start until its condition for `lgpd` keeps it, or the claim goes |
 | A claim of `archiving-research-or-statistics` | The app does not start until `lgpd` claims `research-body` or keeps it otherwise, or the claim goes |
@@ -236,7 +239,8 @@ recipient in France is a transfer here, `adequacy` with its `country`, and so is
 `storage` is in `"de"`.
 
 A store in an area, `"eu"`, `"eea"` or `"global"`, does not say in which country it is: its `country` is
-`null` and the record names the area. Give the country as its `location` where you know it.
+`null` and the record names the area, and one in `"eea"` while `storage` is in `"eu"` tells no
+transfer. Give the country as its `location` where you know it.
 
 Bounda measures every store against `storage`, as under the other laws, so it does not call `storage`
 itself a transfer. When it is outside Brazil, the record says where it is, and the export does not:
