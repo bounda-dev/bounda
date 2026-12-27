@@ -33,7 +33,6 @@ const INERT = [
   /^\.github\/(?!scripts\/)/,
   /^[^/]+\.md$/,
   /^LICENSE$/,
-  /^renovate\.json$/,
   /^\.git(ignore|attributes)$/,
 ];
 
