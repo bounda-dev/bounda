@@ -42,10 +42,6 @@
       ]
     },
     {
-      "groupName": "stryker",
-      "matchPackageNames": ["@stryker-mutator/**"]
-    },
-    {
       "groupName": "opentelemetry",
       "matchPackageNames": ["@opentelemetry/**"]
     },
@@ -69,6 +65,13 @@
       "groupSlug": "pre-1-minors",
       "automerge": false,
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Patched in pnpm-workspace.yaml (patchedDependencies): no new version installs until its patch is made again by hand, so it waits in a pull request of its own, after the rules that group by update type because the last one wins.",
+      "matchPackageNames": ["@stryker-mutator/**"],
+      "groupName": "stryker",
+      "groupSlug": "stryker",
+      "automerge": false
     },
     {
       "description": "Peer ranges and engines are the support contract of the published packages: widened or raised by hand, never pinned or bumped.",

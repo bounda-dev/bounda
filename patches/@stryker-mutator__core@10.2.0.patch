@@ -1,5 +1,5 @@
 diff --git a/dist/src/reporters/mutation-test-report-helper.js b/dist/src/reporters/mutation-test-report-helper.js
-index a192b93286cd9f6ad9ac3e93505ec3546a2f6c0c..6db8c6612c3cf9d6d5fddc3f9f19917ee19f2a17 100644
+index e611c11d20acab5f244ca29f87817de48e550e7b..d638917410a7c3b54a9f0c0d97851b8ed7823140 100644
 --- a/dist/src/reporters/mutation-test-report-helper.js
 +++ b/dist/src/reporters/mutation-test-report-helper.js
 @@ -128,7 +128,7 @@ export class MutationTestReportHelper {

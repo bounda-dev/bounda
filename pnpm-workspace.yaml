@@ -20,8 +20,8 @@ catalog:
   "@react-router/dev": 8.5.4
   "@react-router/node": 8.5.4
   "@react-router/serve": 8.5.4
-  "@stryker-mutator/core": 10.1.1
-  "@stryker-mutator/vitest-runner": 10.1.1
+  "@stryker-mutator/core": 10.2.0
+  "@stryker-mutator/vitest-runner": 10.2.0
   "@testcontainers/postgresql": 12.2.2
   "@types/node": 26.6.12
   "@types/react": 19.3.3
@@ -78,5 +78,6 @@ patchedDependencies:
   # Stryker writes its incremental file indented, as one string, and `core`'s grew past the longest
   # string Node takes (2^29 - 24 characters): the run tested its mutants, then died writing them.
   # The patch writes it without indentation. An upgrade of Stryker needs the patch made again for
-  # its version, unless it writes the file so itself: pnpm refuses a patch no package takes.
-  "@stryker-mutator/core@10.1.1": patches/@stryker-mutator__core@10.1.1.patch
+  # its version, unless it writes the file so itself: pnpm refuses a patch no package takes, so
+  # `renovate.json` gives every package patched here a pull request of its own.
+  "@stryker-mutator/core@10.2.0": patches/@stryker-mutator__core@10.2.0.patch
