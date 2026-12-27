@@ -777,6 +777,54 @@ describe("a copy from before the moves the database made since, on SQLite (node:
       expect(copy).toEqual(live);
     });
 
+    // What waits of the second person's keeps the old category standing, linked to the new one.
+    it.each([true, false])(
+      "destroys it too while what another person gave later waits there, recorded: %s",
+      async (recorded) => {
+        const { adapter, copy } = files();
+        const deploy = deployment();
+        let live = await deploy(adapter, shapeIn("invoices"));
+        await live.order("c-1");
+        await live.pass(1000);
+        await live.order("c-2");
+        if (recorded) await live.pass(0.01);
+        const before = copy();
+        await live.forget("c-1");
+        await live.pass(1400);
+        await live.app.stop();
+        live = await deploy(adapter, shapeIn("default"));
+        await live.pass(0.01);
+        const seen = async ({ held, exports, asked }: Awaited<ReturnType<typeof deploy>>) => ({
+          address: (await held("c-1")).address,
+          read: await exports("the address", "c-1"),
+          other: (await held("c-2")).address,
+          asks: await asked(),
+        });
+        const ofLive = await seen(live);
+        await live.app.stop();
+        const restored = await deploy(before, shapeIn("default"));
+        await restored.pass(0.01);
+        expect(ofLive).toEqual({
+          address: null,
+          read: false,
+          other: "invoices",
+          asks: ["invoices->default"],
+        });
+        expect(await seen(restored)).toEqual(ofLive);
+      },
+    );
+
+    it("destroys what nobody asked to forget, in a copy from before its retention recorded it", async () => {
+      const { live, copy } = await restoredAfter({
+        from: "invoices",
+        forgets: [],
+        recorded: false,
+        days: 2300,
+      });
+      expect(live).toEqual({ address: null, read: false, asks: [] });
+      expect(copy).toEqual(live);
+    });
+
     it("goes on asking about what was within its days as its field moved", async () => {
       const { live, copy } = await restoredAfter({
         from: "invoices",

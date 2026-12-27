@@ -669,7 +669,6 @@ const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): voi
 
 const reconcile = (draft: Draft): void => {
   const { db, ledger } = draft;
-  const expired = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
@@ -688,13 +687,11 @@ const reconcile = (draft: Draft): void => {
         } else if (only === null) {
           if (idle(draft, person, at)) {
             forgetAgain(draft, asked);
-            expired.add(person);
           }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
           if (due.length > 0 || reached((key) => ended(draft, key, at))) {
             forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) });
-            expired.add(person);
           }
         }
         break;
@@ -715,9 +712,6 @@ const reconcile = (draft: Draft): void => {
     }
   }
   db.applied = ledger.length;
-  if (db.restrictions.some(({ person }) => expired.has(person))) {
-    draft.defects.add("PD24");
-  }
 };
 
 // A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is

@@ -747,29 +747,23 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       }
       return false;
     };
-    const waits = async (
-      record: HeldRecord,
+    const waits = (
+      { position, schemaVersion }: HeldRecord,
       id: string,
-      value: PlacedValue,
+      { history, into }: PlacedValue,
       asked: string | undefined,
-    ): Promise<boolean> => {
-      const { position, schemaVersion } = record;
-      const { history, into } = value;
-      if (asked === undefined) {
-        return acceptedFieldOf(declaration, id)?.categories.slice(0, -1).includes(into) ?? false;
-      }
-      return (
-        leftWaiting({
-          declaration: declaration as AcceptedDeclaration,
-          categories: declared.categories,
-          field: history,
-          from: into,
-          position,
-          schemaVersion,
-          asked,
-        }) && !(await endedOnItsWay(record, value, asked))
-      );
-    };
+    ): boolean =>
+      asked === undefined
+        ? (acceptedFieldOf(declaration, id)?.categories.slice(0, -1).includes(into) ?? false)
+        : leftWaiting({
+            declaration: declaration as AcceptedDeclaration,
+            categories: declared.categories,
+            field: history,
+            from: into,
+            position,
+            schemaVersion,
+            asked,
+          });
     const tell = async (
       record: HeldRecord,
       id: string,
@@ -787,8 +781,9 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       });
       if (since !== into && field.categories.slice(0, -1).includes(since)) {
         onward.set(id, (onward.get(id) ?? new Map()).set(into, since));
-      } else if (await waits(record, id, value, asked)) leave(id, into);
-      else if (!whereaboutsOf(field).has(into)) {
+      } else if (waits(record, id, value, asked) && !(await endedOnItsWay(record, value, asked))) {
+        leave(id, into);
+      } else if (!whereaboutsOf(field).has(into)) {
         behind.set(id, (behind.get(id) ?? new Set()).add(into));
       }
     };
@@ -828,7 +823,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
             into: markedIn({ categories }) as string,
           });
           const destroyed = sparing(value.value, other.into) && !keeps(other.into);
-          if (asks && !destroyed && (await waits(record, idOf(other), other, then?.asked))) {
+          if (asks && !destroyed && waits(record, idOf(other), other, then?.asked)) {
             leave(idOf(other), into);
           }
         }

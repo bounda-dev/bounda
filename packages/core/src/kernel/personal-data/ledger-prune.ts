@@ -338,6 +338,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     categories: rules.categories,
     retentionDue,
     clock: { now: () => now },
+    batchSize: rules.batchSize,
     reaches: createReaches({ ...rules, retentionDue }),
   });
   if ((await due(storage)) === null) return false;

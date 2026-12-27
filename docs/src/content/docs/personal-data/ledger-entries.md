@@ -62,8 +62,8 @@ Committing an entry again forgets what that forgetting asked for, and no more:
 - a withdrawn consent again, never the person as a whole;
 - not what an [erasure exemption](/personal-data/categories/) kept, such as invoices a legal
   obligation keeps, while their retention runs;
-- nothing, for a forgetting that only ended what an earlier one had kept: the retention ends it
-  again on its own.
+- the data it names alone, for a retention's end of what an earlier forgetting had kept, even once
+  the person was restricted: the database held it no more by then.
 
 ### An entry that stands for another
 

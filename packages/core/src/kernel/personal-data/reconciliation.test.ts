@@ -1975,6 +1975,16 @@ describe("coverageOf", () => {
     expect(coverageOf({ categories: ["gone"] }, NO_CATEGORIES, KEEPING)).toBeNull();
     expect(coverageOf({ categories: [] }, NO_CATEGORIES, KEEPING)).toBeNull();
   });
+
+  it("covers the keys a retention's end of what an earlier forgetting kept names", () => {
+    const ended = { categories: [], fingerprints: ["kept"] };
+    expect(coverageOf({ ...ended, reason: "retention" }, NO_CATEGORIES, KEEPING)?.scope).toEqual({
+      kind: "keys",
+      fingerprints: ["kept"],
+    });
+    expect(coverageOf({ ...ended, reason: "requested" }, NO_CATEGORIES, KEEPING)).toBeNull();
+    expect(coverageOf({ categories: [], reason: "retention" }, NO_CATEGORIES, KEEPING)).toBeNull();
+  });
 });
 
 describe("dueKeysOf", () => {
@@ -2010,6 +2020,7 @@ describe("dueKeysOf", () => {
         retentionDue: async (_, __, ___, keys) =>
           keys?.every(({ key }) => key.fingerprint === testPersonalKey("old").fingerprint) ?? false,
         clock: createFixedClock(NOW),
+        batchSize: 10,
         reaches: async (stores, person, _, covers) =>
           (await stores.personalKeys.list(person)).some(
             (key) => key.category === reachedUnder && covers({ ...key, category: "offers" }),
@@ -2082,9 +2093,14 @@ describe("dueKeysOf", () => {
       return {
         alone,
         due: () =>
-          dueKeysOf({ entry: told, categories, retentionDue: async () => true, clock, reaches })(
-            storage,
-          ),
+          dueKeysOf({
+            entry: told,
+            categories,
+            retentionDue: async () => true,
+            clock,
+            batchSize: 10,
+            reaches,
+          })(storage),
         forget: () =>
           forgetAgain({
             recipients: NO_RECIPIENTS,
@@ -2129,6 +2145,7 @@ describe("dueKeysOf", () => {
           return true;
         },
         clock: createFixedClock(NOW),
+        batchSize: 10,
       })(storage);
       expect(asked).toEqual([judgedAt]);
     }

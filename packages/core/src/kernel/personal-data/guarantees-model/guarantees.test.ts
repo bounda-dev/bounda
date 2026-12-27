@@ -1066,6 +1066,18 @@ const PINNED: readonly Pinned[] = [
       deploy({ contact: { retention: "30d" } }, "contact"),
     ],
   },
+  {
+    name: "what a law no longer kept is not back with a copy, the person restricted since",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      forget(),
+      { do: "backUp" },
+      wait(2200),
+      { do: "restrict", who: "ana", only: null },
+      { do: "restore" },
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
@@ -1130,19 +1142,6 @@ const DEFECTS: readonly PinnedDefect[] = [
     defect: "PD19",
     name: "a field that gathers what was kept and what was given since keeps the latter",
     steps: [by("invoice"), forget(), wait(400), by("invoice"), wait(1900)],
-  },
-  {
-    defect: "PD24",
-    name: "what a law no longer kept is not back with a copy, the person restricted since",
-    adapters: ["sqlite"],
-    steps: [
-      by("invoice"),
-      forget(),
-      { do: "backUp" },
-      wait(2200),
-      { do: "restrict", who: "ana", only: null },
-      { do: "restore" },
-    ],
   },
 ];
 
