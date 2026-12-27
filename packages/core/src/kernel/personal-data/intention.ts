@@ -248,7 +248,7 @@ export const askedIn: AskedInFunction = async (store, personId) => {
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
 // fingerprint, so a retention's comes back as the categories it ended, and none for the keys an
-// earlier forgetting retained, which the retention ends again on its own.
+// earlier forgetting retained, which is applied again to the keys it names.
 const askedFor = (
   scope: ForgetScope,
   covered: readonly HeldPersonalKey[],

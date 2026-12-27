@@ -547,6 +547,24 @@ const leftWaiting = (draft: Draft, from: Category, at: number): boolean => {
   return place.address.slice(0, -1).includes(category);
 };
 
+// Whether an address in `into` at `at` was past its days in the category it was in at one of the moves
+// since: the database had ended it by then, so nobody was asked about it. A rule accepted again since
+// tells nothing of then.
+const endedOnItsWay = (draft: Draft, { value, from, into }: Placed, at: number): boolean => {
+  const { ruled } = draft.db.accepted as Accepted;
+  const { last } = draft.db.activity[value.person];
+  const active = from.keptBy === null ? last : from.lastActive;
+  if (active === null) return false;
+  let category = into;
+  for (const { address, since } of everyPlace(draft.db.accepted)) {
+    if (since <= at || address.includes(category)) continue;
+    const days = ruled[category] <= since ? kept(draft, category, active, since - 1) : Infinity;
+    if (!restricted(draft, value.person, category) && days <= since) return true;
+    category = address.at(-1) as Category;
+  }
+  return false;
+};
+
 // Where a move that waits had taken an address in `from` at `since`, `null` when it waits nowhere else.
 const broughtTo = (draft: Draft, from: Category, since: number): Category | null => {
   const { accepted } = draft.db;
@@ -558,7 +576,8 @@ const broughtTo = (draft: Draft, from: Category, since: number): Category | null
 // `at`, which an entry reached whatever keys it names.
 const place = (draft: Draft, person: Person, at?: number): readonly number[] => {
   const placed = placesOf(draft, person, at);
-  for (const { value, from, into } of placed) {
+  for (const one of placed) {
+    const { value, from, into } = one;
     const { accepted } = draft.db;
     if (
       at !== undefined &&
@@ -566,7 +585,8 @@ const place = (draft: Draft, person: Person, at?: number): readonly number[] => 
       into !== draft.declared.address &&
       accepted?.address?.includes(into) === false &&
       broughtTo(draft, into, at) === null &&
-      leftWaiting(draft, into, at)
+      leftWaiting(draft, into, at) &&
+      !endedOnItsWay(draft, one, at)
     ) {
       draft.db.accepted = { ...accepted, address: [into, ...accepted.address] };
     }
@@ -649,7 +669,6 @@ const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): voi
 
 const reconcile = (draft: Draft): void => {
   const { db, ledger } = draft;
-  const expired = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
@@ -668,13 +687,11 @@ const reconcile = (draft: Draft): void => {
         } else if (only === null) {
           if (idle(draft, person, at)) {
             forgetAgain(draft, asked);
-            expired.add(person);
           }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
           if (due.length > 0 || reached((key) => ended(draft, key, at))) {
             forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) });
-            expired.add(person);
           }
         }
         break;
@@ -695,9 +712,6 @@ const reconcile = (draft: Draft): void => {
     }
   }
   db.applied = ledger.length;
-  if (db.restrictions.some(({ person }) => expired.has(person))) {
-    draft.defects.add("PD24");
-  }
 };
 
 // A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is

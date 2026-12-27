@@ -247,10 +247,7 @@ export type Defect =
   // a restriction holds that key past what destroyed the rest. The same for one made of an event that
   // holds both in the category, once a field moved there. Its steps are taken, and such a field is
   // let read either.
-  | "PD19"
-  // A copy from before a retention ended brings back what it destroyed, for as long as a restriction
-  // given since lasts.
-  | "PD24";
+  "PD19";
 
 export interface State {
   readonly declared: Declaration;

@@ -162,7 +162,8 @@ what had moved by then stays. A field renamed to a name another value had in an 
 that swap theirs, is found by the name it is stored under, so let the worker rewrite its events before
 you move it: until then, forgetting the old category takes it along. What one keeps in a category the
 field left since for one that keeps less waits there for you, as before the restore, unless you had
-accepted that move.
+accepted that move, or its retention had ended there by the time of the move: the database held it no
+more, so the copy destroys it without asking.
 
 A [remembered answer](/personal-data/forgetting/#remembered-answers) sealed under the earlier
 marks, which may quote it, is erased, and a snapshot of its stream is dropped and folded again. A

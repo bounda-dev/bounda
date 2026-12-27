@@ -1830,6 +1830,44 @@ describe("the retention and the forget ledger", () => {
     expect(await due(reaching, "c-1", clock.now(), null)).toBe(true);
   });
 
+  it("says a key a forgetting kept is due whatever activity its records lack, not one in force beside it", async () => {
+    const { record, touch, advance, clock, storage } = await setUp();
+    const due = retentionDueOf({
+      categories: categoriesOf(null, {
+        laws: ["gdpr"],
+        automatedDecisions: {},
+        categories: {
+          profile: {
+            basis: "consent",
+            retention: "30d",
+            purposes: ["Serve the person"],
+            holds: ["identifiers"],
+            sources: ["data-subject"],
+          },
+        },
+      }),
+      batchSize: 2,
+    });
+    const kept = await storage.personalKeys.add("c-1", "profile", testPersonalKey("1"));
+    await touch("c-1");
+    await record();
+    await storage.personalKeys.retain("c-1", kept.fingerprint, {
+      since: clock.now().toISOString(),
+      lastActiveAt: day(1),
+    });
+    await storage.personalKeys.add("c-1", "profile", testPersonalKey("2"));
+    advance(40);
+    await touch("c-1");
+    const keys = (await storage.personalKeys.list("c-1")).map((key) => ({
+      ...key,
+      lastActiveAt: day(1),
+    }));
+    const isDue = (which: typeof keys) => due(storage, "c-1", clock.now(), which);
+    expect(await isDue(keys.filter(({ retainedSince }) => retainedSince !== null))).toBe(true);
+    expect(await isDue(keys.filter(({ retainedSince }) => retainedSince === null))).toBe(false);
+    expect(await isDue(keys)).toBe(false);
+  });
+
   it("says keys are due as their category's retention would forget them now, every one of them", async () => {
     const { record, touch, advance, clock, storage } = await setUp(undefined, {
       retentionMs: null,

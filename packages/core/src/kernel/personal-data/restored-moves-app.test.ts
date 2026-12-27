@@ -724,6 +724,119 @@ describe("a copy from before the moves the database made since, on SQLite (node:
     });
   });
 
+  describe("restored once what a forgetting kept ended before its field moved", () => {
+    // `default` keeps for ever, so what waits to go there is never past its days.
+    const shapeIn = (category: string): Shape => ({
+      fields: { email: "contact", address: category as Category },
+    });
+    interface Kept {
+      readonly from: Category;
+      // Where the field moved, with nothing to ask, before those days passed.
+      readonly through?: Category;
+      readonly forgets: readonly (readonly Category[])[];
+      // Whether the backup came once the retention had recorded the order.
+      readonly recorded: boolean;
+      readonly days: number;
+    }
+    const restoredAfter = async (kept: Kept) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      let live = await deploy(adapter, shapeIn(kept.from));
+      await live.order();
+      if (kept.recorded) await live.pass(0.01);
+      const before = copy();
+      for (const categories of kept.forgets) await live.forget("c-1", ...categories);
+      await live.pass(0.01);
+      for (const category of [kept.through ?? kept.from, "default"]) {
+        await live.app.stop();
+        live = await deploy(adapter, shapeIn(category));
+        await live.pass(0.01);
+        if (category !== "default") await live.pass(kept.days);
+      }
+      const seen = async ({ held, exports, asked }: Awaited<ReturnType<typeof deploy>>) => ({
+        address: (await held()).address,
+        read: await exports("the address"),
+        asks: await asked(),
+      });
+      const ofLive = await seen(live);
+      await live.app.stop();
+      const restored = await deploy(before, shapeIn("default"));
+      await restored.pass(0.01);
+      return { live: ofLive, copy: await seen(restored) };
+    };
+
+    it.each<Kept>([
+      { from: "invoices", forgets: [[]], recorded: true, days: 2300 },
+      { from: "invoices", forgets: [[]], recorded: false, days: 2300 },
+      { from: "invoices", forgets: [["contact"], ["invoices"]], recorded: false, days: 2300 },
+      { from: "receipts", through: "archive", forgets: [[]], recorded: true, days: 3700 },
+      { from: "receipts", through: "archive", forgets: [[]], recorded: false, days: 3700 },
+    ])("destroys it in the copy too, and asks nobody about it, %j", async (kept) => {
+      const { live, copy } = await restoredAfter(kept);
+      expect(live).toEqual({ address: null, read: false, asks: [] });
+      expect(copy).toEqual(live);
+    });
+
+    // What waits of the second person's keeps the old category standing, linked to the new one.
+    it.each([true, false])(
+      "destroys it too while what another person gave later waits there, recorded: %s",
+      async (recorded) => {
+        const { adapter, copy } = files();
+        const deploy = deployment();
+        let live = await deploy(adapter, shapeIn("invoices"));
+        await live.order("c-1");
+        await live.pass(1000);
+        await live.order("c-2");
+        if (recorded) await live.pass(0.01);
+        const before = copy();
+        await live.forget("c-1");
+        await live.pass(1400);
+        await live.app.stop();
+        live = await deploy(adapter, shapeIn("default"));
+        await live.pass(0.01);
+        const seen = async ({ held, exports, asked }: Awaited<ReturnType<typeof deploy>>) => ({
+          address: (await held("c-1")).address,
+          read: await exports("the address", "c-1"),
+          other: (await held("c-2")).address,
+          asks: await asked(),
+        });
+        const ofLive = await seen(live);
+        await live.app.stop();
+        const restored = await deploy(before, shapeIn("default"));
+        await restored.pass(0.01);
+        expect(ofLive).toEqual({
+          address: null,
+          read: false,
+          other: "invoices",
+          asks: ["invoices->default"],
+        });
+        expect(await seen(restored)).toEqual(ofLive);
+      },
+    );
+
+    it("destroys what nobody asked to forget, in a copy from before its retention recorded it", async () => {
+      const { live, copy } = await restoredAfter({
+        from: "invoices",
+        forgets: [],
+        recorded: false,
+        days: 2300,
+      });
+      expect(live).toEqual({ address: null, read: false, asks: [] });
+      expect(copy).toEqual(live);
+    });
+
+    it("goes on asking about what was within its days as its field moved", async () => {
+      const { live, copy } = await restoredAfter({
+        from: "invoices",
+        forgets: [[]],
+        recorded: true,
+        days: 2000,
+      });
+      expect(live).toEqual({ address: "invoices", read: true, asks: ["invoices->default"] });
+      expect(copy).toEqual(live);
+    });
+  });
+
   // The walk throws it away as it takes it to a category that keeps less, and no entry of the
   // ledger tells so: without one for what a walk destroys, the copy keeps it as its law says.
   it("keeps what a forgetting kept and a move since let go in the database", async () => {

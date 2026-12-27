@@ -979,6 +979,59 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "destroys again what a forgetting kept and its retention ended before its field moved, restored",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      { do: "near", side: "after", nth: 0 },
+      deploy({ address: "default" }),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "destroys again what a copy from after its forgetting holds, ended before its field moved",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice", "bo"),
+      { do: "forget", who: "bo", only: null, objection: false },
+      { do: "backUp" },
+      deploy({ idle: "3y" }),
+      { do: "near", side: "after", nth: 1 },
+      deploy({ address: "default" }),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "destroys again what a retention accepted since had ended before its field moved, restored",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      deploy({ records: { exempt: true, retention: "30d" } }),
+      wait(31),
+      { do: "accept" },
+      deploy({ address: "default" }, "records"),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "destroys again what ended in a category its field went through, restored",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      wait(40),
+      deploy({ address: "invoices" }),
+      wait(2300),
+      deploy({ address: "default" }),
+      { do: "restore" },
+    ],
+  },
+  {
     name: "projects again what a redaction rebuilds, applied again to a copy",
     adapters: ["sqlite"],
     steps: [
@@ -1011,6 +1064,18 @@ const PINNED: readonly Pinned[] = [
       deploy({ records: { exempt: true, retention: "30d" } }),
       by("file"),
       deploy({ contact: { retention: "30d" } }, "contact"),
+    ],
+  },
+  {
+    name: "what a law no longer kept is not back with a copy, the person restricted since",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      forget(),
+      { do: "backUp" },
+      wait(2200),
+      { do: "restrict", who: "ana", only: null },
+      { do: "restore" },
     ],
   },
 ];
@@ -1077,19 +1142,6 @@ const DEFECTS: readonly PinnedDefect[] = [
     defect: "PD19",
     name: "a field that gathers what was kept and what was given since keeps the latter",
     steps: [by("invoice"), forget(), wait(400), by("invoice"), wait(1900)],
-  },
-  {
-    defect: "PD24",
-    name: "what a law no longer kept is not back with a copy, the person restricted since",
-    adapters: ["sqlite"],
-    steps: [
-      by("invoice"),
-      forget(),
-      { do: "backUp" },
-      wait(2200),
-      { do: "restrict", who: "ana", only: null },
-      { do: "restore" },
-    ],
   },
 ];
 
