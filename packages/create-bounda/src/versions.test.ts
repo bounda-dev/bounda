@@ -47,7 +47,7 @@ describe("versions", () => {
         throw new Error(`the catalog was read for ${name}`);
       },
     });
-    expect(versions.typescript).toBe("^7.0.2");
+    expect(versions.typescript).toBe("~7.0.2");
     expect(versions.react).toBe("^19.3.0");
     expect(versions.bounda).toBe("^1.2.3");
   });
@@ -84,7 +84,7 @@ describe("versions", () => {
 
   it("pins the tools to the workspace catalog", async () => {
     const versions = currentVersions();
-    expect(versions.typescript).toBe(`^${await catalogVersion("typescript")}`);
+    expect(versions.typescript).toBe(`~${await catalogVersion("typescript")}`);
     expect(versions.vitest).toBe(`^${await catalogVersion("vitest")}`);
     expect(versions.typesNode).toBe(`^${await catalogVersion("@types/node")}`);
     expect(versions.react).toBe(`^${await catalogVersion("react")}`);
