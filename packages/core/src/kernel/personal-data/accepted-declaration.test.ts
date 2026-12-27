@@ -1914,6 +1914,70 @@ describe("a field moved to another category", () => {
     expect(await read.renamed()).toEqual([FIELD, "process:envío:señas"]);
   });
 
+  it("is told by the ledger of a retention no mark can hold as one without end", async () => {
+    const { ledger } = await opened();
+    const rule = (ms: number): AcceptedCategory => ({
+      retention: { months: 0, ms },
+      survivesRequest: true,
+      survivesObjection: false,
+      survivesTenant: true,
+      acceptedAt: START,
+    });
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: { orders: rule(2 ** 47), audits: rule(2 ** 48) },
+    });
+    const rules = await (await readDeclarationLedger({ ledger })).rules(["orders", "audits"]);
+    expect(rules.get("orders")).toEqual(rule(2 ** 47));
+    expect(rules.get("audits")).toEqual({ ...rule(0), retention: null });
+  });
+
+  it("is told by the ledger what the walk of the place a field is in ended", async () => {
+    const { ledger } = await opened();
+    const field: AcceptedField = {
+      categories: ["orders"],
+      acceptedAt: days(1).now,
+      walked: 7,
+      whole: true,
+      ended: 5,
+      own: true,
+    };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders"])).get(FIELD)).toEqual(field);
+  });
+
+  it("is told how far a walk went further than a copy holds of the place a field is in, and of no earlier one", async () => {
+    const { ledger } = await opened();
+    const field: AcceptedField = {
+      categories: ["audits"],
+      acceptedAt: days(1).now,
+      walked: 7,
+      before: [{ categories: ["orders"], acceptedAt: START }],
+    };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    // Taken while that walk ran, and recording a change of its own since.
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {
+        orders: {
+          retention: null,
+          survivesRequest: true,
+          survivesObjection: true,
+          survivesTenant: true,
+          acceptedAt: days(2).now,
+        },
+      },
+      fields: { [FIELD]: { ...field, walked: 3, behind: { orders: "audits" } } },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
+  });
+
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
     const kept = { retention: null, survivesRequest: true, survivesObjection: true };
     const gone = {
