@@ -228,7 +228,8 @@ export const createWorker: CreateWorkerFunction = ({
   laws: named,
 }) => {
   const laws = privacyLawsOf({ registry, laws: named });
-  // Told no laws, it leaves to each object, which knows them, what it does not open itself.
+  // Told no laws, it leaves to each object, which knows them, every store but the keys' and the
+  // ledger's: the GDPR alone may refuse what the app's laws allow, and requests need none of them.
   const told = registry !== undefined || named !== undefined;
   const { binding } = (told ? checkEveryStore : cloudflareStorageOf)(config, laws).options;
   checkConsistency(consistency);

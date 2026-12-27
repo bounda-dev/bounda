@@ -21,6 +21,7 @@ export default defineConfig({
 - The declaration is still checked against every law of the app.
 - Taking a law from a tenant, or giving it one, waits as any change of the declaration does: nothing is destroyed until you accept it, with `bounda personal-data changes --tenant`.
 - Every command with `--tenant` or `--all-tenants` acts under each tenant's laws. `bounda personal-data inventory --tenant` prints the tenant's record, and `personalDataInventory` takes a `tenant`; without one, the record is the whole app's.
+- On Cloudflare every tenant shares one configuration, so its key wrapper and its read models on other adapters are now judged under every law of the app too, when a Worker that knows those laws starts and when an object opens.
 - An erasure exemption that keeps nothing for a tenant, since another of its laws erases the category, is no longer stated in its exports nor in its record, which reports it as `void-exemption`.
 
 What to change in an app under two laws or more: what each law says is now optional where no law was asked for, in `app.status()`, `recipientsOf`, a tenant's export and the record of processing, because a tenant may not be under it. Write `laws.gdpr?.basis` there. An export asked under a law still has it. An app under one law changes nothing.

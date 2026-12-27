@@ -107,7 +107,11 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     // Told no laws, it leaves them to each object.
     expect(() =>
       createWorker({
-        config: { storage, readModels: { search: store } },
+        config: {
+          storage,
+          readModels: { search: store },
+          runtime: { personalData: { tenantKeys: memory({ location: "de" }) } },
+        },
         tenantOf: () => "acme-es",
       }),
     ).not.toThrow();
