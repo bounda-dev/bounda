@@ -37,8 +37,10 @@ app starts, before it serves anything, or before the deploy with
 - One created before the tables were versioned, by Bounda 0.2.0 or later, is taken in with
   everything it holds: the columns its tables lack are added and filled with what they would have
   held. Tables from before 0.2.0 are refused, as 0.2.0 already asked for them to be created again.
-  Personal values sealed by Bounda 0.7 or earlier no longer open, though
-  ([`SEALED_ELSEWHERE`](/reference/errors/#sealed_elsewhere)).
+
+Whatever the version of its tables, personal values that Bounda 0.7 or earlier sealed no longer
+open: an app that holds some starts from a new database.
+  
 
 Stop every instance of the previous version before the first one of the new version starts:
 instances already running never read the version again, and their code was written for the tables

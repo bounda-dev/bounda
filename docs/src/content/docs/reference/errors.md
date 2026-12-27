@@ -419,7 +419,8 @@ earlier sealed the value. Nothing of the record is handed out.
 
 Carries `record`, the record that holds it, and `field`.
 
-**Put the record back from a backup.** It reads again as soon as it is as it was. For a read model,
+**Put the record back from a backup.** It reads again as soon as it is as it was, unless Bounda 0.7
+or earlier sealed it, which no backup helps. For a read model,
 [rebuild it](/guides/rebuilding/). For a dead letter, [discard it](/guides/dead-letters/) by its id.
 
 **What each piece of work does when it meets one**:

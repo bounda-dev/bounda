@@ -229,5 +229,4 @@ copy brings the old keys back.
 ## Upgrading from a version before tenant keys
 
 A database written by a version of Bounda that wrapped the persons' keys under the master key, or
-kept them as they were, holds personal values that no longer open: reading one throws
-[`SEALED_ELSEWHERE`](/reference/errors/#sealed_elsewhere). Start from a new database.
+kept them as they were, holds personal values that no longer open. Start from a new database.

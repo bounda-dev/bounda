@@ -97,5 +97,5 @@ yours: a value object, a domain service, a helper the handlers import, which the
 alone. `state.ts` and `<event>.upcast.ts` are the only other names it reads.
 
 A mistake that leaves the layout valid, such as an event left with none of `payload`, `begin` and
-`evolve`, or a directory named `policy` instead of `policies`, gets a warning instead of a failure;
-the full list is in [Conventions](/reference/conventions/checks/#what-the-generator-warns-about).
+`evolve` that still imports its `+types`, or a directory named `policy` instead of `policies`, gets
+a warning instead of a failure; the full list is in [Conventions](/reference/conventions/checks/#what-the-generator-warns-about).
