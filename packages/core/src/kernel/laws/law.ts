@@ -1,7 +1,7 @@
 import type { DataLocation } from "../../modules/data-location.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { AppLawStatements, LawStatements, LawSubject } from "../../modules/law-statements.ts";
-import type { LawField, NormField, OptionalField } from "../../modules/per-law.ts";
+import type { LawField, NormField, OptionalField, OwnNameField } from "../../modules/per-law.ts";
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode } from "../../modules/recipient.ts";
@@ -110,6 +110,8 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly fields: readonly LawField[];
   // Those of `fields` it lets a declaration leave out.
   readonly optional: readonly OptionalField[];
+  // Those of `fields` that, under two laws or more, it reads under its own name alone.
+  readonly ownName: readonly OwnNameField[];
   // Of what a category may hold, the kinds it asks the category's `special` for: none where it has
   // no notion of it.
   readonly specialKinds: readonly PersonalDataKind[];
@@ -187,6 +189,7 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly name: Name;
   readonly fields: readonly LawField[];
   readonly optional: readonly OptionalField[];
+  readonly ownName: readonly OwnNameField[];
   readonly specialKinds: readonly PersonalDataKind[];
   readonly conditionForBasis: boolean;
   readonly norms: LawNorms;

@@ -252,6 +252,99 @@ describe("givenEachLaw", () => {
     });
   });
 
+  describe("of a field a law reads under its own name alone", () => {
+    const strict = lawSaying("strict", { ownName: ["basis", "kind"] });
+    const terse = lawSaying("terse", { optional: ["basis"], ownName: ["basis", "kind"] });
+    const ONLY = (law: string) => `${law} reads one under its own name only`;
+
+    it("gives the law what is under its name, and nothing given for others", () => {
+      expect(given("contract", [gdpr, terse])).toEqual(["contract", undefined]);
+      expect(given("contract", [gdpr, second, terse])).toEqual(["contract", "contract", undefined]);
+      expect(given({ gdpr: "legal-obligation" }, [gdpr, terse])).toEqual([
+        "legal-obligation",
+        undefined,
+      ]);
+      expect(given({ gdpr: "consent", otherwise: "contract" }, [gdpr, second, terse])).toEqual([
+        "consent",
+        "contract",
+        undefined,
+      ]);
+      expect(given({ terse: "legal-obligation", otherwise: "contract" }, [gdpr, terse])).toEqual([
+        "contract",
+        "legal-obligation",
+      ]);
+      expect(
+        given({ strict: "processor", otherwise: "third-party" }, [gdpr, strict], "kind"),
+      ).toEqual(["third-party", "processor"]);
+      expect(given(undefined, [gdpr, strict], "kind")).toEqual([undefined, undefined]);
+    });
+
+    it("gives it the value alone where the app is under it alone", () => {
+      expect(given("contract", [terse])).toEqual(["contract"]);
+      expect(given("processor", [strict], "kind")).toEqual(["processor"]);
+    });
+
+    it("reads any other field of it as given", () => {
+      expect(given("contract", [gdpr, strict], "ground")).toEqual(["contract", "contract"]);
+    });
+
+    it("refuses one given alone that leaves it unanswered, or that no law reads", () => {
+      expect(refusal("processor", [gdpr, strict], "kind")).toBe(
+        `${AT} gives its kind "processor" alone, while ${ONLY("strict")}: give one per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }`,
+      );
+      expect(refusal("contract", [strict, terse])).toBe(
+        `${AT} gives its basis "contract" alone, while strict and terse read one under their own name only: give one per law, { strict: …, terse: … }, where terse may be left out`,
+      );
+      expect(refusal("contract", [terse, lawSaying("silent", { fields: [] })])).toBe(
+        `${AT} gives its basis "contract" alone, while ${ONLY("terse")}: give one per law, { terse: … }, where terse may be left out`,
+      );
+    });
+
+    it("refuses a word that rests on a rule of one law given alone, by the laws that read it", () => {
+      expect(refusal("legal-obligation", [gdpr, terse])).toBe(
+        `${AT} gives its basis "legal-obligation" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, terse: … }, where terse may be left out`,
+      );
+      const ruled = lawSaying("ruled", {
+        optional: ["basis"],
+        ownName: ["basis"],
+        norms: { basis: ["contract"] },
+      });
+      expect(given("contract", [gdpr, ruled])).toEqual(["contract", undefined]);
+      expect(given({ gdpr: "consent", otherwise: "contract" }, [gdpr, second, ruled])).toEqual([
+        "consent",
+        "contract",
+        undefined,
+      ]);
+    });
+
+    it("refuses an otherwise that leaves it unanswered, or that answers for none", () => {
+      expect(refusal({ gdpr: "processor", otherwise: "processor" }, [gdpr, strict], "kind")).toBe(
+        `${AT} gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY("strict")}: add strict`,
+      );
+      expect(refusal({ otherwise: "processor" }, [gdpr, strict], "kind")).toBe(
+        `${AT} gives otherwise for its kind and names no law, while ${ONLY("strict")}: give one per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }`,
+      );
+      expect(refusal({ gdpr: "contract", otherwise: "contract" }, [gdpr, terse])).toBe(
+        `${AT} gives otherwise for its basis, which answers for no law left, since ${ONLY("terse")}: leave otherwise out`,
+      );
+      expect(refusal({ otherwise: "contract" }, [gdpr, terse])).toBe(
+        `${AT} gives otherwise for its basis and names no law: give the value alone if every law but terse admits it, or one per law, { gdpr: …, terse: … }, where terse may be left out`,
+      );
+    });
+
+    it("tells to add it by its name, and otherwise for the others alone", () => {
+      expect(refusal({ gdpr: "processor" }, [gdpr, strict], "kind")).toBe(
+        `${AT} gives its kind under gdpr and leaves strict unanswered: add strict`,
+      );
+      expect(refusal({ gdpr: "processor" }, [gdpr, second, strict], "kind")).toBe(
+        `${AT} gives its kind under gdpr and leaves second and strict unanswered: add second and strict, or otherwise for the laws not named but strict`,
+      );
+      expect(refusal({ terse: "contract" }, [gdpr, terse])).toBe(
+        `${AT} gives its basis under terse and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named`,
+      );
+    });
+  });
+
   describe("of what rests on a rule or a contract of one law, under two or more", () => {
     // What of the field's value each word is.
     const giving = (field: LawField, word: string): unknown =>

@@ -93,6 +93,7 @@ const rights: RightsFunction = ({ categories: { all }, decisions }) => [
 export const fadpReading: FadpReading = {
   fields: ["basis", "erasureExemption", "ground", "kind"],
   optional: ["basis", "ground"],
+  ownName: [],
   specialKinds: [],
   conditionForBasis: false,
   norms: FADP_NORMS,

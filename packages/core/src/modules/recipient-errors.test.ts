@@ -228,7 +228,61 @@ export const kindReadWrong: Recipient["kind"] = "processor";
 
 const UNDER_NONE = { ungiven: UNDER_ONE.ungiven, given: UNDER_ONE.given };
 
+// A law that reads its kind under its own name alone, beside the GDPR, beside it and the FADP, and
+// alone. It regulates no transfer.
+const naming = (laws: string): string => `
+import type {} from "@bounda-dev/core";
+import type {} from "@bounda-dev/core/law";
+import type {} from "@bounda-dev/core/register";
+declare module "@bounda-dev/core/law" {
+  interface LawVocabularies {
+    readonly strict: {
+      readonly kind: "service-provider" | "third-party";
+      readonly ownName: "kind";
+    };
+  }
+}
+declare module "@bounda-dev/core" {
+  interface LawReadings<Category> {
+    readonly strict: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+  }
+}
+declare module "@bounda-dev/core/register" {
+  interface Register {
+    readonly laws: ${laws};
+  }
+}
+`;
+
+const kindIn = (kind: string): string => `{ name: "Acme", kind: ${kind}, country: "FR" }`;
+const UNDER_NAMED = {
+  each: kindIn('{ gdpr: "processor", strict: "service-provider" }'),
+  rest: kindIn('{ strict: "third-party", otherwise: "processor" }'),
+  alone: kindIn('"third-party"'),
+  unanswered: kindIn('{ gdpr: "processor" }'),
+  restForIt: kindIn('{ gdpr: "processor", otherwise: "third-party" }'),
+  restAlone: kindIn('{ otherwise: "third-party" }'),
+  notItsWord: kindIn('{ gdpr: "processor", strict: "processor" }'),
+};
+const UNDER_NAMED_OF_THREE = {
+  rest: kindIn('{ gdpr: "processor", strict: "third-party", otherwise: "joint-controller" }'),
+  restOfBoth: kindIn('{ strict: "third-party", otherwise: "processor" }'),
+  unanswered: kindIn('{ gdpr: "processor" }'),
+  restForIt: kindIn('{ gdpr: "processor", otherwise: "third-party" }'),
+};
+const UNDER_NAMED_ALONE = { given: kindIn('"service-provider"'), other: kindIn('"processor"') };
+
 const PROJECTS = {
+  named: {
+    "laws.ts": naming('["gdpr", "strict"]'),
+    "declared.ts": `${cases(UNDER_NAMED)}
+export type aloneTyped = Expect<NamesRecipient<"customer.mailer.alone", { readonly recipient: typeof alone }>>;`,
+  },
+  namedOfThree: {
+    "laws.ts": naming('["gdpr", "fadp", "strict"]'),
+    "declared.ts": cases(UNDER_NAMED_OF_THREE),
+  },
+  namedAlone: { "laws.ts": naming('["strict"]'), "declared.ts": cases(UNDER_NAMED_ALONE) },
   uk: { "laws.ts": registering('["uk-gdpr"]'), "declared.ts": cases(UNDER_UK) },
   gdprAndUk: {
     "laws.ts": registering('["gdpr", "uk-gdpr"]'),
@@ -815,5 +869,81 @@ describe("what the compiler says of a recipient under the LGPD", () => {
       expect(said("gdprAndLgpd", name), name).toBeUndefined();
       expect(said("gdprAndLgpd", `${name}Checked`), name).toBeUndefined();
     }
+  });
+});
+
+describe("what the compiler says of a recipient under a law that reads its kind by its name alone", () => {
+  const ONLY = "strict reads one under its own name only";
+
+  it.each([
+    [
+      "a kind given alone, though both have the word",
+      "named",
+      "alone",
+      `recipient gives its kind "third-party" alone, while ${ONLY}: give one per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }`,
+    ],
+    [
+      "one that leaves it unanswered",
+      "named",
+      "unanswered",
+      "recipient gives its kind under gdpr and leaves strict unanswered: add strict",
+    ],
+    [
+      "an otherwise for it",
+      "named",
+      "restForIt",
+      `recipient gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY}: add strict`,
+    ],
+    [
+      "an otherwise beside no law",
+      "named",
+      "restAlone",
+      `recipient gives otherwise for its kind and names no law, while ${ONLY}: give one per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }`,
+    ],
+    [
+      "a word it does not admit",
+      "named",
+      "notItsWord",
+      'recipient gives its kind "processor" under strict, which strict does not admit',
+    ],
+    [
+      "one that leaves it and another unanswered",
+      "namedOfThree",
+      "unanswered",
+      "recipient gives its kind under gdpr and leaves fadp and strict unanswered: add fadp and strict, or otherwise for the laws not named but strict",
+    ],
+    [
+      "an otherwise for it and another",
+      "namedOfThree",
+      "restForIt",
+      `recipient gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY}: add strict`,
+    ],
+  ] as const)("refuses %s", (_, project, name, sentence) => {
+    expect(said(project, name)).toHaveLength(1);
+    expect(said(project, `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
+  });
+
+  it("says what to write where it is declared, and quotes the word as the module writes it", () => {
+    expect(said("named", "alone")).toEqual([
+      `Type '"third-party"' is not assignable to type 'UnderSeveralLaws<["gdpr", "strict"], "kind", never, "strict reads one under its own name only: give a recipient's kind per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }">'.`,
+    ]);
+    expect(said("named", "aloneTyped")).toEqual(said("named", "aloneChecked"));
+  });
+
+  it("takes its kind by its name, and alone where the app is under it alone", () => {
+    const refused = (project: keyof typeof PROJECTS) =>
+      [...(errors.get(project)?.keys() ?? [])].filter((name) => !name.endsWith("Checked")).sort();
+    expect(refused("named")).toEqual([
+      "alone",
+      "aloneTyped",
+      "notItsWord",
+      "restAlone",
+      "restForIt",
+      "unanswered",
+    ]);
+    expect(refused("namedOfThree")).toEqual(["restForIt", "unanswered"]);
+    expect(refused("namedAlone")).toEqual(["other"]);
   });
 });

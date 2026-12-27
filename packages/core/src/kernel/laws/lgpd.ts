@@ -127,6 +127,7 @@ const rights: RightsFunction = ({ categories: { all }, decisions }) => {
 export const lgpdReading: LgpdReading = {
   fields: ["basis", "special", "erasureExemption", "kind"],
   optional: [],
+  ownName: [],
   specialKinds: LGPD_SENSITIVE_KINDS,
   conditionForBasis: true,
   norms: LGPD_NORMS,

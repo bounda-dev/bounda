@@ -87,6 +87,7 @@ const COMPLAINTS: readonly UkExportedRight[] = [
 export const ukGdprReading: UkGdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   optional: [],
+  ownName: [],
   specialKinds: SPECIAL_CATEGORY_KINDS,
   conditionForBasis: false,
   norms: UK_GDPR_NORMS,
