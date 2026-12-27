@@ -70,7 +70,7 @@ export const failure = (title: string, message: string, heading = PAGE_HEADING):
 
 // What arrived, so that a page served in its place (an error, a challenge) is told apart from a
 // page whose markup changed.
-const received = (html: string): string => {
+export const received = (html: string): string => {
   const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i
     .exec(html)?.[1]
     ?.replace(/\s+/g, " ")

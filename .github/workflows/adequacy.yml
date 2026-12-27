@@ -25,6 +25,13 @@ name: Adequacy decisions
 # country enters or leaves the annex and when the words beside one change, which are what makes its
 # entry partial. On a drift, update them, their JSDoc and docs/src/content/docs/reference/fadp.md,
 # with a changeset for core, and .github/scripts/adequacy/fadp-expected.ts. Its reader is fedlex.ts.
+#
+# LGPD_ADEQUATE_COUNTRIES is Brazil's, held against the page of its authority, the ANPD, on
+# international transfers, which says in prose whom it has recognised: it fails when a sentence of the
+# page that could recognise a country comes, goes or changes. On a drift, read the page and the
+# resolution it names; if the countries changed, update them, their JSDoc and
+# docs/src/content/docs/reference/lgpd.md, with a changeset for core. Update
+# .github/scripts/adequacy/lgpd-expected.ts either way. Its reader is anpd.ts.
 
 on:
   schedule:
@@ -36,7 +43,7 @@ permissions:
 
 jobs:
   check:
-    name: Adequacy decisions match the Commission's list, EUR-Lex, legislation.gov.uk and Fedlex
+    name: Adequacy decisions match the Commission's list, EUR-Lex, legislation.gov.uk, Fedlex and the ANPD
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
