@@ -82,11 +82,7 @@ const openedFor = (
   event: StoredEvent,
   value: unknown,
 ): CategoryKey | undefined => {
-  const fingerprints = new Set(
-    openedUnder(event)
-      .filter((opened) => opened.person === person)
-      .map(({ fingerprint }) => fingerprint),
-  );
+  const fingerprints = new Set(openedUnder(event).map(({ fingerprint }) => fingerprint));
   const opened = ofCategory.filter(({ key }) => fingerprints.has(key.fingerprint));
   if (opened.length < 2) return opened[0];
   const holding = keysHolding({ event, person, value });

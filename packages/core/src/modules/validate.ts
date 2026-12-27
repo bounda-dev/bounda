@@ -222,11 +222,11 @@ const validateAggregate = (
         message: missingAggregateIdProblem(name, formerlyOf({ formerly: state.formerly })),
       });
     }
-    const read = aggregate.literals?.state;
+    const read = aggregate.literals.state;
     if (read !== undefined)
       requireAsRead(problems, path, "formerly", state.formerly, read.formerly);
   }
-  if (aggregate.stateFingerprint !== undefined && aggregate.stateFingerprint === "") {
+  if (aggregate.stateFingerprint === "") {
     problems.push({ path: `${base}.stateFingerprint`, message: "must not be empty" });
   }
   for (const [key, event] of Object.entries(aggregate.events)) {
@@ -259,7 +259,7 @@ const validateAggregate = (
     const merged: unknown = Reflect.get(module, "merged");
     const hasNames = formerly !== undefined || merged !== undefined;
     declared[key] = { formerly, merged };
-    const read = aggregate.literals?.upcasts?.[key];
+    const read = aggregate.literals.upcasts?.[key];
     if (read !== undefined) {
       requireAsRead(problems, path, "formerly", formerly, read.formerly);
       requireAsRead(problems, path, "merged", merged, read.merged);
@@ -313,13 +313,13 @@ const validateAggregate = (
         problems,
         `${path}.upcasts`,
         entry.upcasts,
-        aggregate.literals?.commands?.[key],
+        aggregate.literals.commands?.[key],
       );
     }
   }
   for (const [key, policy] of Object.entries(aggregate.policies)) {
     const path = `${base}.policies.${key}`;
-    const read = aggregate.literals?.policies?.[key];
+    const read = aggregate.literals.policies?.[key];
     if (read !== undefined) requireAsRead(problems, path, "on", policy.module.on, read.on);
     requireFunction(problems, policy.module, path, "handler");
   }
@@ -330,7 +330,7 @@ const validateAggregate = (
   ]) {
     const formerly: unknown = Reflect.get(module, "formerly");
     if (formerly !== undefined) processNames[key] = formerly;
-    const read = aggregate.literals?.processes?.[key];
+    const read = aggregate.literals.processes?.[key];
     if (read !== undefined) {
       const path = `${base}.${key in aggregate.processes ? "processes" : "retiredProcesses"}.${key}`;
       requireAsRead(problems, path, "formerly", formerly, read.formerly);
@@ -435,7 +435,7 @@ const validateAggregateNames = (problems: Problem[], registry: Registry): void =
     }
     const formerly: unknown = Reflect.get(retired.state, "formerly");
     if (formerly !== undefined) declared[name] = formerly;
-    const read = retired.literals?.state;
+    const read = retired.literals.state;
     if (read !== undefined) {
       requireAsRead(problems, `${path}.state`, "formerly", formerly, read.formerly);
     }
@@ -526,7 +526,7 @@ const validateReadModel = (
     const named = new Map<string, string>();
     for (const [key, projection] of Object.entries(projections)) {
       const path = `${base}.projections.${aggregate}.${key}`;
-      const read = readModel.literals?.projections?.[aggregate]?.[key];
+      const read = readModel.literals.projections?.[aggregate]?.[key];
       if (read !== undefined) requireAsRead(problems, path, "on", projection.on, read.on);
       requireFunction(problems, projection, path, "project");
       if (!known) continue;

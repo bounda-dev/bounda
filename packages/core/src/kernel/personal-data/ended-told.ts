@@ -109,7 +109,6 @@ export const createEndedTold: CreateEndedToldFunction = ({
     read: async (declaration, again) => {
       const places = Object.values(declaration?.fields ?? {}).flatMap(placesOf);
       const reads =
-        ledger !== null &&
         places.some(({ fromLedger }) => fromLedger === true) &&
         places.some(({ whole, own }) => whole === true && own === true);
       const times = reads

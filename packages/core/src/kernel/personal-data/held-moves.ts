@@ -235,7 +235,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     return {
       record: record.id,
-      ...(of === null || split !== undefined || field === undefined
+      ...(of === null || split !== undefined
         ? {}
         : {
             field: `${of}:${field}`,
