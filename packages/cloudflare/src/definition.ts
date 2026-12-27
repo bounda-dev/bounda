@@ -138,8 +138,8 @@ export interface CheckEveryStoreFunction {
 }
 
 // `cloudflareStorageOf`, for whoever judges all the configuration keeps: the tenant's object, and
-// the Worker that walks every tenant. `tenantStub` and `boundaNamespace` only find an object, often
-// without being told the laws, and leave the rest to it.
+// the Worker told the app's laws, which may walk every tenant. Whoever only finds an object, often
+// without being told the laws, leaves the rest to it.
 export const checkEveryStore: CheckEveryStoreFunction = (config, laws) => {
   const storage = cloudflareStorageOf(config, laws);
   const { jurisdiction } = storage.options;

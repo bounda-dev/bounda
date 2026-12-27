@@ -18,7 +18,7 @@ import {
 import type { Config } from "@bounda-dev/core/config";
 import type { BoundaObjectMethods } from "./bounda-object.ts";
 import type { BoundaStub } from "./client.ts";
-import { checkEveryStore } from "./definition.ts";
+import { checkEveryStore, cloudflareStorageOf } from "./definition.ts";
 import { workersLogger } from "./logger.ts";
 import { unwrap } from "./outcome.ts";
 import { findBoundaNamespace, objectIdOf } from "./tenant-stub.ts";
@@ -228,7 +228,9 @@ export const createWorker: CreateWorkerFunction = ({
   laws: named,
 }) => {
   const laws = privacyLawsOf({ registry, laws: named });
-  const { binding } = checkEveryStore(config, laws).options;
+  // Told no laws, it leaves to each object, which knows them, what it does not open itself.
+  const told = registry !== undefined || named !== undefined;
+  const { binding } = (told ? checkEveryStore : cloudflareStorageOf)(config, laws).options;
   checkConsistency(consistency);
   // A bounda.audit.ts without onHostRejection is refused here, not at the first refusal.
   hostLogOf({ registry, env: {}, logger });

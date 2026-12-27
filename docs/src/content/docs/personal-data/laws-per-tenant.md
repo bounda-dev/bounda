@@ -75,10 +75,9 @@ one that erases it.
 
 ### On Cloudflare
 
-A tenant's object knows its tenant, so its data follows the laws of that tenant as anywhere. A Worker
-walks every tenant, and a keeper serves any. So every store the configuration
-names, and the master key, are [judged](/adapters/cloudflare/data-location/#what-else-must-be-there)
-under every law of the app, whatever `runtime.personalData.laws` gives.
+A tenant's object knows its tenant, so its data follows the laws of that tenant as anywhere. But
+every tenant shares one configuration. So every store it names, and the master key, are
+[judged](/adapters/cloudflare/data-location/#what-else-must-be-there) under every law of the app, whatever `runtime.personalData.laws` gives.
 
 ## Asking which laws a tenant is under
 

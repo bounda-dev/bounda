@@ -1,9 +1,10 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { type Config, masterKey } from "@bounda-dev/core/config";
 import { memory } from "@bounda-dev/core/memory";
 import { describe, expect, it } from "vitest";
 import { cloudflare } from "../src/definition.ts";
-import { connect, createWorker, tenantStub } from "../src/index.ts";
+import { connect, createBoundaObject, createWorker, tenantStub } from "../src/index.ts";
 import { twoLawsRegistry } from "./app.ts";
 
 const config: Config = { storage: cloudflare({ binding: "LAWS_STORE" }) };
@@ -50,6 +51,35 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     expect(await storeOf("globex").as("dpo").getLaws()).toEqual(["gdpr", "lgpd"]);
   });
 
+  it("does not open on a store one of the app's laws refuses, though its own tenant's do not", async () => {
+    const placed = { location: "in", safeguard: { gdpr: "standard-contractual-clauses" } } as never;
+    const opened = (kept: Pick<Config, "readModels" | "runtime">) => {
+      const Store = createBoundaObject({
+        registry: twoLawsRegistry,
+        config: {
+          ...kept,
+          storage: cloudflare({ jurisdiction: "eu", binding: "BARE" }),
+          runtime: { personalData: { ...kept.runtime?.personalData, laws: () => ["gdpr"] } },
+        },
+      });
+      return runInDurableObject(env.BARE.get(env.BARE.newUniqueId()), (_bare, state) =>
+        new Store(state, env).lag(),
+      );
+    };
+    await expect(opened({ readModels: { search: memory(placed) } })).rejects.toThrow(
+      /readModels\.search .*lgpd/,
+    );
+    await expect(
+      opened({
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", ...(placed as object) }),
+          },
+        },
+      }),
+    ).rejects.toThrow(/keyWrapper .*lgpd/);
+  });
+
   it("shares its stores and the master key with every tenant, so a Worker judges them under all the app's laws", () => {
     const storage = cloudflare({ jurisdiction: "eu", binding: "LAWS_STORE" });
     // What the types refuse: nothing it rests on under the LGPD.
@@ -74,6 +104,13 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     ).toThrow(/keyWrapper .*lgpd/);
     expect(started({ readModels: { search: store } })).toThrow(/readModels\.search .*lgpd/);
     expect(started({ readModels: { search: memory({ location: "de" }) } })).not.toThrow();
+    // Told no laws, it leaves them to each object.
+    expect(() =>
+      createWorker({
+        config: { storage, readModels: { search: store } },
+        tenantOf: () => "acme-es",
+      }),
+    ).not.toThrow();
     // Finding an object judges only what its Worker opens itself, under the laws it is told.
     expect(
       tenantStub({
