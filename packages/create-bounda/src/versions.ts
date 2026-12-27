@@ -51,7 +51,8 @@ export const versionsFrom: VersionsFromFunction = ({ manifest, catalog }) => {
   };
   return {
     bounda: `^${manifest.version}`,
-    typescript: versionOf("typescript"),
+    // `bounda generate` infers state through TypeScript's unstable API, which a minor may move.
+    typescript: versionOf("typescript").replace("^", "~"),
     vitest: versionOf("vitest"),
     typesNode: versionOf("@types/node"),
     react: versionOf("react"),
