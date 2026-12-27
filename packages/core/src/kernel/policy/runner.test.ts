@@ -157,6 +157,68 @@ describe("policyTrigger", () => {
   });
 });
 
+describe("buildPolicies", () => {
+  const policy = { module: { handler: () => {} } };
+  const entry = {
+    state: { initialState: {}, formerly: ["purchase", "basket"] },
+    events: { orderPaid: { evolve: () => ({}) } },
+    commands: {},
+    processes: {},
+  };
+
+  it("finds a renamed aggregate's policy by the name it had under each former one too", () => {
+    const policies = policiesOf({
+      aggregates: { order: { ...entry, policies: { notifyOnOrderPaid: policy } } },
+      readModels: {},
+    } as unknown as Registry);
+    const found = policies.byName["order.notifyOnOrderPaid"];
+    expect(found?.identity).toBe("purchase.notifyOnOrderPaid");
+    expect(policies.byName["purchase.notifyOnOrderPaid"]).toBe(found);
+    expect(policies.byName["basket.notifyOnOrderPaid"]).toBe(found);
+  });
+
+  it("keys a policy of another aggregate's events by both identities, though either was renamed", () => {
+    const policies = policiesOf({
+      aggregates: {
+        order: { ...entry, policies: {} },
+        shipment: {
+          events: {},
+          commands: {},
+          processes: {},
+          policies: {
+            orderShipOnOrderPaid: { ...policy, source: "order", key: "shipOnOrderPaid" },
+          },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry);
+    expect(policies.all.map(({ identity }) => identity)).toEqual([
+      "shipment.purchaseShipOnOrderPaid",
+    ]);
+  });
+
+  it("keys a policy of the runtime's events by its aggregate's identity, their source and its own name", () => {
+    const policies = policiesOf({
+      aggregates: {
+        order: {
+          ...entry,
+          policies: {
+            boundaEraseOnPersonalDataForgotten: {
+              ...policy,
+              source: "bounda",
+              key: "eraseOnPersonalDataForgotten",
+            },
+          },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry);
+    expect(policies.all.map(({ identity }) => identity)).toEqual([
+      "purchase.boundaEraseOnPersonalDataForgotten",
+    ]);
+  });
+});
+
 describe("policy subscriber", () => {
   it("runs policies once per event with the event's causal context and dispatches follow-up commands", async () => {
     reset("ok");
