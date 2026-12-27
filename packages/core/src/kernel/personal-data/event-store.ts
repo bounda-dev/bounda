@@ -111,6 +111,8 @@ export interface FedEnvelopes {
   readonly envelopes: Envelopes;
   readonly givers: Readonly<Record<string, readonly EnvelopedField[]>>;
   readonly shared: Readonly<Record<string, readonly EnvelopedField[]>>;
+  // The envelopes of the values the upcasts do not tell the fields of: any may hold one.
+  readonly untold: readonly EnvelopedField[];
 }
 
 // The fields each event handed out held sealed, by the event, or what tells them.
@@ -122,7 +124,9 @@ const marked = new WeakMap<StoredEvent, PersonalMarks>();
 
 const fedIn = (event: StoredEvent): FedEnvelopes => {
   const held = envelopes.get(event);
-  return typeof held === "function" ? held() : { envelopes: held ?? {}, givers: {}, shared: {} };
+  return typeof held === "function"
+    ? held()
+    : { envelopes: held ?? {}, givers: {}, shared: {}, untold: [] };
 };
 
 export interface EnvelopesInFunction {
@@ -135,6 +139,31 @@ export interface EnvelopesInFunction {
  * of its shape each value gives. None for an event this store did not hand out.
  */
 export const envelopesIn: EnvelopesInFunction = (event) => fedIn(event).envelopes;
+
+export interface SealedCategoriesInFunction {
+  (event: StoredEvent): (field: string) => readonly string[];
+}
+
+/**
+ * The categories what a field of `event` reads as was sealed in: that of every value an upcast made
+ * it of, and of every one the upcasts do not tell the field of. None for a value held in the clear,
+ * nor of one no key opened, which gives nothing.
+ */
+export const sealedCategoriesIn: SealedCategoriesInFunction = (event) => {
+  const { envelopes: fed, givers, shared, untold } = fedIn(event);
+  return (field) => {
+    const own = fed[field];
+    const sealed = [
+      ...(own === undefined ? [] : [own]),
+      ...(givers[field] ?? []),
+      ...(shared[field] ?? []),
+      ...untold,
+    ];
+    return [
+      ...new Set(sealed.flatMap(({ category, key }) => (key === undefined ? [] : [category]))),
+    ];
+  };
+};
 
 export interface KeysHoldingArgs {
   readonly event: StoredEvent;

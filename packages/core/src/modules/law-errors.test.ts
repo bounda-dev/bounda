@@ -24,6 +24,7 @@ declare module "@bounda-dev/core/law" {
         readonly condition: "explicit-consent" | "fraud-prevention" | "public-health";
       };
       readonly specialKinds: LawVocabularies["gdpr"]["specialKinds"];
+      readonly undisclosedKinds: "bank-or-card-numbers" | "credentials";
       readonly ground: "contract" | "agreement" | "law";
       readonly norms: {
         readonly basis: "legal-obligation";
@@ -153,12 +154,16 @@ const CHECKED = {
   notAdmitted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "agreement"; second: "contract" }; ${ORDERS} } } }`,
   restNotAdmitted: `{ ${UNDER}; readonly categories: { orders: { basis: { gdpr: "contract"; otherwise: "legitimate-interests" }; ${ORDERS} } } }`,
   exemptionUnsaid: `{ ${UNDER}; readonly categories: { orders: { basis: "contract"; ${ORDERS}; erasureExemption: { gdpr: undefined } } } }`,
+  mixed: `{ ${UNDER}; readonly categories: { cards: { basis: "contract"; ${SAID}; holds: ["identifiers", "bank-or-card-numbers"] } } }`,
+  apart: `{ ${UNDER}; readonly categories: { contact: { basis: "contract"; ${ORDERS} }; cards: { basis: "contract"; ${SAID}; holds: ["bank-or-card-numbers", "credentials"] } } }`,
+  mixedRetired: `{ ${UNDER}; readonly categories: { cards: { basis: "contract"; ${SAID}; holds: ["identifiers", "bank-or-card-numbers"]; retired: true } } }`,
 } as const;
 
 const UNDER_ONE = 'readonly laws: ["gdpr"]; readonly automatedDecisions: {}';
 
 // The same of declarations under the GDPR alone, which takes each value alone.
 const CHECKED_UNDER_ONE = {
+  mixed: `{ ${UNDER_ONE}; readonly categories: { cards: { basis: "contract"; ${SAID}; holds: ["identifiers", "bank-or-card-numbers"] } } }`,
   alone: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${ORDERS} } } }`,
   named: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: { gdpr: "contract" }; ${ORDERS} } } }`,
   annotated: `{ ${UNDER_ONE}; readonly categories: { orders: { basis: "contract"; ${SAID}; holds: ["health"]; special: { condition: "legal-claims"; evidence: { form: "F-12" } } } } }`,
@@ -731,7 +736,7 @@ describe("what .bounda/types.ts says of a declaration under two laws, by the nam
   it("says nothing of one whose laws agree", () => {
     expect([...(errors.get("checked.ts")?.keys() ?? [])].sort()).toEqual(
       Object.keys(CHECKED)
-        .filter((checked) => !["agreed", "normEach"].includes(checked))
+        .filter((checked) => !["agreed", "normEach", "apart", "mixedRetired"].includes(checked))
         .sort(),
     );
   });
@@ -799,6 +804,7 @@ describe("what .bounda/types.ts says of a declaration under one law that gives a
               "annotatedByRecord",
               "annotatedByCall",
               "annotatedInList",
+              "mixed",
             ].includes(checked),
         )
         .sort(),
@@ -822,5 +828,21 @@ describe("what .bounda/types.ts says of a declaration that exports no laws", () 
         says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp and lgpd')}' does not satisfy the constraint 'true'.`,
       },
     ]);
+  });
+});
+
+describe("what the compiler says of a category that holds what a law never discloses", () => {
+  it("refuses it beside anything else, naming the law, and takes it apart, retired or under laws that disclose it", () => {
+    expect(
+      errors
+        .get("checked.ts")
+        ?.get("mixed")
+        ?.map(({ says }) => says),
+    ).toEqual([
+      `Type '"bounda.personal-data.ts: category \\"cards\\", under second, holds what second never discloses in an export beside other data: declare two categories"' does not satisfy the constraint 'true'.`,
+    ]);
+    expect(errors.get("checked.ts")?.has("apart")).toBe(false);
+    expect(errors.get("checked.ts")?.has("mixedRetired")).toBe(false);
+    expect(errors.get("checkedunderone.ts")?.has("mixed")).toBe(false);
   });
 });

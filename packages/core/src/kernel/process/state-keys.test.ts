@@ -200,6 +200,7 @@ const upcastState = async (
       ),
       givers,
       shared: {},
+      untold: [],
     }),
   });
   return { ...world, carrier };

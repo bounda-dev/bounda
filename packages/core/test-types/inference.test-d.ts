@@ -1855,7 +1855,7 @@ describe("personal data", () => {
     }>();
     expectTypeOf<ExportedWithheld>().toEqualTypeOf<{
       readonly field: string;
-      readonly reason: WithholdingReason;
+      readonly reason: WithholdingReason | "never-disclosed";
     }>();
     expectTypeOf<GdprWithholding>().toEqualTypeOf<{
       readonly reason: WithholdingReason;
@@ -1972,6 +1972,7 @@ describe("personal data", () => {
       readonly data: ExportedData;
       readonly categories: ExportedCategories;
       readonly restricted: ExportedRestricted;
+      readonly withheld?: readonly ExportedWithheld[];
     }>();
     expectTypeOf<ExportedEvent>().toEqualTypeOf<{
       readonly id: string;
@@ -1985,6 +1986,7 @@ describe("personal data", () => {
       readonly categories: ExportedCategories;
       readonly restricted: ExportedRestricted;
       readonly redacted: readonly string[];
+      readonly withheld?: readonly ExportedWithheld[];
     }>();
     expectTypeOf<ExportedRedaction>().toEqualTypeOf<{
       readonly eventId: string;
@@ -1999,6 +2001,7 @@ describe("personal data", () => {
       readonly data: ExportedData;
       readonly categories: ExportedCategories;
       readonly restricted: ExportedRestricted;
+      readonly withheld?: readonly ExportedWithheld[];
     }>();
     expectTypeOf<ExportedDeadLetter>().toEqualTypeOf<{
       readonly id: string;

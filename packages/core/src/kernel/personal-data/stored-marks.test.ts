@@ -8,6 +8,7 @@ import { PROCESS_STATE_EVENTS } from "../process/lifecycle.ts";
 import type { PersonalMarks } from "./marks.ts";
 import {
   canonicalMarks,
+  categoriesTodayOf,
   currentMarkSets,
   eventMarksOf,
   marksAgree,
@@ -600,5 +601,43 @@ describe("eventMarksOf", () => {
     expect(
       eventMarksOf({ aggregates, event: { ...event({}), aggregateType: "elsewhere" } }),
     ).toBeNull();
+  });
+});
+
+describe("categoriesTodayOf", () => {
+  const current = set(null, { body: "invoices" });
+  const aggregates = {
+    byName: {
+      conversation: {
+        retired: new Set(["MessagePosted"]),
+        retiredProcesses: new Set(),
+        eventsByType: { ParticipantJoined: { personal: current } },
+      },
+    },
+    storedMarks: storedMarksOf(
+      [
+        stored("ParticipantJoined", set(null, { body: "contact", phone: "contact" })),
+        stored("ParticipantJoined", null),
+        stored("MessagePosted", set(null, { body: "contact", title: "news" })),
+        stored("MessagePosted", set(null, { text: "cards", title: "news" })),
+      ],
+      NO_LINEAGE,
+    ),
+  } as unknown as AggregatesRuntime;
+  const of = (type: string) =>
+    categoriesTodayOf({
+      aggregates,
+      event: { ...event({}), type },
+      marks: type === "ParticipantJoined" ? current : null,
+    });
+
+  it("is where the code marks a field, and where any recorded set did for one it marks no more", () => {
+    const joined = of("ParticipantJoined");
+    expect(["body", "phone", "other"].map(joined)).toEqual([["invoices"], ["contact"], []]);
+  });
+
+  it("counts a retired type's field as every one no set marks beside it, whose former name it may be", () => {
+    const posted = of("MessagePosted");
+    expect(["body", "title"].map(posted)).toEqual([["contact", "cards"], ["news"]]);
   });
 });

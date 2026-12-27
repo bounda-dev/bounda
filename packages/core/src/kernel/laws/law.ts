@@ -117,6 +117,12 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly specialKinds: readonly PersonalDataKind[];
   // Whether that condition stands in for the category's `basis`, which it then asks for none of.
   readonly conditionForBasis: boolean;
+  // The kinds it never lets an export disclose, not even to the person: none where it has no such
+  // rule. A category in use that holds one holds no other kind but these.
+  readonly undisclosedKinds: readonly PersonalDataKind[];
+  // Whether a person's export is asked under it alone, as when it holds back what another law has
+  // handed over.
+  readonly exportedAlone: boolean;
   // Of the words it admits, those that rest on a rule of its own, by the field: under two laws or
   // more, none is another law's too. Every value of `NORM_FIELDS` is one, and is not listed.
   readonly norms: LawNorms;
@@ -192,6 +198,8 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly ownName: readonly OwnNameField[];
   readonly specialKinds: readonly PersonalDataKind[];
   readonly conditionForBasis: boolean;
+  readonly undisclosedKinds: readonly PersonalDataKind[];
+  readonly exportedAlone: boolean;
   readonly norms: LawNorms;
   readonly claims: readonly string[];
   readonly undeclared: unknown;

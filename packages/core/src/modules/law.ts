@@ -61,9 +61,11 @@ import type {
 // `ground`, it lets a declaration leave out. `ownName` names those, `basis` or `kind`, that an app
 // under several laws gives it under its own name alone. `specialKinds` are the kinds of data a law asks a
 // category's `special` for, and `conditionForBasis` says that condition stands in for the category's
-// `basis`, which the law then does not read. `law-errors.test.ts`, `optional-field-errors.test.ts`
-// and `recipient-errors.test.ts` add a law of their own to it, which is how they hold an app under
-// two.
+// `basis`, which the law then does not read. `undisclosedKinds` are the kinds of data an export under
+// it never discloses, which a category in use holds beside no other kind, and `exportedAlone` says a
+// person's export is asked under it alone. `law-errors.test.ts`, `optional-field-errors.test.ts`,
+// `recipient-errors.test.ts` and `export-errors.test.ts` add a law of their own to it, which is how
+// they hold an app under two.
 export interface LawVocabularies {
   readonly gdpr: {
     readonly basis: LegalBasis;

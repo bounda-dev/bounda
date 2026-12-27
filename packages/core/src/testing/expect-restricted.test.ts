@@ -123,6 +123,24 @@ describe("expectRestricted", () => {
     await app.stop();
   });
 
+  it("looks for what the export holds back too", async () => {
+    const app = {
+      exportPersonalData: async (_: string, { includeWithheld = false } = {}) => ({
+        restrictions: [{}],
+        categories: {},
+        events: [{ data: { card: includeWithheld ? "4111-1111" : null }, restricted: ["card"] }],
+        scheduledCommands: [],
+        deadLetters: [],
+        readModels: {},
+      }),
+      deadLetters: { list: async () => [] },
+      subscriberFailures: { list: async () => [] },
+    } as unknown as Parameters<typeof expectRestricted>[0];
+    await expect(
+      expectRestricted(app, "ana", { places: { cards: [{ number: "4111-1111" }] } }),
+    ).rejects.toBeInstanceOf(NotRestrictedError);
+  });
+
   it("names each value something handed out, and where", async () => {
     const { app, queries } = await setup();
     await app.restrict("ana", { ground: "accuracy-contested" });

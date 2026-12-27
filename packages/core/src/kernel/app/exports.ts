@@ -18,7 +18,7 @@ import {
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
 } from "../personal-data/export.ts";
-import { lawsAsked } from "../personal-data/export-laws.ts";
+import { exportLawsAsked } from "../personal-data/export-laws.ts";
 import {
   recordedExport,
   type StreamPersonalDataArgs,
@@ -53,6 +53,8 @@ export interface CreateExportsArgs {
   readonly aggregates: AggregatesRuntime;
   readonly storedCommands: StoredCommands;
   readonly processes: ProcessesRuntime;
+  // The fingerprint of the app's marks, as the pipeline seals answers under it.
+  readonly marks: string | null;
   readonly letterNames: LetterNames;
   readonly sealing: StreamPersonalDataArgs["sealing"];
   readonly failureUnderCurrentName: StreamPersonalDataArgs["failureUnderCurrentName"];
@@ -92,6 +94,7 @@ export const createExports: CreateExportsFunction = ({
   aggregates,
   storedCommands,
   processes: processDefinitions,
+  marks,
   letterNames,
   sealing,
   failureUnderCurrentName,
@@ -134,11 +137,7 @@ export const createExports: CreateExportsFunction = ({
       // the export before it reads.
       const check = await checked(record, async () => {
         checkPersonId(personId, "exportPersonalData");
-        laws = lawsAsked({
-          declared: personalCategories.laws,
-          asked: options.laws,
-          needs: "exportPersonalData needs the laws the export is asked under",
-        });
+        laws = exportLawsAsked({ declared: personalCategories.laws, asked: options.laws });
         return vouchBefore(...readModelNames);
       });
       const streamed = await recorded(
@@ -155,6 +154,7 @@ export const createExports: CreateExportsFunction = ({
             storedCommands,
             failureUnderCurrentName,
             processes: processDefinitions,
+            marks,
             policies: letterNames.policies,
             sealing,
             clock,

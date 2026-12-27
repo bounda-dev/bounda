@@ -5,6 +5,7 @@ import type { DataLocation } from "../../modules/data-location.ts";
 import type { WithholdingReason } from "../../modules/gdpr.ts";
 import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import type { AppLawStatements } from "../../modules/law-statements.ts";
+import type { ExportedAlone } from "../../modules/per-law.ts";
 import type {
   AutomatedDecision,
   PersonalDataSource,
@@ -38,12 +39,14 @@ export type ExportedRestricted = readonly string[];
 
 /**
  * A value of a record the export holds back, which reads `null`, unless the export was asked for
- * with `includeWithheld`: the field, and why. Each law's `withheld`, in the export's `laws`, names
- * the article that asks for it.
+ * with `includeWithheld`: the field, and why, once for each reason. `never-disclosed` is a value of
+ * a category that holds what a law the export is asked under never discloses, not even to the
+ * person, or text that may quote one. Each law's `withheld`, in the export's `laws`, names the
+ * article that asks for it.
  */
 export interface ExportedWithheld {
   readonly field: string;
-  readonly reason: WithholdingReason;
+  readonly reason: WithholdingReason | "never-disclosed";
 }
 
 /**
@@ -51,10 +54,11 @@ export interface ExportedWithheld {
  */
 export interface PersonalDataExportOptions {
   /**
-   * Opens what the export holds back under article 15(4), each value still named in its record's
-   * `withheld`, for the controller to weigh whether handing it over would adversely affect the
-   * other person before it does; the access log names those persons too. Never for an export
-   * handed to the person as it is. Defaults to `false`.
+   * Opens what the export holds back, each value still named in its record's `withheld`: under
+   * article 15(4), for the controller to weigh whether handing it over would adversely affect the
+   * other person before it does, whom the access log names too; and what a law never discloses, for
+   * a review inside the company. Never for an export handed to the person as it is. Defaults to
+   * `false`.
    */
   readonly includeWithheld?: boolean;
   /**
@@ -68,9 +72,13 @@ export interface PersonalDataExportOptions {
 
 /**
  * The laws an export may be asked under: those the project's `bounda.personal-data.ts` names, at
- * least one and none twice.
+ * least one and none twice, and alone one whose export another law's would contradict.
  */
-export type PersonalDataExportLaws = Distinct<AppLaws[number]>;
+export type PersonalDataExportLaws =
+  | Distinct<Exclude<AppLaws[number], ExportedAlone<AppLaws[number]>>>
+  | Alone<ExportedAlone<AppLaws[number]>>;
+
+type Alone<Law extends PrivacyLaw> = Law extends unknown ? readonly [Law] : never;
 
 /**
  * What `exportPersonalData` and `streamPersonalData` take under two laws or more: the `laws` the
@@ -225,6 +233,12 @@ export interface ExportedEvent {
    * nowhere to hand out.
    */
   readonly redacted: readonly string[];
+  /**
+   * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
+   * one it is in today. Present only in an export asked under a law that never discloses some kinds
+   * of data, none of which Bounda admits yet.
+   */
+  readonly withheld?: readonly ExportedWithheld[];
 }
 
 /**
@@ -251,6 +265,12 @@ export interface ExportedScheduledCommand {
   readonly data: ExportedData;
   readonly categories: ExportedCategories;
   readonly restricted: ExportedRestricted;
+  /**
+   * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
+   * one it is in today. Present only in an export asked under a law that never discloses some kinds
+   * of data, none of which Bounda admits yet.
+   */
+  readonly withheld?: readonly ExportedWithheld[];
 }
 
 /**
@@ -280,7 +300,9 @@ export interface ExportedDeadLetter {
   readonly restricted: ExportedRestricted;
   /**
    * `errorMessage` and `errorStack` when the work read data of someone else too, so the text is
-   * sealed under them as well and may quote it.
+   * sealed under them as well and may quote it. Under a law that never discloses some kinds of
+   * data, also those two when the person has any, which the text may quote, and each such field of
+   * `data`.
    */
   readonly withheld: readonly ExportedWithheld[];
 }
@@ -306,7 +328,8 @@ export interface ExportedAnswer {
   readonly restricted: ExportedRestricted;
   /**
    * `idempotencyKey` and `outcome` when the answer is sealed under someone else too, a rejection
-   * decided on a state that held their data or a command that touches them, which it may quote.
+   * decided on a state that held their data or a command that touches them, which it may quote; and
+   * when the person has data a law the export is asked under never discloses.
    */
   readonly withheld: readonly ExportedWithheld[];
 }
@@ -332,13 +355,20 @@ export interface ExportedSubscriberFailure {
 
 /**
  * A row of a read model whose field marked `.person()` names the person: its primary key, which
- * tells it apart, and its fields marked `.personal()`, a field the row does not have left out.
+ * tells it apart, and its fields marked `.personal()`, a field the row does not have left out. A
+ * key marked `.personal()` reads as its field in `data` does.
  */
 export interface ExportedRow {
   readonly key: unknown;
   readonly data: ExportedData;
   readonly categories: ExportedCategories;
   readonly restricted: ExportedRestricted;
+  /**
+   * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
+   * one it is in today. Present only in an export asked under a law that never discloses some kinds
+   * of data, none of which Bounda admits yet.
+   */
+  readonly withheld?: readonly ExportedWithheld[];
 }
 
 /**
@@ -479,8 +509,8 @@ export const NO_EXPORTED_RECORDS: ExportedCounts = {
   withheld: 0,
 };
 
-// A record that held a value back under article 15(4) counts in `withheld` too.
-const withheld = (counts: ExportedCounts, held: readonly unknown[]): number =>
+// A record that held a value back counts in `withheld` too.
+const withheld = (counts: ExportedCounts, held: readonly unknown[] = []): number =>
   counts.withheld + (held.length > 0 ? 1 : 0);
 
 export const countPart: CountPartFunction = (counts, part) => {
@@ -490,9 +520,17 @@ export const countPart: CountPartFunction = (counts, part) => {
     case "redaction":
       return { ...counts, redactions: counts.redactions + 1 };
     case "event":
-      return { ...counts, events: counts.events + 1 };
+      return {
+        ...counts,
+        events: counts.events + 1,
+        withheld: withheld(counts, part.event.withheld),
+      };
     case "scheduledCommand":
-      return { ...counts, scheduledCommands: counts.scheduledCommands + 1 };
+      return {
+        ...counts,
+        scheduledCommands: counts.scheduledCommands + 1,
+        withheld: withheld(counts, part.scheduledCommand.withheld),
+      };
     case "deadLetter":
       return {
         ...counts,
@@ -512,7 +550,11 @@ export const countPart: CountPartFunction = (counts, part) => {
         withheld: withheld(counts, part.answer.withheld),
       };
     case "row":
-      return { ...counts, readModelRows: counts.readModelRows + 1 };
+      return {
+        ...counts,
+        readModelRows: counts.readModelRows + 1,
+        withheld: withheld(counts, part.row.withheld),
+      };
   }
 };
 

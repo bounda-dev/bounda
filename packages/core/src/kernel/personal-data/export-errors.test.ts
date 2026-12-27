@@ -164,7 +164,27 @@ declare module "@bounda-dev/core/register" {
 }
 `;
 
+// The second law with its export asked under it alone, beside the GDPR and the British law.
+const ALONE = SECOND.replace(
+  "readonly second: { readonly kind:",
+  "readonly second: { readonly exportedAlone: true; readonly kind:",
+).replace('["gdpr", "second"]', '["gdpr", "uk-gdpr", "second"]');
+
+const UNDER_THREE = {
+  one: '"ana", { laws: ["gdpr"] }',
+  others: '"ana", { laws: ["uk-gdpr", "gdpr"] }',
+  alone: '"ana", { laws: ["second"] }',
+  together: '"ana", { laws: ["second", "gdpr"] }',
+  togetherLast: '"ana", { laws: ["gdpr", "second"] }',
+  all: '"ana", { laws: ["gdpr", "uk-gdpr", "second"] }',
+  aloneTwice: '"ana", { laws: ["second", "second"] }',
+};
+
 const PROJECTS = {
+  alone: {
+    "second.ts": ALONE,
+    "declared.ts": cases('["gdpr", "uk-gdpr", "second"]', UNDER_THREE, {}),
+  },
   narrowed: { "laws.ts": GDPR_AND_UK, "declared.ts": NARROWED },
   one: { "declared.ts": cases('["gdpr"]', UNDER_ONE, CHECKED_UNDER_ONE) },
   two: {
@@ -325,6 +345,20 @@ describe("what the compiler says of an export asked under two laws", () => {
     expect(said("two", "asRead")?.[0]).toBe(
       "Type 'readonly (keyof LawVocabularies)[]' is not assignable to type 'PersonalDataExportLaws'.",
     );
+  });
+});
+
+describe("what the compiler says of an export under a law asked for alone", () => {
+  it("takes it by itself and the others together, and refuses it beside any", () => {
+    expect(refused("alone")).toEqual(["all", "aloneTwice", "together", "togetherLast"]);
+    expect(said("alone", "togetherLast")).toEqual([
+      'Type \'"second"\' is not assignable to type \'"gdpr" | "uk-gdpr" | undefined\'.',
+    ]);
+    expect(said("alone", "together")).toEqual([
+      "Type '[\"second\", \"gdpr\"]' is not assignable to type 'PersonalDataExportLaws'.",
+      'Type \'["second", "gdpr"]\' is not assignable to type \'readonly ["second"]\'.',
+      "Source has 2 element(s) but target allows only 1.",
+    ]);
   });
 });
 

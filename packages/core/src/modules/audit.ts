@@ -123,8 +123,8 @@ export interface ExportAccess extends AccessRecord<ExportOutcome> {
     readonly readModelRows: number;
     readonly recipients: number;
     /**
-     * The records with a value held back under article 15(4), or opened in spite of it with
-     * `includeWithheld`.
+     * The records with a value held back, as their `withheld` names it, or opened in spite of it
+     * with `includeWithheld`.
      */
     readonly withheld: number;
     readonly includeWithheld: boolean;

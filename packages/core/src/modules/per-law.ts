@@ -157,6 +157,22 @@ export type SpecialKindTo<Law extends PrivacyLaw> = Law extends unknown
     : never
   : never;
 
+// The kinds of data the laws of `Law` never let an export disclose.
+export type UndisclosedKindTo<Law extends PrivacyLaw> = Law extends unknown
+  ? LawVocabularies[Law] extends {
+      readonly undisclosedKinds: infer Kind extends PersonalDataKind;
+    }
+    ? Kind
+    : never
+  : never;
+
+// The laws among `Law` an export is asked under alone.
+export type ExportedAlone<Law extends PrivacyLaw> = Law extends unknown
+  ? LawVocabularies[Law] extends { readonly exportedAlone: true }
+    ? Law
+    : never
+  : never;
+
 type SpecialTo<Law extends PrivacyLaw, Kind> = Law extends unknown
   ? [Extract<Kind, SpecialKindTo<Law>>] extends [never]
     ? never

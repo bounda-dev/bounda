@@ -33,6 +33,7 @@ import {
   openedUnder,
   redactedIn,
   retainedHidden,
+  sealedCategoriesIn,
   withoutRetained,
   withPersonalData,
 } from "./event-store.ts";
@@ -1518,6 +1519,37 @@ describe("withPersonalData on a process's lifecycle events", () => {
   });
 });
 
+describe("sealedCategoriesIn", () => {
+  it("tells of a field every category what it reads as was sealed in, and none no key opened", () => {
+    const from: StoredEvent = {
+      ...pendingEvent({ aggregateId: "c-1", version: 1, id: "e-1" }),
+      position: 1,
+    };
+    const of = (category: string, key?: string) => ({
+      person: "c-1",
+      category,
+      ...(key === undefined ? {} : { key }),
+    });
+    const to = carryOpening({
+      from,
+      to: { ...from, id: "e-2" },
+      envelopes: () => ({
+        envelopes: { note: of("contact", "k-1"), gone: of("cards") },
+        givers: { note: [of("contact", "k-1"), of("cards", "k-2")] },
+        shared: { label: [of("invoices", "k-3")] },
+        untold: [of("health", "k-4")],
+      }),
+    });
+    const categories = sealedCategoriesIn(to);
+    expect(["note", "label", "gone"].map(categories)).toEqual([
+      ["contact", "cards", "health"],
+      ["invoices", "health"],
+      ["health"],
+    ]);
+    expect(sealedCategoriesIn(from)("note")).toEqual([]);
+  });
+});
+
 describe("carryOpening", () => {
   const event = (id: string): StoredEvent => ({
     ...pendingEvent({ aggregateId: "c-1", version: 1, id }),
@@ -1536,7 +1568,7 @@ describe("carryOpening", () => {
       hidden,
       envelopes: () => {
         told += 1;
-        return { envelopes: { note }, givers: {}, shared: {} };
+        return { envelopes: { note }, givers: {}, shared: {}, untold: [] };
       },
     });
     const again = carryOpening({ from: to, to: event("e-4") });

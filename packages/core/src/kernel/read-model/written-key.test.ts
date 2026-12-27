@@ -52,7 +52,12 @@ const gives = (
   return carryOpening({
     from: plain,
     to: { ...plain },
-    envelopes: () => ({ envelopes: Object.fromEntries(fields), givers: {}, shared: {} }),
+    envelopes: () => ({
+      envelopes: Object.fromEntries(fields),
+      givers: {},
+      shared: {},
+      untold: [],
+    }),
     marks: {
       person: null,
       fields: Object.keys(payload),

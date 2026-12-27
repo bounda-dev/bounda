@@ -31,6 +31,7 @@ import { isRecord } from "../shared/merge-fields.ts";
 import type { DeclaredField } from "./field-categories.ts";
 import { holdsOf } from "./kinds.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import { mixed } from "./undisclosed.ts";
 
 /**
  * A category as the store names it: one the app declares, or one it retired.
@@ -316,6 +317,9 @@ const declaredIn = (
         ]),
       ),
     };
+    const mixing = declared.retired ? null : mixed(laws, holds);
+    if (mixing !== null)
+      throw new ConfigurationError(`${underLaw(at, mixing.law, laws)} ${mixing.why}`);
     const contradicted = contradiction(laws, declared);
     if (contradicted !== null) throw new ConfigurationError(`${at} ${contradicted}`);
     const erased = unkept({ laws, category: declared, claimed: erasureExemption });
