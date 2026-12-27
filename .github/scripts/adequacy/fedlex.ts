@@ -98,10 +98,11 @@ export const versionInForce: VersionInForceFunction = (body, today) => {
 };
 
 // Footnotes are kept, in brackets where each is called: one may limit an entry.
+// A space before punctuation comes and goes from one version to the next with how a link is set.
 const wordsOf = (xml: string): string =>
   textOf(xml.replace(/<authorialNote\b[^>]*>/g, " [").replace(/<\/authorialNote>/g, "]"))
     .replace(/\[ /g, "[")
-    .replace(/ \]/g, "]");
+    .replace(/ ([\].,;])/g, "$1");
 
 interface PiecesOfArgs {
   readonly xml: string;

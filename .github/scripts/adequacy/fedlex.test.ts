@@ -117,6 +117,12 @@ describe("readAnnex", () => {
     );
   });
 
+  it("gives the same words however the link of a footnote is set", () => {
+    const tight = ordinance.replace(/\s*<\/ref>\./g, "</ref>.");
+    expect(tight).not.toBe(ordinance);
+    expect(read(tight)).toEqual(read(ordinance));
+  });
+
   it("reads an empty cell written as one tag", () => {
     const closed = ordinance.replace(/<td>\s*<\/td>/g, "<td/>");
     expect(read(closed)).toEqual(read(ordinance));
