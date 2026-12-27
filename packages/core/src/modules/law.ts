@@ -11,6 +11,18 @@ import type {
   FadpTransferSafeguard,
 } from "./fadp-transfer.ts";
 import type {
+  LGPD_NORMS,
+  LgpdBasis,
+  LgpdErasureExemption,
+  LgpdSensitiveKind,
+  LgpdSpecialData,
+} from "./lgpd.ts";
+import type {
+  LgpdAdequateCountry,
+  LgpdStoreSafeguard,
+  LgpdTransferSafeguard,
+} from "./lgpd-transfer.ts";
+import type {
   AutomatedDecisionGround,
   CriminalOffenceData,
   DeclaredErasureExemption,
@@ -116,6 +128,25 @@ export interface LawVocabularies {
       readonly occasional: "derogation";
     };
   };
+  readonly lgpd: {
+    readonly basis: LgpdBasis;
+    readonly special: LgpdSpecialData;
+    readonly specialKinds: LgpdSensitiveKind;
+    readonly conditionForBasis: true;
+    readonly erasureExemption: LgpdErasureExemption;
+    readonly kind: RecipientKind;
+    readonly norms: {
+      readonly basis: (typeof LGPD_NORMS)["basis"][number];
+      readonly special: { readonly condition: (typeof LGPD_NORMS)["special"][number] };
+    };
+    readonly transfer: {
+      readonly within: "BR";
+      readonly adequate: LgpdAdequateCountry;
+      readonly partial: Readonly<Record<never, never>>;
+      readonly safeguard: LgpdTransferSafeguard;
+      readonly occasional: Exclude<LgpdTransferSafeguard, LgpdStoreSafeguard>;
+    };
+  };
 }
 
 /**
@@ -123,14 +154,15 @@ export interface LawVocabularies {
  * to tell, as `bounda.personal-data.ts` names it in `laws`. `gdpr` is the General Data Protection
  * Regulation, Regulation (EU) 2016/679; `uk-gdpr` is that of the United Kingdom, with the Data
  * Protection Act 2018; `fadp` is the Federal Act on Data Protection of Switzerland, with its
- * Ordinance (DPO).
+ * Ordinance (DPO); `lgpd` is the General Data Protection Law of Brazil, Law 13,709/2018, with the
+ * resolutions of its national authority (ANPD) on transfers.
  */
 export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.
  */
-export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr", "fadp"];
+export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr", "fadp", "lgpd"];
 
 // Every list of `All` that names at least one and none twice.
 export type Distinct<All extends string, Each extends string = All> = Each extends All

@@ -134,7 +134,7 @@ describe("a store's safeguard under several laws", () => {
     [
       "a word a law does not have under its name, in that law's words and under its name",
       { location: "in", safeguard: { gdpr: "derogation", second: "treaty" } },
-      `${PATH}, under gdpr, rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
+      `${PATH}, under gdpr, rests keeping its data abroad on "derogation", which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
     ],
     [
       "one per law without a location, as any safeguard without one",

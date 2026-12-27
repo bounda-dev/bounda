@@ -6,9 +6,15 @@ import type { Registry } from "../../modules/registry.ts";
 import { fadp } from "./fadp.ts";
 import { gdpr } from "./gdpr.ts";
 import type { Law } from "./law.ts";
+import { lgpd } from "./lgpd.ts";
 import { ukGdpr } from "./uk-gdpr.ts";
 
-const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = { gdpr, "uk-gdpr": ukGdpr, fadp };
+const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = {
+  gdpr,
+  "uk-gdpr": ukGdpr,
+  fadp,
+  lgpd,
+};
 
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
   PRIVACY_LAWS.includes(name as PrivacyLaw);

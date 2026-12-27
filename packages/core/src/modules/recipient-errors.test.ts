@@ -175,6 +175,22 @@ const UNDER_GDPR_AND_FADP = {
   none: `${AT}, country: "CH" }`,
 };
 
+// Under the LGPD alone.
+const UNDER_LGPD = {
+  inside: `${AT}, country: "BR", safeguard: "necessity" }`,
+  adequate: `${AT}, country: "FR", safeguard: "necessity" }`,
+  clauses: `${AT}, country: "US", safeguard: "standard-contractual-clauses" }`,
+  ungiven: `${AT}, country: "GB" }`,
+  given: `${AT}, country: "US", safeguard: "brazilian-standard-clauses" }`,
+  occasional: `${AT}, country: "CH", safeguard: "specific-consent" }`,
+  nearby: `${AT}, country: "PT" }`,
+};
+const UNDER_GDPR_AND_LGPD = {
+  each: `${AT}, country: "US", safeguard: { gdpr: "data-privacy-framework", lgpd: "brazilian-standard-clauses" } }`,
+  lgpdAlone: `${AT}, country: "GB", safeguard: { lgpd: "vital-interests" } }`,
+  none: `${AT}, country: "BR" }`,
+};
+
 const registering = (laws: string): string => `
 import type {} from "@bounda-dev/core/register";
 declare module "@bounda-dev/core/register" {
@@ -222,6 +238,11 @@ const PROJECTS = {
   gdprAndFadp: {
     "laws.ts": registering('["gdpr", "fadp"]'),
     "declared.ts": cases(UNDER_GDPR_AND_FADP),
+  },
+  lgpd: { "laws.ts": registering('["lgpd"]'), "declared.ts": cases(UNDER_LGPD) },
+  gdprAndLgpd: {
+    "laws.ts": registering('["gdpr", "lgpd"]'),
+    "declared.ts": cases(UNDER_GDPR_AND_LGPD),
   },
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
@@ -752,6 +773,47 @@ describe("what the compiler says of a recipient under the FADP", () => {
     for (const name of ["each", "fadpAlone", "none"]) {
       expect(said("gdprAndFadp", name), name).toBeUndefined();
       expect(said("gdprAndFadp", `${name}Checked`), name).toBeUndefined();
+    }
+  });
+});
+
+describe("what the compiler says of a recipient under the LGPD", () => {
+  it.each([
+    [
+      "a safeguard in Brazil",
+      "inside",
+      "lgpd takes no safeguard in BR, so recipient takes none: remove it",
+    ],
+    [
+      "a safeguard in the European Economic Area",
+      "adequate",
+      "lgpd takes no safeguard in FR, so recipient takes none: remove it",
+    ],
+    [
+      "the European clauses by the GDPR's word",
+      "clauses",
+      'recipient gives its safeguard "standard-contractual-clauses", which lgpd does not admit in US: give "brazilian-standard-clauses" or another of article 33',
+    ],
+    [
+      "none in a country adequate under the GDPR alone",
+      "ungiven",
+      'recipient gives no safeguard, and lgpd takes one in GB: give "brazilian-standard-clauses" or another of article 33',
+    ],
+  ])("refuses %s", (_, name, sentence) => {
+    expect(said("lgpd", name)).toHaveLength(1);
+    expect(said("lgpd", `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
+  });
+
+  it("takes its own words, alone and beside the GDPR's", () => {
+    for (const name of ["given", "occasional", "nearby"]) {
+      expect(said("lgpd", name), name).toBeUndefined();
+      expect(said("lgpd", `${name}Checked`), name).toBeUndefined();
+    }
+    for (const name of ["each", "lgpdAlone", "none"]) {
+      expect(said("gdprAndLgpd", name), name).toBeUndefined();
+      expect(said("gdprAndLgpd", `${name}Checked`), name).toBeUndefined();
     }
   });
 });

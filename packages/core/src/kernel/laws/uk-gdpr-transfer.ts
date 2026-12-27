@@ -28,5 +28,9 @@ export const ukTransfers: Transfers<
   storeSafeguards: UK_STORE_SAFEGUARDS,
   partialSafeguards: [...PARTIAL.values()].map(({ safeguard }) => safeguard),
   articles: UK_TRANSFER_ARTICLES,
-  words: { territory: "the United Kingdom", authority: "the United Kingdom" },
+  words: {
+    territory: "the United Kingdom",
+    authority: "the United Kingdom",
+    occasional: "occasional transfers",
+  },
 });

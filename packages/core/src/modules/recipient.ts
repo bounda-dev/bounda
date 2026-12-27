@@ -950,7 +950,9 @@ type FadpSafeguardAdvice<Country> = Country extends FadpPartiallyAdequateCountry
 
 type SafeguardAdvice<Law extends PrivacyLaw, Country> = Law extends "fadp"
   ? FadpSafeguardAdvice<Country>
-  : UkSafeguardAdvice<Country>;
+  : Law extends "lgpd"
+    ? `"brazilian-standard-clauses" or another of article 33`
+    : UkSafeguardAdvice<Country>;
 
 // As `TransferFault`, under one law other than the GDPR.
 type SoleTransferFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {

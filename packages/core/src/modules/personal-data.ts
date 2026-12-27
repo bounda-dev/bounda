@@ -7,6 +7,7 @@ import type {
 } from "../register/index.ts";
 import type { FadpErasureExemption } from "./fadp.ts";
 import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
+import type { LgpdErasureExemption, LgpdSensitiveKind } from "./lgpd.ts";
 import type {
   Admits,
   Among,
@@ -1034,6 +1035,43 @@ type FadpFaultsIn<Module> = "fadp" extends LawsOf<Module>[number]
     }[keyof CategoriesReadBy<Module, "fadp"> & string]
   : never;
 
+// What the LGPD refuses of a category, as its message says it, `never` when nothing.
+type LgpdFault<Category, At extends string> = [
+  Extract<KindsOf<Category>, LgpdSensitiveKind>,
+] extends [never]
+  ? Category extends { readonly special: object }
+    ? `${At} gives special, while its holds names no sensitive personal data (article 5(II)): leave special out, or add to holds what it contains`
+    : LgpdExemptionFault<Category, At>
+  : LgpdExemptionFault<Category, At>;
+
+type LgpdExemptionFault<Category, At extends string> = Category extends {
+  readonly erasureExemption: LgpdErasureExemption;
+}
+  ? [LgpdEnds<Category>] extends [never]
+    ? ServesResearch<Category> extends true
+      ? never
+      : `${At} claims research-body (article 16(II)), which needs one of "scientific-or-historical-research", "statistics" in processedFor`
+    : `${At} is on consent, which a withdrawal ends, and cannot claim an erasureExemption`
+  : never;
+
+// What a research body studies for, which archiving is not.
+type ServesResearch<Category> = Category extends {
+  readonly processedFor: readonly (infer Purpose)[];
+}
+  ? [Extract<Purpose, "scientific-or-historical-research" | "statistics">] extends [never]
+    ? false
+    : true
+  : false;
+
+type LgpdFaultsIn<Module> = "lgpd" extends LawsOf<Module>[number]
+  ? {
+      [Name in keyof CategoriesReadBy<Module, "lgpd"> & string]: LgpdFault<
+        CategoriesReadBy<Module, "lgpd">[Name],
+        `bounda.personal-data.ts: category "${Name}"${UnderName<Module, "lgpd">}`
+      >;
+    }[keyof CategoriesReadBy<Module, "lgpd"> & string]
+  : never;
+
 // The laws among `Law` that do not admit the value.
 type Unadmitting<Law extends PrivacyLaw, Field extends AskedField, Value> = Law extends unknown
   ? Value extends Admits<Law, Field>
@@ -1346,17 +1384,24 @@ type OnSpecialIn<Module, Decision> = {
 type GroundFaultOf<Module, Name extends string, Decision> = Decision extends {
   readonly ground: infer Ground;
 }
-  ? AskingGround<LawsOf<Module>, OnSpecialIn<Module, Decision>> extends infer Asking extends
-      readonly PrivacyLaw[]
-    ? PerLawFault<
-        `bounda.personal-data.ts: automated decision "${Name}"`,
-        "ground",
-        Ground,
-        LawsOf<Module>,
-        Asking extends Having<LawsOf<Module>, "ground"> ? "has no ground of its own" : NoGround,
-        Asking
-      >
-    : never
+  ? Having<LawsOf<Module>, "ground"> extends readonly []
+    ? `bounda.personal-data.ts: automated decision "${Name}" gives its ground, which no law the app is under has: leave ground out`
+    : AskingGround<LawsOf<Module>, OnSpecialIn<Module, Decision>> extends infer Asking extends
+          readonly PrivacyLaw[]
+      ? Asking extends readonly []
+        ? // Under one law, that law's own rules say it.
+          LawsOf<Module> extends readonly [PrivacyLaw]
+          ? never
+          : `bounda.personal-data.ts: automated decision "${Name}" gives its ground, while it decides on no special categories of data, which alone need one under the laws the app is under: leave ground out`
+        : PerLawFault<
+            `bounda.personal-data.ts: automated decision "${Name}"`,
+            "ground",
+            Ground,
+            LawsOf<Module>,
+            Asking extends Having<LawsOf<Module>, "ground"> ? "has no ground of its own" : NoGround,
+            Asking
+          >
+      : never
   : never;
 
 type NoGround = "asks none of a decision on no special categories of data";
@@ -1497,7 +1542,7 @@ type UnkeptIn<Module> = {
 type CategoryRules<Module> =
   RulesOf<Module, "gdpr"> extends true
     ? RulesOf<Module, "uk-gdpr"> extends true
-      ? [UkFaultsIn<Module> | FadpFaultsIn<Module>] extends [never]
+      ? [UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module>] extends [never]
         ? LawsOf<Module> extends readonly [PrivacyLaw]
           ? true
           : [ContradictingIn<Module>] extends [never]
@@ -1505,7 +1550,7 @@ type CategoryRules<Module> =
               ? true
               : OneOf<UnkeptIn<Module>>
             : OneOf<ContradictingIn<Module>>
-        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module>>
+        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module>>
       : RulesOf<Module, "uk-gdpr">
     : RulesOf<Module, "gdpr">;
 
@@ -1535,8 +1580,8 @@ type LawRules<Module> = Module extends { readonly laws: infer Laws }
     ? true
     : number extends (Laws extends readonly unknown[] ? Laws["length"] : never)
       ? 'bounda.personal-data.ts exports laws that TypeScript widened, as it does to string[], so their type no longer says which they are: write ["gdpr"] satisfies PersonalData.Laws, or ["gdpr"] as const'
-      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr and fadp; type them with satisfies PersonalData.Laws"
-  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr and fadp';
+      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr, fadp and lgpd; type them with satisfies PersonalData.Laws"
+  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp and lgpd';
 
 /**
  * `true` when a `bounda.personal-data.ts` module exports `laws`, `categories` and
@@ -1675,6 +1720,28 @@ type FadpKeeps<Category> = Category extends { readonly basis: "consent" }
     ? true
     : false;
 
+type LgpdEnds<Category> = Category extends { readonly basis: "consent" }
+  ? "it is on consent, which a withdrawal ends"
+  : Category extends { readonly special: { readonly condition: "explicit-consent" } }
+    ? "its sensitive personal data rest on explicit-consent, which a withdrawal ends"
+    : never;
+
+// Whether the LGPD has the category on one of `Ground`: its condition, where it gives one, or else
+// its basis.
+type LgpdOn<Category, Ground extends string> = Category extends {
+  readonly special: { readonly condition: infer Condition };
+}
+  ? Condition extends Ground
+    ? true
+    : false
+  : Category extends { readonly basis: Ground }
+    ? true
+    : false;
+
+type LgpdKeeps<Category> = Category extends { readonly erasureExemption: LgpdErasureExemption }
+  ? true
+  : LgpdOn<Category, "legal-obligation" | "research-body" | "legal-claims" | "public-policy">;
+
 // What each law reads in a category as it is declared for that law, by the law's name: whether the
 // law requires it kept, whether it lets it be kept past a forgetting, why the law has it end whatever keeps it, `never` when it does not, and
 // whether the law weighs an objection to it. `law-errors.test.ts` adds a law of its own to it.
@@ -1700,6 +1767,12 @@ export interface LawReadings<Category> {
     readonly ends: Category extends { readonly basis: "consent" }
       ? "it is on consent, which a withdrawal ends"
       : never;
+    readonly weighs: false;
+  };
+  readonly lgpd: {
+    readonly requires: LgpdOn<Category, "legal-obligation">;
+    readonly keeps: LgpdKeeps<Category>;
+    readonly ends: LgpdEnds<Category>;
     readonly weighs: false;
   };
 }

@@ -20,14 +20,19 @@ interface SaidRecipient<Safeguard extends string, Decision> {
 export interface KeptTransferArgs<Safeguard extends string, Field extends string> {
   // The article of each safeguard the law knows.
   readonly articles: Readonly<Record<Safeguard, string>>;
-  // What the law tells of a partial adequacy decision, each a text, in the order it is kept in.
+  // What the law tells of a partial adequacy decision, each a text, in the order it is kept in:
+  // nothing for a law that has none.
   readonly decision: readonly Field[];
 }
+
+type DecisionOf<Field extends string> = [Field] extends [never]
+  ? never
+  : Readonly<Record<Field, string>>;
 
 export interface KeptTransferFunction {
   <Safeguard extends string, Field extends string>(
     args: KeptTransferArgs<Safeguard, Field>,
-  ): KeptRecipient<SaidRecipient<Safeguard, Readonly<Record<Field, string>>>>;
+  ): KeptRecipient<SaidRecipient<Safeguard, DecisionOf<Field>>>;
 }
 
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -40,7 +45,7 @@ export const keptTransfer: KeptTransferFunction = <Safeguard extends string, Fie
   articles,
   decision: fields,
 }: KeptTransferArgs<Safeguard, Field>) => {
-  type Decision = Readonly<Record<Field, string>>;
+  type Decision = DecisionOf<Field>;
   type Transfer = NonNullable<SaidRecipient<Safeguard, Decision>["transfer"]>;
 
   const decisionOf = (value: object): Decision =>
@@ -51,9 +56,9 @@ export const keptTransfer: KeptTransferFunction = <Safeguard extends string, Fie
   // `undefined` when it is no decision, and below no transfer, which must not be read as none.
   const partialAdequacyOf = (value: unknown): Decision | null | undefined => {
     if (value === null) return null;
-    if (!isObject(value)) return undefined;
+    if (!isObject(value) || fields.length === 0) return undefined;
     const decision = decisionOf(value);
-    return fields.every((field) => isText(decision[field])) ? decision : undefined;
+    return fields.every((field) => isText(Reflect.get(decision, field))) ? decision : undefined;
   };
 
   const transferOf = (value: unknown): Transfer | null | undefined => {
@@ -111,7 +116,7 @@ interface NamingCountry<Safeguard extends string, Decision> {
 export interface KeptTransferToCountryFunction {
   <Safeguard extends string, Field extends string>(
     args: KeptTransferArgs<Safeguard, Field>,
-  ): KeptRecipient<NamingCountry<Safeguard, Readonly<Record<Field, string>>>>;
+  ): KeptRecipient<NamingCountry<Safeguard, DecisionOf<Field>>>;
 }
 
 const isCountry = (value: unknown): value is CountryCode =>

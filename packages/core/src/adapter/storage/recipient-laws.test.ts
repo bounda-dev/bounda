@@ -98,3 +98,29 @@ describe("what a store keeps of a recipient under the FADP", () => {
     expect(read({ fadp: { kind: "whim", transfer } })).toBeNull();
   });
 });
+
+describe("what a store keeps of a recipient under the LGPD", () => {
+  const transfer = {
+    safeguard: "brazilian-standard-clauses",
+    article: "33(II)(b)",
+    regime: "US",
+    partialAdequacy: null,
+    country: "US",
+  } as const;
+  const said: RecipientLaws = { lgpd: { kind: "processor", transfer } };
+
+  it("is read back with the country the data went to", () => {
+    expect(storedRecipientLawsOf(JSON.parse(recipientLawsText(said)))).toEqual(said);
+  });
+
+  it("is none with a partial decision, which the law has not, or under another law's words", () => {
+    for (const partialAdequacy of [{}, { decision: "a", covers: "b", condition: "c" }]) {
+      expect(
+        read({ lgpd: { kind: "processor", transfer: { ...transfer, partialAdequacy } } }),
+      ).toBe(null);
+    }
+    expect(
+      read({ lgpd: { kind: "processor", transfer: { ...transfer, safeguard: "treaty" } } }),
+    ).toBeNull();
+  });
+});

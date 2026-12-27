@@ -3658,12 +3658,14 @@ export default { storage: adapter };
       try {
         const declaring = (law: string) =>
           `export const laws = ["${law}"];\nexport const categories = {};\nexport const automatedDecisions = {};\n`;
-        // Each law's own adequacy decision for the United States tells which one judged.
+        // Each law's own adequacy decision for the United States, or whose it would be, tells which one
+        // judged.
         for (const [personalData, decision] of [
           [undefined, "Commission Implementing Decision (EU) 2023/1795"],
           [declaring("gdpr"), "Commission Implementing Decision (EU) 2023/1795"],
           [declaring("uk-gdpr"), "Regulations 2023 (SI 2023/1028)"],
           [declaring("fadp"), "annex 1 to the Data Protection Ordinance"],
+          [declaring("lgpd"), "the Brazilian data protection authority (ANPD)"],
         ] as const) {
           Reflect.deleteProperty(globalThis, "migratedScopes");
           Reflect.deleteProperty(globalThis, "storesOpened");
@@ -3700,13 +3702,13 @@ export default { storage: adapter };
         code: EXIT_FAILURE,
         stdout: "",
         stderr:
-          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp"\n',
+          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"\n',
       });
       expect(await cli(command, await placed('export const laws = ["gdpr", "ccpa"];\n'))).toEqual({
         code: EXIT_FAILURE,
         stdout: "",
         stderr:
-          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"\n',
+          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"\n',
       });
       expect(
         await cli(command, await placed('throw new Error("personal data does not import");\n')),
@@ -3732,13 +3734,13 @@ export default { storage: adapter };
       process.env.BOUNDA_ERROR_TEXT = "include";
       try {
         const none =
-          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp"';
+          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"';
         for (const [declared, refusal] of [
           ["{ laws: [] }", none],
           ["{}", none],
           [
             '{ laws: ["ccpa"] }',
-            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"',
+            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
           ],
         ] as const) {
           Reflect.deleteProperty(globalThis, "storesOpened");

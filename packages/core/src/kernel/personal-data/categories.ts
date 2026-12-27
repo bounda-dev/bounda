@@ -376,6 +376,11 @@ const decisionsIn = (
     const decided = [...known.values()].filter((category) => categories.includes(category.name));
     // Under one law, or where none asks for it, each law tells what is wrong with a ground given.
     const having = laws.filter((law) => law.fields.includes("ground"));
+    if (decision.ground !== undefined && having.length === 0) {
+      throw new ConfigurationError(
+        `${at} gives its ground, which no law the app is under has: leave ground out`,
+      );
+    }
     const asking = having.filter((law) => law.takesGround(decided));
     const ground = givenEachLaw({
       given: decision.ground,

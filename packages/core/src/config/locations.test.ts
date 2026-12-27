@@ -306,7 +306,7 @@ describe("checkLocations", () => {
         },
       });
     expect(() => resolveConfig(at("derogation"), [gdpr])).toThrow(
-      `runtime.personalData.forgetLedger.store rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${SAFEGUARDS}`,
+      `runtime.personalData.forgetLedger.store rests keeping its data abroad on "derogation", which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of ${SAFEGUARDS}`,
     );
     for (const safeguard of ["privacy-shield", "", 7, null]) {
       expect(() => resolveConfig(at(safeguard), [gdpr])).toThrow(

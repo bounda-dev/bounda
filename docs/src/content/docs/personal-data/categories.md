@@ -147,9 +147,9 @@ rest.
 ## The laws the app is under
 
 `laws` names the privacy laws the app is under. A file without it does not compile, and the app
-refuses to start on one. Bounda admits three: `"gdpr"`, the General Data Protection Regulation,
-`"uk-gdpr"`, [the law of the United Kingdom](/reference/uk-gdpr/), and `"fadp"`, [the law of
-Switzerland](/reference/fadp/). A list with any other name, with none,
+refuses to start on one. Bounda admits four: `"gdpr"`, the General Data Protection Regulation,
+`"uk-gdpr"`, [the law of the United Kingdom](/reference/uk-gdpr/), `"fadp"`, [the law of
+Switzerland](/reference/fadp/), and `"lgpd"`, [the law of Brazil](/reference/lgpd/). A list with any other name, with none,
 or with one twice does not compile either. An app without `bounda.personal-data.ts` is under the GDPR.
 These guides give the GDPR's words, and those pages what each of the others has different.
 
@@ -193,6 +193,9 @@ invoices: {
   beside them answers for the laws not named, and is refused where it would answer for none.
 - A law that has no notion of a field is not named in it, and reads nothing of it. One that has the
   notion and does not ask for it, as [the FADP](/reference/fadp/#basis) of a basis, may be left out.
+- What a law asks for can follow from what the category holds. Under [the
+  LGPD](/reference/lgpd/#sensitive-data) the condition in `special` takes the place of the `basis` of
+  sensitive data, so a basis given alone there is the other laws', and one under `lgpd` is refused.
 - `special` and `criminal` go whole under a law's name, `special: { gdpr: { condition: … } }`, never
   word by word inside them, and not alone and per law at once.
 - A law named is given a value: `undefined` under its name, or under `otherwise`, leaves it
@@ -222,8 +225,9 @@ never alone nor under `otherwise`:
 | A decision's `ground` | `law` |
 
 They are the GDPR's words, and the UK GDPR adds [its own
-conditions](/reference/uk-gdpr/#special-categories-of-data) to those of `special`, and the FADP
-`legal-claims` to those of `erasureExemption`. A law without that word may be left out there, while it
+conditions](/reference/uk-gdpr/#special-categories-of-data) to those of `special`, the FADP
+`legal-claims` to those of `erasureExemption`, and [the LGPD](/reference/lgpd/#basis) `public-policy`
+to those of `basis`, and `legal-obligation` and `public-policy` to those of `special`. A law without the word of an `erasureExemption` may be left out there, while it
 [keeps the category itself](/reference/fadp/#what-a-forgetting-keeps). Where one law alone has a notion of the field, the value still goes under
 its name: `criminal: { gdpr: { authority: "law" } }`. Where the same word holds under two laws, each
 says so: `basis: { gdpr: "legal-obligation", "uk-gdpr": "legal-obligation" }`.

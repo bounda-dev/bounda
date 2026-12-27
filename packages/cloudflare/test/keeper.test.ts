@@ -1387,7 +1387,7 @@ describe("cloudflare() with a jurisdiction", () => {
         }),
       ).toBe(
         safeguard === "derogation"
-          ? `runtime.personalData.forgetLedger.store rests keeping its data abroad on a derogation, which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`
+          ? `runtime.personalData.forgetLedger.store rests keeping its data abroad on "derogation", which article 49 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`
           : `runtime.personalData.forgetLedger.store declares the safeguard "${safeguard}", which is none of "data-privacy-framework" (article 45), "pipeda" (article 45), "appi" (article 45), "pipa" (article 45), "standard-contractual-clauses" (article 46(2)(c)), "binding-corporate-rules" (article 47), "code-of-conduct" (article 46(2)(e)), "certification" (article 46(2)(f))`,
       );
     }
@@ -1435,7 +1435,7 @@ describe("cloudflare() with a jurisdiction", () => {
     };
     const tenantOf = () => "default";
     const unknown = new ConfigurationError(
-      'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"',
+      'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
     );
     const declared = new ConfigurationError(`bounda.personal-data.ts: ${unknown.message}`);
     const laws = ["ccpa" as PrivacyLaw];
@@ -1531,11 +1531,11 @@ describe("cloudflare() with a jurisdiction", () => {
     const refusals = [
       [
         [],
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", not []',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not []',
       ],
       [
         ["nope"],
-        'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp"',
+        'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
       ],
       [["gdpr", "gdpr"], 'laws names "gdpr" twice'],
     ] as const;
@@ -1553,7 +1553,7 @@ describe("cloudflare() with a jurisdiction", () => {
     const config: Config = { storage: cloudflare() };
     const tenantOf = () => "default";
     const none = new ConfigurationError(
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp"',
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"',
     );
     const lawless = { ...quietRegistry, personalData: {} } as unknown as Registry;
     expect(() => createWorker({ config, tenantOf, registry: lawless })).toThrow(none);

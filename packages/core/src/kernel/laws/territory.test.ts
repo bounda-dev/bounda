@@ -10,7 +10,11 @@ const { storeSafeguard } = transfersOf<"treaty" | "derogation", never, "treaty">
   storeSafeguards: ["treaty"],
   partialSafeguards: [],
   articles: { adequacy: "16(1)", treaty: "16(2)(a)", derogation: "17" },
-  words: { territory: "Switzerland", authority: "the Federal Council" },
+  words: {
+    territory: "Switzerland",
+    authority: "the Federal Council",
+    occasional: "occasional transfers",
+  },
 });
 
 const refusal = (safeguard: unknown): string => {
@@ -26,7 +30,7 @@ const refusal = (safeguard: unknown): string => {
 describe("transfersOf", () => {
   it("refuses a store a derogation by the article of the law it is", () => {
     expect(refusal("derogation")).toBe(
-      'storage rests keeping its data abroad on a derogation, which article 17 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "treaty" (article 16(2)(a))',
+      'storage rests keeping its data abroad on "derogation", which article 17 allows for occasional transfers alone, never for data kept there as long as the app runs: declare one of "treaty" (article 16(2)(a))',
     );
   });
 

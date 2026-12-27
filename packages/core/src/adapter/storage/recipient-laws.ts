@@ -1,6 +1,7 @@
 import { FADP_TRANSFER_ARTICLES } from "../../modules/fadp-transfer.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { LawStatements } from "../../modules/law-statements.ts";
+import { LGPD_TRANSFER_ARTICLES } from "../../modules/lgpd-transfer.ts";
 import { type RecipientLaws, TRANSFER_ARTICLES } from "../../modules/recipient.ts";
 import { UK_TRANSFER_ARTICLES } from "../../modules/uk-transfer.ts";
 import { isObject, type KeptRecipient } from "./kept-recipient.ts";
@@ -19,6 +20,7 @@ const KEPT: { readonly [Law in PrivacyLaw]: KeptRecipient<LawStatements[Law]["re
     articles: FADP_TRANSFER_ARTICLES,
     decision: ["decision", "covers", "condition"],
   }),
+  lgpd: keptTransferToCountry({ articles: LGPD_TRANSFER_ARTICLES, decision: [] }),
 };
 
 const isLaw = (name: string): name is PrivacyLaw => Object.hasOwn(KEPT, name);

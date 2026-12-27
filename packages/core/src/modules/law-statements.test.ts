@@ -128,7 +128,7 @@ describe("what the laws an app is under say, as an app reads it", () => {
       store: "{ readonly gdpr: GdprStore; }",
       export: "{ readonly gdpr: GdprExport; }",
       record: "{ readonly gdpr: GdprRecord; }",
-      kept: "FadpRecipient | GdprRecipient | UkGdprRecipient",
+      kept: "FadpRecipient | GdprRecipient | LgpdRecipient | UkGdprRecipient",
     });
   });
 
@@ -146,7 +146,7 @@ describe("what the laws an app is under say, as an app reads it", () => {
       export:
         "{ readonly gdpr: GdprExport; readonly second: { readonly complaints: readonly string[]; }; }",
       record: "{ readonly gdpr: GdprRecord; readonly second: { readonly schedule: number; }; }",
-      kept: 'FadpRecipient | GdprRecipient | UkGdprRecipient | { readonly role: "contractor"; }',
+      kept: 'FadpRecipient | GdprRecipient | LgpdRecipient | UkGdprRecipient | { readonly role: "contractor"; }',
     });
   });
 });
