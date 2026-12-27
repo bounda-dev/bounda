@@ -205,8 +205,8 @@ catalogs:
       specifier: 1.13.2
       version: 1.13.2
     '@cloudflare/workers-types':
-      specifier: 5.20261217.1
-      version: 5.20261217.1
+      specifier: 5.20261223.1
+      version: 5.20261223.1
     '@libsql/client':
       specifier: 0.18.0
       version: 0.18.0
@@ -555,7 +555,7 @@ importers:
         version: 1.13.2(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(vitest@5.1.2)
       '@cloudflare/workers-types':
         specifier: 'catalog:'
-        version: 5.20261217.1
+        version: 5.20261223.1
       '@stryker-mutator/core':
         specifier: 'catalog:'
         version: 10.2.0(patch_hash=cce31851922b5b290beb2551f36332e74d366c6c2bfa240f7e6b028ca2caeec6)(@types/node@26.6.12)
@@ -738,7 +738,7 @@ importers:
         version: link:../core
       '@cloudflare/workers-types':
         specifier: 'catalog:'
-        version: 5.20261217.1
+        version: 5.20261223.1
       '@stryker-mutator/core':
         specifier: 'catalog:'
         version: 10.2.0(patch_hash=cce31851922b5b290beb2551f36332e74d366c6c2bfa240f7e6b028ca2caeec6)(@types/node@26.6.12)
@@ -1568,6 +1568,9 @@ packages:
 
   '@cloudflare/workers-types@5.20261217.1':
     resolution: {integrity: sha512-0Mav2trcrOoKasQhMZ23WjvmwMMRGfM2obbKsn24dWEq6i/75pZHy/4qNLkqrPQZjNG1N02o3zZokwbw74Zdqg==}
+
+  '@cloudflare/workers-types@5.20261223.1':
+    resolution: {integrity: sha512-PEjuRkN/BvRDV2Wi56s2LQLjmQplNfApEa9eA27NLV+Nk5NGjSpoharpasnc16Dxs7TesTsu+fsN3FOqXdGiHA==}
 
   '@cloudflare/workers-utils@0.67.1':
     resolution: {integrity: sha512-VOobtXfJ3bn1+SxNNywwKzP/I0hxteHygZI8hPjoxqXSBgsIARDrhCuLE3pkhiMCjSep/I9BBhaKjHKqW85otA==}
@@ -7118,6 +7121,8 @@ snapshots:
     optional: true
 
   '@cloudflare/workers-types@5.20261217.1': {}
+
+  '@cloudflare/workers-types@5.20261223.1': {}
 
   '@cloudflare/workers-utils@0.67.1(@vitest/coverage-v8@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))(vitest@5.1.2)':
     dependencies:
