@@ -155,7 +155,7 @@ describe("bounda personal-data inventory", () => {
       expect(await cli(["personal-data", "inventory", ...given, ...format])).toEqual({
         code: EXIT_FAILURE,
         stdout: "",
-        stderr: 'error: --law takes one or more of "gdpr", the laws the app is under, each once\n',
+        stderr: 'error: --law takes one or more of "gdpr", each once\n',
       });
     }
   });

@@ -82,6 +82,11 @@ describe("the laws a tenant is under", () => {
       'runtime.personalData.laws, for tenant "acme", must name at least one of the laws bounda.personal-data.ts declares, "gdpr", "lgpd", "fadp", not "gdpr": return nothing for every one of them',
     ],
     [
+      "a promise of a list",
+      async () => ["gdpr"],
+      'runtime.personalData.laws, for tenant "acme", must be told at once, not by a promise',
+    ],
+    [
       "neither a list nor a function",
       "gdpr",
       "Invalid bounda.config.ts:\n  runtime.personalData.laws: Expected a list of some of the laws bounda.personal-data.ts declares, or a function of the tenant that returns one",

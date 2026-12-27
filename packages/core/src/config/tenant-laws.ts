@@ -27,6 +27,11 @@ export const tenantLawsOf: TenantLawsOfFunction = ({ given, laws, tenant }) => {
   const at = `runtime.personalData.laws${asked ? `, for tenant ${JSON.stringify(tenant)},` : ""}`;
   const declared = laws.map(({ name }) => name as string);
   const known = describeNames(declared);
+  if (said instanceof Promise) {
+    // Refused here, so that nothing else is told of its rejection.
+    said.catch(() => {});
+    throw new ConfigurationError(`${at} must be told at once, not by a promise`);
+  }
   if (!Array.isArray(said) || said.length === 0) {
     const none = asked ? "return nothing" : "leave it out";
     throw new ConfigurationError(

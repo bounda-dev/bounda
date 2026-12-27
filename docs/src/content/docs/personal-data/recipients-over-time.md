@@ -152,8 +152,8 @@ country since. So every transfer the person's data went through stays on the rec
 country leaves or joins the area, an article is renumbered, a decision is amended or struck down.
 
 **Each law keeps its own part.** The kind and the transfer are what the GDPR says of the recipient, so
-they are under its name, in the disclosure's `laws`, with what any other law the app was under then
-said. A law the app declares later says nothing of what was disclosed before: the disclosure is told
+they are under its name, in the disclosure's `laws`, with what any other law the app declared then
+said, whether or not [the tenant was under it](/personal-data/laws-per-tenant/). A law the app declares later says nothing of what was disclosed before: the disclosure is told
 without it.
 
 So `recipientsOf`, the [export](/personal-data/exporting/) and the [tenant's

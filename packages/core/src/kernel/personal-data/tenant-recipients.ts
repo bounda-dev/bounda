@@ -101,7 +101,11 @@ export const tallyRecipients: TallyRecipientsFunction = ({ recipients, categorie
       const identities = new Set(listed.map(identityOf));
       for (const declared of recipients.all) {
         if (declared.recipient === null) continue;
-        const recipient = { port: declared.port, ...declared.recipient };
+        const recipient = {
+          port: declared.port,
+          ...declared.recipient,
+          laws: saidUnder(declared.recipient.laws, categories.laws),
+        };
         if (identities.has(identityOf(recipient))) continue;
         listed.push({
           ...recipient,

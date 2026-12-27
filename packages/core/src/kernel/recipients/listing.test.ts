@@ -889,7 +889,9 @@ describe("recipientStatuses", () => {
     await letter("l-2", "customer.newsletter.mailchimp");
     await letter("l-3", "customer.mailer.mailchimp", "discarded");
     await letter("l-4", "order.sms.twilio");
-    expect(await recipientStatuses({ storage, recipients: runtime })).toEqual([
+    expect(
+      await recipientStatuses({ storage, recipients: runtime, laws: categories.laws }),
+    ).toEqual([
       {
         port: "customer.ads",
         implementation: "ads",

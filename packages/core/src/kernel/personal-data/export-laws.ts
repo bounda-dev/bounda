@@ -33,7 +33,7 @@ export const lawsAsked: LawsAskedFunction = ({ declared, asked, needs }) => {
     given.length > 0 &&
     given.every((name, index) => names.includes(name) && given.indexOf(name) === index);
   if (!named) {
-    const expected = `one or more of ${describeNames(declared.map(({ name }) => name))}, the laws the app is under, each once`;
+    const expected = `one or more of ${describeNames(declared.map(({ name }) => name))}, each once`;
     throw runtimeText(
       new ValidationError(`${needs}: ${expected}`, [
         { path: ["laws"], message: `Expected ${expected}` },

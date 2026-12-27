@@ -919,8 +919,7 @@ describe("bounda forgotten and bounda forget", () => {
       ["ok", ["gdpr"]],
     ]);
     // In the flag's name: the app's own refusal names the function it was asked through.
-    const refusal =
-      'error: --law takes one or more of "gdpr", the laws the app is under, each once\n';
+    const refusal = 'error: --law takes one or more of "gdpr", each once\n';
     for (const laws of [["pipeda"], ["gdpr", "pipeda"], ["gdpr", "gdpr"]]) {
       const refused = await cli(
         ["personal-data", "export", memberId, ...laws.flatMap((law) => ["--law", law])],

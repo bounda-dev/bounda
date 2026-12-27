@@ -94,7 +94,7 @@ const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
 exported.laws.gdpr.rights; // asked for, so it is there
 ```
 
-In an app under one law nothing is optional: every tenant is under that one.
+In an app under one law nothing changes: every tenant is under that one.
 
 ## Changing a tenant's laws
 
@@ -109,6 +109,8 @@ bounda personal-data changes --tenant acme-br --apply
 
 - The first prints which categories are kept for less and how many persons' data accepting destroys.
 - A law taken by mistake destroys no invoice. Give it back, and nothing waits.
-- `recipientsOf` and a tenant's export tell of a past disclosure under the laws the tenant is under now.
-  Someone forgotten whose data went to a recipient on terms that differed only under the law taken is
-  counted once for each in the `persons` of its `forgottenRecipient`.
+- `recipientsOf` and a tenant's export tell of a past disclosure under the laws the tenant is under now,
+  with what each said of the recipient [then](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
+- The `forgottenRecipient` parts of a tenant's export count persons under the laws the tenant was under
+  when each was forgotten. After a swap they say nothing under the new law, and someone whose data went to
+  a recipient on terms that differed only under the law taken is counted once for each.

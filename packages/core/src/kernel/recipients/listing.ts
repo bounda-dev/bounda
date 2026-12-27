@@ -267,6 +267,8 @@ const recipientsFrom = ({
 export interface RecipientStatusesArgs {
   readonly storage: Pick<StorageTransaction, "recipients" | "deadLetterStore">;
   readonly recipients: RecipientsRuntime;
+  // The laws the tenant is under, which each recipient is told of under.
+  readonly laws: readonly Law[];
 }
 
 export interface RecipientStatusesFunction {
@@ -277,7 +279,11 @@ export interface RecipientStatusesFunction {
  * Every implementation of the app's ports that send personal data, and every other one the store
  * recorded a disclosure through or a declaration of, as `status` reports them.
  */
-export const recipientStatuses: RecipientStatusesFunction = async ({ storage, recipients }) => {
+export const recipientStatuses: RecipientStatusesFunction = async ({
+  storage,
+  recipients,
+  laws,
+}) => {
   // Under its address now: the store joins a former one's declaration to its successor's later.
   const addressOf = currentAddress(recipients);
   const declared = (await storage.recipients.declared()).flatMap(
@@ -314,7 +320,7 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
             ? null
             : {
                 chosen: sending.chosen === implementation,
-                recipient: recipient === null ? null : identityOf(recipient),
+                recipient: recipient === null ? null : identityOf(recipient, laws),
                 categories: sending.categories,
               },
         persons: persons.get(key) ?? 0,
@@ -331,16 +337,13 @@ export const recipientStatuses: RecipientStatusesFunction = async ({ storage, re
   );
 };
 
-const identityOf = ({
+const identityOf = (
+  { name, country, laws }: ImplementationRecipient,
+  told: readonly Law[],
+): NonNullable<NonNullable<RecipientStatus["declared"]>["recipient"]> => ({
   name,
   country,
-  laws,
-}: ImplementationRecipient): NonNullable<
-  NonNullable<RecipientStatus["declared"]>["recipient"]
-> => ({
-  name,
-  country,
-  laws,
+  laws: saidUnder(laws, told),
 });
 
 // Every name a notice to the recipient may be filed under: one of an event that named a former

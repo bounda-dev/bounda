@@ -1992,7 +1992,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         // read as it held them last.
         recipients: async () => {
           await pendingDeclarations.refresh().catch(() => undefined);
-          return recipientStatuses({ storage: written, recipients });
+          return recipientStatuses({ storage: written, recipients, laws: personalCategories.laws });
         },
         frozenTenant: async () => {
           const fence = await adapted.fence.read();

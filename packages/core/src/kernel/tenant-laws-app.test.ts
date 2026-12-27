@@ -7,7 +7,7 @@ import type { FadpCategory, FadpExport } from "../modules/fadp.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { FieldsArgs } from "../modules/view.ts";
-import { createTestApp } from "../testing/index.ts";
+import { createTestApp, standInFor } from "../testing/index.ts";
 import { stamped } from "../testing/stamped.ts";
 import { lawsOf } from "./laws/declared.ts";
 import { personalDataInventory } from "./personal-data/inventory.ts";
@@ -80,7 +80,19 @@ const registryWith = (invoices: object = INVOICES, laws: readonly string[] = BOT
             },
           },
         },
-        policies: {},
+        policies: {
+          billOnRegistered: {
+            module: {
+              handler: async ({
+                event,
+                biller,
+              }: {
+                readonly event: { readonly payload: { readonly taxId: string } };
+                readonly biller: { readonly bill: (taxId: string) => Promise<void> };
+              }) => biller.bill(event.payload.taxId),
+            },
+          },
+        },
         processes: {},
         ports: {
           biller: {
@@ -102,6 +114,10 @@ const registryWith = (invoices: object = INVOICES, laws: readonly string[] = BOT
     },
     readModels: {},
   } as unknown as Registry);
+
+const BILLING = {
+  customer: { biller: standInFor("acme", { bill: async () => {} }) },
+} as never;
 
 // What a project's types would take as its laws, which this repository's, under one, do not.
 const lawsOption = (laws: unknown) => ({ laws: laws as never });
@@ -141,7 +157,7 @@ const start = async (laws: readonly string[], adapter: Adapter = memory({ locati
     registry: registryWith(),
     adapter,
     config: under(laws) as never,
-    ports: { customer: { biller: "acme" } } as never,
+    ports: BILLING,
   });
   stops.push(() => app.stop());
   const [asked] = laws;
@@ -187,7 +203,7 @@ describe("a tenant under some of the laws its app declares", () => {
     expect(exported.stores).toHaveLength(1);
     expect(exported.automatedDecisions).toHaveLength(1);
     await expect(app.exportPersonalData("ada", askedUnder("gdpr"))).rejects.toThrow(
-      'one or more of "lgpd", the laws the app is under',
+      'one or more of "lgpd", each once',
     );
     expect(lawsTold(await app.recipientsOf("ada"))).toEqual(["lgpd"]);
   });
@@ -199,6 +215,33 @@ describe("a tenant under some of the laws its app declares", () => {
     const parts: TenantExportPart[] = [];
     for await (const part of await app.exportTenant("default")) parts.push(part);
     expect(parts.filter(({ kind }) => kind === "recipient")).not.toEqual([]);
+    expect(lawsTold(parts)).toEqual(["lgpd"]);
+  });
+
+  it("is told of a disclosure made before it was moved to another law what that law said of it then", async () => {
+    const adapter = memory({ location: "eu" });
+    const before = await start(["gdpr"], adapter);
+    await before.app.commands.register?.({ customerId: "ada" });
+    await before.app.runUntilIdle();
+    const listed = await before.app.recipientsOf("ada");
+    expect(listed).toMatchObject([{ status: "disclosed" }]);
+    expect(lawsTold(listed)).toEqual(["gdpr"]);
+    await before.app.stop();
+
+    const { app } = await start(["lgpd"], adapter);
+    expect(await app.recipientsOf("ada")).toMatchObject([
+      {
+        name: "Acme",
+        status: "disclosed",
+        laws: { lgpd: { transfer: { safeguard: CLAUSES.lgpd } } },
+      },
+    ]);
+    await app.freezeTenant("default");
+    const parts: TenantExportPart[] = [];
+    for await (const part of await app.exportTenant("default")) parts.push(part);
+    expect(
+      parts.filter((part) => part.kind === "forgetLedgerEntry" && part.entry.disclosure),
+    ).toHaveLength(1);
     expect(lawsTold(parts)).toEqual(["lgpd"]);
   });
 
@@ -254,7 +297,7 @@ describe("a tenant under some of the laws its app declares", () => {
         registry,
         adapter: memory({ location: "eu" }),
         config: { runtime: { personalData: lawsOption(laws) } } as never,
-        ports: { customer: { biller: "acme" } } as never,
+        ports: BILLING,
       });
       stops.push(() => app.stop());
       await app.commands.register?.({ customerId: "ada" });
@@ -317,7 +360,7 @@ describe("a tenant under some of the laws its app declares", () => {
         config: {
           runtime: { personalData: { ...lawsOption(laws), forgetLedger: { store } } },
         } as never,
-        ports: { customer: { biller: "acme" } } as never,
+        ports: BILLING,
       });
       stops.push(() => app.stop());
       return app;
@@ -356,7 +399,7 @@ describe("a tenant under some of the laws its app declares", () => {
           ),
         },
       } as never,
-      ports: { customer: { biller: "acme" } } as never,
+      ports: BILLING,
     });
     stops.push(() => app.stop());
     expect(await app.rebuildReadModel("bills")).toMatchObject({ done: true });
