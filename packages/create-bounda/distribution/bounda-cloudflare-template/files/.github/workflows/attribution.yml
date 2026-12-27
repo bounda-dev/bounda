@@ -22,7 +22,15 @@ jobs:
           PULL_REQUEST: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
         run: |
           body=$(gh api "$PULL_REQUEST" --jq '.body // ""')
-          cleaned=$(perl -0pe 's/(?:^---\s*)?^_?(?:🤖 )?Generated (?:by|with) \[Claude Code\]\([^)]*\)_?\s*\z//m' <<< "$body")
+          cleaned=$(perl -0pe '
+            s{^(?:
+              _?(?:🤖\ )?Generated\ (?:by|with)\ \[Claude\ Code\]\([^)]*\)_?
+              | _?Requested\ by\ .*\]\(https://claude\.ai/[^)]*\)_?
+              | Co-Authored-By:\ Claude\b.*
+              | (?:Claude-Session:\ )?https://claude\.ai/code/\S+
+            )[\ \t\r]*(?:\n|\z)}{}gimx
+            and s{\s*(?:^---\s*)?\z}{}m
+          ' <<< "$body")
           if [ "$cleaned" != "$body" ]; then
             gh api -X PATCH "$PULL_REQUEST" -f body="$cleaned" --silent
           fi
