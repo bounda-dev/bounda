@@ -4,7 +4,7 @@
 "@bounda-dev/cloudflare": minor
 ---
 
-**An app can name `"fadp"`, the Swiss Federal Act on Data Protection, among its laws, alone or beside the others.** `laws: ["gdpr", "fadp"]` in `bounda.personal-data.ts` has every category, automated decision, recipient and store judged by it too, and the exports, `recipientsOf`, `status()` and the record of processing tell under `laws.fadp` what it says. No lawyer has reviewed how Bounda reads it. An app under the GDPR alone changes nothing.
+**An app can name `"fadp"`, the Swiss Federal Act on Data Protection, among its laws, alone or beside the others.** `laws: ["gdpr", "fadp"]` in `bounda.personal-data.ts` has every category, automated decision, recipient and store judged by it too, and the exports, `recipientsOf`, `status()` and the record of processing tell under `laws.fadp` what it says. No lawyer has reviewed how Bounda reads it. An app that does not name it changes nothing.
 
 - A category's `basis` and a decision's `ground` are optional under it, and it has no `special` nor `criminal`: what is sensitive follows from what the category `holds`.
 - `erasureExemption` takes `legal-claims`, `public-interest` or `archiving-research-or-statistics`, each kept for its retention. The first two are words of this law alone: `{ fadp: "legal-claims" }` is enough beside a law that keeps the category itself, and refused beside one that would erase it.
