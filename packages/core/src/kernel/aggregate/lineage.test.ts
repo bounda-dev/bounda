@@ -152,6 +152,13 @@ describe("commandsUnderCurrentNames", () => {
         removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }],
       }),
     ).toEqual({ ...named, removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }] });
+    for (const partial of [
+      { cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }] },
+      { removedDeadLetters: [{ id: "l-1", commandType: "SettleOrder" }] },
+    ]) {
+      const given = partial as Parameters<typeof commandsUnderCurrentNames>[1];
+      expect(commandsUnderCurrentNames(aggregates, given)).toBe(given);
+    }
   });
 });
 
