@@ -14,6 +14,7 @@ import { parseRetention, type RetentionInput } from "../../contracts/duration.ts
 import { ForgetLedgerUnavailableError, TenantFrozenError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
+import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import { gdpr } from "../laws/gdpr.ts";
 import type { Law } from "../laws/law.ts";
 import { createRecordingLogger, keepsNothing, lawSaying, under } from "../test-support.ts";
@@ -25,6 +26,7 @@ import {
   createDeclarationAcceptance,
   fieldPlace,
   keepingOf,
+  kindsEverIn,
   leftWaiting,
   waitingMovesOf,
   walkedAhead,
@@ -39,6 +41,7 @@ const START = "2026-03-01T00:00:00.000Z";
 const said = { purposes: ["Serve the person"], holds: ["identifiers"], sources: ["data-subject"] };
 
 interface Declared {
+  readonly holds?: readonly PersonalDataKind[];
   readonly basis?: string;
   readonly retention?: RetentionInput;
   readonly app?: RetentionInput | null;
@@ -52,12 +55,15 @@ const declaring = ({
   app = null,
   name = "orders",
   laws = [gdpr],
+  holds,
 }: Declared = {}): PersonalCategories =>
   buildPersonalCategories({
     module: under(
       {
         automatedDecisions: {},
-        categories: { [name]: { basis, retention, ...said } },
+        categories: {
+          [name]: { basis, retention, ...said, ...(holds === undefined ? {} : { holds }) },
+        },
       } as unknown as PersonalDataModule,
       laws,
     ),
@@ -2250,6 +2256,39 @@ describe("a field moved to another category", () => {
       true,
       false,
     ]);
+  });
+});
+
+describe("the kinds each category ever held", () => {
+  it("keeps every one, whatever the category holds now, and writes nothing new with none", async () => {
+    const database = await opened();
+    const kindsAfter = async (holds: readonly PersonalDataKind[], day: number) => {
+      await at(declaring({ holds }), database, days(day)).settle();
+      return (await database.storage.acceptedDeclaration.get())?.kinds;
+    };
+    expect(await kindsAfter([], 1)).toBeUndefined();
+    expect(await kindsAfter(["identifiers", "credentials"], 2)).toEqual({
+      orders: ["credentials", "identifiers"],
+    });
+    expect(await kindsAfter(["identifiers"], 3)).toEqual({
+      orders: ["credentials", "identifiers"],
+    });
+    expect(await kindsAfter(["identifiers", "purchases"], 4)).toEqual({
+      orders: ["credentials", "identifiers", "purchases"],
+    });
+    const down = {
+      ...database,
+      ledger: {
+        ...database.ledger,
+        readLanded: () => Promise.reject(new Error("the ledger is down")),
+        read: () => Promise.reject(new Error("the ledger is down")),
+        readMark: () => Promise.reject(new Error("the ledger is down")),
+      },
+    };
+    await at(declaring({ holds: ["identifiers", "finances"] }), down, days(5)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.kinds?.orders).toContain("finances");
+    expect(kindsEverIn(undefined, "orders")).toEqual([]);
+    expect(kindsEverIn({}, "constructor")).toEqual([]);
   });
 });
 

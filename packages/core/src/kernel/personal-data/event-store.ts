@@ -24,6 +24,7 @@ import {
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
 import { opensRequested } from "./refusal.ts";
@@ -96,11 +97,24 @@ export interface EnvelopedField {
   readonly person: string;
   readonly category: string;
   /**
+   * The other categories it was sealed in before, where there is any.
+   */
+  readonly before?: readonly string[];
+  /**
    * In an event handed out, the fingerprint of the key that opened it, as `openedUnder` tells it;
    * left out when none did.
    */
   readonly key?: string;
 }
+
+export interface EverSealedInFunction {
+  (enveloped: EnvelopedField): readonly string[];
+}
+
+export const everSealedIn: EverSealedInFunction = ({ category, before = [] }) => [
+  category,
+  ...before,
+];
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
@@ -111,6 +125,8 @@ export interface FedEnvelopes {
   readonly envelopes: Envelopes;
   readonly givers: Readonly<Record<string, readonly EnvelopedField[]>>;
   readonly shared: Readonly<Record<string, readonly EnvelopedField[]>>;
+  // The envelopes of the values the upcasts do not tell the fields of: any may hold one.
+  readonly untold: readonly EnvelopedField[];
 }
 
 // The fields each event handed out held sealed, by the event, or what tells them.
@@ -122,7 +138,9 @@ const marked = new WeakMap<StoredEvent, PersonalMarks>();
 
 const fedIn = (event: StoredEvent): FedEnvelopes => {
   const held = envelopes.get(event);
-  return typeof held === "function" ? held() : { envelopes: held ?? {}, givers: {}, shared: {} };
+  return typeof held === "function"
+    ? held()
+    : { envelopes: held ?? {}, givers: {}, shared: {}, untold: [] };
 };
 
 export interface EnvelopesInFunction {
@@ -135,6 +153,50 @@ export interface EnvelopesInFunction {
  * of its shape each value gives. None for an event this store did not hand out.
  */
 export const envelopesIn: EnvelopesInFunction = (event) => fedIn(event).envelopes;
+
+export interface SealedCategoriesInFunction {
+  (event: StoredEvent): (field: string) => readonly string[];
+}
+
+/**
+ * The categories what a field of `event` reads as was sealed in: that of every value an upcast made
+ * it of, and of every one the upcasts do not tell the field of. None for a value held in the clear,
+ * nor of one no key opened, which gives nothing.
+ */
+export const sealedCategoriesIn: SealedCategoriesInFunction = (event) => {
+  const { envelopes: fed, givers, shared, untold } = fedIn(event);
+  return (field) => {
+    const own = fed[field];
+    const sealed = [
+      ...(own === undefined ? [] : [own]),
+      ...(givers[field] ?? []),
+      ...(shared[field] ?? []),
+      ...untold,
+    ];
+    return [
+      ...new Set(
+        sealed.flatMap((enveloped) => (enveloped.key === undefined ? [] : everSealedIn(enveloped))),
+      ),
+    ];
+  };
+};
+
+export interface MovedInFunction {
+  (event: StoredEvent, state?: PersonalMarks): readonly MovedValue[];
+}
+
+/**
+ * What `event`, as handed out, reads of fields that moved: a process's lifecycle event, by what
+ * its `state` marks.
+ */
+export const movedIn: MovedInFunction = (event, state) => {
+  const sealedIn = sealedCategoriesIn(event);
+  const marks = state ?? marked.get(event);
+  return movedAmong(holderOf(event), (field) => [
+    ...sealedIn(field),
+    ...(marks?.fields.includes(field) ? [fieldCategory(marks, field)] : []),
+  ]);
+};
 
 export interface KeysHoldingArgs {
   readonly event: StoredEvent;
@@ -365,7 +427,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       marks,
       event,
       places: eventPlaces(aggregates, event),
-      key: stateKeys({ state, keys, eventStore, inForce: key, onKept }),
+      key: stateKeys({ state, marks, keys, eventStore, inForce: key, onKept }),
     });
     if (sealed.person !== null) touched.add(sealed.person);
     return sealed;
@@ -378,6 +440,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     key: SealingKey,
     touched: Set<string>,
     onKept: (held: KeyedPerson) => void,
+    moved: readonly MovedValue[],
   ): Promise<PendingEvent> => {
     const process = processOfStream(event.aggregateType);
     if (process !== null) return sealedState(event, process, key, touched, onKept);
@@ -403,6 +466,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
         place: places(field).place,
         person,
         category,
+        sealedIn: sealedInOf(moved, person, value),
         value,
       });
     }
@@ -425,12 +489,13 @@ export const withPersonalData: WithPersonalDataFunction = ({
     for (const field in fields) {
       const value = fields[field];
       if (!isSealed(value)) continue;
-      const { person, key: sealedUnder, redacted: gone } = (value as SealedValue).$personal;
+      const { person, key: sealedUnder, redacted: gone, before } = (value as SealedValue).$personal;
       if (gone === true) redacted.push(field);
       const personal = await key(person, sealedUnder);
       sealed[field] = {
         person,
         category: categoryOf(value as SealedValue),
+        ...(before === undefined ? {} : { before }),
         ...(personal === null ? {} : { key: heldFingerprint(personal) }),
       };
       unsealed[field] = await unseal({
@@ -556,7 +621,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     // The store checks, as it writes, that each person still holds the key their data was read or
     // is sealed under and is not restricted: either may have changed since this read the key. The
     // result carries the events as given, since the store holds them sealed.
-    append: async ({ basis, ...args }) => {
+    append: async ({ basis, moved = [], ...args }) => {
       const cache = keyCache<PersonalKey>();
       const persons = new Map<string, KeyedPerson>();
       for (const held of args.persons ?? []) persons.set(keyedPersonId(held), held);
@@ -576,7 +641,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
         persons.set(keyedPersonId(held), held);
       };
       const events = await Promise.all(
-        args.events.map((event) => sealed(event, key, touched, onKept)),
+        args.events.map((event) => sealed(event, key, touched, onKept, moved)),
       );
       // A basis of article 18(2) opens every restriction, so the store has none to check.
       const opens = opensRequested(basis);

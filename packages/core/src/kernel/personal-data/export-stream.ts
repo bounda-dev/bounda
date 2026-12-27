@@ -10,6 +10,7 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
+import { isRetiredType } from "../aggregate/build-aggregates.ts";
 import {
   type LetterNames,
   letterUnderCurrentName,
@@ -33,16 +34,16 @@ import type {
   ReadModelRuntime,
   ReadModelsRuntime,
 } from "../read-model/build-read-models.ts";
-import { openRow } from "../read-model/sealed-rows.ts";
+import { fingerprintIn, openRow, parseEnvelope } from "../read-model/sealed-rows.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { PersonalDataChangedError } from "../recipients/gate.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { keepingOf } from "./accepted-declaration.ts";
+import { keepingUnder } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { commandAsHeld } from "./command-shapes.ts";
+import { commandAsHeld, commandCategoriesOf } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import {
   failureText,
@@ -52,7 +53,13 @@ import {
   openedText,
   openTextWith,
 } from "./errors.ts";
-import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
+import {
+  type Envelopes,
+  envelopesIn,
+  openedUnder,
+  redactedIn,
+  sealedCategoriesIn,
+} from "./event-store.ts";
 import {
   collectPersonalDataExport,
   countPart,
@@ -73,14 +80,16 @@ import {
 } from "./export.ts";
 import { storesUnder } from "./export-laws.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
+import { createHeldValues } from "./held-values.ts";
 import { personalDataInformation } from "./information.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { commandPlaces, textPersons } from "./places.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import { restrictedAmong } from "./restricted-reads.ts";
 import { processingRestrictionsOf } from "./restriction.ts";
-import { eventMarksOf } from "./stored-marks.ts";
+import { categoriesTodayOf, eventMarksOf } from "./stored-marks.ts";
 import { checkPersonId } from "./transact.ts";
+import { undisclosedUnder } from "./undisclosed.ts";
 
 export interface StreamPersonalDataArgs {
   /**
@@ -100,6 +109,8 @@ export interface StreamPersonalDataArgs {
    * Whose state schemas mark the fields their lifecycle events hold.
    */
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  // The fingerprint of the app's marks, which an answer sealed under others does not have.
+  readonly marks?: string | null;
   // Whose lineages name a dead letter's policy as it reads now.
   readonly policies?: LetterNames["policies"];
   readonly readModels: ReadModelsRuntime;
@@ -129,7 +140,7 @@ export interface StreamPersonalDataArgs {
    */
   readonly laws?: readonly Law[];
   /**
-   * Whether what article 15(4) holds back is opened, still marked.
+   * Whether what the export holds back is opened, still marked.
    */
   readonly includeWithheld: boolean;
   /**
@@ -159,9 +170,27 @@ interface Marked {
   readonly categories: ExportedCategories;
 }
 
+// Every category a field counts in: those what it holds was sealed in, and the one it is in today.
+interface CategoriesOfField {
+  (field: string): readonly string[];
+}
+
+// What of `marked` the export hands out, with what it holds back where a law it is asked under
+// never discloses some kinds of data.
+interface Disclosing {
+  (
+    marked: Marked,
+    counted: CategoriesOfField,
+    // The category the code marks the field in today, and so says what it is; `null` for none.
+    declared: (field: string) => string | null,
+  ): Marked & { readonly withheld?: readonly ExportedWithheld[] };
+}
+
 const NOTHING_MARKED: Marked = { data: {}, categories: {} };
 
 export const WITHHELD_FOR_OTHERS = { reason: "rights-of-others" } as const;
+
+const NEVER_DISCLOSED = { reason: "never-disclosed" } as const;
 
 export const TEXT_FIELDS = ["errorMessage", "errorStack"] as const;
 
@@ -246,6 +275,8 @@ async function* exportedRows(
   personId: string,
   batchSize: number,
   restricted: (categories: ExportedCategories) => ExportedRestricted,
+  // `null` where no law the export is asked under holds anything back by its category.
+  disclosing: Disclosing | null,
 ): Pages {
   // Holds the person's keys alone, each read once.
   const keys = createSealingKeyRing({ keys: sealing.keys, fetching: true });
@@ -271,13 +302,35 @@ async function* exportedRows(
       const categories = Object.fromEntries(
         held.map((field) => [field, fields[field]?.category ?? DEFAULT_PERSONAL_CATEGORY]),
       );
+      const marked = {
+        data: Object.fromEntries(held.map((field) => [field, row[field]])),
+        categories,
+      };
+      const sealedIn = new Map<string, readonly (string | null)[]>();
+      for (const { field, keyField } of disclosing === null ? [] : layout.personal) {
+        const keyText = stored[keyField];
+        if (typeof keyText !== "string") continue;
+        const envelope = parseEnvelope(stored[field]);
+        sealedIn.set(field, [
+          await keys.categoryOf(personId, fingerprintIn(keyText)),
+          ...(envelope?.$personal.before ?? []),
+        ]);
+      }
+      const disclosed =
+        disclosing === null
+          ? marked
+          : disclosing(
+              marked,
+              (field) =>
+                [categories[field], ...(sealedIn.get(field) ?? [])].filter((name) => name != null),
+              (field) => categories[field] ?? null,
+            );
       rows.push({
         kind: "row",
         readModel,
         row: {
-          key: row[primaryKey],
-          data: Object.fromEntries(held.map((field) => [field, row[field]])),
-          categories,
+          key: primaryKey in disclosed.data ? disclosed.data[primaryKey] : row[primaryKey],
+          ...disclosed,
           restricted: [...new Set([...restricted(categories), ...retainedFields])],
         },
       });
@@ -341,6 +394,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   storedCommands,
   failureUnderCurrentName,
   processes,
+  marks: marksNow = null,
   policies,
   readModels,
   sealing,
@@ -363,11 +417,13 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   const before = await personVersion(storage, personId);
   const position = await storage.eventStore.lastPosition();
   const restrictions = processingRestrictionsOf(await storage.persons.restrictions(personId));
+  const personKeys = await storage.personalKeys.list(personId);
+  const declaration = await storage.acceptedDeclaration.get();
   const information = personalDataInformation({
     categories,
     laws,
-    keeping: await keepingOf(storage, categories),
-    keys: await storage.personalKeys.list(personId),
+    keeping: keepingUnder(declaration, categories),
+    keys: personKeys,
     person: await storage.persons.get(personId),
   });
   const exportedCategories = information.categories;
@@ -410,22 +466,69 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     openedUnder(event).some(({ retained }) => retained === true)
       ? restrictedFields(of)
       : requestedFields(of);
+  const undisclosed = undisclosedUnder({ categories, laws, recorded: declaration?.kinds });
+  // Whether the person has data of a category never disclosed, which text may then quote: by their
+  // keys, or by a value met so far, sealed in another category before its field moved. The events
+  // and commands that hold their data come before any text.
+  let hasUndisclosed =
+    undisclosed !== null && personKeys.some(({ category }) => undisclosed.ever(category));
+  // Read again before the texts, live as they are: a person's first such value may have come since.
+  const metUndisclosed = async (): Promise<void> => {
+    if (undisclosed === null || hasUndisclosed) return;
+    const now = await storage.personalKeys.list(personId);
+    hasUndisclosed = now.some(({ category }) => undisclosed.ever(category));
+  };
+  const keepsUndisclosed =
+    undisclosed !== null && categories.all.some(({ name }) => undisclosed.ever(name));
+  // The values held back whose field was, or is, in a category that is disclosed too: a row or a
+  // state written from one since the move has it there, and nothing else tells it is that value.
+  // One that never moved is where the app says it is, whatever another field says alike.
+  const heldValues = createHeldValues(personId);
+  const disclosing: Disclosing = (marked, counted, declared) => {
+    if (undisclosed === null) return marked;
+    const { data } = marked;
+    const given = Object.keys(data).filter((field) => data[field] != null);
+    // What another category gave a field may be of a kind that one dropped since.
+    const own = given.filter((field) =>
+      counted(field).some((category) =>
+        category === declared(field) ? undisclosed.now(category) : undisclosed.ever(category),
+      ),
+    );
+    const never = (field: string) =>
+      declared(field) === null ? undisclosed.ever : undisclosed.now;
+    heldValues.add(
+      own.filter((field) => !counted(field).every(never(field))).map((field) => data[field]),
+    );
+    const held = given.filter((field) => own.includes(field) || heldValues.quotedBy(data[field]));
+    hasUndisclosed ||= held.length > 0;
+    return {
+      ...marked,
+      data: includeWithheld
+        ? data
+        : { ...data, ...Object.fromEntries(held.map((field) => [field, null])) },
+      withheld: held.map((field) => ({ field, ...NEVER_DISCLOSED })),
+    };
+  };
   const textRestricted: ExportedRestricted =
     restrictions.length > 0 ? ["errorMessage", "errorStack"] : [];
   // A process's lifecycle event holds the fields its state marks, in that state: a retired
   // process's, those the sets the store recorded for it mark.
-  const eventData = (event: StoredEvent): Marked => {
+  const eventData = (event: StoredEvent): ReturnType<Disclosing> => {
     const process = processOfStream(event.aggregateType);
-    if (process === null) {
-      const marks = eventMarksOf({ aggregates, event });
-      return heldFields(marks, event.payload, envelopesIn(event), personId);
-    }
-    const running = processes.byName[process];
-    return heldFields(
-      running === undefined ? eventMarksOf({ aggregates, event }) : running.personal,
-      lifecycleStateOf(event.payload),
-      envelopesIn(event),
-      personId,
+    const running = process === null ? undefined : processes.byName[process];
+    const marks = running === undefined ? eventMarksOf({ aggregates, event }) : running.personal;
+    const retired = isRetiredType(aggregates, event.aggregateType, event.type);
+    const sealedIn = sealedCategoriesIn(event);
+    const today = categoriesTodayOf({ aggregates, event, marks });
+    return disclosing(
+      heldFields(
+        marks,
+        process === null ? event.payload : lifecycleStateOf(event.payload),
+        envelopesIn(event),
+        personId,
+      ),
+      (field) => [...sealedIn(field), ...today(field)],
+      (field) => (!retired && marks?.fields.includes(field) ? fieldCategory(marks, field) : null),
     );
   };
   // Each key read once a page, and let go with it. A stored command's data is read in the shape
@@ -437,7 +540,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       openedData: async (
         stored: StoredCommand,
         payload: unknown,
-      ): Promise<{ readonly type: string; readonly data: Marked }> => {
+      ): Promise<{ readonly type: string; readonly data: ReturnType<Disclosing> }> => {
         const of = await storedCommands.of(stored);
         const opened = await openCommandPayload({
           payload,
@@ -446,9 +549,17 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
           keyOf,
         });
         const held = commandAsHeld({ of, stored, ...opened, person: personId });
+        const counted = commandCategoriesOf({ of, envelopes: opened.envelopes, held });
         return {
           type: of?.command.type ?? stored.type,
-          data: heldFields(held.marks, held.payload, held.envelopes, personId),
+          data: disclosing(
+            heldFields(held.marks, held.payload, held.envelopes, personId),
+            counted,
+            (field) =>
+              !held.unshaped && held.marks?.fields.includes(field)
+                ? fieldCategory(held.marks, field)
+                : null,
+          ),
         };
       },
     };
@@ -459,11 +570,13 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // What of a value sealed under `sealedUnder` the person gets, as `fields`: all of it when it is
   // sealed under them alone; when it is sealed under someone else too, it may quote their data, so
   // it is held back, reading `null`, unless `includeWithheld` opens it, restricted while one of
-  // those others is. A value no key opens any more holds nothing to hold back.
+  // those others is. So it is when it may quote what a law never discloses, as `quoting` says. A
+  // value no key opens any more holds nothing to hold back.
   const shared = async <Opened extends Record<string, unknown>>(
     sealedUnder: readonly string[],
     opened: Opened,
     fields: readonly (keyof Opened & string)[],
+    quoting: boolean = hasUndisclosed,
   ): Promise<{
     readonly values: { readonly [Field in keyof Opened]: Opened[Field] | null };
     readonly withheld: readonly ExportedWithheld[];
@@ -471,10 +584,11 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   }> => {
     const elsewhere = sealedUnder.filter((person) => person !== personId);
     const held = fields.filter((field) => opened[field] !== null);
-    if (elsewhere.length === 0 || held.length === 0) {
-      return { values: opened, withheld: [], restricted: [] };
-    }
-    const withheld = held.map((field) => ({ field, ...WITHHELD_FOR_OTHERS }));
+    const withheld = held.flatMap((field) => [
+      ...(elsewhere.length === 0 ? [] : [{ field, ...WITHHELD_FOR_OTHERS }]),
+      ...(quoting ? [{ field, ...NEVER_DISCLOSED }] : []),
+    ]);
+    if (withheld.length === 0) return { values: opened, withheld, restricted: [] };
     if (!includeWithheld) {
       return {
         values: { ...opened, ...Object.fromEntries(held.map((field) => [field, null])) },
@@ -505,11 +619,16 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   ): Promise<ExportedDeadLetter> => {
     const sealedUnder = textPersons(letter);
     const theirs = sealedUnder.includes(personId);
-    const text = theirs ? await exportedText(openText, sealedUnder, letterText(letter)) : null;
-    const { data } =
+    // Before the text, which may quote what it holds.
+    const { withheld = [], ...data } =
       letter.kind === "scheduled"
-        ? await openedData(letterCommandOf(letter), letter.payload)
-        : { data: NOTHING_MARKED };
+        ? (await openedData(letterCommandOf(letter), letter.payload)).data
+        : disclosing(
+            NOTHING_MARKED,
+            () => [],
+            () => null,
+          );
+    const text = theirs ? await exportedText(openText, sealedUnder, letterText(letter)) : null;
     return {
       id: letter.id,
       kind: letter.kind,
@@ -527,7 +646,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
           ...(text?.restricted ?? []),
         ]),
       ],
-      withheld: text?.withheld ?? [],
+      withheld: [...withheld, ...(text?.withheld ?? [])],
     };
   };
 
@@ -591,8 +710,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (after) =>
         storage.deadLetterStore.listByPerson({ person: personId, after, limit: batchSize }),
       ({ id }) => id,
-      (letters) => {
+      async (letters) => {
         const opening = opener();
+        await metUndisclosed();
         return built(letters, async (letter) => ({
           kind: "deadLetter",
           deadLetter: await exportedLetter(opening, letter),
@@ -603,7 +723,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // One row per subscriber: few enough to read whole, as one page.
   const failuresPage = async (): Promise<readonly PersonalDataExportRecord[]> => {
     const { openText } = opener();
-    return built(await storage.subscriberFailures.list(), async (stored) => {
+    const failures = await storage.subscriberFailures.list();
+    await metUndisclosed();
+    return built(failures, async (stored) => {
       const sealedUnder = textPersons(stored);
       if (!sealedUnder.includes(personId)) return null;
       const failure = await failureUnderCurrentName(stored);
@@ -638,8 +760,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (after) =>
         storage.idempotencyStore.listByPerson({ person: personId, now, after, limit: batchSize }),
       ({ key }) => key,
-      (records) =>
-        built(records, async (record) => {
+      async (records) => {
+        await metUndisclosed();
+        return built(records, async (record) => {
           const remembered = await openAnswer({
             keys: storage.personalKeys,
             atRest: storage.atRest,
@@ -653,6 +776,8 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
               outcome: outcomeUnderCurrentNames(aggregates, remembered.outcome),
             },
             ANSWER_FIELDS,
+            // Sealed under other marks, it may quote what these mark, under no key that says so.
+            hasUndisclosed || (keepsUndisclosed && (remembered.marks ?? null) !== marksNow),
           );
           return {
             kind: "answer",
@@ -666,7 +791,8 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
               withheld: opened.withheld,
             },
           };
-        }),
+        });
+      },
     );
   };
 
@@ -684,6 +810,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         personId,
         batchSize,
         requestedFields,
+        undisclosed === null ? null : disclosing,
       );
     }
   }

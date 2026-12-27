@@ -576,6 +576,13 @@ export const acceptedOf: AcceptedRuleFunction = (declaration, name) =>
     ? declaration.categories[name]
     : undefined;
 
+export interface KindsEverInFunction {
+  (kinds: AcceptedDeclaration["kinds"], category: string): readonly string[];
+}
+
+export const kindsEverIn: KindsEverInFunction = (kinds = {}, category) =>
+  (Object.hasOwn(kinds, category) ? kinds[category] : undefined) ?? [];
+
 // What a change is told against where no law the database accepted is still declared: the
 // category kept what the change says it loses.
 const ACCEPTED_KEPT = { request: true, objection: true };
@@ -1114,6 +1121,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     Object.keys(known).length === Object.keys(laws).length &&
     Object.entries(laws).every(([name, at]) => acceptedLaw(known, name) === at);
 
+  // The kinds each category ever held once the declared ones are in, `null` where they already are.
+  const kindsOver = (
+    known: AcceptedDeclaration["kinds"],
+  ): NonNullable<AcceptedDeclaration["kinds"]> | null => {
+    const more = categories.all.flatMap(({ name, holds }): [string, readonly string[]][] => {
+      const before = kindsEverIn(known, name);
+      const kinds = [...new Set([...before, ...(holds ?? [])])];
+      return kinds.length === before.length ? [] : [[name, kinds.sort(codePointOrder)]];
+    });
+    return more.length === 0 ? null : Object.fromEntries([...Object.entries(known ?? {}), ...more]);
+  };
+
   // Whether the database accepted every law declared.
   const underDeclared = (accepted: AcceptedDeclaration | null): boolean =>
     categories.laws.every(({ name }) => acceptedLaw(accepted?.laws, name) !== undefined);
@@ -1139,9 +1158,11 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         ...(moved ? { fields: { ...accepted.fields, ...replaced.fields } } : {}),
       };
       const laws = lawsOver(taken);
+      const kinds = kindsOver(accepted.kinds);
       if (
         Object.keys(replaced.categories).length === 0 &&
         !moved &&
+        kinds === null &&
         sameLaws(accepted.laws, laws)
       ) {
         return;
@@ -1149,7 +1170,11 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       if (Object.values(replaced.fields).some(({ brought }) => brought !== undefined)) {
         await walkAll(transaction.checkpointStore);
       }
-      await transaction.acceptedDeclaration.put({ ...taken, laws });
+      await transaction.acceptedDeclaration.put({
+        ...taken,
+        laws,
+        ...(kinds === null ? {} : { kinds }),
+      });
     });
 
   // What the database holds and the ledger does not: never in the way of a start, whose next tries
@@ -1171,8 +1196,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     }
   };
   let warnedOf = "";
+  // By itself, as what follows waits for a ledger that may not answer while data goes on coming.
+  const takeKinds = async (current: AcceptedDeclaration | null): Promise<void> => {
+    if (current === null || kindsOver(current.kinds) === null) return;
+    await storage.transact(async ({ acceptedDeclaration }) => {
+      const accepted = (await acceptedDeclaration.get()) ?? current;
+      const kinds = kindsOver(accepted.kinds);
+      if (kinds !== null) await acceptedDeclaration.put({ ...accepted, kinds });
+    });
+  };
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();
+    await takeKinds(current);
     const held = await fromLedger(() => readDeclarationLedger({ ledger, formers }));
     const behind = held.latest > latestOf(current);
     const known = [
@@ -1216,7 +1251,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         ([id, { category }]) =>
           !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
       );
-    if (since.size > 0 || sinceFields.size > 0 || differs || !underDeclared(current)) {
+    if (
+      since.size > 0 ||
+      sinceFields.size > 0 ||
+      differs ||
+      !underDeclared(current) ||
+      kindsOver(current?.kinds) !== null
+    ) {
       await replace(async ({ personalKeys, eventStore, scheduler }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);

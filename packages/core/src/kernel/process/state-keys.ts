@@ -2,9 +2,11 @@ import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { heldFingerprint, type PersonalKey } from "../personal-data/crypto.ts";
-import { openedFieldsOf } from "../personal-data/event-store.ts";
+import { movedIn, openedFieldsOf, sealedCategoriesIn } from "../personal-data/event-store.ts";
 import { coverOf } from "../personal-data/forgettings.ts";
-import type { SealedUnder } from "../personal-data/process-state.ts";
+import type { PersonalMarks } from "../personal-data/marks.ts";
+import { sealedInOf } from "../personal-data/moved-values.ts";
+import { lifecycleStateOf, type SealedUnder } from "../personal-data/process-state.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { sealingKeySource } from "../read-model/sealing.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
@@ -42,8 +44,21 @@ const readsIn = (event: StoredEvent | null, person: string): readonly FieldRead[
   return fields.filter(({ field, key }) => key.retained || !kept.has(field));
 };
 
+// What a field was ever sealed in, left as the step found it: writing it again would seal it in the
+// field's category alone.
+const leftSealedIn = (
+  carrier: StoredEvent | null,
+  field: string,
+  value: unknown,
+): readonly string[] =>
+  carrier !== null &&
+  sameValueText(lifecycleStateOf(carrier.payload)?.[field]) === sameValueText(value)
+    ? sealedCategoriesIn(carrier)(field)
+    : [];
+
 export interface StateKeysArgs {
   readonly state: object;
+  readonly marks: PersonalMarks;
   readonly keys: PersonalKeys;
   readonly eventStore: Pick<EventStore, "loadMany">;
   // The key new data goes under, created if the person has none.
@@ -63,11 +78,22 @@ export interface StateKeysFunction {
 // does (`writtenKey`), with the state and the event the step read in place of rows. Whatever comes
 // of nothing kept goes under the key in force. `null` for a copy of a kept value in a category the
 // forgetting destroyed, which no one may read.
-export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce, onKept }) => {
+export const stateKeys: StateKeysFunction = ({
+  state,
+  marks,
+  keys,
+  eventStore,
+  inForce,
+  onKept,
+}) => {
   const { carrier, event } = decisions.get(state) ?? { carrier: null, event: null };
   const source = sealingKeySource({ keys, eventStore });
   const ring = createSealingKeyRing({ keys: source, fetching: true });
-  return async (person, category, field) => {
+  const underKey = async (
+    person: string,
+    category: string,
+    field: string,
+  ): Promise<SealedUnder | null> => {
     const carried = readsIn(carrier, person);
     const theirs = readsIn(event, person);
     const given = theirs.filter(({ key }) => key.retained);
@@ -118,5 +144,18 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
     if ((await ring.forOpen(person, key.fingerprint)) !== null) return current();
     const forgettings = (await source.forgettingsOf([person])).get(person) ?? [];
     return forgettings.some((one) => coverOf(one, category) !== null) ? null : current();
+  };
+  return async (person, category, field) => {
+    const under = await underKey(person, category, field);
+    if (under === null) return null;
+    const value = (state as Readonly<Record<string, unknown>>)[field];
+    const moved = [
+      ...(carrier === null ? [] : movedIn(carrier, marks)),
+      ...(event === null ? [] : movedIn(event)),
+    ];
+    return {
+      ...under,
+      sealedIn: [...leftSealedIn(carrier, field, value), ...sealedInOf(moved, person, value)],
+    };
   };
 };

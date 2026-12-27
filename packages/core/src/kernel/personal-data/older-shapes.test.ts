@@ -2499,6 +2499,17 @@ describe("fedEnvelopes", () => {
     expect(fedWith(told, alike, { gift: BOB, remark: ANN }).givers).toEqual({ note: [BOB, ANN] });
   });
 
+  it("lists what the upcasts hide the fields of, and not what they tell gives none", () => {
+    const choosy = ({ remark, ...payload }: Shape) => {
+      if (remark !== "ring") throw new Error("not that one");
+      return { ...payload, note: "called" };
+    };
+    expect(fedWith(choosy, { remark: "ring" }, { remark: ANN }).untold).toEqual([ANN]);
+    const dropped = ({ remark: _, ...payload }: Shape) => ({ ...payload, note: null });
+    expect(fedWith(dropped, { remark: "ring" }, { remark: ANN }).untold).toEqual([]);
+    expect(fedWith(joined, { remark: "ring" }, { remark: ANN }).untold).toEqual([]);
+  });
+
   it("gives no personal field the upcasts leave null what gives no personal field", () => {
     const passed = ({ remark, ...payload }: Shape) => ({ ...payload, note: remark ?? null });
     expect(fed(passed, { gift: "flowers" }, { gift: BOB })).toEqual({ gift: BOB });

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { ConfigurationError, SealedElsewhereError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
+import { carryOpening } from "../personal-data/event-store.ts";
 import { openRow, parseEnvelope, sealedLayoutOf, sealedValues } from "./sealed-rows.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
+import type { Handling, ReadValue } from "./written-key.ts";
 
 const fields: FieldsRecord = {
   id: f.string().primaryKey(),
@@ -395,6 +399,63 @@ describe("sealedValues and openRow", () => {
       });
       expect(row.email).toBe("a@x");
     }
+  });
+
+  it("keeps with a value what the row or the event it came from says it was sealed in, and tells it of what it reads", async () => {
+    const { keys, keyOf } = keysOf();
+    const from = pendingEvent({
+      aggregateId: "ana",
+      version: 1,
+      payload: { card: "4111" },
+    }) as StoredEvent;
+    const key = await keyOf("ana");
+    const moved = carryOpening({
+      from,
+      to: { ...from },
+      envelopes: () => ({
+        envelopes: {
+          card: { person: "ana", category: "contact", before: ["cards"], key: key.fingerprint },
+        },
+        givers: {},
+        shared: {},
+        untold: [],
+      }),
+    });
+    const written = async (email: string, handlings: readonly Handling[], event = from) => {
+      const context = {
+        layout,
+        keys,
+        indexer: null,
+        event: () => event,
+        handlings: () => handlings,
+      };
+      const values = { id: "r", customerId: "ana", email };
+      const args = { context, values, key: "r", person: "ana", whole: true };
+      return sealedValues(args);
+    };
+    const beforeOf = async (...args: Parameters<typeof written>) =>
+      parseEnvelope((await written(...args)).email)?.$personal.before;
+    // What `client.raw` wrote is sealed once the batch is at another event.
+    expect(await beforeOf("4111", [{ event: moved, reads: [] }])).toEqual(["cards", "contact"]);
+    expect(await beforeOf("4111", [], moved)).toEqual(["cards", "contact"]);
+    expect(await beforeOf("4111", [{ event: null, reads: [] }])).toBeUndefined();
+
+    const reads: ReadValue[] = [];
+    for (const stored of [await written("4111", [], moved), await written("5500", [])]) {
+      await openRow({
+        context: { layout, keys, onRead: (read) => reads.push(read) },
+        stored: { ...stored, born: null },
+        hideRetained: false,
+      });
+    }
+    expect(reads.map(({ value, sealedIn }) => [value, sealedIn])).toEqual([
+      ["4111", ["default", "cards", "contact"]],
+      ["5500", undefined],
+    ]);
+    expect(await beforeOf("4111", [{ event: from, reads }])).toEqual(["cards", "contact"]);
+    expect(await beforeOf("5500", [{ event: from, reads }])).toBeUndefined();
+    const others = reads.map((read) => ({ ...read, person: "bo" }));
+    expect(await beforeOf("4111", [{ event: from, reads: others }])).toBeUndefined();
   });
 
   it("notes what is read in the clear under the key its key field names, looked up only for one kept", async () => {

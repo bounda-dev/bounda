@@ -36,6 +36,7 @@ import type { AppStorage } from "../events/app-event-store.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import type { CategoryNames } from "../personal-data/categories.ts";
+import { movedInCommand } from "../personal-data/command-shapes.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
@@ -688,7 +689,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
           if (of === undefined) {
             throw runtimeText(new NotFoundError(`Unknown command "${entry.command.type}"`));
           }
-          const { payload, forgotten, opened } = await openCommandPayload({
+          const { payload, forgotten, opened, envelopes } = await openCommandPayload({
             payload: entry.command.payload,
             places: commandPlaces(stored),
             keys: storage.personalKeys,
@@ -707,6 +708,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             type: of.command.type,
             payload: upcastCommand({ of, stored, payload }),
             opened,
+            moved: movedInCommand({ of, stored, payload, envelopes }),
             context: entry.context,
             commandId: scheduledCommandId(entry.dedupeKey),
             within: unit,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
-import { commandAsHeld } from "./command-shapes.ts";
+import { commandAsHeld, commandCategoriesOf, movedInCommand } from "./command-shapes.ts";
 
 const marks = { person: null, fields: ["email"], categories: {} };
 
@@ -42,7 +42,14 @@ describe("commandAsHeld", () => {
         payload,
         envelopes: { email: contact },
       }),
-    ).toEqual({ payload, envelopes: { email: contact }, shared: [], feeding: new Map(), marks });
+    ).toEqual({
+      payload,
+      envelopes: { email: contact },
+      shared: [],
+      feeding: new Map(),
+      marks,
+      unshaped: false,
+    });
   });
 
   it("brings one stored in an older shape to the current one, each envelope standing for the fields its value feeds there", () => {
@@ -59,6 +66,7 @@ describe("commandAsHeld", () => {
       shared: [],
       feeding: new Map([["email", ["mail"]]]),
       marks,
+      unshaped: false,
     });
   });
 
@@ -139,6 +147,7 @@ describe("commandAsHeld", () => {
       shared: [],
       feeding: new Map([["contact", ["email"]]]),
       marks,
+      unshaped: false,
     });
   });
 
@@ -150,7 +159,14 @@ describe("commandAsHeld", () => {
         payload: { mail: "ada@example.com" },
         envelopes: { mail: contact },
       }),
-    ).toEqual({ payload: "flat", envelopes: {}, shared: [], feeding: new Map(), marks });
+    ).toEqual({
+      payload: "flat",
+      envelopes: {},
+      shared: [],
+      feeding: new Map(),
+      marks,
+      unshaped: false,
+    });
   });
 
   it("takes every field in the clear as personal, as stored, where the upcasts throw or newer code stored it", () => {
@@ -166,6 +182,7 @@ describe("commandAsHeld", () => {
       shared: [],
       feeding: new Map(),
       marks: { person: null, fields: ["email", "mail", "note"], categories: {} },
+      unshaped: true,
     };
     expect(
       commandAsHeld({ of: throwing, stored: stored(1), payload, envelopes: { secret: contact } }),
@@ -210,6 +227,112 @@ describe("commandAsHeld", () => {
       shared: [],
       feeding: new Map(),
       marks: null,
+      unshaped: false,
     });
+  });
+});
+
+describe("commandCategoriesOf", () => {
+  const named = {
+    person: null,
+    fields: ["email", "card"],
+    categories: { email: "news", card: "cards" },
+  };
+  const counted = (
+    of: CommandOf | undefined,
+    version: number,
+    payload: Readonly<Record<string, string>>,
+    envelopes: Readonly<Record<string, typeof contact>>,
+  ) => {
+    const held = commandAsHeld({ of, stored: stored(version), payload, envelopes });
+    return commandCategoriesOf({ of, envelopes, held });
+  };
+
+  it("counts a field in the category it was sealed in and in the one the command marks it in", () => {
+    const of = counted(
+      commandOf([], named),
+      1,
+      { email: "a", card: "4", other: "x" },
+      {
+        email: contact,
+        card: { ...contact, category: "cards" },
+      },
+    );
+    expect([of("email"), of("card"), of("other")]).toEqual([["contact", "news"], ["cards"], []]);
+  });
+
+  it("counts it in those its value was sealed in before too", () => {
+    const of = counted(
+      commandOf([], named),
+      1,
+      { email: "a" },
+      { email: { ...contact, before: ["cards"] } as typeof contact },
+    );
+    expect(of("email")).toEqual(["contact", "cards", "news"]);
+  });
+
+  it("counts a field several stored ones feed in the category of each", () => {
+    const joining = commandOf(
+      [({ mail, number }: { mail: string; number: string }) => ({ email: `${mail} ${number}` })],
+      named,
+    );
+    const of = counted(
+      joining,
+      1,
+      { mail: "a@b.c", number: "4111" },
+      {
+        mail: contact,
+        number: { ...contact, category: "cards" },
+      },
+    );
+    expect([...of("email")].sort()).toEqual(["cards", "contact", "news"]);
+  });
+
+  it("counts every field in each category the command marks while its upcasts cannot read it", () => {
+    const throwing = commandOf(
+      [
+        () => {
+          throw new Error("cannot read it");
+        },
+      ],
+      named,
+    );
+    const of = counted(throwing, 1, { number: "4111" }, {});
+    expect(of("number")).toEqual(["news", "cards"]);
+  });
+
+  it("counts a field of a command the code removed in the category it was sealed in alone", () => {
+    const of = counted(undefined, 1, { email: "a" }, { email: contact });
+    expect([of("email"), of("card")]).toEqual([["contact"], []]);
+  });
+});
+
+describe("movedInCommand", () => {
+  const of = commandOf([], {
+    person: null,
+    fields: ["email", "card"],
+    categories: { email: "contact", card: "contact" },
+  });
+
+  it("tells what a command holds of a field that moved, and nothing of one that did not", () => {
+    expect(
+      movedInCommand({
+        of,
+        stored: stored(1),
+        payload: { email: "ada@example.com", card: "4111", note: "x" },
+        envelopes: { email: contact, card: { ...contact, category: "cards" } },
+      }),
+    ).toEqual([{ value: "4111", sealedIn: ["cards", "contact"] }]);
+  });
+
+  it("reads nothing where nothing came sealed", () => {
+    const unread = commandOf([
+      () => {
+        throw new Error("not to be asked");
+      },
+    ]);
+    expect(
+      movedInCommand({ of: unread, stored: stored(1), payload: { email: "a" }, envelopes: {} }),
+    ).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import { type Law, saidUnder } from "../laws/law.ts";
 import { hasRuntimeText } from "../shared/runtime-text.ts";
 import { keepsNothing, lawSaying } from "../test-support.ts";
 import type { ExportedStore } from "./export.ts";
-import { lawsAsked, storesUnder } from "./export-laws.ts";
+import { exportLawsAsked, lawsAsked, storesUnder } from "./export-laws.ts";
 
 const third = lawSaying("third", {});
 const three = [gdpr, keepsNothing, third];
@@ -84,6 +84,40 @@ describe("lawsAsked", () => {
       return;
     }
     expect.unreachable();
+  });
+});
+
+describe("exportLawsAsked", () => {
+  const alone = lawSaying("alone", { exportedAlone: true });
+  const declared = [gdpr, alone, third];
+  const names = (laws?: unknown) =>
+    exportLawsAsked({ declared, asked: laws }).map(({ name }) => name);
+
+  it("takes a law exported alone by itself, and the others together without it", () => {
+    expect(names(["alone"])).toEqual(["alone"]);
+    expect(names(["third", "gdpr"])).toEqual(["gdpr", "third"]);
+    expect(exportLawsAsked({ declared: [alone], asked: undefined })).toEqual([alone]);
+  });
+
+  it("refuses it beside another, in words that are the runtime's own", () => {
+    const expected =
+      '"alone" alone or without it: what it never discloses, another law may have handed over';
+    try {
+      names(["alone", "gdpr"]);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(hasRuntimeText(error)).toBe(true);
+      expect(error).toMatchObject({
+        message: `exportPersonalData cannot be asked under "gdpr", "alone" together: ask it under ${expected}`,
+        issues: [{ path: ["laws"], message: `Expected ${expected}` }],
+      });
+      return;
+    }
+    expect.unreachable();
+  });
+
+  it("refuses none asked under several, as every export does", () => {
+    expect(() => names()).toThrow("exportPersonalData needs the laws the export is asked under");
   });
 });
 

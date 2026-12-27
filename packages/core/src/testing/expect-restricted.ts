@@ -90,10 +90,11 @@ export interface ExpectRestrictedFunction {
   ): Promise<void>;
 }
 
-// What the export is asked with: nothing where the check names no law, which an app under one
-// takes and an app under several refuses, as the compiler does a check without `laws`.
+// What the export is asked with: no law where the check names none, which an app under one takes
+// and an app under several refuses, as the compiler does a check without `laws`. What a law never
+// discloses is restricted all the same, so it is opened to be looked for.
 const exportAsk = (laws: PersonalDataExportLaws | undefined): PersonalDataExportAsk =>
-  (laws === undefined ? [] : [{ laws }]) as PersonalDataExportAsk;
+  [{ includeWithheld: true, ...(laws === undefined ? {} : { laws }) }] as PersonalDataExportAsk;
 
 // The values of every field the export marks restricted.
 const restrictedValues = (exported: PersonalDataExport<never>): readonly unknown[] =>

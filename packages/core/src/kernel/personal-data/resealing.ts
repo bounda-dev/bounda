@@ -26,6 +26,7 @@ import { digest } from "../read-model/fingerprint.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { withEnded } from "./accepted-declaration.ts";
 import {
+  categoriesSealedIn,
   categoryOf,
   createDisposableKey,
   isSealed,
@@ -409,6 +410,7 @@ export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, t
     place: to,
     person: sealed.$personal.person,
     category: categoryOf(sealed),
+    sealedIn: categoriesSealedIn(sealed),
     value: opened.value,
   });
 };
@@ -826,6 +828,8 @@ export interface FieldToSeal {
   readonly field: string;
   readonly category: string;
   readonly from: readonly string[];
+  // Every category what it is made of was sealed in, left out for one the record held in the clear.
+  readonly sealedIn?: readonly string[] | undefined;
   // For one the record held in the clear, in a copy restored.
   readonly was?: ClearWasFunction;
   /**
@@ -898,12 +902,13 @@ const sealFields = async (
   keyOf: (field: string) => PersonalKey,
 ): Promise<Record<string, unknown>> => {
   const sealed: Record<string, unknown> = { ...payload };
-  for (const { field, category } of sealing) {
+  for (const { field, category, sealedIn } of sealing) {
     sealed[field] = await seal({
       key: keyOf(field),
       place: places(field).place,
       person,
       category,
+      sealedIn,
       value: payload[field],
     });
   }
@@ -954,7 +959,12 @@ const openMoved = async (
     const value = await open(sealed, places(field), category, field);
     if (value === null) continue;
     opened[field] = value.value;
-    sealing.push({ field, category, from: [sealed.$personal.key] });
+    sealing.push({
+      field,
+      category,
+      from: [sealed.$personal.key],
+      sealedIn: categoriesSealedIn(sealed),
+    });
   }
   return { fields: opened, sealing };
 };
@@ -1148,14 +1158,18 @@ export const planEventReseal: PlanEventResealFunction = ({
       state,
       clear,
       person,
-      async (named, opened, _sealing, keyOf) => ({
+      async (named, opened, sealing, keyOf) => ({
         ...(event.payload as object),
         state: await sealState({
           marks,
           state: opened,
           places,
           person: named,
-          key: async (_person, category, field) => ({ key: await keyOf(field), category }),
+          key: async (_person, category, field) => ({
+            key: await keyOf(field),
+            category,
+            sealedIn: sealing.find((one) => one.field === field)?.sealedIn ?? [],
+          }),
         }),
       }),
       !retired && clearIn === undefined,
@@ -1375,6 +1389,11 @@ const redactedFields = (payload: unknown): readonly string[] =>
       })
     : [];
 
+const sealedInOf = (holder: unknown, field: string): readonly string[] => {
+  const value = isRecord(holder) ? holder[field] : undefined;
+  return isSealed(value) ? categoriesSealedIn(value) : [];
+};
+
 const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
 
 const upcastPlanOf = (
@@ -1454,6 +1473,7 @@ const upcastPlanOf = (
           field,
           category: fieldCategory(sealed, field),
           from: [...new Set(made.map((one) => all?.from.get(one) as string))],
+          sealedIn: made.flatMap((one) => sealedInOf(held, one)),
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });

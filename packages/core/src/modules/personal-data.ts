@@ -39,6 +39,7 @@ import type {
   Said,
   Sharing,
   SpecialKindTo,
+  UndisclosedKindTo,
   Written,
 } from "./per-law.ts";
 import type {
@@ -1077,6 +1078,31 @@ type LgpdFaultsIn<Module> = "lgpd" extends LawsOf<Module>[number]
     }[keyof CategoriesReadBy<Module, "lgpd"> & string]
   : never;
 
+// The laws among `Law` that never disclose some of what a category holds, and may disclose the rest.
+type Mixing<Category, Law extends PrivacyLaw> = Law extends unknown
+  ? [Extract<KindsOf<Category>, UndisclosedKindTo<Law>>] extends [never]
+    ? never
+    : [Exclude<KindsOf<Category>, UndisclosedKindTo<Law>>] extends [never]
+      ? never
+      : Law
+  : never;
+
+// The categories in use that hold what a law never discloses beside anything else, each as its
+// message says it. One retired is held back whole.
+type MixedIn<Module> = [UndisclosedKindTo<LawsOf<Module>[number]>] extends [never]
+  ? never
+  : {
+      [Name in keyof CategoriesOf<Module> & string]: IsRetired<
+        CategoriesOf<Module>[Name]
+      > extends true
+        ? never
+        : Mixing<CategoriesOf<Module>[Name], LawsOf<Module>[number]> extends infer Law
+          ? Law extends PrivacyLaw
+            ? `bounda.personal-data.ts: category "${Name}"${UnderName<Module, Law>} holds what ${Law} never discloses in an export beside other data: declare two categories`
+            : never
+          : never;
+    }[keyof CategoriesOf<Module> & string];
+
 // The laws among `Law` that do not admit the value.
 type Unadmitting<Law extends PrivacyLaw, Field extends AskedField, Value> = Law extends unknown
   ? Value extends Admits<Law, Field>
@@ -1591,7 +1617,9 @@ type UnkeptIn<Module> = {
 type CategoryRules<Module> =
   RulesOf<Module, "gdpr"> extends true
     ? RulesOf<Module, "uk-gdpr"> extends true
-      ? [UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module>] extends [never]
+      ? [
+          UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module> | MixedIn<Module>,
+        ] extends [never]
         ? LawsOf<Module> extends readonly [PrivacyLaw]
           ? true
           : [ContradictingIn<Module>] extends [never]
@@ -1599,7 +1627,7 @@ type CategoryRules<Module> =
               ? true
               : OneOf<UnkeptIn<Module>>
             : OneOf<ContradictingIn<Module>>
-        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module>>
+        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module> | MixedIn<Module>>
       : RulesOf<Module, "uk-gdpr">
     : RulesOf<Module, "gdpr">;
 

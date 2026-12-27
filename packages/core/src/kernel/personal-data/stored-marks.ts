@@ -413,6 +413,44 @@ export const eventMarksOf: EventMarksOfFunction = ({ aggregates, event }) => {
   return aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal ?? null;
 };
 
+export interface CategoriesTodayOfArgs extends EventMarksOfArgs {
+  // What the code marks of what the event carries, `null` where it marks nothing of it.
+  readonly marks: PersonalMarks | null;
+}
+
+export interface CategoriesTodayOfFunction {
+  (args: CategoriesTodayOfArgs): (field: string) => readonly string[];
+}
+
+/**
+ * The category each field of the event is in today: the one the code marks it in or, for a field it
+ * marks no more, every one a set the store recorded for its type did, since none tells which came
+ * last. A retired type has no upcasts to tell a rename by, so a field also counts as each one that
+ * no set marks beside it, whose former name it may be.
+ */
+export const categoriesTodayOf: CategoriesTodayOfFunction = ({ aggregates, event, marks }) => {
+  const { aggregateType, type } = event;
+  const retired = isRetiredType(aggregates, aggregateType, type);
+  const sets = aggregates.storedMarks.of(aggregateType, type).filter((set) => set !== null);
+  return (field) => {
+    if (!retired && marks?.fields.includes(field) === true) return [fieldCategory(marks, field)];
+    const marking = sets.filter((set) => set.fields.includes(field));
+    const beside = new Set(marking.flatMap((set) => set.fields));
+    return [
+      ...new Set([
+        ...marking.map((set) => fieldCategory(set, field)),
+        ...(retired
+          ? sets.flatMap((set) =>
+              set.fields
+                .filter((other) => !beside.has(other))
+                .map((other) => fieldCategory(set, other)),
+            )
+          : []),
+      ]),
+    ];
+  };
+};
+
 export interface MarkedOfFunction {
   (event: StoredEvent): StoredEvent;
 }

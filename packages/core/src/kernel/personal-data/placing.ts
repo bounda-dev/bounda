@@ -25,7 +25,14 @@ import {
 } from "./accepted-declaration.ts";
 import { lastActivity } from "./activity.ts";
 import { walkAgain, walkBegun, walkedStores, walkedThrough } from "./backfill.ts";
-import { categoryOf, isSealed, type PersonalKey, type SealedValue, seal } from "./crypto.ts";
+import {
+  categoriesSealedIn,
+  categoryOf,
+  isSealed,
+  type PersonalKey,
+  type SealedValue,
+  seal,
+} from "./crypto.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { COMMAND_FIELDS } from "./field-categories.ts";
@@ -797,14 +804,16 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           followed === null || apart
             ? { key: await ownKey(then as Again, into), discarded: true }
             : followed;
+        const sealedIn = categoriesSealedIn(value.value);
         sealed[stored] = await seal({
           key: chosen.key,
           place: record.places(stored).place,
           person,
           category: into,
+          sealedIn,
           value: opened.value,
         });
-        sealing.push({ field: stored, category: into, from });
+        sealing.push({ field: stored, category: into, from, sealedIn });
         if (then !== undefined) named.add(chosen.key.fingerprint);
         thrownAway ||= chosen.discarded;
         if (own) continue;

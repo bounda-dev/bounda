@@ -43,6 +43,29 @@ export const lawsAsked: LawsAskedFunction = ({ declared, asked, needs }) => {
   return declared.filter(({ name }) => given.includes(name));
 };
 
+export interface ExportLawsAskedFunction {
+  (args: Pick<LawsAskedArgs, "declared" | "asked">): readonly Law[];
+}
+
+// As `lawsAsked`, for a person's export. Throws `ValidationError` too for a law whose export is
+// asked under it alone beside another.
+export const exportLawsAsked: ExportLawsAskedFunction = ({ declared, asked }) => {
+  const laws = lawsAsked({
+    declared,
+    asked,
+    needs: "exportPersonalData needs the laws the export is asked under",
+  });
+  const alone = laws.find((law) => law.exportedAlone);
+  if (alone === undefined || laws.length === 1) return laws;
+  const expected = `"${alone.name}" alone or without it: what it never discloses, another law may have handed over`;
+  throw runtimeText(
+    new ValidationError(
+      `exportPersonalData cannot be asked under ${describeNames(laws.map(({ name }) => name))} together: ask it under ${expected}`,
+      [{ path: ["laws"], message: `Expected ${expected}` }],
+    ),
+  );
+};
+
 export interface StoresUnderFunction {
   (stores: readonly ExportedStore[], laws: readonly Law[]): readonly ExportedStore[];
 }

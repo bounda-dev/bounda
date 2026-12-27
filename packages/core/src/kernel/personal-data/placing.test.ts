@@ -231,6 +231,9 @@ describe("before a forgetting asked for now", () => {
     await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["audits", "audits", "audits", "audits"]);
     expect((await events()).at(-1)?.payload).toMatchObject({ kept: true });
+    expect((await events())[0]?.payload).toMatchObject({
+      address: { $personal: { before: ["orders"] } },
+    });
   });
 
   it("reads only what came after the walk", async () => {

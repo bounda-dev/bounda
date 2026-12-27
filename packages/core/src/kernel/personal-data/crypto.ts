@@ -1,3 +1,4 @@
+import { codePointOrder } from "../../adapter/sql/order.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type PersonalEnvelope,
@@ -42,6 +43,9 @@ export interface IsSealedFunction {
   (value: unknown): value is SealedValue;
 }
 
+const isNames = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.every((name) => typeof name === "string"));
+
 export const isSealed: IsSealedFunction = (value): value is SealedValue => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const keys = Object.keys(value);
@@ -53,6 +57,7 @@ export const isSealed: IsSealedFunction = (value): value is SealedValue => {
     envelope !== null &&
     typeof Reflect.get(envelope, "person") === "string" &&
     ["string", "undefined"].includes(typeof Reflect.get(envelope, "category")) &&
+    isNames(Reflect.get(envelope, "before")) &&
     typeof Reflect.get(envelope, "key") === "string" &&
     typeof Reflect.get(envelope, "iv") === "string" &&
     typeof Reflect.get(envelope, "data") === "string"
@@ -371,7 +376,8 @@ const boundTo = (
     person,
     category,
     redacted,
-  }: Pick<PersonalEnvelope, "person" | "category"> & { readonly redacted?: boolean },
+    before = [],
+  }: Pick<PersonalEnvelope, "person" | "category" | "before"> & { readonly redacted?: boolean },
 ): Uint8Array<ArrayBuffer> =>
   new TextEncoder().encode(
     JSON.stringify([
@@ -379,6 +385,7 @@ const boundTo = (
       person,
       category ?? DEFAULT_PERSONAL_CATEGORY,
       redacted === true,
+      ...(before.length === 0 ? [] : [before]),
     ]),
   );
 
@@ -393,6 +400,9 @@ export interface SealArgs {
   readonly value: unknown;
   // For a redaction, whose key is let go at once: the envelope says the value is gone for good.
   readonly redacted?: boolean;
+  // Every category the value, or what it is made of, was sealed in until now, `category` or not:
+  // once sealed anew, nothing else tells.
+  readonly sealedIn?: readonly string[] | undefined;
 }
 
 export interface SealFunction {
@@ -412,14 +422,16 @@ export const seal: SealFunction = async ({
   category,
   value,
   redacted = false,
+  sealedIn = [],
 }) => {
+  const before = [...new Set(sealedIn)].filter((name) => name !== category).sort(codePointOrder);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   iv[0] = (iv[0] ?? 0) | SEAL_IV_MARK;
   const encrypted = await crypto.subtle.encrypt(
     {
       name: PERSONAL_KEY_ALGORITHM,
       iv,
-      additionalData: boundTo(place, { person, category, redacted }),
+      additionalData: boundTo(place, { person, category, redacted, before }),
     },
     key.cryptoKey,
     new TextEncoder().encode(JSON.stringify(value)),
@@ -431,6 +443,7 @@ export const seal: SealFunction = async ({
     iv: toBase64(iv),
     data: toBase64(new Uint8Array(encrypted)),
     ...(redacted ? { redacted: true } : {}),
+    ...(before.length === 0 ? {} : { before }),
   };
   return { $personal: envelope };
 };
@@ -458,6 +471,18 @@ export interface CategoryOfFunction {
 
 export const categoryOf: CategoryOfFunction = ({ $personal }) =>
   $personal.category ?? DEFAULT_PERSONAL_CATEGORY;
+
+export interface CategoriesSealedInFunction {
+  (sealed: SealedValue): readonly string[];
+}
+
+/**
+ * Every category the value, or what it was made of, was ever sealed in, the one it is in included.
+ */
+export const categoriesSealedIn: CategoriesSealedInFunction = (sealed) => [
+  categoryOf(sealed),
+  ...(sealed.$personal.before ?? []),
+];
 
 /**
  * `null` without a key, or with one the value was not sealed under: the person was forgotten,

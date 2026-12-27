@@ -182,6 +182,11 @@ export interface PersonalEnvelope {
    * `true` for a value a redaction sealed for good, under a key no one keeps.
    */
   readonly redacted?: true;
+  /**
+   * The other categories the value, or what it was made of, was sealed in before it was brought to
+   * this one; left out where there is none.
+   */
+  readonly before?: readonly string[];
 }
 
 /**

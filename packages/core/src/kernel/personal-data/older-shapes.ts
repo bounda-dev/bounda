@@ -604,6 +604,20 @@ export interface UndeclaredInFunction {
 export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
   Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
 
+// Whether the upcasts read another value in the field's place, and so tell what it gives: nothing,
+// where none of the fields asked of changes.
+const readsOtherwise = (
+  { upcast, payload }: Pick<RedactedFeedsArgs, "upcast" | "payload">,
+  field: string,
+): boolean =>
+  HELD_BEFORE.some((held) => {
+    try {
+      return isRecord(probing(() => upcast({ ...payload, [field]: held(field) })));
+    } catch {
+      return false;
+    }
+  });
+
 export interface FedEnvelopesArgs extends Omit<RedactedFeedsArgs, "redacted" | "marked"> {
   // By the stored field that holds each.
   readonly envelopes: Envelopes;
@@ -624,9 +638,13 @@ export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, personal, ...arg
   const held = Object.entries(envelopes);
   const fed = new Map<string, EnvelopedField>();
   const giving = new Map<string, string[]>();
+  const untold: EnvelopedField[] = [];
   for (const [field, enveloped] of held) {
     const { fields, guessed } = redactedFeeds({ ...args, marked: personal, redacted: [field] });
-    if (guessed) continue;
+    if (guessed) {
+      if (!readsOtherwise(args, field)) untold.push(enveloped);
+      continue;
+    }
     for (const given of fields) {
       if (!fed.has(given) || given === field) fed.set(given, enveloped);
       giving.set(given, [...(giving.get(given) ?? []), field]);
@@ -650,5 +668,6 @@ export const fedEnvelopes: FedEnvelopesFunction = ({ envelopes, personal, ...arg
     envelopes: Object.fromEntries(fed),
     givers: Object.fromEntries(givers),
     shared: Object.fromEntries(shared),
+    untold,
   };
 };

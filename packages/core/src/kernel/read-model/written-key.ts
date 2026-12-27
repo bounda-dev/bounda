@@ -10,6 +10,8 @@ export interface ReadValue {
   readonly category: string;
   readonly value: unknown;
   readonly key: ReadKey;
+  // What it was ever sealed in, where that is more than its field's category.
+  readonly sealedIn?: readonly string[];
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a

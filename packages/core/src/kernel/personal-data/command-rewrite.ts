@@ -7,7 +7,7 @@ import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts
 import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
-import { isSealed, type SealedValue, seal } from "./crypto.ts";
+import { categoriesSealedIn, isSealed, type SealedValue, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
@@ -128,9 +128,9 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   if (shared.length > 0) return { left: "shared", fields: shared };
   const named = marks.person === null ? stored.aggregateId : personNamedBy(current[marks.person]);
   const undeclared = undeclaredIn(of.command.schema, current);
-  const keyOf = (field: string): readonly string[] => {
+  const sealedAs = (field: string): readonly SealedValue[] => {
     const value = isRecord(args.payload) ? args.payload[field] : undefined;
-    return isSealed(value) ? [value.$personal.key] : [];
+    return isSealed(value) ? [value] : [];
   };
   const sealing: CommandFieldToSeal[] = [];
   for (const [field, value] of Object.entries(current)) {
@@ -141,8 +141,14 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
     const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
-    const from = [...new Set(copiedFrom(value, feeding.get(field) ?? [], read).flatMap(keyOf))];
-    sealing.push({ field, person, category, from });
+    const made = copiedFrom(value, feeding.get(field) ?? [], read).flatMap(sealedAs);
+    sealing.push({
+      field,
+      person,
+      category,
+      from: [...new Set(made.map(({ $personal }) => $personal.key))],
+      sealedIn: made.flatMap(categoriesSealedIn),
+    });
   }
   const [first] = sealing;
   if (first === undefined) return null;
@@ -188,7 +194,7 @@ export const rewriteCommand: RewriteCommandFunction = async (
   const payload: Record<string, unknown> = { ...current };
   let discarded = false;
   for (const one of sealing) {
-    const { field, person, category } = one;
+    const { field, person, category, sealedIn } = one;
     const { key, discarded: thrownAway } = await choose(one);
     discarded ||= thrownAway;
     payload[field] = await seal({
@@ -196,6 +202,7 @@ export const rewriteCommand: RewriteCommandFunction = async (
       place: places(field).place,
       person,
       category,
+      sealedIn,
       value: current[field],
     });
   }

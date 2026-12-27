@@ -76,6 +76,7 @@ interface StagedStream {
   readonly persons: Map<string, KeyedPerson>;
   readonly touches: Set<string>;
   readonly seals: Map<string, KeyedPerson>;
+  readonly moved: NonNullable<AppendArgs["moved"]>[number][];
   // What every append to the stream named alike; `null` once two named differently, so none
   // carries over to an append that named none.
   basis: RestrictionBasis | null | undefined;
@@ -110,6 +111,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       persons: new Map<string, KeyedPerson>(),
       touches: new Set<string>(),
       seals: new Map<string, KeyedPerson>(),
+      moved: [],
       basis: undefined,
     };
     streams.set(key, created);
@@ -149,6 +151,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
             persons: new Map<string, KeyedPerson>(),
             touches: new Set<string>(),
             seals: new Map<string, KeyedPerson>(),
+            moved: [],
             basis: undefined,
           } as StagedStream;
           streams.set(key, created);
@@ -173,6 +176,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       persons = [],
       touches = [],
       seals = [],
+      moved = [],
       basis,
     }) => {
       const staged = await stagedFor(aggregateType, aggregateId);
@@ -191,6 +195,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
       }
       for (const person of touches) staged.touches.add(person);
       for (const held of seals) staged.seals.set(keyedPersonId(held), held);
+      staged.moved.push(...moved);
       const named = basis ?? null;
       staged.basis =
         staged.events.length === stored.length || staged.basis === named ? named : null;
@@ -297,6 +302,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
             persons,
             touches,
             seals,
+            moved,
             basis,
           }) => ({
             aggregateType,
@@ -306,6 +312,7 @@ export const createStagedEventStore: CreateStagedEventStoreFunction = (
             persons: [...persons.values()],
             touches: [...touches],
             seals: [...seals.values()],
+            ...(moved.length === 0 ? {} : { moved }),
             ...(basis === null || basis === undefined ? {} : { basis }),
             positions: events.map((event) => event.position),
           }),

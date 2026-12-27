@@ -130,6 +130,8 @@ export const lgpdReading: LgpdReading = {
   ownName: [],
   specialKinds: LGPD_SENSITIVE_KINDS,
   conditionForBasis: true,
+  undisclosedKinds: [],
+  exportedAlone: false,
   norms: LGPD_NORMS,
   claims: LGPD_ERASURE_EXEMPTIONS,
   undeclared: { basis: null, special: null, erasureExemption: null },

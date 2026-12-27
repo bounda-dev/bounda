@@ -35,9 +35,20 @@ describe("createRekeying", () => {
   it("seals again under the key in its place what a superseded key sealed, and leaves alone what the key in force sealed", async () => {
     const { keys, replaced, rekeying } = await setUp();
     const { old, fresh } = await replaced("ana");
-    const before = await seal({ place, key: old, person: "ana", category: D, value: "ana@x" });
+    const before = await seal({
+      place,
+      key: old,
+      person: "ana",
+      category: D,
+      sealedIn: ["invoices"],
+      value: "ana@x",
+    });
     const after = await rekeying.sealed(before, message);
-    expect(after.$personal).toMatchObject({ person: "ana", key: fresh.fingerprint });
+    expect(after.$personal).toMatchObject({
+      person: "ana",
+      key: fresh.fingerprint,
+      before: ["invoices"],
+    });
     expect(await unseal({ key: fresh, sealed: after, ...message })).toBe("ana@x");
     expect(await rekeying.sealed(after, message)).toBe(after);
     const invoice = await keys.create("ana", "invoices");

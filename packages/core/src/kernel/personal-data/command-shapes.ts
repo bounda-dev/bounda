@@ -2,8 +2,9 @@ import type { CommandUpcastContext } from "../../modules/upcast.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import type { EnvelopedField, Envelopes } from "./event-store.ts";
-import type { PersonalMarks } from "./marks.ts";
+import { type EnvelopedField, type Envelopes, everSealedIn } from "./event-store.ts";
+import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type MovedValue, movedAmong } from "./moved-values.ts";
 import { fedFrom, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
 
 export interface OlderCommandShapeOfArgs {
@@ -50,6 +51,9 @@ export interface CommandAsHeld {
   // By the field of `payload`, every stored field whose envelope feeds it.
   readonly feeding: ReadonlyMap<string, readonly string[]>;
   readonly marks: PersonalMarks | null;
+  // Whether `payload` could not be brought to the current shape: any of its fields may be, under
+  // another name, one the command marks.
+  readonly unshaped: boolean;
 }
 
 export interface CommandAsHeldFunction {
@@ -111,7 +115,7 @@ export const commandAsHeld: CommandAsHeldFunction = ({
   envelopes,
   person,
 }) => {
-  const asStored = { payload, envelopes, shared: [], feeding: feedingNone };
+  const asStored = { payload, envelopes, shared: [], feeding: feedingNone, unshaped: false };
   if (of === undefined) return { ...asStored, marks: null };
   const { schemaVersion: known, personal: marks } = of.command;
   const shape = olderCommandShapeOf({ of, stored });
@@ -121,12 +125,64 @@ export const commandAsHeld: CommandAsHeldFunction = ({
     try {
       current = upcastCommand({ of, stored, payload });
     } catch {
-      return { ...asStored, marks: everyField(marks, payload, envelopes) };
+      return { ...asStored, marks: everyField(marks, payload, envelopes), unshaped: true };
     }
     if (!isRecord(payload) || !isRecord(current)) {
       return { ...asStored, payload: current, envelopes: {}, marks };
     }
-    return { payload: current, ...envelopesFed(shape, payload, envelopes, person), marks };
+    return {
+      payload: current,
+      ...envelopesFed(shape, payload, envelopes, person),
+      marks,
+      unshaped: false,
+    };
   }
-  return { ...asStored, marks: everyField(marks, payload, envelopes) };
+  return { ...asStored, marks: everyField(marks, payload, envelopes), unshaped: true };
+};
+
+export interface CommandCategoriesOfArgs {
+  readonly of: CommandOf | undefined;
+  // The envelopes the stored payload held, by the stored field.
+  readonly envelopes: Envelopes;
+  readonly held: CommandAsHeld;
+}
+
+export interface CommandCategoriesOfFunction {
+  (args: CommandCategoriesOfArgs): (field: string) => readonly string[];
+}
+
+/**
+ * Every category a field of a stored command, as `held` has it, counts in: those the values that
+ * feed it were sealed in, and the one the command marks it in today, or each it marks a field in
+ * while nothing tells which of them this one is.
+ */
+export const commandCategoriesOf: CommandCategoriesOfFunction = ({ of, envelopes, held }) => {
+  const marks = of?.command.personal ?? null;
+  const marked = (field: string): readonly string[] => {
+    if (marks === null) return [];
+    if (held.unshaped) return marks.fields.map((one) => fieldCategory(marks, one));
+    return marks.fields.includes(field) ? [fieldCategory(marks, field)] : [];
+  };
+  return (field) => {
+    const own = held.envelopes[field];
+    const feeding = (held.feeding.get(field) ?? []).flatMap((from) => envelopes[from] ?? []);
+    return [
+      ...new Set([
+        ...(own === undefined ? [] : everSealedIn(own)),
+        ...feeding.flatMap(everSealedIn),
+        ...marked(field),
+      ]),
+    ];
+  };
+};
+
+export interface MovedInCommandFunction {
+  (args: Omit<CommandAsHeldArgs, "person">): readonly MovedValue[];
+}
+
+// What a stored command about to run holds of fields that moved, in the shape its handler reads.
+export const movedInCommand: MovedInCommandFunction = (args) => {
+  if (Object.keys(args.envelopes).length === 0) return [];
+  const held = commandAsHeld(args);
+  return movedAmong(held.payload, commandCategoriesOf({ ...args, held }));
 };

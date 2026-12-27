@@ -5,6 +5,7 @@ import { chosenImplementations } from "../../config/ports.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config, ResolvedConfig } from "../../config/types.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
+import type { WithholdingReason } from "../../modules/gdpr.ts";
 import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
 import type { AppLawStatements } from "../../modules/law-statements.ts";
 import { capitalize } from "../../modules/naming.ts";
@@ -38,7 +39,6 @@ import {
   type FieldClassification,
   schemaOf,
 } from "./classification.ts";
-import type { ExportedWithheld } from "./export.ts";
 import { lawsAsked } from "./export-laws.ts";
 import { ANSWER_FIELDS, TEXT_FIELDS, WITHHELD_FOR_OTHERS } from "./export-stream.ts";
 import { checkIsNot } from "./kinds.ts";
@@ -236,7 +236,10 @@ export interface InventoryRecord<Law extends PrivacyLaw = AppLaws[number]> {
    * entry holds it, as the entry's `withheld` names it there; none for a record whose entries it
    * never holds back.
    */
-  readonly withheld: readonly ExportedWithheld[];
+  readonly withheld: readonly {
+    readonly field: string;
+    readonly reason: WithholdingReason;
+  }[];
 }
 
 export interface InventoryNotPersonal {
@@ -646,7 +649,7 @@ const recipientsOf = (
 const formersOf = <T>(inForce: T | null, formers: readonly T[]): readonly T[] =>
   formers.filter((former, index) => former !== inForce && formers.indexOf(former) === index);
 
-const heldBack = (fields: readonly string[]): ExportedWithheld[] =>
+const heldBack = (fields: readonly string[]): InventoryRecord["withheld"] =>
   fields.map((field) => ({ field, ...WITHHELD_FOR_OTHERS }));
 
 const recordsOf = (

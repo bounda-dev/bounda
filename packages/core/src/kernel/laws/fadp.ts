@@ -96,6 +96,8 @@ export const fadpReading: FadpReading = {
   ownName: [],
   specialKinds: [],
   conditionForBasis: false,
+  undisclosedKinds: [],
+  exportedAlone: false,
   norms: FADP_NORMS,
   claims: FADP_ERASURE_EXEMPTIONS,
   undeclared: { basis: null, erasureExemption: null },

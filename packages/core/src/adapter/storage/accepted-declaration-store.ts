@@ -140,6 +140,11 @@ export interface AcceptedDeclaration {
    * laws were.
    */
   readonly laws?: Readonly<Record<string, string>>;
+  /**
+   * The kinds of data each category ever said it holds, by its name: what was sealed in one before
+   * its declaration dropped a kind may be of it. Absent from a declaration put before they were.
+   */
+  readonly kinds?: Readonly<Record<string, readonly string[]>>;
 }
 
 /**

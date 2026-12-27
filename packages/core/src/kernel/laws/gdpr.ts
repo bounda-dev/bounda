@@ -43,6 +43,8 @@ export const gdprReading: GdprReading = {
   ownName: [],
   specialKinds: SPECIAL_CATEGORY_KINDS,
   conditionForBasis: false,
+  undisclosedKinds: [],
+  exportedAlone: false,
   norms: GDPR_NORMS,
   claims: DECLARED_EXEMPTIONS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },
