@@ -1,7 +1,7 @@
 import type { LawStatements } from "@bounda-dev/core";
 import { FADP_PARTIAL_ADEQUACY, UK_PARTIAL_ADEQUACY } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { fadpPrinter, lgpdPrinter, ukGdprPrinter } from "./law-output.ts";
+import { ccpaPrinter, fadpPrinter, lgpdPrinter, ukGdprPrinter } from "./law-output.ts";
 
 type Category = LawStatements["uk-gdpr"]["category"];
 
@@ -291,5 +291,79 @@ describe("the LGPD's words in a record", () => {
       }),
     ).toBe("transferred to US under brazilian-standard-clauses (article 33(II)(b))");
     expect(lgpdPrinter.store({ transfer: null })).toBeNull();
+  });
+});
+
+type CalifornianCategory = LawStatements["ccpa"]["category"];
+
+describe("the CCPA's words in a record", () => {
+  const said = {
+    article: "1798.130(a)(5)",
+    withheld: [
+      { reason: "rights-of-others", article: "1798.145(k)" },
+      { reason: "never-disclosed", article: "11 CCR 7024(d)" },
+    ],
+  } as const;
+  const category = (given: Partial<CalifornianCategory>): CalifornianCategory => ({
+    basis: null,
+    enumerated: [],
+    sensitive: null,
+    erasureExemptions: [],
+    ...given,
+  });
+
+  it("name the section in the title, and what the policy asks for beyond the app", () => {
+    const { title, heading, opening } = ccpaPrinter.record(said);
+    expect(title).toBe("CCPA section 1798.130(a)(5)");
+    expect(heading).toBe("Personal information for the privacy policy (California)");
+    expect(opening).toContain("what the business collects outside the app");
+  });
+
+  it("tell what an export holds back for others, and whenever it may quote what is never shown", () => {
+    expect(ccpaPrinter.withheld(said, ["rights-of-others"])).toBe(
+      "section 1798.145(k); and whenever it may quote data 11 CCR 7024(d) never lets be shown",
+    );
+  });
+
+  it("say the categories of the act, what is sensitive with its points, and what is kept", () => {
+    expect(
+      ccpaPrinter.category(
+        category({
+          enumerated: [
+            { letter: "A", name: "Identifiers" },
+            { letter: "D", name: "Commercial information" },
+          ],
+          sensitive: { kinds: ["credentials", "health"], points: ["(1)(B)", "(2)(B)"] },
+          erasureExemptions: [
+            { exemption: "legal-obligation", article: "1798.105(d)(8)" },
+            { exemption: "legal-claims", article: "1798.145(a)(1)(E)" },
+          ],
+        }),
+      ),
+    ).toEqual({
+      basis: "(A) Identifiers; (D) Commercial information",
+      special: "credentials, health (section 1798.140(ae)(1)(B), (2)(B))",
+      criminal: null,
+      exemptions:
+        "legal-obligation (section 1798.105(d)(8)), legal-claims (section 1798.145(a)(1)(E))",
+    });
+    expect(ccpaPrinter.category(category({}))).toEqual({
+      basis: "none from what it holds",
+      special: null,
+      criminal: null,
+      exemptions: null,
+    });
+    expect(ccpaPrinter.headings.criminal).toBeNull();
+  });
+
+  it("say what a decision is about, and of no store nor recipient a transfer", () => {
+    expect(ccpaPrinter.decision({ about: "housing" })).toBe("housing (11 CCR 7001(ddd))");
+    expect(ccpaPrinter.decision({ about: "other" })).toBe("no significant subject");
+    expect(ccpaPrinter.store({ transfer: null })).toBeNull();
+    expect(ccpaPrinter.recipient({ kind: "contractor", transfer: null })).toEqual({
+      kind: "contractor",
+      transfer: null,
+    });
+    expect(ccpaPrinter.receiving({ kind: "third-party", transfer: null }, [])).toBeNull();
   });
 });

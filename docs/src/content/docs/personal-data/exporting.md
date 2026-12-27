@@ -65,6 +65,8 @@ const exported = await app.exportPersonalData("c-42", { laws: ["gdpr"] });
   order `bounda.personal-data.ts` declares them, and `stores` lists a store only where one of them
   counts its place a transfer. A recipient disclosed to before the app declared a law [says nothing
   under it](/personal-data/recipients-over-time/#what-a-disclosure-keeps).
+- `ccpa` is asked alone, in a call of its own: [it holds back](/reference/ccpa/#what-an-export-never-shows)
+  what the other laws give. An app under it has no list with every law.
 - Under one law, naming it is the same as leaving it out.
 
 One export under two laws holds what both say, side by side. An answer under each alone is two calls.
@@ -188,6 +190,9 @@ withheld: [
   document.
 - Text that no longer opens, because someone it is encrypted under was forgotten, reads `null` with
   nothing held back: there is nothing left to hand over.
+- Under [the CCPA](/reference/ccpa/#what-an-export-never-shows) the reason can also be
+  `never-disclosed`: a value the person may not be shown even though it is theirs, such as the number of
+  their passport, or a text that may quote one.
 
 ### Weighing what was held back
 

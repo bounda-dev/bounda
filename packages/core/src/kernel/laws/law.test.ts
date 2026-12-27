@@ -104,7 +104,7 @@ describe("lawOf", () => {
     const { law, handed } = asked();
     expect(law.decision(decision)).toMatchObject({ ground: "contract" });
     expect(handed.decision).toEqual([decided]);
-    const args = { ground: "law", measures: undefined, at: "automated decision" };
+    const args = { ground: "law", about: undefined, measures: undefined, at: "automated decision" };
     expect(law.readDecision({ ...args, categories: [category, fallback] })).toBe("law");
     const { under: _none, ...bare } = fallback;
     const defaulted = { ...bare, ...gdprReading.undeclared };

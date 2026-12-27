@@ -113,7 +113,7 @@ const criminalOf = <Authority extends string>({
 
 // The purposes of archiving, research and statistics.
 export const ARCHIVAL: readonly SpecificPurpose[] = SPECIFIC_PURPOSES.filter(
-  (purpose) => purpose !== "direct-marketing",
+  (purpose) => purpose !== "direct-marketing" && purpose !== "inferring-characteristics",
 );
 
 export const DECLARED_EXEMPTIONS: readonly DeclaredErasureExemption[] = [

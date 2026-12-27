@@ -236,7 +236,7 @@ export interface ExportedEvent {
   /**
    * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
    * one it is in today. Present only in an export asked under a law that never discloses some kinds
-   * of data, none of which Bounda admits yet.
+   * of data, as `ccpa`.
    */
   readonly withheld?: readonly ExportedWithheld[];
 }
@@ -268,7 +268,7 @@ export interface ExportedScheduledCommand {
   /**
    * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
    * one it is in today. Present only in an export asked under a law that never discloses some kinds
-   * of data, none of which Bounda admits yet.
+   * of data, as `ccpa`.
    */
   readonly withheld?: readonly ExportedWithheld[];
 }
@@ -366,7 +366,7 @@ export interface ExportedRow {
   /**
    * The fields of `data` held back as `never-disclosed`, by the category each was sealed in or the
    * one it is in today. Present only in an export asked under a law that never discloses some kinds
-   * of data, none of which Bounda admits yet.
+   * of data, as `ccpa`.
    */
   readonly withheld?: readonly ExportedWithheld[];
 }

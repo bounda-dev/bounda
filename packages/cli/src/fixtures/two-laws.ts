@@ -19,7 +19,7 @@ export const secondPrinter: LawPrinter<"gdpr"> = {
         ? null
         : erasureExemptions.map(({ exemption }) => exemption).join(),
   }),
-  columns: { basis: "Ground", retention: "Kept for" },
+  columns: { basis: "Ground", retention: "Kept for", decision: "Ground" },
   headings: {
     special: { line: "sensitive data", column: "Sensitive data" },
     criminal: { line: "convictions", column: "Convictions" },
@@ -33,6 +33,7 @@ export const secondPrinter: LawPrinter<"gdpr"> = {
     transfer: transfer === null ? null : `sent abroad under ${transfer.safeguard}`,
   }),
   receiving: () => null,
+  recipients: null,
   noTransfer: "at home",
   complete: { line: "No finding", sentence: "No finding." },
 };

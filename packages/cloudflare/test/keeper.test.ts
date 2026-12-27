@@ -1435,10 +1435,10 @@ describe("cloudflare() with a jurisdiction", () => {
     };
     const tenantOf = () => "default";
     const unknown = new ConfigurationError(
-      'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      'laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     );
     const declared = new ConfigurationError(`bounda.personal-data.ts: ${unknown.message}`);
-    const laws = ["ccpa" as PrivacyLaw];
+    const laws = ["pipeda" as PrivacyLaw];
     const declaring = { ...quietRegistry, personalData: { laws } } as unknown as Registry;
     expect(() => createWorker({ config, tenantOf, laws })).toThrow(unknown);
     expect(() => createWorker({ config, tenantOf, registry: declaring })).toThrow(declared);
@@ -1531,11 +1531,11 @@ describe("cloudflare() with a jurisdiction", () => {
     const refusals = [
       [
         [],
-        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not []',
+        'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa", not []',
       ],
       [
         ["nope"],
-        'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+        'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
       ],
       [["gdpr", "gdpr"], 'laws names "gdpr" twice'],
     ] as const;
@@ -1553,7 +1553,7 @@ describe("cloudflare() with a jurisdiction", () => {
     const config: Config = { storage: cloudflare() };
     const tenantOf = () => "default";
     const none = new ConfigurationError(
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     );
     const lawless = { ...quietRegistry, personalData: {} } as unknown as Registry;
     expect(() => createWorker({ config, tenantOf, registry: lawless })).toThrow(none);

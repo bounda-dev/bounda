@@ -95,7 +95,8 @@ export interface PersonalCategory extends DeclaredPersonalCategory {
 export interface DeclaredDecision extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
   /**
-   * Its ground as each law reads it, by the law's name, as that law's own `readDecision` gave it.
+   * Its ground, or what it is about, as each law reads it, by the law's name, as that law's own
+   * `readDecision` gave it.
    */
   readonly under: Readonly<Record<string, unknown>>;
 }
@@ -385,6 +386,12 @@ const decisionsIn = (
         `${at} gives its ground, which no law the app is under has: leave ground out`,
       );
     }
+    if (decision.about !== undefined && !laws.some((law) => law.fields.includes("about"))) {
+      throw new ConfigurationError(
+        `${at} gives its about, which no law the app is under has: leave about out`,
+      );
+    }
+    const about = givenEachLaw({ given: decision.about, field: "about", laws, at });
     const asking = having.filter((law) => law.takesGround(decided));
     const ground = givenEachLaw({
       given: decision.ground,
@@ -408,6 +415,7 @@ const decisionsIn = (
           law.name,
           law.readDecision({
             ground: ground(law),
+            about: about(law),
             measures,
             categories: decided,
             at: underLaw(at, law, laws),

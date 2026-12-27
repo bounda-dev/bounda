@@ -843,10 +843,7 @@ const unlocated = (
       through: declaredThrough(former, "defineForgetLedger"),
     })),
   ];
-  const transferredFrom = laws
-    .filter((law) => law.findings.includes("no-location"))
-    .map(({ transferred }) => transferred)
-    .join(" or ");
+  const transferredFrom = laws.flatMap(({ transferred }) => transferred ?? []).join(" or ");
   return stores
     .filter(({ declared }) => Reflect.get(declared, "location") === undefined)
     .map(({ path, through }) => ({

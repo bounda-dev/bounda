@@ -187,11 +187,11 @@ describe("createBounda on Cloudflare", () => {
     expect(() =>
       createBounda({
         config: config("eu"),
-        registry: { ...registry, personalData: { laws: ["ccpa"] } } as unknown as Registry,
+        registry: { ...registry, personalData: { laws: ["pipeda"] } } as unknown as Registry,
       }),
     ).toThrow(
       new ConfigurationError(
-        'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+        'bounda.personal-data.ts: laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
       ),
     );
     // A declaration that exports no laws is refused as the start refuses it, never read as the GDPR.
@@ -202,7 +202,7 @@ describe("createBounda on Cloudflare", () => {
       }),
     ).toThrow(
       new ConfigurationError(
-        'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"',
+        'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
       ),
     );
     expect(() => createBounda({ config: config("eu"), registry })).not.toThrow();

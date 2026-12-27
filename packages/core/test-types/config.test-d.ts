@@ -1069,7 +1069,7 @@ describe("location", () => {
     // @ts-expect-error the laws are said, never presumed
     checkPlacement(placed);
     // @ts-expect-error a law Bounda does not admit
-    checkPlacement({ ...placed, laws: ["ccpa"] });
+    checkPlacement({ ...placed, laws: ["pipeda"] });
     // An adapter's own check is handed them with the configuration.
     expectTypeOf<NonNullable<AdapterDefinition["check"]>>().toEqualTypeOf<
       (config: Config, laws: readonly PrivacyLaw[]) => void

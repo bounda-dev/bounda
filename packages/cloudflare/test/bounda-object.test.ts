@@ -220,7 +220,7 @@ describe("a Bounda Durable Object", () => {
     // The laws it is asked under cross too, and so does the object's refusal of others.
     logs.info.length = 0;
     await logging.exportPersonalData("ada", { laws: ["gdpr"] });
-    const refused = { laws: ["ccpa"] } as unknown as PersonalDataExportOptions;
+    const refused = { laws: ["pipeda"] } as unknown as PersonalDataExportOptions;
     for (const asked of [
       logging.exportPersonalData("ada", refused),
       logging.streamPersonalData("ada", refused),

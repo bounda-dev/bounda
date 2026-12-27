@@ -446,9 +446,9 @@ describe("what does not compile", () => {
     const declared = ["gdpr"] satisfies PersonalDataLaws;
     expectTypeOf(declared).toEqualTypeOf<["gdpr"]>();
     // @ts-expect-error a law Bounda does not admit
-    const unadmitted = ["ccpa"] satisfies PersonalDataLaws;
+    const unadmitted = ["pipeda"] satisfies PersonalDataLaws;
     // @ts-expect-error nor beside one it does
-    const beside = ["gdpr", "ccpa"] satisfies PersonalDataLaws;
+    const beside = ["gdpr", "pipeda"] satisfies PersonalDataLaws;
     // @ts-expect-error an app is under at least one law
     const none = [] satisfies PersonalDataLaws;
     // @ts-expect-error and names it once
@@ -465,8 +465,8 @@ describe("what does not compile", () => {
     type Declared = Expect<DeclaresPersonalData<Under<typeof declared>>>;
     type Constant = Expect<DeclaresPersonalData<Under<readonly ["gdpr"]>>>;
     const refused =
-      "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr, fadp and lgpd; type them with satisfies PersonalData.Laws" as const;
-    expectTypeOf<DeclaresPersonalData<Under<["ccpa"]>>>().toEqualTypeOf<typeof refused>();
+      "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr, fadp, lgpd and ccpa; type them with satisfies PersonalData.Laws" as const;
+    expectTypeOf<DeclaresPersonalData<Under<["pipeda"]>>>().toEqualTypeOf<typeof refused>();
     expectTypeOf<DeclaresPersonalData<Under<[]>>>().toEqualTypeOf<typeof refused>();
     expectTypeOf<DeclaresPersonalData<Under<["gdpr", "gdpr"]>>>().toEqualTypeOf<typeof refused>();
     expectTypeOf<DeclaresPersonalData<Under<"gdpr">>>().toEqualTypeOf<typeof refused>();
@@ -479,7 +479,7 @@ describe("what does not compile", () => {
     expectTypeOf<DeclaresPersonalData<Under<typeof constant>>>().toEqualTypeOf<true>();
     void [bareList, constant];
     const missing =
-      'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp and lgpd' as const;
+      'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp, lgpd and ccpa' as const;
     expectTypeOf<DeclaresPersonalData<Omit<Under<["gdpr"]>, "laws">>>().toEqualTypeOf<
       typeof missing
     >();

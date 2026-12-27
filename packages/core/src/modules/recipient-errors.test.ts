@@ -80,8 +80,8 @@ import type { RegisteredLaws } from "@bounda-dev/core/law";
 type Same<Left, Right> = (<T>() => T extends Left ? 1 : 2) extends (<T>() => T extends Right ? 1 : 2) ? true : false;
 export type unregistered = Expect<Same<RegisteredLaws<{}>, ["gdpr"]>>;
 export type empty = Expect<Same<RegisteredLaws<{ readonly laws: [] }>, ["gdpr"]>>;
-export type unknownLaw = Expect<Same<RegisteredLaws<{ readonly laws: ["ccpa"] }>, ["gdpr"]>>;
-export type oneUnknown = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "ccpa"] }>, ["gdpr"]>>;
+export type unknownLaw = Expect<Same<RegisteredLaws<{ readonly laws: ["pipeda"] }>, ["gdpr"]>>;
+export type oneUnknown = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "pipeda"] }>, ["gdpr"]>>;
 export type anyWords = Expect<Same<RegisteredLaws<{ readonly laws: string[] }>, ["gdpr"]>>;
 export type anyNumber = Expect<Same<RegisteredLaws<{ readonly laws: "gdpr"[] }>, ["gdpr"]>>;
 export type twice = Expect<Same<RegisteredLaws<{ readonly laws: ["gdpr", "gdpr"] }>, ["gdpr"]>>;
@@ -191,6 +191,23 @@ const UNDER_GDPR_AND_LGPD = {
   none: `${AT}, country: "BR" }`,
 };
 
+// Under the CCPA alone.
+const UNDER_CCPA = {
+  given: '{ name: "Acme", kind: "service-provider", country: "US" }',
+  third: '{ name: "Acme", kind: "third-party", country: "US" }',
+  abroad: '{ name: "Acme", kind: "contractor", country: "IN" }',
+  sold: '{ name: "Acme", kind: "sale", country: "US" }',
+  shared: '{ name: "Acme", kind: "sharing", country: "US" }',
+  kind: '{ name: "Acme", kind: "processor", country: "US" }',
+  safeguard: '{ name: "Acme", kind: "contractor", country: "US", safeguard: "certification" }',
+};
+const UNDER_GDPR_AND_CCPA = {
+  each: '{ name: "Acme", kind: { gdpr: "processor", ccpa: "service-provider" }, country: "IN", safeguard: { gdpr: "certification" } }',
+  sold: '{ name: "Acme", kind: { gdpr: "controller", ccpa: "sale" }, country: "FR" }',
+  alone: '{ name: "Acme", kind: "processor", country: "FR" }',
+  unanswered: '{ name: "Acme", kind: { gdpr: "processor" }, country: "FR" }',
+};
+
 const registering = (laws: string): string => `
 import type {} from "@bounda-dev/core/register";
 declare module "@bounda-dev/core/register" {
@@ -297,6 +314,11 @@ export type aloneTyped = Expect<NamesRecipient<"customer.mailer.alone", { readon
   gdprAndLgpd: {
     "laws.ts": registering('["gdpr", "lgpd"]'),
     "declared.ts": cases(UNDER_GDPR_AND_LGPD),
+  },
+  ccpa: { "laws.ts": registering('["ccpa"]'), "declared.ts": cases(UNDER_CCPA) },
+  gdprAndCcpa: {
+    "laws.ts": registering('["gdpr", "ccpa"]'),
+    "declared.ts": cases(UNDER_GDPR_AND_CCPA),
   },
   one: { "declared.ts": cases(UNDER_ONE) },
   two: { "second.ts": SECOND, "declared.ts": `${cases(UNDER_TWO)}\n${AS_TYPED}\n${READ}` },
@@ -945,5 +967,45 @@ describe("what the compiler says of a recipient under a law that reads its kind 
     ]);
     expect(refused("namedOfThree")).toEqual(["restForIt", "unanswered"]);
     expect(refused("namedAlone")).toEqual(["other"]);
+  });
+});
+
+describe("what the compiler says of a recipient under the CCPA", () => {
+  const UNSOLD =
+    "Bounda does not admit selling or sharing personal data under ccpa: it has no way yet for a person to opt out of it (section 1798.120)";
+
+  it("takes who it is to the business wherever it is, alone and under its name", () => {
+    for (const name of ["given", "third", "abroad"]) {
+      expect(said("ccpa", name), name).toBeUndefined();
+      expect(said("ccpa", `${name}Checked`), name).toBeUndefined();
+    }
+    expect(said("gdprAndCcpa", "each")).toBeUndefined();
+    expect(said("gdprAndCcpa", "eachChecked")).toBeUndefined();
+  });
+
+  it.each([
+    ["ccpa", "sold", `recipient gives its kind "sale", and ${UNSOLD}`],
+    ["ccpa", "shared", `recipient gives its kind "sharing", and ${UNSOLD}`],
+    ["gdprAndCcpa", "sold", `recipient gives its kind "sale", and ${UNSOLD}`],
+    [
+      "ccpa",
+      "kind",
+      "recipient does not say who receives the data; type it with satisfies Port.Recipient",
+    ],
+    ["ccpa", "safeguard", "ccpa takes no safeguard in US, so recipient takes none: remove it"],
+    [
+      "gdprAndCcpa",
+      "alone",
+      'recipient gives its kind "processor" alone, while ccpa reads one under its own name only: give one per law, { gdpr: …, ccpa: … } or { ccpa: …, otherwise: … }',
+    ],
+    [
+      "gdprAndCcpa",
+      "unanswered",
+      "recipient gives its kind under gdpr and leaves ccpa unanswered: add ccpa",
+    ],
+  ] as const)("refuses, under %s, one %s", (project, name, sentence) => {
+    expect(said(project, `${name}Checked`)).toEqual(
+      checked(`Implementation customer.mailer.${name}: ${sentence}`),
+    );
   });
 });

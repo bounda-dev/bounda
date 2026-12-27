@@ -35,8 +35,13 @@ export interface LawPrinter<Law extends PrivacyLaw> {
   // What holding a value back from an export for those reasons rests on.
   readonly withheld: (said: LawStatements[Law]["record"], reasons: readonly string[]) => string;
   readonly category: (said: LawStatements[Law]["category"]) => CategoryWords;
-  // What the Markdown table of categories calls what allows processing one and how long it is kept.
-  readonly columns: { readonly basis: string; readonly retention: string };
+  // What the Markdown tables call what allows processing a category, how long it is kept, and what
+  // the law reads of an automated decision.
+  readonly columns: {
+    readonly basis: string;
+    readonly retention: string;
+    readonly decision: string;
+  };
   readonly headings: {
     readonly special: Heading;
     // `null` for a law that tells nothing of criminal data apart from the rest.
@@ -45,7 +50,7 @@ export interface LawPrinter<Law extends PrivacyLaw> {
     // The special data a decision decides on.
     readonly decidedOn: Heading;
   };
-  // The ground of an automated decision.
+  // The ground of an automated decision, or what it is on.
   readonly decision: (said: LawStatements[Law]["decision"]) => string;
   // The transfer keeping a store where it is makes, `null` when it is none.
   readonly store: (said: LawStatements[Law]["store"]) => string | null;
@@ -62,6 +67,15 @@ export interface LawPrinter<Law extends PrivacyLaw> {
       readonly said: LawStatements[Law]["category"];
     }[],
   ) => string | null;
+  // What the record states over its recipients, and the kinds it lists apart from the others, each
+  // under a heading, in order; `null` for a law that lists them all at once.
+  readonly recipients: {
+    readonly statement: string;
+    readonly groups: readonly {
+      readonly heading: string;
+      readonly kinds: readonly LawStatements[Law]["recipient"]["kind"][];
+    }[];
+  } | null;
   // What a table says of a recipient sending data to whom is no transfer.
   readonly noTransfer: string;
   // What a record without findings ends on, in the terminal and in the Markdown. That every field
@@ -97,7 +111,11 @@ const exemptionsOf = ({
         .map(({ exemption, article }) => `${exemption} (article ${article})`)
         .join(", ");
 
-const COLUMNS = { basis: "Legal basis", retention: "Time limit for erasure" };
+const COLUMNS = {
+  basis: "Legal basis",
+  retention: "Time limit for erasure",
+  decision: "Ground",
+};
 
 const COMPLETE = {
   line: "Complete: every field is classified",
@@ -140,6 +158,7 @@ export const gdprPrinter: LawPrinter<"gdpr"> = {
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
   receiving: () => null,
+  recipients: null,
   noTransfer: "inside the EEA",
   complete: COMPLETE,
 };
@@ -187,6 +206,7 @@ export const ukGdprPrinter: LawPrinter<"uk-gdpr"> = {
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
   receiving: () => null,
+  recipients: null,
   noTransfer: "inside the UK",
   complete: COMPLETE,
 };
@@ -204,7 +224,11 @@ export const fadpPrinter: LawPrinter<"fadp"> = {
     criminal: null,
     exemptions: exemptionsOf(said),
   }),
-  columns: { basis: "Justification (article 31)", retention: "Retention period" },
+  columns: {
+    basis: "Justification (article 31)",
+    retention: "Retention period",
+    decision: "Ground",
+  },
   headings: {
     special: {
       line: "sensitive personal data (article 5(c))",
@@ -231,6 +255,7 @@ export const fadpPrinter: LawPrinter<"fadp"> = {
       ? null
       : `sensitive personal data disclosed to a third party with no basis declared (article 30(2)(c)): ${unjustified.map(({ name }) => name).join(", ")}`;
   },
+  recipients: null,
   noTransfer: "inside Switzerland",
   complete: COMPLETE,
 };
@@ -255,7 +280,7 @@ export const lgpdPrinter: LawPrinter<"lgpd"> = {
     criminal: null,
     exemptions: exemptionsOf(said),
   }),
-  columns: { basis: "Legal basis (article 7)", retention: "Retention period" },
+  columns: { basis: "Legal basis (article 7)", retention: "Retention period", decision: "Ground" },
   headings: {
     special: {
       line: "sensitive personal data (article 11)",
@@ -275,7 +300,85 @@ export const lgpdPrinter: LawPrinter<"lgpd"> = {
     transfer: transfer === null ? null : formatTransfer(transfer, "recipient"),
   }),
   receiving: () => null,
+  recipients: null,
   noTransfer: "inside Brazil",
+  complete: COMPLETE,
+};
+
+// A section of the Civil Code by its word, one of the regulations as it is.
+const section = (article: string): string =>
+  article.startsWith("11 CCR") ? article : `section ${article}`;
+
+export const ccpaPrinter: LawPrinter<"ccpa"> = {
+  record: ({ article }) => ({
+    title: `CCPA section ${article}`,
+    heading: "Personal information for the privacy policy (California)",
+    opening: `What the app's code and configuration say of what section ${article} of the California Consumer Privacy Act (CCPA) asks a privacy policy to describe. The policy's text, how to submit a request, the methods to limit the use of sensitive personal information, and what the business collects outside the app are the business's to add.`,
+  }),
+  // The record gives the reasons of what is sealed under someone else too; a text that may quote what
+  // is never disclosed is held back whoever it is sealed under.
+  withheld: ({ withheld }, reasons) =>
+    [
+      ...withheld
+        .filter(({ reason }) => reasons.includes(reason))
+        .map(({ article }) => section(article)),
+      ...withheld
+        .filter(({ reason }) => reason === "never-disclosed")
+        .map(
+          ({ article }) => `and whenever it may quote data ${section(article)} never lets be shown`,
+        ),
+    ].join("; "),
+  category: ({ enumerated, sensitive, erasureExemptions }) => ({
+    basis:
+      enumerated.length === 0
+        ? "none from what it holds"
+        : enumerated.map(({ letter, name }) => `(${letter}) ${name}`).join("; "),
+    special:
+      sensitive === null
+        ? null
+        : `${sensitive.kinds.join(", ")} (section 1798.140(ae)${sensitive.points.join(", ")})`,
+    criminal: null,
+    exemptions:
+      erasureExemptions.length === 0
+        ? null
+        : erasureExemptions
+            .map(({ exemption, article }) => `${exemption} (${section(article)})`)
+            .join(", "),
+  }),
+  columns: {
+    basis: "Category in the act (section 1798.140(v)(1))",
+    retention: "Retention period",
+    decision: "About",
+  },
+  headings: {
+    special: {
+      line: "sensitive personal information",
+      column: "Sensitive personal information",
+    },
+    criminal: null,
+    exemptions: { line: "kept past deletion", column: "Kept past deletion" },
+    decidedOn: {
+      line: "sensitive personal information",
+      column: "Sensitive personal information",
+    },
+  },
+  decision: ({ about }) =>
+    about === "other" ? "no significant subject" : `${about} (11 CCR 7001(ddd))`,
+  store: () => null,
+  recipient: ({ kind }) => ({ kind, transfer: null }),
+  receiving: () => null,
+  recipients: {
+    statement:
+      "The app declares no recipient that personal information is sold to or shared with (section 1798.130(a)(5)(C)(i)). What it does outside Bounda is not in this record.",
+    groups: [
+      {
+        heading: "Service providers and contractors",
+        kinds: ["service-provider", "contractor"],
+      },
+      { heading: "Third parties", kinds: ["third-party"] },
+    ],
+  },
+  noTransfer: "no rule in the act",
   complete: COMPLETE,
 };
 
@@ -284,6 +387,7 @@ export const LAW_PRINTERS: LawPrinters = {
   "uk-gdpr": ukGdprPrinter,
   fadp: fadpPrinter,
   lgpd: lgpdPrinter,
+  ccpa: ccpaPrinter,
 };
 
 export interface LawsToldFunction {
@@ -298,7 +402,7 @@ type Printer = LawPrinter<PrivacyLaw>;
 // A law's printer as the record and the status hold it: handed the whole `laws` of each thing, it
 // writes what its own law says there.
 export interface LawWords
-  extends Pick<Printer, "columns" | "headings" | "noTransfer" | "complete"> {
+  extends Pick<Printer, "columns" | "headings" | "recipients" | "noTransfer" | "complete"> {
   readonly record: (laws: AppLawStatements<"record">) => ReturnType<Printer["record"]>;
   readonly withheld: (laws: AppLawStatements<"record">, reasons: readonly string[]) => string;
   readonly category: (laws: AppLawStatements<"category">) => CategoryWords;

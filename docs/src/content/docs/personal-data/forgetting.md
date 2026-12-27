@@ -133,8 +133,9 @@ another basis or for `direct-marketing`, since article 21(3) stops that processi
 weigh and 21(6) leaves nothing but a task in the public interest, which is `public-task`. No
 exemption keeps a category for direct marketing past a forgetting, so
 `forget(person, { categories })` erases it at once. Under [the
-FADP](/reference/fadp/#what-a-forgetting-keeps) or [the
-LGPD](/reference/lgpd/#what-a-forgetting-keeps), with neither the GDPR nor the UK GDPR beside it, one can.
+FADP](/reference/fadp/#what-a-forgetting-keeps), [the
+LGPD](/reference/lgpd/#what-a-forgetting-keeps) or [the
+CCPA](/reference/ccpa/#what-a-forgetting-keeps), with neither the GDPR nor the UK GDPR beside it, one can.
 
 Once the app upholds an objection, it forgets with `objection`:
 

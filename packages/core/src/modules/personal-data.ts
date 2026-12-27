@@ -5,6 +5,7 @@ import type {
   AppRegistry,
   AppRetiredPersonalCategory,
 } from "../register/index.ts";
+import type { CcpaErasureExemption, CcpaSensitiveKind } from "./ccpa.ts";
 import type { FadpErasureExemption } from "./fadp.ts";
 import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 import type { LgpdErasureExemption, LgpdSensitiveKind } from "./lgpd.ts";
@@ -19,6 +20,7 @@ import type {
   ButOwnName,
   CategoryField,
   ConditionForBasis,
+  DecisionField,
   Demanding,
   Described,
   GroundGiven,
@@ -163,27 +165,33 @@ export interface CriminalOffenceData {
 }
 
 /**
- * A purpose the GDPR has rules of its own for, as a category declares it in `processedFor`:
+ * A purpose some law has rules of its own for, as a category declares it in `processedFor`. The GDPR:
  * `direct-marketing`, which the person may object to at any time, and which then stops, with
  * nothing weighed (article 21(2) and (3)); and the purposes of article 89(1),
  * `archiving-in-the-public-interest`, `scientific-or-historical-research` and `statistics`, which
  * an erasure may spare (article 17(3)(d)) and, but for archiving, the person may object to on
  * grounds of their particular situation unless the category is on `public-task` (article 21(6)).
+ * The CCPA of California: `inferring-characteristics` about the person, which gives them a right to
+ * limit it where the data is sensitive (section 1798.121), and which is refused of such data under it,
+ * since Bounda has no way for that yet.
  */
 export type SpecificPurpose =
   | "direct-marketing"
   | "archiving-in-the-public-interest"
   | "scientific-or-historical-research"
-  | "statistics";
+  | "statistics"
+  | "inferring-characteristics";
 
 /**
- * Every specific purpose: direct marketing, then those of article 89(1) in its order.
+ * Every specific purpose: direct marketing, those of article 89(1) in its order, then inferring
+ * characteristics.
  */
 export const SPECIFIC_PURPOSES: readonly SpecificPurpose[] = [
   "direct-marketing",
   "archiving-in-the-public-interest",
   "scientific-or-historical-research",
   "statistics",
+  "inferring-characteristics",
 ];
 
 /**
@@ -237,7 +245,7 @@ interface DeclaredCategory {
   readonly special?: SpecialCategoryData;
   readonly criminal?: CriminalOffenceData;
   /**
-   * The purposes among `purposes` the GDPR has rules of its own for, which decide the objections
+   * The purposes among `purposes` a law has rules of its own for, which decide the objections
    * the person has: at least one when given, and one of article 89(1) for special data on
    * `archiving-research-or-statistics`. A category for `direct-marketing` holds what is processed
    * for it alone, since objecting forgets it.
@@ -531,6 +539,18 @@ export type AutomatedDecisions<Category extends string = PersonalCategoryName> =
 // `AutomatedDecision` as `bounda.personal-data.ts` gives it under `Laws`: its `ground` alone or
 // one per law, and left out where every law that takes one of every decision lets it be.
 type AutomatedDecisionUnder<Category extends string, Laws extends readonly PrivacyLaw[]> =
+  Having<Laws, "about"> extends readonly []
+    ? DecisionWithGround<Category, Laws>
+    : {
+        readonly [Key in keyof (DecisionWithGround<Category, Laws> &
+          DecisionAbout<Laws>)]: (DecisionWithGround<Category, Laws> & DecisionAbout<Laws>)[Key];
+      };
+
+interface DecisionAbout<Laws extends readonly PrivacyLaw[]> {
+  readonly about: PerLaw<Laws, "about">;
+}
+
+type DecisionWithGround<Category extends string, Laws extends readonly PrivacyLaw[]> =
   Demanding<AskingGround<Laws>, "ground"> extends readonly []
     ? {
         readonly [Key in keyof Groundless<Category, Laws>]: Groundless<Category, Laws>[Key];
@@ -608,7 +628,7 @@ type CategoryUnderSomeLaws = Omit<DeclaredCategory, CategoryField> &
   HoldsAny & { readonly [Field in CategoryField]?: unknown };
 
 type DecisionUnderSomeLaws = Omit<AutomatedDecision<string>, "ground"> & {
-  readonly ground?: unknown;
+  readonly [Field in DecisionField]?: unknown;
 };
 
 /**
@@ -854,7 +874,7 @@ type UkDecisionFaultsIn<Module> = "uk-gdpr" extends LawsOf<Module>[number]
     }[keyof DecisionsOf<Module> & string]
   : never;
 
-type Archival = Exclude<SpecificPurpose, "direct-marketing">;
+type Archival = Exclude<SpecificPurpose, "direct-marketing" | "inferring-characteristics">;
 
 type ServesArchival<Category> = Category extends {
   readonly processedFor: readonly (infer Purpose)[];
@@ -1088,6 +1108,36 @@ type LgpdFaultsIn<Module> = "lgpd" extends LawsOf<Module>[number]
         `bounda.personal-data.ts: category "${Name}"${UnderName<Module, "lgpd">}`
       >;
     }[keyof CategoriesReadBy<Module, "lgpd"> & string]
+  : never;
+
+// What the CCPA refuses of a category, as its message says it, `never` when nothing.
+type CcpaFault<Category, At extends string> =
+  | (Category extends { readonly processedFor: readonly (infer Purpose)[] }
+      ? "inferring-characteristics" extends Purpose
+        ? [Exclude<Extract<KindsOf<Category>, CcpaSensitiveKind>, "bank-or-card-numbers">] extends [
+            never,
+          ]
+          ? never
+          : `${At} holds sensitive personal information (section 1798.140(ae)) and is processed for inferring-characteristics, which gives the person a right to limit it that Bounda has no way for yet (section 1798.121): infer from a category that holds none, or leave inferring-characteristics out`
+        : never
+      : never)
+  | (Category extends {
+      readonly erasureExemption: infer Exemption extends CcpaErasureExemption;
+    }
+      ? "consented-research" extends Exemption
+        ? ServesResearch<Category> extends true
+          ? never
+          : `${At} claims consented-research (section 1798.105(d)(6)), which needs one of "scientific-or-historical-research", "statistics" in processedFor`
+        : never
+      : never);
+
+type CcpaFaultsIn<Module> = "ccpa" extends LawsOf<Module>[number]
+  ? {
+      [Name in keyof CategoriesReadBy<Module, "ccpa"> & string]: CcpaFault<
+        CategoriesReadBy<Module, "ccpa">[Name],
+        `bounda.personal-data.ts: category "${Name}"${UnderName<Module, "ccpa">}`
+      >;
+    }[keyof CategoriesReadBy<Module, "ccpa"> & string]
   : never;
 
 // The laws among `Law` that never disclose some of what a category holds, and may disclose the rest.
@@ -1491,6 +1541,22 @@ type GroundFaultOf<Module, Name extends string, Decision> = Decision extends {
       : never
   : never;
 
+// What a decision is about is asked by every law that has such a notion, and by none otherwise.
+type AboutFaultOf<Module, Name extends string, Decision> = Decision extends {
+  readonly about: infer About;
+}
+  ? Having<LawsOf<Module>, "about"> extends readonly []
+    ? `bounda.personal-data.ts: automated decision "${Name}" gives its about, which no law the app is under has: leave about out`
+    : PerLawFault<
+        `bounda.personal-data.ts: automated decision "${Name}"`,
+        "about",
+        About,
+        LawsOf<Module>
+      >
+  : Having<LawsOf<Module>, "about"> extends readonly []
+    ? never
+    : `bounda.personal-data.ts: automated decision "${Name}" must say in about what it decides, which ${Joined<Having<LawsOf<Module>, "about">>} ${Having<LawsOf<Module>, "about"> extends readonly [string] ? "asks" : "ask"}`;
+
 type NoGround = "asks none of a decision on no special categories of data";
 
 type EachPerLawFaultIn<Module> =
@@ -1508,18 +1574,16 @@ type EachPerLawFaultIn<Module> =
           >;
     }[keyof CategoriesOf<Module> & string]
   | {
-      [Name in keyof DecisionsOf<Module> & string]: GroundFaultOf<
-        Module,
-        Name,
-        DecisionsOf<Module>[Name]
-      >;
+      [Name in keyof DecisionsOf<Module> & string]:
+        | GroundFaultOf<Module, Name, DecisionsOf<Module>[Name]>
+        | AboutFaultOf<Module, Name, DecisionsOf<Module>[Name]>;
     }[keyof DecisionsOf<Module> & string];
 
 // Whether each value a law has a say on, of every category or decision of `Declared`, is given one
 // per law.
 type EachIsPerLaw<
   Declared,
-  Field extends CategoryField | "ground",
+  Field extends CategoryField | DecisionField,
   Laws extends readonly PrivacyLaw[],
 > = Declared[keyof Declared] extends infer Each
   ? Each extends unknown
@@ -1540,6 +1604,20 @@ type GivesUnheld<Declared, Laws extends readonly PrivacyLaw[]> = {
     : never;
 }[CategoryField];
 
+// Whether a decision of `Declared` says what it is about where no law asks, or does not where one does.
+type AboutMisgiven<
+  Declared,
+  Laws extends readonly PrivacyLaw[],
+> = Declared[keyof Declared] extends infer Each
+  ? Each extends { readonly about: unknown }
+    ? Having<Laws, "about"> extends readonly []
+      ? true
+      : never
+    : Having<Laws, "about"> extends readonly []
+      ? never
+      : true
+  : never;
+
 // Under one law, unless its condition may stand in for a basis, a fault is a value given per law, or
 // for no law, which one look at every value finds or rules out before each is told by its name.
 type PerLawFaultsIn<Module> =
@@ -1548,7 +1626,8 @@ type PerLawFaultsIn<Module> =
         | GivesUnheld<CategoriesOf<Module>, LawsOf<Module>>
         | ([ConditionForBasis<LawsOf<Module>[number]>] extends [never] ? never : true)
         | EachIsPerLaw<CategoriesOf<Module>, CategoryField, LawsOf<Module>>
-        | EachIsPerLaw<DecisionsOf<Module>, "ground", LawsOf<Module>>
+        | EachIsPerLaw<DecisionsOf<Module>, DecisionField, LawsOf<Module>>
+        | AboutMisgiven<DecisionsOf<Module>, LawsOf<Module>>
       ? EachPerLawFaultIn<Module>
       : never
     : EachPerLawFaultIn<Module>;
@@ -1630,7 +1709,11 @@ type CategoryRules<Module> =
   RulesOf<Module, "gdpr"> extends true
     ? RulesOf<Module, "uk-gdpr"> extends true
       ? [
-          UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module> | MixedIn<Module>,
+          | UkFaultsIn<Module>
+          | FadpFaultsIn<Module>
+          | LgpdFaultsIn<Module>
+          | CcpaFaultsIn<Module>
+          | MixedIn<Module>,
         ] extends [never]
         ? LawsOf<Module> extends readonly [PrivacyLaw]
           ? true
@@ -1639,7 +1722,13 @@ type CategoryRules<Module> =
               ? true
               : OneOf<UnkeptIn<Module>>
             : OneOf<ContradictingIn<Module>>
-        : OneOf<UkFaultsIn<Module> | FadpFaultsIn<Module> | LgpdFaultsIn<Module> | MixedIn<Module>>
+        : OneOf<
+            | UkFaultsIn<Module>
+            | FadpFaultsIn<Module>
+            | LgpdFaultsIn<Module>
+            | CcpaFaultsIn<Module>
+            | MixedIn<Module>
+          >
       : RulesOf<Module, "uk-gdpr">
     : RulesOf<Module, "gdpr">;
 
@@ -1669,8 +1758,8 @@ type LawRules<Module> = Module extends { readonly laws: infer Laws }
     ? true
     : number extends (Laws extends readonly unknown[] ? Laws["length"] : never)
       ? 'bounda.personal-data.ts exports laws that TypeScript widened, as it does to string[], so their type no longer says which they are: write ["gdpr"] satisfies PersonalData.Laws, or ["gdpr"] as const'
-      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr, fadp and lgpd; type them with satisfies PersonalData.Laws"
-  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp and lgpd';
+      : "bounda.personal-data.ts exports laws that name none, one twice or one Bounda does not admit: it admits gdpr, uk-gdpr, fadp, lgpd and ccpa; type them with satisfies PersonalData.Laws"
+  : 'bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp, lgpd and ccpa';
 
 /**
  * `true` when a `bounda.personal-data.ts` module exports `laws`, `categories` and
@@ -1710,7 +1799,7 @@ type DeclaresEachCategory<Module> =
                   : "bounda.personal-data.ts has an automated decision on special categories of data whose condition is neither explicit-consent nor substantial-public-interest (article 22(4))"
                 : "bounda.personal-data.ts has an automated decision on a category it retired"
               : "bounda.personal-data.ts has an automated decision on a category it does not declare"
-            : "bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground"
+            : `bounda.personal-data.ts declares an automated decision without its categories, logic, significance, consequences, profiling or ground${Having<LawsOf<Module>, "about"> extends readonly [] ? "" : ", or with an about Bounda does not know"}`
         : CategoryRules<Module>
     : "bounda.personal-data.ts declares a category without a basis Bounda knows, a retention, a purpose or a source, without holds, the kinds of data it contains, or naming one there Bounda does not know, with special or criminal data without a condition or authority Bounda knows, or with a purpose in processedFor or an erasureExemption Bounda does not know";
 
@@ -1827,6 +1916,12 @@ type LgpdOn<Category, Ground extends string> = Category extends {
     ? true
     : false;
 
+type CcpaKeeps<Category> = Category extends
+  | { readonly basis: "legal-obligation" }
+  | { readonly erasureExemption: CcpaErasureExemption }
+  ? true
+  : false;
+
 type LgpdKeeps<Category> = Category extends { readonly erasureExemption: LgpdErasureExemption }
   ? true
   : LgpdOn<Category, "legal-obligation" | "research-body" | "legal-claims" | "public-policy">;
@@ -1862,6 +1957,12 @@ export interface LawReadings<Category> {
     readonly requires: LgpdOn<Category, "legal-obligation">;
     readonly keeps: LgpdKeeps<Category>;
     readonly ends: LgpdEnds<Category>;
+    readonly weighs: false;
+  };
+  readonly ccpa: {
+    readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+    readonly keeps: CcpaKeeps<Category>;
+    readonly ends: never;
     readonly weighs: false;
   };
 }

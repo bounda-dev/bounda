@@ -20,7 +20,7 @@ const registryOf = (laws: unknown): Registry =>
   }) as unknown as Registry;
 
 const NONE =
-  'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"';
+  'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"';
 
 describe("lawsOf", () => {
   it("is the GDPR alone for an app without a bounda.personal-data.ts", () => {
@@ -40,16 +40,16 @@ describe("privacyLawsOf", () => {
     const undeclared = { aggregates: {}, readModels: {} } as Registry;
     expect(privacyLawsOf({ registry: undeclared, laws: undefined })).toEqual(["gdpr"]);
     // Whatever laws are named beside it: the registry says.
-    expect(privacyLawsOf({ registry: undeclared, laws: ["ccpa"] as unknown as ["gdpr"] })).toEqual([
-      "gdpr",
-    ]);
+    expect(
+      privacyLawsOf({ registry: undeclared, laws: ["pipeda"] as unknown as ["gdpr"] }),
+    ).toEqual(["gdpr"]);
   });
 
   it("is what the registry declares, whatever laws are named beside it, and those named without one", () => {
     expect(privacyLawsOf({ registry: registryOf(["gdpr"]) })).toEqual(["gdpr"]);
     expect(privacyLawsOf({ laws: ["gdpr"] })).toEqual(["gdpr"]);
     expect(
-      privacyLawsOf({ registry: registryOf(["gdpr"]), laws: ["ccpa"] as unknown as ["gdpr"] }),
+      privacyLawsOf({ registry: registryOf(["gdpr"]), laws: ["pipeda"] as unknown as ["gdpr"] }),
     ).toEqual(["gdpr"]);
     expect(
       privacyLawsOf({ registry: { personalData: under(CATEGORIES, [keepsNothing, gdpr]) } }),
@@ -62,8 +62,8 @@ describe("privacyLawsOf", () => {
     ["exports what is no list", "gdpr", NONE],
     [
       "names a law Bounda does not admit",
-      ["gdpr", "ccpa"],
-      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      ["gdpr", "pipeda"],
+      'bounda.personal-data.ts: laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     ],
     ["names a law twice", ["gdpr", "gdpr"], 'bounda.personal-data.ts: laws names "gdpr" twice'],
   ])(
@@ -79,17 +79,17 @@ describe("privacyLawsOf", () => {
     [
       "none",
       [],
-      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not []',
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa", not []',
     ],
     [
       "what is no list",
       "gdpr",
-      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not "gdpr"',
+      'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa", not "gdpr"',
     ],
     [
       "a law Bounda does not admit",
       ["nope"],
-      'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      'laws names "nope", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     ],
     ["a law twice", ["gdpr", "gdpr"], 'laws names "gdpr" twice'],
   ])("refuses laws that name %s", (_, laws, message) => {
@@ -113,7 +113,7 @@ describe("a law Bounda's own tests bring", () => {
 
   it("is refused where the module does not bring it: named alone, in a copy, or by a module answering for any key", () => {
     const refused = new ConfigurationError(
-      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      'bounda.personal-data.ts: laws names "keeps-nothing", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     );
     const brought = under(CATEGORIES, [gdpr, keepsNothing]);
     const answering = new Proxy(brought, {
@@ -153,13 +153,13 @@ describe("an app's start", () => {
     ["a name outside a list", "gdpr", NONE],
     [
       "a law Bounda does not admit",
-      ["gdpr", "ccpa"],
-      'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      ["gdpr", "pipeda"],
+      'bounda.personal-data.ts: laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     ],
     [
       "something that is no name",
       [1],
-      'bounda.personal-data.ts: laws names 1, which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+      'bounda.personal-data.ts: laws names 1, which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
     ],
     ["a law named twice", ["gdpr", "gdpr"], 'bounda.personal-data.ts: laws names "gdpr" twice'],
   ])("refuses %s, saying what is admitted", async (_, laws, message) => {
