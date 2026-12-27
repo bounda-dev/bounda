@@ -100,18 +100,20 @@ describe("readAnnex", () => {
   const version = { from: "2025-12-01", url: XML };
   const read = (xml: string) => readAnnex(xml, version);
 
-  it("gives each entry less its asterisks, with the words beside it less their footnotes", () => {
+  it("gives each entry less its asterisks, with the words beside it and their footnotes", () => {
     const { entries } = read(ordinance);
     expect(entries).toHaveLength(44);
     expect(entries[0]).toEqual({ name: "Deutschland", condition: "" });
     const conditions = entries.filter(({ condition }) => condition !== "");
     expect(conditions.map(({ name }) => name)).toEqual(["Kanada", "Vereinigte Staaten"]);
-    expect(conditions[0]?.condition).toContain("vom 13. April 2000 im privaten Bereich");
+    expect(conditions[0]?.condition).toContain(
+      "vom 13. April 2000 [Der Text des kanadischen Bundesgesetzes ist abrufbar",
+    );
   });
 
   it("gives what the annex says around its table", () => {
     expect(read(ordinance).around).toMatch(
-      /^Anhang 1 \(Art\. 8 Abs\. 1\) Staaten, .* Datenschutz \* Die Beurteilung .* nicht mit ein\.$/,
+      /^Anhang 1 \[Bereinigt gemäss .*\] \(Art\. 8 Abs\. 1\) Staaten, .* Datenschutz \* Die Beurteilung .* nicht mit ein\.$/,
     );
   });
 
@@ -164,17 +166,17 @@ describe("readAnnex", () => {
     expect(entries).toHaveLength(43);
   });
 
-  it("takes a footnote that stands alone for a condition, and refuses one on a name", () => {
+  it("takes a footnote for a condition, and refuses one on a name", () => {
     const note = "<authorialNote><p>Nur Private</p></authorialNote>";
     const added = (cells: string) =>
       read(ordinance.replace("</table>", `<tr>${cells}</tr></table>`)).entries.at(-1);
     expect(added(`<td>45</td><td>Japan</td><td>${note}</td>`)).toEqual({
       name: "Japan",
-      condition: "Nur Private",
+      condition: "[Nur Private]",
     });
     expect(() => added(`<td>45</td><td>Japan***${note}</td><td/>`)).toThrow(
       unreadable(
-        'annex 1 has a row that is no number, name and condition: ["45","Japan***Nur Private",""]',
+        'annex 1 has a row that is no number, name and condition: ["45","Japan*** [Nur Private]",""]',
       ),
     );
   });

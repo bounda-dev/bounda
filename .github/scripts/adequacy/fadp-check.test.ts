@@ -107,6 +107,15 @@ describe("checkFadp", () => {
     ]);
   });
 
+  it("fails when a footnote comes in, whether to a condition, to the title or to a note", async () => {
+    const note = "<authorialNote><p>Gilt nur bis 31. Dezember 2027</p></authorialNote>";
+    for (const place of [" im privaten Bereich", "</heading><content>", " vorgesehenen Zusammen"]) {
+      expect(await drifts(ordinance.replace(place, `${note}${place}`))).toEqual([
+        expect.stringContaining('"[Gilt nur bis 31. Dezember 2027]" where it said nothing'),
+      ]);
+    }
+  });
+
   it("fails on a name it does not know and an entry given twice", async () => {
     expect(await drifts(withRow(row("Weltpostverein") + row("Malta*")))).toEqual([
       '? "Weltpostverein": annex 1 lists it, and it names no country Bounda knows; if it is one, add its German name to FADP_ALIASES',

@@ -37,7 +37,7 @@ export interface Version {
 export interface AnnexEntry {
   // As the annex writes it, less the asterisks that lead to its notes.
   readonly name: string;
-  // The words beside it, less the footnotes within them; empty when it has none.
+  // The words beside it, with their footnotes; empty when it has none.
   readonly condition: string;
 }
 
@@ -97,9 +97,11 @@ export const versionInForce: VersionInForceFunction = (body, today) => {
   return { from, url };
 };
 
-const FOOTNOTE = /<authorialNote\b[\s\S]*?<\/authorialNote>/g;
-
-const withoutFootnotes = (xml: string): string => xml.replace(FOOTNOTE, "");
+// Footnotes are kept, in brackets where each is called: one may limit an entry.
+const wordsOf = (xml: string): string =>
+  textOf(xml.replace(/<authorialNote\b[^>]*>/g, " [").replace(/<\/authorialNote>/g, "]"))
+    .replace(/\[ /g, "[")
+    .replace(/ \]/g, "]");
 
 interface PiecesOfArgs {
   readonly xml: string;
@@ -127,15 +129,13 @@ const NAME = /^[\p{L}\p{M} '’().,&-]+$/u;
 const entryOf = (row: string): AnnexEntry => {
   const cells = cellsOf(row);
   const [number = "", marked = "", beside = ""] = cells;
-  const name = textOf(marked).replace(/\s*\*{1,3}$/, "");
+  const name = wordsOf(marked).replace(/\s*\*{1,3}$/, "");
   if (cells.length !== 3 || !/^\d+[a-z]*$/.test(textOf(number)) || !NAME.test(name)) {
     throw new UnreadableSourceError(
-      `annex 1 has a row that is no number, name and condition: ${JSON.stringify(cells.map(textOf))}`,
+      `annex 1 has a row that is no number, name and condition: ${JSON.stringify(cells.map(wordsOf))}`,
     );
   }
-  // The footnotes within a condition say where a text is found. One that stands alone may be the
-  // condition itself.
-  return { name, condition: textOf(withoutFootnotes(beside)) || textOf(beside) };
+  return { name, condition: wordsOf(beside) };
 };
 
 export const readAnnex: ReadAnnexFunction = (xml, { from }) => {
@@ -162,6 +162,6 @@ export const readAnnex: ReadAnnexFunction = (xml, { from }) => {
     name: "rows",
   }).map(entryOf);
   if (entries.length === 0) throw new UnreadableSourceError("the table of annex 1 has no row");
-  const around = withoutFootnotes(annex.replace(whole, " "));
-  return { entries, around: textOf(around.replace(/<\/(?:block|heading|num|p)>/g, " ")) };
+  const around = annex.replace(whole, " ");
+  return { entries, around: wordsOf(around.replace(/<\/(?:block|heading|num|p)>/g, " ")) };
 };
