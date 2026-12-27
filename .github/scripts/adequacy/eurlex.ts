@@ -74,10 +74,23 @@ SELECT DISTINCT ?celex ?title WHERE {
   FILTER(CONTAINS(LCASE(STR(?title)), "adequa") && CONTAINS(LCASE(STR(?title)), "protection"))
 }`;
 
+export interface BindingsOfFunction {
+  // Fails unless the answer has each of the variables.
+  (body: string, variables: readonly string[]): readonly unknown[];
+}
+
+export interface TermOfFunction {
+  (binding: unknown, variable: string): string | undefined;
+}
+
+export interface RequiredFunction {
+  (binding: unknown, variable: string): string;
+}
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const bindingsOf = (body: string, variables: readonly string[]): readonly unknown[] => {
+export const bindingsOf: BindingsOfFunction = (body, variables) => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -99,7 +112,7 @@ const bindingsOf = (body: string, variables: readonly string[]): readonly unknow
   return bindings;
 };
 
-const termOf = (binding: unknown, variable: string): string | undefined => {
+export const termOf: TermOfFunction = (binding, variable) => {
   if (!isRecord(binding))
     throw new UnreadableSourceError("its answer holds a row that is no object");
   const term = binding[variable];
@@ -111,7 +124,7 @@ const termOf = (binding: unknown, variable: string): string | undefined => {
   return value;
 };
 
-const required = (binding: unknown, variable: string): string => {
+export const required: RequiredFunction = (binding, variable) => {
   const value = termOf(binding, variable);
   if (value === undefined)
     throw new UnreadableSourceError(`its answer holds a row without ${variable}`);

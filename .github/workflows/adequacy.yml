@@ -19,6 +19,12 @@ name: Adequacy decisions
 # paragraph is added beside them; and when there is a new instrument that may approve others. On a
 # drift, update them, their JSDoc and docs/src/content/docs/reference/uk-gdpr.md, with a changeset
 # for core, and .github/scripts/adequacy/uk-expected.ts. Its reader is uk-legislation.ts.
+#
+# FADP_ADEQUATE_COUNTRIES and FADP_PARTIAL_ADEQUACY are Switzerland's, held against annex 1 to its
+# Data Protection Ordinance (SR 235.11) in the version Fedlex has in force on the day: it fails when a
+# country enters or leaves the annex and when the words beside one change, which are what makes its
+# entry partial. On a drift, update them, their JSDoc and docs/src/content/docs/reference/fadp.md,
+# with a changeset for core, and .github/scripts/adequacy/fadp-expected.ts. Its reader is fedlex.ts.
 
 on:
   schedule:
@@ -30,7 +36,7 @@ permissions:
 
 jobs:
   check:
-    name: Adequacy decisions match the Commission's list, EUR-Lex and legislation.gov.uk
+    name: Adequacy decisions match the Commission's list, EUR-Lex, legislation.gov.uk and Fedlex
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

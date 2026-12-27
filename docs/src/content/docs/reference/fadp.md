@@ -207,9 +207,9 @@ export const recipient = {
 A law that takes none in a country is not named: a recipient in Brazil gives
 `safeguard: { fadp: "recognised-standard-clauses" }`, since the GDPR takes Brazil for adequate.
 
-Bounda does not check these lists every week yet, as it does [the
-GDPR's](/personal-data/transfers/#when-the-decisions-change). They are those of December 2026: read
-annex 1 before you rely on a country.
+Bounda checks these lists every week too, against annex 1 to the DPO in the version in force, as it
+does [the GDPR's](/personal-data/transfers/#when-the-decisions-change): a country added or dropped, or
+another condition beside one, reaches them in the next release.
 
 ### Every country is named
 
