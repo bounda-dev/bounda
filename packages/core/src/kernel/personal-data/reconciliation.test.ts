@@ -2123,6 +2123,16 @@ describe("dueKeysOf", () => {
     await append("e-1");
     expect(await applying(false).due()).toBeNull();
     expect(await applying(true).due()).toEqual([]);
+    // Where no field is marked personal there is nothing to reach, and the entry names no key held.
+    expect(
+      await dueKeysOf({
+        entry: told,
+        categories,
+        retentionDue: async () => true,
+        clock,
+        batchSize: 10,
+      })(storage),
+    ).toBeNull();
     const { alone, forget } = applying(true);
     await forget();
     expect(alone).toEqual([true]);

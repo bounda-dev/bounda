@@ -201,6 +201,25 @@ describe("storedLineageOf", () => {
     ]);
   });
 
+  it("lists what refuses several commands in code-point order", () => {
+    const resolved = storedLineageOf({
+      aggregates,
+      processes,
+      names: [
+        command("TouchOrder", "TouchOrder", "retired"),
+        command("BreakOrder", "BreakOrder", "retired"),
+        command("ChargeOrder", "ChargeOrder", "current"),
+        command("SettleOrder", "SettleOrder", "current"),
+      ],
+      types: [],
+    });
+    expect(resolved.commandProblems.map((problem) => problem.split(":")[0])).toEqual([
+      "BreakOrder",
+      "PayOrder",
+      "TouchOrder",
+    ]);
+  });
+
   it("says what refuses each conflict, naming the aggregate and the event, in code-point order", () => {
     const problems = (names: readonly LineageName[]) =>
       storedLineageOf({ aggregates, processes, names, types: [] }).problems;
@@ -442,6 +461,16 @@ describe("storedLineageOf of aggregates and processes", () => {
         .filter(({ kind }) => kind === COMMAND_LINEAGE)
         .every(({ scope, name, identity }) => scope === "" && identity === name),
     ).toBe(true);
+  });
+
+  it("names an event it refuses after the aggregate's name now, though the store holds it under its first", () => {
+    const { problems } = storedLineageOf({
+      aggregates: renamed,
+      processes: steps,
+      names: [row("OrderArchived", "OrderArchived", "retired")],
+      types: [],
+    });
+    expect(problems.map((problem) => problem.split(":")[0])).toEqual(["purchase.OrderArchived"]);
   });
 
   it("keeps each command of a renamed aggregate under the identity the store recorded, and tells a conflict of its commands apart from one of its aggregate", () => {

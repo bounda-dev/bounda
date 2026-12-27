@@ -1398,6 +1398,50 @@ describe("validateRegistry", () => {
     );
   });
 
+  it("refuses the runtime's own aggregate as a former name of yours", () => {
+    expect(() =>
+      validateRegistry(
+        withOrder({ state: { aggregateId: "orderId", formerly: ["bounda"] }, literals: {} }),
+      ),
+    ).toThrow(`aggregates.order.state: formerly names "bounda", the runtime's own aggregate`);
+  });
+
+  it("holds a policy of another aggregate's events to the names that aggregate had", () => {
+    const mirrored = { module: { handler: noop }, source: "purchase", key: "mirror" };
+    expect(() =>
+      validateRegistry({
+        aggregates: {
+          purchase: {
+            ...order,
+            state: { aggregateId: "orderId", formerly: ["order"] },
+            policies: {},
+            processes: {},
+          },
+          shipment: {
+            ...order,
+            policies: {
+              purchaseMirror: mirrored,
+              orderMirror: { module: { handler: noop } },
+            },
+            processes: {},
+          },
+        },
+        readModels: {},
+      }),
+    ).toThrow(
+      'aggregates.shipment.policies.purchaseMirror: as a policy of "order", a name the aggregate it reacts to had, it is "orderMirror", also a name of the policy "orderMirror"',
+    );
+  });
+
+  it("refuses a read model whose view declares no fields", () => {
+    expect(() =>
+      validateRegistry({
+        ...validRegistry,
+        readModels: { orderSummary: { ...orderSummary, view: {} as never } },
+      }),
+    ).toThrow('readModels.orderSummary.view: missing export "fields"');
+  });
+
   it("rejects a state module whose initialState is not an object", () => {
     const registry = withOrder({ state: { initialState: "new" as never } });
     expect(() => validateRegistry(registry)).toThrow('export "initialState" must be an object');

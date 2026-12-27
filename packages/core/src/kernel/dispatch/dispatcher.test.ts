@@ -372,6 +372,39 @@ describe("createDispatcher", () => {
     expect(await checkpointStore.get("fenced")).toBe(2);
   });
 
+  it("resolves the last failure kept for a subscriber only once a delivery advances it, and once", async () => {
+    const { eventStore, checkpointStore } = await storage();
+    const outcomes = ["idle", "busy", "held", "advanced", "advanced"] as const;
+    let delivered = 0;
+    const resolved: string[] = [];
+    const dispatcher = createDispatcher({
+      tracer,
+      clock: createFixedClock(),
+      eventStore: readingAll(eventStore),
+      checkpointStore,
+      subscribers: [
+        {
+          name: "a",
+          kind: "projection",
+          position: async () => 0,
+          deliver: async () => ({ outcome: outcomes[delivered++] ?? "idle" }),
+        },
+      ],
+      batchSize: 10,
+      pollIntervalMs: 10,
+      lastFailures: {
+        record: async () => undefined,
+        resolve: async (subscriber) => {
+          resolved.push(`${subscriber} after ${delivered}`);
+        },
+      },
+      logger: silentLogger,
+      errorText: "omit",
+    });
+    for (const _ of outcomes) await dispatcher.processOnce();
+    expect(resolved).toEqual(["a after 4"]);
+  });
+
   it("delivers nothing in a pass that finds it paused once its beforePass ran", async () => {
     const { eventStore, checkpointStore } = await storage();
     await appendMany(eventStore, 1);

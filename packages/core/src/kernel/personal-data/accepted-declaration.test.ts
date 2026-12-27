@@ -215,9 +215,111 @@ describe("what a declaration keeps for less than the database accepted", () => {
     const { logger, entries } = createRecordingLogger();
     const acceptance = at(declaring({ retention: "1d" }), database, { logger });
     await acceptance.settle();
+    await acceptance.settle();
     expect(entries).toEqual([
       expect.objectContaining({ level: "warn", fields: { categories: ["orders"] } }),
     ]);
+    await acceptance.accept();
+    entries.length = 0;
+    await acceptance.settle();
+    expect(entries).toEqual([]);
+  });
+
+  it("warns of nothing at a start where nothing waits", async () => {
+    const { logger, entries } = createRecordingLogger();
+    await at(declaring(), await opened(), { logger }).settle();
+    expect(entries).toEqual([]);
+  });
+});
+
+// The database, where another instance does `meanwhile` before the first transaction.
+const meanwhileOn = (storage: Storage, meanwhile: () => Promise<unknown>): Storage => {
+  let done = false;
+  return {
+    ...storage,
+    transact: async (work) => {
+      if (!done) {
+        done = true;
+        await meanwhile();
+      }
+      return storage.transact(work);
+    },
+  };
+};
+
+describe("when a declaration is accepted", () => {
+  const orders = async ({ storage }: { readonly storage: Storage }) =>
+    (await storage.acceptedDeclaration.get())?.categories.orders;
+
+  it("is past what the database accepted, though the clock is behind", async () => {
+    const database = { ...(await opened()), ledger: null };
+    await at(declaring(), database).settle();
+    await at(declaring({ retention: "2y" }), database, days(-10)).settle();
+    expect((await orders(database))?.acceptedAt).toBe("2026-03-01T00:00:00.001Z");
+  });
+
+  it("is past what the ledger holds and a restored copy lacks, though the clock is behind", async () => {
+    const database = await opened();
+    await at(declaring(), database).settle();
+    const restore = await copyOf(database);
+    await at(declaring({ retention: "6y" }), database, days(10)).settle();
+    await restore();
+    await at(declaring({ name: "other" }), database).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.categories.other?.acceptedAt).toBe(
+      new Date(Date.parse(days(10).now) + 1).toISOString(),
+    );
+  });
+
+  it("records the kinds though another instance accepted the same rules meanwhile", async () => {
+    const database = await opened();
+    const storage = meanwhileOn(database.storage, () =>
+      at(declaring({ holds: [] }), database).settle(),
+    );
+    await at(declaring(), { ...database, storage }).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.kinds).toEqual({
+      orders: ["identifiers"],
+    });
+  });
+
+  it("is not written again once another instance took it from the ledger meanwhile", async () => {
+    const database = await opened();
+    await at(declaring({ retention: "30d" }), database).settle();
+    const restore = await copyOf(database);
+    const longer = declaring({ retention: "6y" });
+    await at(longer, database, days(1)).settle();
+    await restore();
+    let puts = 0;
+    const counted: Storage = {
+      ...database.storage,
+      transact: (work) =>
+        database.storage.transact((transaction) =>
+          work({
+            ...transaction,
+            acceptedDeclaration: {
+              ...transaction.acceptedDeclaration,
+              put: async (declaration) => {
+                puts += 1;
+                await transaction.acceptedDeclaration.put(declaration);
+              },
+            },
+          }),
+        ),
+    };
+    const storage = meanwhileOn(counted, () => at(longer, database, days(2)).settle());
+    await at(longer, { ...database, storage }, days(3)).settle();
+    expect(puts).toBe(0);
+  });
+
+  it("leaves what another instance took from the ledger and accepted past it meanwhile", async () => {
+    const database = await opened();
+    const shorter = declaring({ retention: "30d" });
+    await at(shorter, database).settle();
+    const restore = await copyOf(database);
+    await at(declaring({ retention: "6y" }), database, days(1)).settle();
+    await restore();
+    const storage = meanwhileOn(database.storage, () => at(shorter, database, days(2)).accept());
+    await at(shorter, { ...database, storage }, days(3)).settle();
+    expect((await orders(database))?.retention).toEqual(parseRetention("30d"));
   });
 });
 
@@ -827,6 +929,46 @@ describe("a category this instance first stores data of", () => {
     };
     await at(declaring(), { ...database, storage }, { logger }).stored([]);
     expect(entries).toEqual([expect.objectContaining({ level: "error" })]);
+  });
+});
+
+describe("what keeps more than the database accepted", () => {
+  const lawKeeping = (obliged: boolean, request: boolean, objection: boolean): Law =>
+    lawSaying("its-own", { keeps: () => ({ obliged, request, objection }) });
+
+  it.each<readonly [string, Declared, Declared]>([
+    ["longer by days alone", { retention: "30d" }, { retention: "60d" }],
+    [
+      "past a forgetting after an objection alone",
+      { laws: [lawKeeping(false, false, false)] },
+      { laws: [lawKeeping(false, false, true)] },
+    ],
+    [
+      "past the tenant's forgetting alone",
+      { laws: [lawKeeping(false, true, true)] },
+      { laws: [lawKeeping(true, true, true)] },
+    ],
+  ])("is taken in at a start: %s", async (_, before, declared) => {
+    const database = await opened();
+    await at(declaring(before), database).settle();
+    await at(declaring(declared), database, days(1)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.categories.orders?.acceptedAt).toBe(
+      days(1).now,
+    );
+  });
+
+  it.each<readonly [string, Declared, Declared, string]>([
+    ["a category without end", { app: "30d" }, {}, DEFAULT_PERSONAL_CATEGORY],
+    ["a category it lacks", { name: "other" }, {}, "orders"],
+  ])("is taken in once data is stored: %s", async (_, before, declared, category) => {
+    const database = await opened();
+    await at(declaring(before), database).settle();
+    const { logger, entries } = createRecordingLogger();
+    await at(declaring(declared), database, { ...days(1), logger }).stored([]);
+    expect(entries).toEqual([]);
+    expect(
+      (await database.storage.acceptedDeclaration.get())?.categories[category]?.acceptedAt,
+    ).toBe(days(1).now);
   });
 });
 
@@ -1772,6 +1914,70 @@ describe("a field moved to another category", () => {
     expect(await read.renamed()).toEqual([FIELD, "process:envío:señas"]);
   });
 
+  it("is told by the ledger of a retention no mark can hold as one without end", async () => {
+    const { ledger } = await opened();
+    const rule = (ms: number): AcceptedCategory => ({
+      retention: { months: 0, ms },
+      survivesRequest: true,
+      survivesObjection: false,
+      survivesTenant: true,
+      acceptedAt: START,
+    });
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: { orders: rule(2 ** 47), audits: rule(2 ** 48) },
+    });
+    const rules = await (await readDeclarationLedger({ ledger })).rules(["orders", "audits"]);
+    expect(rules.get("orders")).toEqual(rule(2 ** 47));
+    expect(rules.get("audits")).toEqual({ ...rule(0), retention: null });
+  });
+
+  it("is told by the ledger what the walk of the place a field is in ended", async () => {
+    const { ledger } = await opened();
+    const field: AcceptedField = {
+      categories: ["orders"],
+      acceptedAt: days(1).now,
+      walked: 7,
+      whole: true,
+      ended: 5,
+      own: true,
+    };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders"])).get(FIELD)).toEqual(field);
+  });
+
+  it("is told how far a walk went further than a copy holds of the place a field is in, and of no earlier one", async () => {
+    const { ledger } = await opened();
+    const field: AcceptedField = {
+      categories: ["audits"],
+      acceptedAt: days(1).now,
+      walked: 7,
+      before: [{ categories: ["orders"], acceptedAt: START }],
+    };
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {},
+      fields: { [FIELD]: field },
+    });
+    // Taken while that walk ran, and recording a change of its own since.
+    await (await readDeclarationLedger({ ledger })).record({
+      categories: {
+        orders: {
+          retention: null,
+          survivesRequest: true,
+          survivesObjection: true,
+          survivesTenant: true,
+          acceptedAt: days(2).now,
+        },
+      },
+      fields: { [FIELD]: { ...field, walked: 3, behind: { orders: "audits" } } },
+    });
+    const read = await readDeclarationLedger({ ledger });
+    expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
+  });
+
   it("has yet to be accepted where a value would go that nobody accepted leaving where it was", () => {
     const kept = { retention: null, survivesRequest: true, survivesObjection: true };
     const gone = {
@@ -2041,6 +2247,31 @@ describe("a field moved to another category", () => {
       expect(walk({ ...moved, before: [told] })).toEqual({ ...place, walked: 8 });
       const { ended: _, ...copied } = moved;
       expect(walk({ ...copied, fromLedger: true })).toEqual({ ...place, walked: 8 });
+      // What it ended there stays said of a place nothing ended more for.
+      const counted = { ...first, fromLedger: true, ended: 3, own: true } as const;
+      expect(walk({ ...moved, before: [counted] })?.before).toEqual([
+        { ...first, ended: 3, own: true },
+      ]);
+    });
+
+    it("changes nothing of a field it knows nothing of, nor of one marked elsewhere since", () => {
+      const walking = (fields: Readonly<Record<string, AcceptedField>>) =>
+        walkedFields({
+          declaration: { categories: {}, fields },
+          categories: marking("orders"),
+          from: 0,
+          through: 8,
+          waiting: 0,
+          skipped: new Map(),
+          ended: true,
+        });
+      expect(walking({})).toBeNull();
+      const elsewhere: AcceptedField = {
+        categories: ["orders", "audits"],
+        acceptedAt: START,
+        behind: { orders: "audits" },
+      };
+      expect(walking({ [FIELD]: elsewhere })).toBeNull();
     });
 
     it("names the instance with the first values it moves", () => {
@@ -2243,6 +2474,56 @@ describe("a field moved to another category", () => {
         skipped: left(4, 5),
       });
     });
+  });
+
+  it("keeps what a move the database has yet to take in leaves where it was", async () => {
+    const database = await opened(["orders", "audits"]);
+    await at(marking("orders"), database).settle();
+    const keeping = await keepingOf(database.storage, marking("audits", "2y"));
+    expect(keeping.endOf("orders", Date.parse(START))).toBe(Date.parse("2028-03-01T00:00:00.000Z"));
+  });
+
+  it("takes no category from a field of another event, though its name begins as its own", async () => {
+    const database = await opened(["orders", "audits"]);
+    const other = "event:customer.orderedTwice:note";
+    const retired = {
+      ...marking("orders"),
+      fields: new Map([[other, { name: "customer.orderedTwice.note", category: "audits" }]]),
+    };
+    await at(retired, database).settle();
+    await at(marking("orders"), database, days(1)).settle();
+    expect((await fieldOf(database))?.categories).toEqual(["orders"]);
+  });
+
+  it("leaves where another instance accepted it a field the ledger had waiting", async () => {
+    const database = await opened(["orders", "audits"]);
+    await at(marking("orders"), database).settle();
+    const restore = await copyOf(database);
+    await at(marking("audits"), database, days(1)).settle();
+    await restore();
+    const audits = at(marking("audits"), database, days(2));
+    const storage = meanwhileOn(database.storage, () => audits.accept());
+    await at(marking("audits"), { ...database, storage }, days(3)).settle();
+    expect(await fieldOf(database)).toMatchObject({
+      categories: ["audits"],
+      acceptedAt: days(2).now,
+    });
+  });
+
+  it("lists no move of a field the database knows nothing of yet", async () => {
+    const database = await opened();
+    await at({ ...marking("orders"), fields: new Map() }, database).settle();
+    expect(await at(marking("orders"), database).changes()).toEqual([]);
+  });
+
+  it("has nothing walked again at a start that brings no values", async () => {
+    let walks = 0;
+    const walkAll = async () => {
+      walks += 1;
+    };
+    await at(declaring(), await opened(), { walkAll }).settle();
+    await at(marking("orders"), await opened(), { walkAll }).settle();
+    expect(walks).toBe(0);
   });
 
   it("is kept by the move that waited when a forgetting was asked for alone", async () => {

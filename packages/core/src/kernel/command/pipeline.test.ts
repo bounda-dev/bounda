@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   BoundaError,
   ChainDepthExceededError,
@@ -395,6 +395,57 @@ describe("command pipeline", () => {
     expect(await storage.eventStore.lastPosition()).toBe(0);
   });
 
+  it("tells the store of no person, value moved or restriction basis where a command has none", async () => {
+    const order = orderRegistry.aggregates.order as Registry["aggregates"][string];
+    const received: unknown[] = [];
+    const { pipeline, storage } = await createKernelHarness({
+      registry: {
+        aggregates: {
+          order: {
+            ...order,
+            commands: {
+              ...order.commands,
+              noteOrder: {
+                module: {
+                  payload: ({ z }) => z.object({ orderId: z.string() }),
+                  handler: ({
+                    command,
+                    events,
+                  }: {
+                    command: { metadata: object };
+                    events: Record<string, (payload: unknown) => unknown>;
+                  }) => {
+                    received.push(command.metadata);
+                    return [events.orderPlaced?.({ total: 1 })];
+                  },
+                },
+              },
+            },
+          },
+        },
+        readModels: {},
+      },
+    });
+    const append = vi.spyOn(storage.eventStore, "append");
+    await pipeline.dispatch({ type: "TouchOrder", payload: { orderId: "o-1" } });
+    expect(append).not.toHaveBeenCalled();
+    await pipeline.dispatch({ type: "NoteOrder", payload: { orderId: "o-1" } });
+    const [[appended]] = append.mock.calls as unknown as [
+      [Parameters<typeof storage.eventStore.append>[0]],
+    ];
+    expect(appended).toStrictEqual({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: expect.any(Array),
+      persons: [],
+      touches: [],
+      moved: [],
+    });
+    expect(Object.keys(appended.events[0]?.metadata ?? {})).not.toContain("restrictionBasis");
+    expect(Object.keys(received[0] as object)).not.toContain("restrictionBasis");
+  });
+
   it("numbers the events of one command consecutively after the loaded version", async () => {
     const { pipeline, storage } = await createKernelHarness({ registry: withTickets });
     const result = await pipeline.dispatch({ type: "OpenTicket", payload: { ticketId: "t-1" } });
@@ -711,6 +762,19 @@ describe("an aggregate whose events open it with begin", () => {
       message: "aggregate opened by an event without begin; its state may lack fields",
       fields: { aggregateType: "case", aggregateId: "c-1", eventType: "CaseNoted" },
     });
+    // Warned once for each stream, not once for all of them.
+    await storage.eventStore.append({
+      aggregateType: "case",
+      aggregateId: "c-2",
+      expectedVersion: 0,
+      events: [{ ...pending("CaseNoted", 1, false), id: "stored-c-2", aggregateId: "c-2" }],
+    });
+    await pipeline.dispatch({ type: "NoteCase", payload: { caseId: "c-2" } });
+    await pipeline.dispatch({ type: "NoteCase", payload: { caseId: "c-1" } });
+    expect(recording.entries.filter((entry) => entry.level === "warn")).toMatchObject([
+      { fields: { aggregateId: "c-1" } },
+      { fields: { aggregateId: "c-2" } },
+    ]);
   });
 });
 

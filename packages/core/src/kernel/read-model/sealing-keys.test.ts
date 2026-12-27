@@ -525,13 +525,26 @@ describe("a forgetting recorded after the event", () => {
 
   it("asks nothing of a person with one key kept by one forgetting, which names it", async () => {
     const { keys, asked, of } = await replacedTwice("ana", "bo");
+    const inForce = await key();
+    const superseded = await key(true);
     const ring = createSealingKeyRing({
       keys: {
         ...keys,
         heldAllOf: async (persons) =>
           new Map([
             ...(await keys.heldAllOf(persons)),
-            ["bo", [held("invoices", of("bo").firstNow, JANUARY)]],
+            [
+              "bo",
+              [
+                held("invoices", of("bo").firstNow, JANUARY),
+                held("invoices", inForce),
+                held(
+                  "invoices",
+                  { ...superseded, successor: of("bo").firstNow.fingerprint },
+                  JANUARY,
+                ),
+              ],
+            ],
           ]),
         forgettingsOf: async (persons) =>
           new Map([
@@ -759,6 +772,40 @@ describe("a forgetting recorded after the event", () => {
     await ring.fetch(["cy"]);
     await ring.fetch([]);
     expect(read).toHaveLength(2);
+  });
+
+  it("takes a person never forgotten as one with no forgetting, when it asks what another's keys replaced", async () => {
+    const { keys, of } = await replacedTwice("ana");
+    const inForce = await key();
+    const ring = createSealingKeyRing({
+      keys: {
+        ...keys,
+        heldAllOf: async () =>
+          new Map([...(await keys.heldAllOf(["ana"])), ["dee", [held("invoices", inForce)]]]),
+        forgettingsOf: () => keys.forgettingsOf(["ana"]),
+      },
+      fetching: true,
+    });
+    await ring.fetch(["ana", "dee"]);
+    expect(await ring.forWrite("dee", "invoices", at(4))).toBe(inForce);
+    expect(await ring.forWrite("ana", "invoices", at(4))).toBe(of("ana").firstNow);
+  });
+
+  it("reads no forgetting of persons who hold no key", async () => {
+    const read: string[][] = [];
+    const ring = createSealingKeyRing({
+      keys: {
+        ...eachPerson(() => []),
+        heldAllOf: async () => new Map(),
+        forgettingsOf: async (persons) => {
+          read.push([...persons]);
+          return new Map();
+        },
+      },
+      fetching: false,
+    });
+    await ring.fetch(["cy"]);
+    expect(read).toEqual([]);
   });
 
   it("reads them only to write what an event gave, when it fetches on its own", async () => {

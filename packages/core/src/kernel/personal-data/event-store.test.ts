@@ -11,6 +11,7 @@ import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import {
   ConcurrencyError,
   ProcessingRestrictedError,
+  SealedElsewhereError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -182,6 +183,34 @@ describe("withPersonalData", () => {
       address: { street: "Main 1" },
       total: 10,
     });
+  });
+
+  it("rejects every read that meets a value copied from another record", async () => {
+    const { storage, store, registered } = await setup();
+    const customer = { aggregateType: "customer", aggregateId: "c-1" };
+    await store.append({ ...customer, expectedVersion: 0, events: [registered(1, "ana@x.com")] });
+    const { events } = await storage.eventStore.load(customer);
+    const copy = { aggregateType: "customer", aggregateId: "c-2" };
+    await storage.eventStore.append({
+      ...copy,
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          ...copy,
+          version: 1,
+          type: "CustomerRegistered",
+          payload: events[0]?.payload,
+          person: "c-1",
+        }),
+      ],
+    });
+    await expect(store.load(copy)).rejects.toThrow(SealedElsewhereError);
+    await expect(store.readAll({ afterPosition: 0, limit: 10 })).rejects.toThrow(
+      SealedElsewhereError,
+    );
+    await expect(store.loadMany({ ...customer, aggregateIds: ["c-2"] })).rejects.toThrow(
+      SealedElsewhereError,
+    );
   });
 
   it("reads a forgotten person's fields as null and keeps the rest", async () => {
