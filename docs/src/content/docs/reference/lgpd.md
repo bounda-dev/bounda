@@ -229,9 +229,9 @@ export const recipient = {
 A law that takes none in a country is not named: a recipient in Switzerland gives
 `safeguard: { lgpd: "brazilian-standard-clauses" }`, since the GDPR takes Switzerland for adequate.
 
-Bounda does not check this list every week, as it does [the
-GDPR's](/personal-data/transfers/#when-the-decisions-change): it is what the ANPD had decided in
-December 2026. Look at the ANPD's own page before you count on it.
+Bounda checks this list every week too, against the ANPD's page on international transfers, as it does
+[the GDPR's](/personal-data/transfers/#when-the-decisions-change): a country recognised, or no longer
+so, reaches it in the next release.
 
 ### Every country is named
 
