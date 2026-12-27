@@ -192,14 +192,14 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
     .map(({ name }) => name);
   const resting = unanswered.filter((law) => !isOwnName(law));
   const ownNameLacking = lacking.filter((name) => ownName.includes(name));
-  if (OTHERWISE in given && names.length > 0 && ownNameLacking.length > 0) {
-    throw new ConfigurationError(
-      `${at} gives its ${field} under ${names.join(" and ")} and otherwise, and leaves ${ownNameLacking.join(" and ")} unanswered, while ${ownNameOnly(ownNameLacking)}: add ${ownNameLacking.join(" and ")}`,
-    );
-  }
   if (OTHERWISE in given && resting.length > 0 && restsOnOneLaw(said.get(OTHERWISE), resting)) {
     throw new ConfigurationError(
       `${at} gives otherwise${quoted(said.get(OTHERWISE))} for its ${field}, ${ONE_LAW}: give one per law, ${eachOf(whole)}`,
+    );
+  }
+  if (OTHERWISE in given && names.length > 0 && ownNameLacking.length > 0) {
+    throw new ConfigurationError(
+      `${at} gives its ${field} under ${names.join(" and ")} and otherwise, and leaves ${ownNameLacking.join(" and ")} unanswered, while ${ownNameOnly(ownNameLacking)}: add ${ownNameLacking.join(" and ")}${resting.length === 0 ? " in place of otherwise" : ""}`,
     );
   }
   if (names.length === 0 && !(OTHERWISE in given)) {

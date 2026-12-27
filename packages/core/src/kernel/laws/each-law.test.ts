@@ -319,7 +319,17 @@ describe("givenEachLaw", () => {
 
     it("refuses an otherwise that leaves it unanswered, or that answers for none", () => {
       expect(refusal({ gdpr: "processor", otherwise: "processor" }, [gdpr, strict], "kind")).toBe(
+        `${AT} gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY("strict")}: add strict in place of otherwise`,
+      );
+      expect(
+        refusal({ gdpr: "processor", otherwise: "processor" }, [gdpr, second, strict], "kind"),
+      ).toBe(
         `${AT} gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY("strict")}: add strict`,
+      );
+      expect(
+        refusal({ gdpr: "contract", otherwise: "legal-obligation" }, [gdpr, second, strict]),
+      ).toBe(
+        `${AT} gives otherwise "legal-obligation" for its basis, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, second: …, strict: … }`,
       );
       expect(refusal({ otherwise: "processor" }, [gdpr, strict], "kind")).toBe(
         `${AT} gives otherwise for its kind and names no law, while ${ONLY("strict")}: give one per law, { gdpr: …, strict: … } or { strict: …, otherwise: … }`,

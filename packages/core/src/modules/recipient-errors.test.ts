@@ -892,7 +892,7 @@ describe("what the compiler says of a recipient under a law that reads its kind 
       "an otherwise for it",
       "named",
       "restForIt",
-      `recipient gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY}: add strict`,
+      `recipient gives its kind under gdpr and otherwise, and leaves strict unanswered, while ${ONLY}: add strict in place of otherwise`,
     ],
     [
       "an otherwise beside no law",

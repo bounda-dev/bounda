@@ -1264,13 +1264,17 @@ type PerLawFormFault<
         ? Among<Has, Exclude<Has[number], keyof Value>> extends infer Unnamed extends
             readonly PrivacyLaw[]
           ? Value extends { readonly otherwise: infer Rest }
-            ? Among<Unnamed, OwnNameAsked<Unnamed[number], Field>> extends infer Own extends
-                readonly [string, ...string[]]
-              ? `${At} gives its ${Written<Field>} under ${Joined<Named>} and otherwise, and leaves ${Joined<Own>} unanswered, while ${OwnNameOnly<Own>}: add ${Joined<Own>}`
-              : [Sharing<Unnamed[number], Field>] extends [never]
-                ? RestForNoneFault<At, Field, Unnamed>
-                : true extends RestsOnOneLaw<Sharing<Unnamed[number], Field>, Field, Rest>
-                  ? OtherwiseOnOneLawFault<At, Field, Rest, Has>
+            ? true extends (
+                [Sharing<Unnamed[number], Field>] extends [never]
+                  ? false
+                  : RestsOnOneLaw<Sharing<Unnamed[number], Field>, Field, Rest>
+              )
+              ? OtherwiseOnOneLawFault<At, Field, Rest, Has>
+              : Among<Unnamed, OwnNameAsked<Unnamed[number], Field>> extends infer Own extends
+                    readonly [string, ...string[]]
+                ? `${At} gives its ${Written<Field>} under ${Joined<Named>} and otherwise, and leaves ${Joined<Own>} unanswered, while ${OwnNameOnly<Own>}: add ${Joined<Own>}${[Sharing<Unnamed[number], Field>] extends [never] ? " in place of otherwise" : ""}`
+                : [Sharing<Unnamed[number], Field>] extends [never]
+                  ? RestForNoneFault<At, Field, Unnamed>
                   : undefined extends Rest
                     ? Lacking<Unnamed, Field, Value> extends infer Unanswered extends readonly [
                         PrivacyLaw,
