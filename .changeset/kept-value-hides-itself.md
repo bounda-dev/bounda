@@ -12,6 +12,4 @@ What to look at in an app:
 
 A row with a kept value in a `clear` column is now left out from the moment of the forgetting, not once the read model has projected it.
 
-A value written in a category already forgotten is now marked as no one's when it is written. Rows written before count once too many beside a kept value, though no query reads the value, until the read model is rebuilt.
-
 `SealedField` and `UnrestrictedOptions` are new types.

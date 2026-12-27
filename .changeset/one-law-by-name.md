@@ -1,5 +1,0 @@
----
-"@bounda-dev/core": minor
----
-
-**Under two laws or more, what rests on a rule or a contract of one law is always given under that law's name.** An obligation in one law is none in another that has the same word, so these are refused alone and under `otherwise`: the bases `legal-obligation` and `public-task`; the conditions `employment-and-social-protection`, `substantial-public-interest`, `health-or-social-care`, `public-health` and `archiving-research-or-statistics`; a decision's ground `law`; and every `criminal` authority, `erasureExemption` and transfer `safeguard`, a recipient's or a store's. Write `basis: { gdpr: "legal-obligation", otherwise: "contract" }` and `criminal: { gdpr: { authority: "law" } }`. The types refuse the rest where it is written, `PersonalDataDeclaration` and a recipient's check in `.bounda/types.ts` name what declares it, and the app refuses to start on the same: `gives its basis "legal-obligation" alone, which rests on a rule or a contract of one law and answers for no other: give one per law`. With the GDPR alone nothing an app declares changes, and nothing the compiler or the start says of it.
