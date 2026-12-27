@@ -10,9 +10,13 @@ import type { PersonalDataLaws, PrivacyLaw } from "./law.ts";
 import type {
   Admits,
   Among,
+  AnsweredBy,
   AskedField,
+  AskingBasis,
   AskingGround,
+  AskingSpecial,
   CategoryField,
+  ConditionForBasis,
   Demanding,
   Described,
   GroundGiven,
@@ -20,6 +24,7 @@ import type {
   Joined,
   Key,
   Lacking,
+  LawField,
   Listed,
   MayLeave,
   NormField,
@@ -27,6 +32,7 @@ import type {
   PerLaw,
   RESTS_ON_ONE_LAW,
   Said,
+  SpecialKindTo,
   Written,
 } from "./per-law.ts";
 import type {
@@ -34,6 +40,7 @@ import type {
   PersonalDataKind,
   SpecialCategoryKind,
 } from "./personal-data-kind.ts";
+import type { NoSafeguard } from "./recipient.ts";
 import type {
   RecognisedLegitimateInterest,
   SCHEDULE_1_PART_2,
@@ -325,21 +332,129 @@ export type PersonalDataCategory =
   | (DeclaredCategory & HoldsNoCriminal & WithSpecial)
   | (DeclaredCategory & HoldsNoSpecial & WithCriminal);
 
+// The laws among `Law` that ask for a basis or a condition otherwise than the GDPR: for a condition
+// on other kinds of data, or for no basis beside it.
+type AskingItsOwnWay<Law extends PrivacyLaw> = Law extends unknown
+  ? [ConditionForBasis<Law>] extends [never]
+    ? [SpecialCategoryKind, SpecialKindTo<Law>] extends [SpecialKindTo<Law>, SpecialCategoryKind]
+      ? never
+      : Law
+    : Law
+  : never;
+
+// Every list of laws among `Laws`, in their order.
+type Lists<
+  Laws extends readonly PrivacyLaw[],
+  Picked extends readonly PrivacyLaw[] = [],
+> = Laws extends readonly [
+  infer Law extends PrivacyLaw,
+  ...infer More extends readonly PrivacyLaw[],
+]
+  ? Lists<More, [...Picked, Law]> | Lists<More, Picked>
+  : Picked;
+
+// The kinds a category may hold where no law of `Laws` but those of `Asking` asks for its `special`.
+type KindsFor<Laws extends readonly PrivacyLaw[], Asking extends readonly PrivacyLaw[]> = Exclude<
+  PersonalDataKind,
+  SpecialKindTo<Exclude<Laws[number], Asking[number]>>
+>;
+
+// A category for each list of laws that may be, by what a category holds, those that ask for its
+// `special`, with its `criminal` and without.
+type CategoryByAsking<
+  Laws extends readonly PrivacyLaw[],
+  Asking extends readonly PrivacyLaw[] = Lists<Having<Laws, "special">>,
+> = Asking extends unknown
+  ? AskingSpecial<Laws, KindsFor<Laws, Asking>> extends Asking
+    ? Having<Laws, "criminal"> extends readonly []
+      ? PersonalDataCategoryAsked<Lacks<Laws, Asking>, Laws, Asking> &
+          HoldsOnly<KindsFor<Laws, Asking>>
+      :
+          | (PersonalDataCategoryAsked<Lacks<Laws, Asking>, Laws, Asking> &
+              HoldsOnly<Exclude<KindsFor<Laws, Asking>, CriminalDataKind>>)
+          | (PersonalDataCategoryAsked<Lacks<Laws, Asking, []>, Laws, Asking, WithCriminal> &
+              HoldsOnly<KindsFor<Laws, Asking>>)
+    : never
+  : never;
+
+// How much of what the laws may ask for a category is not asked: the laws that ask for no `special`,
+// and its `criminal`.
+type Lacks<
+  Laws extends readonly PrivacyLaw[],
+  Asking extends readonly PrivacyLaw[],
+  Criminal extends readonly unknown[] = [CriminalDataKind],
+> = `${[
+  ...Among<Having<Laws, "special">, Exclude<Laws[number], Asking[number]>>,
+  ...Criminal,
+]["length"] &
+  number}`;
+
+// What a category gives whose `special` the laws of `Asking` ask for. The compiler explains a category
+// it refuses by the last of these beside whose kinds go what it holds, which it sorts by `_Lacks`:
+// the one that asks the least.
+type PersonalDataCategoryAsked<
+  _Lacks extends string,
+  Laws extends readonly PrivacyLaw[],
+  Asking extends readonly PrivacyLaw[],
+  Criminal = unknown,
+  Whole = SpecialGiven<Laws, Asking> & Criminal,
+> = { readonly [Key in keyof Whole]: Whole[Key] };
+
+type SpecialGiven<
+  Laws extends readonly PrivacyLaw[],
+  Asking extends readonly PrivacyLaw[],
+> = Asking extends readonly []
+  ? Omit<DeclaredCategoryUnder<Laws>, "basis"> & BasisBeside<Laws, Having<Laws, "basis">>
+  : Omit<DeclaredCategoryUnder<Laws>, "basis" | "special"> &
+      BasisBeside<Laws, AskingBasis<Laws, Asking[number]>> & {
+        readonly special: AnsweredBy<Laws, Asking, "special">;
+      };
+
+// A category's `basis` where the laws of `Asking` alone ask for it.
+type BasisBeside<Laws extends readonly PrivacyLaw[], Asking extends readonly PrivacyLaw[]> =
+  Having<Laws, "basis"> extends readonly []
+    ? Pick<CategoryGiven<Laws>, "basis">
+    : Asking extends readonly []
+      ? { readonly basis?: NoSafeguard<"none: the condition in special stands in for it"> }
+      : Demanding<Asking, "basis"> extends readonly []
+        ? { readonly basis?: BasisOf<Laws, Asking> }
+        : { readonly basis: BasisOf<Laws, Asking> };
+
+// Under one law the second member, which takes nothing, keeps the compiler from telling a category by
+// the word its basis is, which would hold one that takes no basis to the kinds of one that does.
+type BasisOf<Laws extends readonly PrivacyLaw[], Asking extends readonly PrivacyLaw[]> =
+  AnsweredBy<Laws, Asking, "basis"> extends infer Basis
+    ? Laws extends readonly [PrivacyLaw]
+      ? Basis | NoSafeguard<"none where the condition in special stands in for it">
+      : Basis
+    : never;
+
+interface HoldsOnly<Kind extends PersonalDataKind> {
+  readonly holds: readonly Kind[];
+}
+
 // `PersonalDataCategory` as `bounda.personal-data.ts` gives it under `Laws`.
 type PersonalDataCategoryUnder<Laws extends readonly PrivacyLaw[]> = [
   ...Having<Laws, "special">,
   ...Having<Laws, "criminal">,
 ] extends readonly []
   ? CategoryGiven<Laws> & HoldsAny
-  :
-      | (CategoryGiven<Laws> & HoldsNeither)
-      | (CategoryGiven<Laws> & HoldsAny & WithSpecialAndCriminal)
-      | (CategoryGiven<Laws> & HoldsNoCriminal & WithSpecial)
-      | (CategoryGiven<Laws> & HoldsNoSpecial & WithCriminal);
+  : Having<Laws, "criminal"> extends readonly []
+    ? CategoryByAsking<Laws>
+    : [AskingItsOwnWay<Having<Laws, "special">[number]>] extends [never]
+      ? CategoryAskedAsByGdpr<Laws>
+      : CategoryByAsking<Laws>;
+
+type CategoryAskedAsByGdpr<Laws extends readonly PrivacyLaw[]> =
+  | (CategoryGiven<Laws> & HoldsNeither)
+  | (CategoryGiven<Laws> & HoldsAny & WithSpecialAndCriminal)
+  | (CategoryGiven<Laws> & HoldsNoCriminal & WithSpecial)
+  | (CategoryGiven<Laws> & HoldsNoSpecial & WithCriminal);
 
 // Never what a category is: a `holds` of a unit type among the members is what makes the compiler
-// pick by it the one to explain a refused category by.
-type NoCategory = { readonly [Key in keyof DeclaredCategory]: never } & {
+// pick by it the one to explain a refused category by. None of the rest may be left out, which would
+// make it pick by those too.
+type NoCategory = { readonly [Key in keyof DeclaredCategory]-?: never } & {
   readonly holds: undefined;
 };
 
@@ -527,14 +642,31 @@ export interface ForgetOptions {
   readonly objection?: boolean;
 }
 
+// The laws of `Laws` that read nothing of what a category that holds `Kind` gives as the field: of
+// `special`, those that ask for none while another does, and of `basis`, those whose condition
+// stands in for it.
+type Unread<
+  Laws extends readonly PrivacyLaw[],
+  Field extends CategoryField,
+  Kind,
+> = Field extends "special"
+  ? AskingSpecial<Laws, Kind> extends readonly []
+    ? never
+    : Exclude<Laws[number], AskingSpecial<Laws, Kind>[number]>
+  : Field extends "basis"
+    ? ConditionForBasis<AskingSpecial<Laws, Kind>[number]>
+    : never;
+
 type CategoriesOf<Module> = Module extends { readonly categories: infer Categories }
   ? Categories
   : never;
 
 // A category as one law reads it: each value of a law's vocabulary as `Said` gives it to the law.
-type ReadBy<Category, Law extends string> = {
+type ReadBy<Category, Laws extends readonly PrivacyLaw[], Law extends PrivacyLaw> = {
   readonly [Key in keyof Category]: Key extends CategoryField
-    ? Said<Category[Key], Law>
+    ? Law extends Unread<Laws, Key, KindsOf<Category>>
+      ? undefined
+      : Said<Category[Key], Law>
     : Category[Key];
 };
 
@@ -544,7 +676,11 @@ type CategoriesReadBy<Module, Law extends PrivacyLaw> =
   LawsOf<Module> extends readonly [PrivacyLaw]
     ? CategoriesOf<Module>
     : {
-        readonly [Name in keyof CategoriesOf<Module>]: ReadBy<CategoriesOf<Module>[Name], Law>;
+        readonly [Name in keyof CategoriesOf<Module>]: ReadBy<
+          CategoriesOf<Module>[Name],
+          LawsOf<Module>,
+          Law
+        >;
       };
 
 // The law a message is of, after what it names, where the app is under several.
@@ -998,8 +1134,8 @@ type NoNotionFault<
   Field extends AskedField,
   Law extends string,
   Unasked extends string,
-> = Law extends unknown
-  ? `${At} gives its ${Written<Field>} for ${Law}, which ${Unasked}: leave ${Law} out`
+> = Law extends PrivacyLaw
+  ? `${At} gives its ${Written<Field>} for ${Law}, which ${Field extends LawField ? (Having<[Law], Field> extends readonly [] ? `has no ${Field} of its own` : Unasked) : Unasked}: leave ${Law} out`
   : never;
 
 // A key of the object that is neither `otherwise` nor a law the app is under: of `special` or
@@ -1158,9 +1294,31 @@ type PerLawFaultsOf<At extends string, Declared, Laws extends readonly PrivacyLa
       ? never
       : Having<Laws, Field> extends readonly []
         ? `${At} gives its ${Field}, which no law the app is under has: leave ${Field} out`
-        : PerLawFault<At, Field, Value, Laws>
+        : AskedFault<At, Field, Value, Laws, AskingSpecial<Laws, KindsOf<Declared>>>
     : never;
 }[CategoryField];
+
+// A category's `basis` and `special` are asked by the laws that ask for them of what it holds, those
+// of `OnSpecial` for its `special`: where none does, each law says what is wrong with it.
+type AskedFault<
+  At extends string,
+  Field extends CategoryField,
+  Value,
+  Laws extends readonly PrivacyLaw[],
+  OnSpecial extends readonly PrivacyLaw[],
+> = Field extends "basis"
+  ? AskingBasis<Laws, OnSpecial[number]> extends infer Asking extends readonly PrivacyLaw[]
+    ? Asking extends readonly []
+      ? `${At} gives its basis, which no law the app is under reads beside the condition in special: leave basis out`
+      : Asking extends Having<Laws, "basis">
+        ? PerLawFault<At, Field, Value, Laws>
+        : PerLawFault<At, Field, Value, Laws, "reads the condition in special in its place", Asking>
+    : never
+  : Field extends "special"
+    ? OnSpecial extends readonly [] | Having<Laws, "special">
+      ? PerLawFault<At, Field, Value, Laws>
+      : PerLawFault<At, Field, Value, Laws, "asks for none of what it holds", OnSpecial>
+    : PerLawFault<At, Field, Value, Laws>;
 
 // The laws the categories a decision names hold special categories of data under.
 type OnSpecialIn<Module, Decision> = {
@@ -1218,6 +1376,20 @@ type EachIsPerLaw<
     : never
   : never;
 
+// Whether a category of `Declared` gives a basis while the condition of every law that asks for one
+// stands in for it.
+type GivesUnreadBasis<Declared, Laws extends readonly PrivacyLaw[]> = [
+  ConditionForBasis<Laws[number]>,
+] extends [never]
+  ? never
+  : Declared[keyof Declared] extends infer Each
+    ? Each extends { readonly basis: Given }
+      ? AskingBasis<Laws, AskingSpecial<Laws, KindsOf<Each>>[number]> extends readonly []
+        ? true
+        : never
+      : never
+    : never;
+
 // Whether a category of `Declared` gives a field no law has.
 type GivesUnheld<Declared, Laws extends readonly PrivacyLaw[]> = {
   [Field in CategoryField]: Having<Laws, Field> extends readonly []
@@ -1235,46 +1407,60 @@ type PerLawFaultsIn<Module> =
   LawsOf<Module> extends readonly [PrivacyLaw]
     ? true extends
         | GivesUnheld<CategoriesOf<Module>, LawsOf<Module>>
+        | GivesUnreadBasis<CategoriesOf<Module>, LawsOf<Module>>
         | EachIsPerLaw<CategoriesOf<Module>, CategoryField, LawsOf<Module>>
         | EachIsPerLaw<DecisionsOf<Module>, "ground", LawsOf<Module>>
       ? EachPerLawFaultIn<Module>
       : never
     : EachPerLawFaultIn<Module>;
 
-type Requiring<Category, Law extends PrivacyLaw> = Law extends unknown
-  ? ReadingOf<Category, Law>["requires"] extends true
+type Requiring<
+  Category,
+  Laws extends readonly PrivacyLaw[],
+  Law extends PrivacyLaw = Laws[number],
+> = Law extends unknown
+  ? ReadingOf<Category, Laws, Law>["requires"] extends true
     ? Law
     : never
   : never;
 
 // What the laws that do not require the category kept end it by, each as the message says it.
-type Ending<Category, Law extends PrivacyLaw, Kept extends PrivacyLaw> = Law extends Kept
+type Ending<
+  Category,
+  Laws extends readonly PrivacyLaw[],
+  Kept extends PrivacyLaw,
+  Law extends PrivacyLaw = Laws[number],
+> = Law extends Kept
   ? never
-  : [ReadingOf<Category, Law>["ends"]] extends [never]
+  : [ReadingOf<Category, Laws, Law>["ends"]] extends [never]
     ? never
-    : `under ${Law} ${ReadingOf<Category, Law>["ends"] & string}`;
+    : `under ${Law} ${ReadingOf<Category, Laws, Law>["ends"] & string}`;
 
 // The categories one law requires kept while another has them end whatever keeps them, each as its
 // message says it: no rule says which of the two gives way.
 type ContradictingIn<Module> = {
   [Name in keyof CategoriesOf<Module> & string]: [
-    Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>,
+    Requiring<CategoriesOf<Module>[Name], LawsOf<Module>>,
   ] extends [never]
     ? never
     : [
           Ending<
             CategoriesOf<Module>[Name],
-            LawsOf<Module>[number],
-            Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>
+            LawsOf<Module>,
+            Requiring<CategoriesOf<Module>[Name], LawsOf<Module>>
           >,
         ] extends [never]
       ? never
-      : `bounda.personal-data.ts: category "${Name}" must be kept under ${Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>}, while ${Ending<CategoriesOf<Module>[Name], LawsOf<Module>[number], Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>>}: declare two categories`;
+      : `bounda.personal-data.ts: category "${Name}" must be kept under ${Requiring<CategoriesOf<Module>[Name], LawsOf<Module>>}, while ${Ending<CategoriesOf<Module>[Name], LawsOf<Module>, Requiring<CategoriesOf<Module>[Name], LawsOf<Module>>>}: declare two categories`;
 }[keyof CategoriesOf<Module> & string];
 
 // The laws among `Law` that do not keep the category past a forgetting.
-type Erasing<Category, Law extends PrivacyLaw> = Law extends unknown
-  ? ReadingOf<Category, Law>["keeps"] extends true
+type Erasing<
+  Category,
+  Laws extends readonly PrivacyLaw[],
+  Law extends PrivacyLaw,
+> = Law extends unknown
+  ? ReadingOf<Category, Laws, Law>["keeps"] extends true
     ? never
     : Law
   : never;
@@ -1285,10 +1471,14 @@ type UnkeptIn<Module> = {
   [Name in keyof CategoriesOf<Module> & string]: CategoriesOf<Module>[Name] extends {
     readonly erasureExemption: infer Claimed extends object;
   }
-    ? [Requiring<CategoriesOf<Module>[Name], LawsOf<Module>[number]>] extends [never]
+    ? [Requiring<CategoriesOf<Module>[Name], LawsOf<Module>>] extends [never]
       ? Among<
           LawsOf<Module>,
-          Erasing<CategoriesOf<Module>[Name], Exclude<LawsOf<Module>[number], keyof Claimed>>
+          Erasing<
+            CategoriesOf<Module>[Name],
+            LawsOf<Module>,
+            Exclude<LawsOf<Module>[number], keyof Claimed>
+          >
         > extends infer Lost extends readonly [string, ...string[]]
         ? `bounda.personal-data.ts: category "${Name}" claims an erasureExemption under ${Joined<Among<LawsOf<Module>, keyof Claimed>>}, while ${Joined<Lost>} ${Lost extends readonly [string] ? "does" : "do"} not keep it, so a forgetting erases it: declare what keeps it under ${Joined<Lost>}, or leave erasureExemption out`
         : never
@@ -1507,9 +1697,11 @@ export interface LawReadings<Category> {
   };
 }
 
-type ReadingOf<Category, Law extends PrivacyLaw> = Law extends unknown
-  ? LawReadings<ReadBy<Category, Law>>[Law]
-  : never;
+type ReadingOf<
+  Category,
+  Laws extends readonly PrivacyLaw[],
+  Law extends PrivacyLaw,
+> = Law extends unknown ? LawReadings<ReadBy<Category, Laws, Law>>[Law] : never;
 
 // The categories of a module an objection some law gives is weighed for. Under one law the law
 // reads each as it is declared.
@@ -1518,7 +1710,7 @@ type WeighedIn<Module> = {
     infer Law extends PrivacyLaw,
   ]
     ? LawReadings<CategoriesOf<Module>[Name]>[Law]
-    : ReadingOf<CategoriesOf<Module>[Name], LawsOf<Module>[number]>)["weighs"]
+    : ReadingOf<CategoriesOf<Module>[Name], LawsOf<Module>, LawsOf<Module>[number]>)["weighs"]
     ? Name
     : never;
 }[keyof CategoriesOf<Module>];

@@ -1,4 +1,5 @@
 import type { GdprWithholding } from "../../modules/gdpr.ts";
+import { SPECIAL_CATEGORY_KINDS } from "../../modules/personal-data-kind.ts";
 import {
   RECOGNISED_LEGITIMATE_INTERESTS,
   UK_GDPR_NORMS,
@@ -86,6 +87,8 @@ const COMPLAINTS: readonly UkExportedRight[] = [
 export const ukGdprReading: UkGdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   optional: [],
+  specialKinds: SPECIAL_CATEGORY_KINDS,
+  conditionForBasis: false,
   norms: UK_GDPR_NORMS,
   claims: DECLARED_EXEMPTIONS,
   undeclared: { basis: null, special: null, criminal: null, erasureExemption: null },

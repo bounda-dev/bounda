@@ -23,6 +23,7 @@ declare module "@bounda-dev/core/law" {
       readonly special: {
         readonly condition: "explicit-consent" | "fraud-prevention" | "public-health";
       };
+      readonly specialKinds: LawVocabularies["gdpr"]["specialKinds"];
       readonly ground: "contract" | "agreement" | "law";
       readonly norms: {
         readonly basis: "legal-obligation";

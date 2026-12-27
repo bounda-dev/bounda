@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
-import { PERSONAL_DATA_KINDS } from "../../modules/personal-data-kind.ts";
+import { PERSONAL_DATA_KINDS, SPECIAL_CATEGORY_KINDS } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
-import { gdpr } from "../laws/gdpr.ts";
+import { gdpr, gdprReading } from "../laws/gdpr.ts";
 import { keepsNothing, lawSaying, under, underAsWritten } from "../test-support.ts";
 import {
   buildPersonalCategories,
@@ -1101,6 +1101,140 @@ describe("a declaration under a law that lets a basis and a ground be left out",
     );
     expect(() => built([gdpr, lax], { basis: "contract" }, { ground: { lax: "law" } })).toThrow(
       'bounda.personal-data.ts: automated decision "scoring" gives its ground under lax and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named',
+    );
+  });
+});
+
+describe("a declaration under a law that asks by what a category holds", () => {
+  // It asks for a condition on a kind the GDPR does not call special, and reads no basis beside it.
+  // It hands on what it is given, so that a test sees it.
+  const own = lawSaying("own", {
+    specialKinds: [...SPECIAL_CATEGORY_KINDS, "biometric-not-identifying"],
+    conditionForBasis: true,
+    norms: { special: ["legal-claims"] },
+    readCategory: ({ written: { basis, special } }) => ({
+      basis: (basis ?? null) as "contract" | null,
+      special: (special ?? null) as { condition: "legal-claims" } | null,
+      criminal: null,
+      erasureExemption: null,
+    }),
+    keeps: ({ basis, special }) => {
+      const kept = basis === "legal-obligation" || special?.condition === "legal-claims";
+      return { obliged: kept, request: kept, objection: kept };
+    },
+  });
+  const silent = lawSaying("silent", {
+    fields: ["kind"],
+    readCategory: () => gdprReading.undeclared,
+  });
+  const said = { retention: "30d", purposes: ["Serve the person"], sources: ["data-subject"] };
+  const AT = 'bounda.personal-data.ts: category "orders"';
+  const CLAIMS = { condition: "legal-claims" };
+  const CONSENT = { condition: "explicit-consent" };
+  const built = (laws: Parameters<typeof underAsWritten>[1], holds: string[], given: object) =>
+    buildPersonalCategories({
+      module: underAsWritten(
+        {
+          categories: { orders: { ...said, holds, ...given } },
+          automatedDecisions: {},
+        } as unknown as PersonalDataModule,
+        laws,
+      ),
+      retention: null,
+    }).of("orders");
+  const refused = (...args: Parameters<typeof built>): string => {
+    try {
+      built(...args);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigurationError);
+      return (error as Error).message;
+    }
+    throw new Error("expected a refusal");
+  };
+
+  it("gives a basis alone or as otherwise to the laws that read one of what it holds", () => {
+    const special = { gdpr: CONSENT, own: CONSENT };
+    expect(built([gdpr, own], ["health"], { basis: "contract", special })?.under).toMatchObject({
+      gdpr: { basis: "contract", special: CONSENT },
+      own: { basis: null, special: CONSENT },
+    });
+    expect(built([gdpr, own], ["identifiers"], { basis: "contract" })?.under).toMatchObject({
+      gdpr: { basis: "contract" },
+      own: { basis: "contract" },
+    });
+    const third = lawSaying("third", {});
+    expect(
+      built([gdpr, third, own], ["health"], {
+        basis: { third: "consent", otherwise: "contract" },
+        special: CONSENT,
+      })?.under,
+    ).toMatchObject({
+      gdpr: { basis: "contract" },
+      third: { basis: "consent" },
+      own: { basis: null },
+    });
+  });
+
+  it("refuses a basis under the name of a law that reads its condition, or for no law", () => {
+    const special = CONSENT;
+    for (const basis of [{ own: "contract" }, { gdpr: "contract", own: "contract" }]) {
+      expect(refused([gdpr, own], ["health"], { basis, special })).toBe(
+        `${AT} gives its basis for own, which reads the condition in special in its place: leave own out`,
+      );
+    }
+    for (const laws of [[own], [own, silent]]) {
+      expect(refused(laws, ["health"], { basis: "contract", special })).toBe(
+        `${AT} gives its basis, which no law the app is under reads beside the condition in special: leave basis out`,
+      );
+      expect(built(laws, ["health"], { special })?.under.own).toMatchObject({ basis: null });
+    }
+    expect(
+      refused([gdpr, own, silent], ["health"], { basis: { silent: "contract" }, special }),
+    ).toBe(`${AT} gives its basis for silent, which has no basis of its own: leave silent out`);
+    expect(refused([gdpr, own], ["identifiers"], { basis: { gdpr: "contract" } })).toBe(
+      `${AT} gives its basis under gdpr and leaves own unanswered: add own, or otherwise for the laws not named`,
+    );
+  });
+
+  it("asks for a condition only the laws that ask for one of what it holds", () => {
+    const holds = ["biometric-not-identifying"];
+    for (const special of [CONSENT, { own: CONSENT }]) {
+      expect(built([gdpr, own], holds, { basis: "contract", special })?.under).toMatchObject({
+        gdpr: { basis: "contract", special: null },
+        own: { basis: null, special: CONSENT },
+      });
+    }
+    const refusing = (special: object) =>
+      refused([gdpr, own, silent], holds, { basis: "contract", special });
+    expect(refusing({ gdpr: CONSENT, own: CONSENT })).toBe(
+      `${AT} gives its special for gdpr, which asks for none of what it holds: leave gdpr out`,
+    );
+    expect(refusing({ own: CONSENT, silent: CONSENT })).toBe(
+      `${AT} gives its special for silent, which has no special of its own: leave silent out`,
+    );
+    expect(refusing(CLAIMS)).toBe(
+      `${AT} gives its special "legal-claims" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { own: { … } }`,
+    );
+    expect(refused([gdpr, own], ["health"], { basis: "contract", special: { own: CONSENT } })).toBe(
+      `${AT} gives its special under own and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named`,
+    );
+  });
+
+  it("leaves each law to refuse a condition where none asks for one", () => {
+    expect(
+      refused([gdpr, own], ["identifiers"], { basis: "contract", special: CONSENT }),
+    ).toContain(`${AT}, under gdpr, gives special, while its holds names no special category`);
+  });
+
+  it("keeps by the condition of the law that reads it, and finds what contradicts it", () => {
+    const holds = ["biometric-not-identifying"];
+    const special = { own: CLAIMS };
+    expect(built([gdpr, own], holds, { basis: "contract", special })?.survives).toEqual(KEPT);
+    expect(
+      built([gdpr, own], holds, { basis: "contract", special: { own: CONSENT } })?.survives,
+    ).toEqual(FORGOTTEN);
+    expect(refused([gdpr, own], holds, { basis: "consent", special })).toBe(
+      `${AT} must be kept under own, while under gdpr it is on consent, which a withdrawal ends: declare two categories`,
     );
   });
 });
