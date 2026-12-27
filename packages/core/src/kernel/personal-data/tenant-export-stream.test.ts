@@ -1488,7 +1488,12 @@ describe("streamTenantExport", () => {
         category: "contact",
       },
     };
-    const entries = [entry("c-1", 1), entry("c-2", 2), entry("c-3", 2), disclosed];
+    // One a ledger of the app's own kept from before a disclosure said what each law does.
+    const older = {
+      ...entry("c-5", 4),
+      disclosure: { port: "customer.mailer", recipient: "Mailchimp", kind: "processor" },
+    } as unknown as ForgetLedgerEntry;
+    const entries = [entry("c-1", 1), entry("c-2", 2), entry("c-3", 2), disclosed, older];
     for (const batchSize of [1, 2, 4, 5]) {
       expect(
         of(await exported({ batchSize, ledger: ledgerOf(entries) }), "forgetLedgerEntry").map(

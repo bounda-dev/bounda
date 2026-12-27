@@ -69,5 +69,13 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     ).toThrow(/keyWrapper .*lgpd/);
     expect(started({ readModels: { search: store } })).toThrow(/readModels\.search .*lgpd/);
     expect(started({ readModels: { search: memory({ location: "de" }) } })).not.toThrow();
+    // Finding an object judges only what its Worker opens itself, under the laws it is told.
+    expect(
+      tenantStub({
+        config: { storage: config.storage, readModels: { search: store } },
+        env,
+        tenant: "a",
+      }).name,
+    ).toBe("a");
   });
 });

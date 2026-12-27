@@ -219,7 +219,8 @@ const built = async <Item>(
 // The ledger keeps what every law the app declares said of a disclosure: a tenant is handed what its
 // own said.
 const toldUnder = (entry: ForgetLedgerEntry, laws: readonly Law[]): ForgetLedgerEntry =>
-  entry.disclosure == null
+  // One a ledger of the app's own kept from before disclosures said what each law does is handed as it is.
+  entry.disclosure?.laws == null
     ? entry
     : {
         ...entry,

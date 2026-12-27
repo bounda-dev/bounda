@@ -71,7 +71,7 @@ export const cloudflare: CloudflareFunction = ({ binding = "STORE", ...options }
     name: "cloudflare",
     options: { ...options, binding },
     ...(jurisdiction === undefined ? {} : { location: jurisdiction }),
-    check: (config, laws) => void cloudflareStorageOf(config, laws),
+    check: (config, laws) => void checkEveryStore(config, laws),
   };
 };
 
@@ -92,8 +92,7 @@ export const isCloudflareDefinition: IsCloudflareDefinitionFunction = (
   Reflect.get(value, "name") === "cloudflare";
 
 export interface CloudflareStorageOfFunction {
-  // `laws` judge where the tenant key store, the forget ledger, the key wrapper and the read models
-  // on another adapter are kept.
+  // `laws` judge where the tenant key store and the forget ledger are kept.
   (config: Config, laws: readonly PrivacyLaw[]): CloudflareDefinition;
 }
 
@@ -130,11 +129,25 @@ export const cloudflareStorageOf: CloudflareStorageOfFunction = (config, laws) =
     source: valueAt(valueAt(personalData, "forgetLedger"), "store"),
     fix: keeperFix("durableObjectForgetLedger", "defineForgetLedger"),
   });
+  return storage;
+};
+
+export interface CheckEveryStoreFunction {
+  // `laws` are every one the app declares.
+  (config: Config, laws: readonly PrivacyLaw[]): CloudflareDefinition;
+}
+
+// `cloudflareStorageOf`, for whoever judges all the configuration keeps: the tenant's object, and
+// the Worker that walks every tenant. `tenantStub` and `boundaNamespace` only find an object, often
+// without being told the laws, and leave the rest to it.
+export const checkEveryStore: CheckEveryStoreFunction = (config, laws) => {
+  const storage = cloudflareStorageOf(config, laws);
+  const { jurisdiction } = storage.options;
   checkKeptIn({
     laws,
     where: jurisdiction,
     path: "runtime.personalData.keyWrapper",
-    source: valueAt(personalData, "keyWrapper"),
+    source: valueAt(config.runtime?.personalData, "keyWrapper"),
     fix: (_, home) =>
       `declare it through masterKey({ from, location: ${JSON.stringify(home)} }) or defineKeyWrapper(create, { location: ${JSON.stringify(home)} })`,
   });

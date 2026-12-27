@@ -16,8 +16,8 @@ export interface BoundaNamespaceArgs {
   readonly env: object;
   /**
    * The privacy laws the app is under, as its `bounda.personal-data.ts` names them, the `laws` of
-   * its registry's `personalData`: each judges where the configuration keeps its stores
-   * and the key wrapper, as the objects do when they start. Defaults to the GDPR alone, as for an
+   * its registry's `personalData`: each judges where the configuration keeps the tenant key store
+   * and the forget ledger, as the objects do when they start. Defaults to the GDPR alone, as for an
    * app without that file. Refused with `ConfigurationError` when it names none, a law Bounda does
    * not admit, or one twice.
    */
@@ -66,7 +66,7 @@ export interface BoundaNamespaceFunction {
  * `cloudflare()` names: every id it gives is of an object in that jurisdiction. Resolve it once
  * where the Worker starts, rather than on every request. Throws `ConfigurationError` when
  * `storage` is not `cloudflare()`, when a read model on `cloudflare()` names another jurisdiction,
- * when a store or the key wrapper is kept where `laws` do not allow it, or when the
+ * when the tenant key store or the forget ledger is kept where `laws` do not allow it, or when the
  * Worker has no such binding.
  */
 export const boundaNamespace = ((args: BoundaNamespaceArgs): DurableObjectNamespace => {
