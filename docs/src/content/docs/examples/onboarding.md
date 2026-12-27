@@ -10,6 +10,7 @@ of the box and on PostgreSQL when `DATABASE_URL` is set.
 git clone https://github.com/bounda-dev/bounda
 cd bounda && pnpm install && pnpm build && pnpm generate
 cd examples/onboarding
+echo "BOUNDA_MASTER_KEY=$(openssl rand -base64 32)" >> .env
 pnpm test
 pnpm dev
 ```
@@ -30,7 +31,8 @@ pnpm dev
 4. Activating the user completes the process. A registration nobody activates within a week hits
    the process timeout, which dispatches `expireRegistration`.
 5. Two read models follow along: `users-directory`, paginated by `listUsers`, and `user-details`,
-   with the timestamps of every step.
+   with when each user registered,
+   was welcomed, activated or expired.
 6. "Delete my data" on the user's page calls `forget`: the email and the name become unreadable in
    every event, the reminder still waiting is cancelled, both read models delete the user's row
    before the redirect to `/users`, which reads its own writes after `forget` too, and the email

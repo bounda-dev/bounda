@@ -71,7 +71,7 @@ With the defaults you get one aggregate, one read model and a test:
   - orders.test.ts the app on an in-memory adapter
 - src/
   - main.ts boots the app and places an order
-- bounda.config.ts storage, ports, keys and forget ledger
+- bounda.config.ts storage, keys and forget ledger
 </FileTree>
 
 Installing ran `bounda generate` for you (it is the `prepare` script), so the types are already
@@ -118,9 +118,10 @@ Nothing here is registered anywhere: the file's place and name are the declarati
   before it every field is `undefined`, and after it `status` and the rest are always set.
 - **`events`** only offers the events of this aggregate, and **`reject`** only the codes declared in
   `rejections`.
-- **`person`** and **`personal`** mark the customer's id and the note they wrote as
-  [personal data](/personal-data/): stored encrypted, gone for good with
-  `app.forget(customerId)`. `tests/orders.test.ts` checks it with `expectForgotten`.
+- **`person`** marks the customer's id as whose data it is, and **`personal`** the note they wrote
+  as [personal data](/personal-data/): stored encrypted, gone for good with
+  `app.forget(customerId)`, while the id stays. `tests/orders.test.ts` checks it with
+  `expectForgotten`.
 
 An app that marks personal data does not start without a master key, a tenant key store and a
 [forget ledger](/personal-data/forget-ledger/), each kept apart from the database. The project comes
