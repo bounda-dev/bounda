@@ -92,7 +92,8 @@ export const isCloudflareDefinition: IsCloudflareDefinitionFunction = (
   Reflect.get(value, "name") === "cloudflare";
 
 export interface CloudflareStorageOfFunction {
-  // `laws` judge where the tenant key store and the forget ledger are kept.
+  // `laws` judge where the tenant key store, the forget ledger, the key wrapper and the read models
+  // on another adapter are kept.
   (config: Config, laws: readonly PrivacyLaw[]): CloudflareDefinition;
 }
 
@@ -120,17 +121,33 @@ export const cloudflareStorageOf: CloudflareStorageOfFunction = (config, laws) =
     where: jurisdiction,
     path: "runtime.personalData.tenantKeys",
     source: valueAt(personalData, "tenantKeys"),
-    keeper: "durableObjectTenantKeys",
-    define: "defineTenantKeyStore",
+    fix: keeperFix("durableObjectTenantKeys", "defineTenantKeyStore"),
   });
   checkKeptIn({
     laws,
     where: jurisdiction,
     path: "runtime.personalData.forgetLedger.store",
     source: valueAt(valueAt(personalData, "forgetLedger"), "store"),
-    keeper: "durableObjectForgetLedger",
-    define: "defineForgetLedger",
+    fix: keeperFix("durableObjectForgetLedger", "defineForgetLedger"),
   });
+  checkKeptIn({
+    laws,
+    where: jurisdiction,
+    path: "runtime.personalData.keyWrapper",
+    source: valueAt(personalData, "keyWrapper"),
+    fix: (_, home) =>
+      `declare it through masterKey({ from, location: ${JSON.stringify(home)} }) or defineKeyWrapper(create, { location: ${JSON.stringify(home)} })`,
+  });
+  for (const [name, definition] of Object.entries(config.readModels ?? {})) {
+    if (isCloudflareDefinition(definition)) continue;
+    checkKeptIn({
+      laws,
+      where: jurisdiction,
+      path: `readModels.${name}`,
+      source: definition,
+      fix: (_, home) => `give its ${definition.name}() location: ${JSON.stringify(home)}`,
+    });
+  }
   return storage;
 };
 
@@ -142,24 +159,28 @@ interface CheckKeptInArgs {
   readonly where: DurableObjectJurisdiction | undefined;
   readonly path: string;
   readonly source: unknown;
-  readonly keeper: string;
-  readonly define: string;
+  readonly fix: (source: unknown, home: string) => string;
 }
 
-// The tenant key store and the forget ledger hold wrapped keys and the ids of persons: kept under
-// another legal regime than the tenants' objects, they would be transferred out of it, which each
-// law the app is under must allow. Checked here as well as by `checkLocations`, since the Worker and
-// the keeper start without resolving the configuration.
-const checkKeptIn = ({ laws, where, path, source, keeper, define }: CheckKeptInArgs): void => {
+const keeperFix =
+  (keeper: string, define: string): CheckKeptInArgs["fix"] =>
+  (source, home) =>
+    isKeptInKv(source)
+      ? `use ${keeper}({ storage }), which keeps it in jurisdiction ${JSON.stringify(home)}, or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that`
+      : `use ${keeper}({ storage }), which keeps it in the same jurisdiction, ${keeper}({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through ${define}(create, { location: ${JSON.stringify(home)} })`;
+
+// What is kept under another legal regime than the tenants' objects would be transferred out of it,
+// which each law the app is under must allow. Checked here as well as by `checkLocations`, since the
+// Worker and the keeper start without resolving the configuration, and since every tenant shares it:
+// the object's own check judges under the laws of its tenant alone, and a Worker's walk of every
+// tenant, which knows none, would fail on what the object let pass.
+const checkKeptIn = ({ laws, where, path, source, fix }: CheckKeptInArgs): void => {
   if (source === undefined) return;
   checkPlacement({
     laws,
     path,
     holder: Object(source),
     where,
-    fix: (home) =>
-      isKeptInKv(source)
-        ? `use ${keeper}({ storage }), which keeps it in jurisdiction ${JSON.stringify(home)}, or, as Workers KV holds what it keeps to no jurisdiction, declare location: "global" with the safeguard that allows that`
-        : `use ${keeper}({ storage }), which keeps it in the same jurisdiction, ${keeper}({ storage, jurisdiction, safeguard }) to keep it in another, with the safeguard that one takes, or a store of your own that names where it keeps it, through ${define}(create, { location: ${JSON.stringify(home)} })`,
+    fix: (home) => fix(source, home),
   });
 };

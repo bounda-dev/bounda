@@ -1,8 +1,9 @@
 import { env } from "cloudflare:workers";
-import type { Config } from "@bounda-dev/core/config";
+import { type Config, masterKey } from "@bounda-dev/core/config";
+import { memory } from "@bounda-dev/core/memory";
 import { describe, expect, it } from "vitest";
 import { cloudflare } from "../src/definition.ts";
-import { connect, createWorker, durableObjectTenantKeys, tenantStub } from "../src/index.ts";
+import { connect, createWorker, tenantStub } from "../src/index.ts";
 import { twoLawsRegistry } from "./app.ts";
 
 const config: Config = { storage: cloudflare({ binding: "LAWS_STORE" }) };
@@ -44,20 +45,29 @@ describe("a Durable Object's tenant under fewer laws than the app", () => {
     });
   });
 
-  it("shares its stores with every tenant, which a Worker judges under all the app's laws", () => {
+  it("shares its stores and the master key with every tenant, so a Worker judges them under all the app's laws", () => {
     const storage = cloudflare({ jurisdiction: "eu", binding: "LAWS_STORE" });
-    const tenantKeys = durableObjectTenantKeys({
-      storage,
-      jurisdiction: "us",
-      safeguard: { gdpr: "standard-contractual-clauses" } as never,
-    });
-    const personalData = { tenantKeys, laws: () => ["gdpr"] as const };
-    expect(() =>
+    // What the types refuse: nothing it rests on under the LGPD.
+    const placed = { location: "in", safeguard: { gdpr: "standard-contractual-clauses" } } as never;
+    const started = (config: Omit<Config, "storage">) => () =>
       createWorker({
-        config: { storage, runtime: { personalData } },
+        config: {
+          ...config,
+          storage,
+          runtime: { personalData: { ...config.runtime?.personalData, laws: () => ["gdpr"] } },
+        },
         tenantOf: () => "acme-es",
         registry: twoLawsRegistry,
-      }),
-    ).toThrow(/lgpd/);
+      });
+    const personalData = (kept: NonNullable<NonNullable<Config["runtime"]>["personalData"]>) =>
+      started({ runtime: { personalData: kept } });
+    const store = memory(placed);
+    expect(personalData({ tenantKeys: store })).toThrow(/tenantKeys .*lgpd/);
+    expect(personalData({ forgetLedger: { store } })).toThrow(/forgetLedger\.store .*lgpd/);
+    expect(
+      personalData({ keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY", ...(placed as object) }) }),
+    ).toThrow(/keyWrapper .*lgpd/);
+    expect(started({ readModels: { search: store } })).toThrow(/readModels\.search .*lgpd/);
+    expect(started({ readModels: { search: memory({ location: "de" }) } })).not.toThrow();
   });
 });

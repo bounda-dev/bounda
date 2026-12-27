@@ -54,7 +54,7 @@ The laws of the tenant decide what happens with its data:
 | [Exporting](/personal-data/exporting/#the-laws-it-is-asked-under) | The laws it can be asked under. Another is refused, and the error names those the tenant is under |
 | [Recipients](/personal-data/recipients/#telling-the-person), [a tenant's data](/personal-data/handing-back-a-tenant/) and `app.status()` | What each law says of them |
 | [The record of processing](/personal-data/processing-record/) | Drawn with `--tenant`, or `personalDataInventory({ registry, config, tenant })`. Without a tenant it is the whole app's |
-| [Where a store is kept](/personal-data/transfers/#what-is-refused) | Which places need a safeguard. One given for a law the tenant is not under is ignored |
+| [Where a store is kept](/personal-data/transfers/#what-is-refused) | Which places need a safeguard. One given for a law the tenant is not under is ignored. The types still ask for one [under each law of the app](/personal-data/transfers/#under-several-laws) |
 
 So with the laws above, forgetting a person of `acme-br` erases an invoice kept on
 `basis: { gdpr: "legal-obligation", otherwise: "contract" }`, and forgetting one of `acme-es` keeps it.
@@ -76,8 +76,8 @@ one that erases it.
 ### On Cloudflare
 
 A tenant's object knows its tenant, so its data follows the laws of that tenant as anywhere. A Worker,
-`tenantStub` and a keeper do not know which tenant they serve. So the tenant key store and the forget
-ledger, which every tenant shares, are [judged](/adapters/cloudflare/data-location/#what-else-must-be-there)
+`tenantStub` and a keeper do not know which tenant they serve. So every store the configuration
+names, and the master key, are [judged](/adapters/cloudflare/data-location/#what-else-must-be-there)
 under every law of the app, whatever `runtime.personalData.laws` gives.
 
 ## In the types
@@ -110,3 +110,5 @@ bounda personal-data changes --tenant acme-br --apply
 - The first prints which categories are kept for less and how many persons' data accepting destroys.
 - A law taken by mistake destroys no invoice. Give it back, and nothing waits.
 - `recipientsOf` and a tenant's export tell of a past disclosure under the laws the tenant is under now.
+  Someone forgotten whose data went to a recipient on terms that differed only under the law taken is
+  counted once for each in the `persons` of its `forgottenRecipient`.

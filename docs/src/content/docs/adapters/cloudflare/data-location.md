@@ -66,8 +66,8 @@ The tenant's object when it starts, `createBoundaKeeper` and a `createWorker` gi
 read them there. `boundaNamespace`, `tenantStub` and a `createWorker` without the `registry` take
 them as `laws`, the `laws` that `bounda.personal-data.ts` exports, and judge under the GDPR alone
 without them, as an app without that file is. A tenant [under fewer
-laws](/personal-data/laws-per-tenant/#on-cloudflare) changes nothing for the tenant key store and the forget
-ledger, which are judged under every law of the app.
+laws](/personal-data/laws-per-tenant/#on-cloudflare) changes nothing here: every store
+the configuration names, and the key wrapper, are judged under every law of the app.
 
 | What | How it says where it is |
 | --- | --- |
