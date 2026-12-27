@@ -1,0 +1,36 @@
+name: Pull request attribution
+
+# Only for bounda-dev/bounda-cloudflare-template, whose pull requests are signed by the tool that
+# opens them. In a project made from it this never runs: delete it.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+
+permissions: {}
+
+jobs:
+  remove:
+    if: github.repository == 'bounda-dev/bounda-cloudflare-template' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        run: |
+          body=$(gh api "$PULL_REQUEST" --jq '.body // ""')
+          cleaned=$(perl -0pe '
+            s{^(?:
+              _?(?:🤖\ )?Generated\ (?:by|with)\ \[Claude\ Code\]\([^)]*\)_?
+              | _?Requested\ by\ .*\]\(https://claude\.ai/[^)]*\)_?
+              | Co-Authored-By:\ Claude\b.*
+              | (?:Claude-Session:\ )?https://claude\.ai/code/\S+
+            )[\ \t\r]*(?:\n|\z)}{}gimx
+            and s{\s*(?:^---\s*)?\z}{}m
+          ' <<< "$body")
+          if [ "$cleaned" != "$body" ]; then
+            gh api -X PATCH "$PULL_REQUEST" -f body="$cleaned" --silent
+          fi
