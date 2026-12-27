@@ -102,6 +102,29 @@ describe("opening what a reseal moves while its move waits", () => {
     expect(open.held()).toBe(false);
   });
 
+  it.each([
+    ["it stays in its category, accepted elsewhere since", "invoices"],
+    ["it is not told where its field goes", undefined],
+  ] as const)("opens a value of a field when %s", async (_when, into) => {
+    const { open, sealed, key } = await holding(["contact"]);
+    expect(await open.open(sealed, at, into, "address")).toEqual({ value: "1 Main St", key });
+    expect(open.held()).toBe(false);
+  });
+
+  it("leaves nothing for later of a value no key opens", async () => {
+    const { sealed } = await holding(["invoices"]);
+    const holds = createHoldingOpen({
+      transaction: {
+        acceptedDeclaration: { get: async () => declared(["invoices"]), put: async () => {} },
+      },
+      categories: marking,
+      open: async () => null,
+      owner: () => FIELD.slice(0, FIELD.lastIndexOf(":")),
+    });
+    expect(await holds.open(sealed, at, "contact", "address")).toBeNull();
+    expect(holds.held()).toBe(false);
+  });
+
   it("keeps the earliest of what was left", () => {
     expect(addHeld(null, null)).toBeNull();
     expect(addHeld({ position: 3, at: 5 }, null)).toEqual({ position: 3, at: 5 });
@@ -206,6 +229,14 @@ describe("what a value was sealed under before", () => {
       acceptedAt: null,
       ruleOf,
     });
+  });
+
+  it("names no field, nor what its moves made of it, for a value of several", async () => {
+    const { of } = sealedIn("event:customer.Ordered");
+    const split = { names: ["address"], written: AT };
+    const before = await of({ field: "address", category: "contact", from: ["f-1"], split });
+    expect(before).not.toHaveProperty("field");
+    expect(before).not.toHaveProperty("made");
   });
 
   it("tells a move taken in from the ledger", async () => {
