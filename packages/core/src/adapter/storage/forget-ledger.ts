@@ -173,6 +173,21 @@ export interface ForgetLedgerEntry {
    * forgotten again whatever restricts the person.
    */
   readonly waitsForLift?: true;
+  /**
+   * What the forgetting did, as its event says, which a restored copy does again whatever the
+   * declaration says by then. Absent from an intention, whose commit brings it, and from an entry
+   * of a Bounda that did not record it, which is judged by the rules the database had accepted.
+   */
+  readonly outcome?: LedgerOutcome;
+}
+
+/**
+ * The categories a forgetting forgot, and those of which something is still kept after it, under
+ * an exemption. One in both was forgotten but for what an earlier forgetting had kept of it.
+ */
+export interface LedgerOutcome {
+  readonly forgotten: readonly string[];
+  readonly retained: readonly string[];
 }
 
 /**
@@ -316,7 +331,8 @@ export interface ForgetLedger {
    * appended committed, in this call or before, reads committed from then on, whatever is appended
    * after, and an intention turned committed so takes the `restriction` of the entry that turned
    * it, when that names one: a restriction commits naming every lift announced it called off,
-   * which its intention could not know of one announced since. Nothing else of an entry appended
+   * which its intention could not know of one announced since. It takes the `outcome` of that entry
+   * too. Nothing else of an entry appended
    * again changes. The ledger lands every write this call takes past `options.landedAfter`.
    */
   append(entries: readonly ForgetLedgerEntry[], options?: AppendForgetLedgerOptions): Promise<void>;

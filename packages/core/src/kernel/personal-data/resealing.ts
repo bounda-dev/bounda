@@ -56,7 +56,7 @@ import {
   redactedFeeds,
   undeclaredIn,
 } from "./older-shapes.ts";
-import { pastItsDays, withinItsDays } from "./past-its-days.ts";
+import { type PastItsDaysArgs, pastItsDays, withinItsDays } from "./past-its-days.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
@@ -254,10 +254,10 @@ export interface SealedBefore {
    */
   readonly rule?: AcceptedCategory;
   /**
-   * What the database accepted of each category, by which a value whose keys were past their days
+   * What the database held each category to at a time, by which a value whose keys were past their days
    * where they are is told without a read. Left out where nothing says, as then none is.
    */
-  readonly ruleOf?: (category: string) => AcceptedCategory | undefined;
+  readonly ruleOf?: PastItsDaysArgs["ruleOf"];
   /**
    * For a value that gives another field too, and so was sealed for one of them alone: where this
    * field had it at a time, by the category of its key, with what was accepted of that one. What a

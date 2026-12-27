@@ -22,6 +22,7 @@ import {
   acceptedFieldOf,
   type CreateDeclarationAcceptanceArgs,
   categoryAt,
+  categoryRuleAt,
   clearAt,
   createDeclarationAcceptance,
   fieldPlace,
@@ -240,9 +241,9 @@ describe("accepting it", () => {
     };
     const acceptance = at(declaring(), { ...database, ledger });
     expect(await acceptance.accept(() => told.push("changing"))).toHaveLength(1);
-    expect(told).toEqual(["changing", "mark", "mark", "mark", "mark"]);
+    expect(told).toEqual(["changing", ...Array(5).fill("mark")]);
     expect(await acceptance.accept(() => told.push("changing"))).toEqual([]);
-    expect(told).toHaveLength(5);
+    expect(told).toHaveLength(6);
   });
 
   it("accepts nothing when the ledger does not take it", async () => {
@@ -550,8 +551,50 @@ describe("what the forget ledger holds of it", () => {
     ]);
   });
 
+  it("gives back to a copy every rule a category had since, whoever accepted it", async () => {
+    const database = await opened();
+    await at(SHORT, database).settle();
+    const restoreFirst = await copyOf(database);
+    await at(BY_LAW, database, days(1)).settle();
+    await at(SHORT, database, days(2)).accept();
+    const { categories } = (await database.storage.acceptedDeclaration.get()) ?? {};
+    const retentions = [
+      { retention: { months: 0, ms: 30 * 86_400_000 }, acceptedAt: START },
+      { retention: { months: 72, ms: 0 }, acceptedAt: days(1).now },
+    ];
+    expect(categories?.orders).toMatchObject({ acceptedAt: days(2).now, before: retentions });
+    await restoreFirst();
+    await at(SHORT, database, days(3)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.categories.orders).toEqual(
+      categories?.orders,
+    );
+  });
+
+  it("keeps the rule only the copy knows of beside those the ledger holds", async () => {
+    const database = await opened();
+    await at(BY_LAW, database, days(1)).settle();
+    await database.storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({
+        categories: {
+          orders: {
+            retention: { months: 12, ms: 0 },
+            survivesRequest: false,
+            survivesObjection: false,
+            survivesTenant: false,
+            acceptedAt: START,
+          },
+        },
+      }),
+    );
+    await at(BY_LAW, database, days(2)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.categories.orders).toMatchObject({
+      acceptedAt: days(1).now,
+      before: [{ retention: { months: 12, ms: 0 }, acceptedAt: START }],
+    });
+  });
+
   // The raise after which the ledger takes no more of an acceptance.
-  it.each([1, 2, 3, 4, 5])(
+  it.each([1, 2, 3, 4, 5, 6, 7])(
     "holds an acceptance whole or not at all, failing at its raise %s, though a later change takes its time",
     async (failing) => {
       const database = await opened();
@@ -569,12 +612,12 @@ describe("what the forget ledger holds of it", () => {
       };
       const restore = await copyOf(database);
       const accepting = at(narrow, { ...database, ledger }, days(1));
-      if (failing === 5) await accepting.accept();
+      if (failing === 7) await accepting.accept();
       else {
         await expect(accepting.accept()).rejects.toBeInstanceOf(ForgetLedgerUnavailableError);
       }
-      expect(raised).toBe(Math.min(failing, 4));
-      if (failing === 5) return;
+      expect(raised).toBe(Math.min(failing, 6));
+      if (failing === 7) return;
       // A change accepted at the same time, and a copy from before it.
       await at(declaring({ app: "6y", name: "other" }), database, days(1)).settle();
       for (const back of [restore, restoreFirst]) {
@@ -855,6 +898,38 @@ describe("keepingOf", () => {
     const app = await keepingOf(storage, declaring({ app: "30d" }));
     expect(app.endOf(DEFAULT_PERSONAL_CATEGORY, start)).toBe(Number.POSITIVE_INFINITY);
     expect(app.startOf(DEFAULT_PERSONAL_CATEGORY, start)).toBeNull();
+  });
+});
+
+describe("a category that had other rules before", () => {
+  const rule = { survivesObjection: false, survivesTenant: false };
+  const kept = { ...rule, retention: null, survivesRequest: true, acceptedAt: days(3).now };
+  const before = [
+    { ...rule, retention: { months: 0, ms: 1 }, survivesRequest: false, acceptedAt: days(1).now },
+    { ...rule, retention: { months: 1, ms: 0 }, survivesRequest: false, acceptedAt: days(2).now },
+  ];
+
+  it("was held, at a time, to the last accepted by then, and to the first before any", () => {
+    const category = { ...kept, before };
+    expect(categoryRuleAt(category, days(4).now)).toBe(category);
+    expect(categoryRuleAt(category, days(3).now)).toBe(category);
+    expect(categoryRuleAt(category, days(2.5).now)).toBe(before[1]);
+    expect(categoryRuleAt(category, days(1).now)).toBe(before[0]);
+    expect(categoryRuleAt(category, START)).toBe(before[0]);
+    expect(categoryRuleAt(kept, START)).toBe(kept);
+  });
+
+  it("keeps for a forgetting what it kept when that was asked for, whatever the code declares", async () => {
+    const database = await opened();
+    await database.storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({ categories: { orders: { ...kept, before } } }),
+    );
+    const byLaw = declaring({ basis: "legal-obligation", retention: "6y" });
+    const keeps = async (asked?: string) =>
+      (await keepingOf(database.storage, byLaw, asked)).keeps("orders", "requested");
+    expect(await keeps(days(2).now)).toBe(false);
+    expect(await keeps(days(3).now)).toBe(true);
+    expect(await keeps()).toBe(true);
   });
 });
 

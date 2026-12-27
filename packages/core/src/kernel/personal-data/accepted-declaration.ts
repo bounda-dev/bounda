@@ -5,8 +5,10 @@ import type {
   AcceptedDeclaration,
   AcceptedField,
   AcceptedFieldPlace,
+  AcceptedRule,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { LedgerOutcome } from "../../adapter/storage/forget-ledger.ts";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { fenceError, isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -49,7 +51,7 @@ import {
 import type { EndsKeptFunction } from "./intention.ts";
 import type { NewKeys } from "./new-keys.ts";
 
-type CategoryRule = Omit<AcceptedCategory, "acceptedAt">;
+type CategoryRule = Omit<AcceptedRule, "acceptedAt">;
 
 const ruleOf = ({ retention, survives }: PersonalCategory): CategoryRule => ({
   // Whole, as the forget ledger keeps it: `"1.1d"` is no whole number of milliseconds.
@@ -100,10 +102,43 @@ export interface KeepingOfFunction {
   (
     stores: Pick<StorageTransaction, "acceptedDeclaration">,
     categories: PersonalCategories,
-    // When a forgetting applied again was asked for: a field's values count where they were then.
+    // When a forgetting applied again was asked for: a field's values count where they were then,
+    // and a category keeps what it kept then, whatever the code declares of it now.
     asked?: string,
+    // Whether the database is known to have destroyed it then; what may never have been waits for
+    // what keeps it now too.
+    done?: boolean,
   ): Promise<Keeping>;
 }
+
+export interface CategoryRuleAtFunction {
+  (category: AcceptedCategory, asked: string): AcceptedRule;
+}
+
+// The rule the database held the category to at `asked`. Nothing says what held it before the first
+// one recorded, so that one counts.
+export const categoryRuleAt: CategoryRuleAtFunction = (category, asked) => {
+  if (category.acceptedAt <= asked) return category;
+  const before = category.before ?? [];
+  return before.findLast(({ acceptedAt }) => acceptedAt <= asked) ?? before[0] ?? category;
+};
+
+// The category once `next` takes the place of what was known of it, which may be a copy's: every
+// rule either had, by when it was accepted.
+const ruledBy = (next: AcceptedCategory, known: AcceptedCategory | undefined): AcceptedCategory => {
+  const rules = new Map(
+    [known, next].flatMap((category) => {
+      if (category === undefined) return [];
+      const { before = [], ...rule } = category;
+      return [...before, rule].map((each): [string, AcceptedRule] => [each.acceptedAt, each]);
+    }),
+  );
+  const { before: _, ...rule } = next;
+  const before = [...rules.values()]
+    .filter(({ acceptedAt }) => acceptedAt < next.acceptedAt)
+    .sort((one, other) => codePointOrder(one.acceptedAt, other.acceptedAt));
+  return before.length === 0 ? rule : { ...rule, before };
+};
 
 export interface FieldPlaceFunction {
   (field: AcceptedField, asked?: string): AcceptedFieldPlace;
@@ -419,16 +454,24 @@ export interface KeepingUnderFunction {
     declaration: AcceptedDeclaration | null,
     categories: PersonalCategories,
     asked?: string,
+    done?: boolean,
   ): Keeping;
 }
 
-export const keepingUnder: KeepingUnderFunction = (declaration, categories, asked) => {
+export const keepingUnder: KeepingUnderFunction = (declaration, categories, asked, done = true) => {
   const accepted = new Map(Object.entries(declaration?.categories ?? {}));
   const links = linksOf(declaration, categories, asked);
-  const ownRulesOf = (name: string): readonly CategoryRule[] =>
-    [categories.of(name)]
-      .flatMap((category) => (category === undefined ? [] : [ruleOf(category)]))
-      .concat(accepted.get(name) ?? []);
+  const ownRulesOf = (name: string): readonly CategoryRule[] => {
+    const known = accepted.get(name);
+    const then = asked !== undefined && known !== undefined ? [categoryRuleAt(known, asked)] : [];
+    if (then.length > 0 && done) return then;
+    const category = categories.of(name);
+    return [
+      ...then,
+      ...(category === undefined ? [] : [ruleOf(category)]),
+      ...(known ? [known] : []),
+    ];
+  };
   const rulesOf = (name: string): readonly CategoryRule[] => [
     ...ownRulesOf(name),
     ...[...(links.get(name) ?? [])].flatMap(ownRulesOf),
@@ -441,11 +484,11 @@ export const keepingUnder: KeepingUnderFunction = (declaration, categories, aske
     keeps,
     ends: (reason) => (name) => {
       const category = categories.of(name);
+      // No law tells a request from an objection where none can be made, so a rule that did was of a
+      // category one reached, whatever its basis is now.
+      const reached = category?.objectable || (asked !== undefined && keeps(name, "requested"));
       return (
-        reason === "objection" &&
-        category !== undefined &&
-        category.objectable &&
-        !keeps(name, reason)
+        reason === "objection" && category !== undefined && reached === true && !keeps(name, reason)
       );
     },
     survivesTenant: (name) => rulesOf(name).some((rule) => rule.survivesTenant),
@@ -472,8 +515,46 @@ export const keepingUnder: KeepingUnderFunction = (declaration, categories, aske
   };
 };
 
-export const keepingOf: KeepingOfFunction = async ({ acceptedDeclaration }, categories, asked) =>
-  keepingUnder(await acceptedDeclaration.get(), categories, asked);
+export const keepingOf: KeepingOfFunction = async (
+  { acceptedDeclaration },
+  categories,
+  asked,
+  done,
+) => keepingUnder(await acceptedDeclaration.get(), categories, asked, done);
+
+export interface KeepingAgainFunction {
+  (
+    stores: Pick<StorageTransaction, "acceptedDeclaration">,
+    categories: PersonalCategories,
+    entry: {
+      readonly forgottenAt?: string;
+      readonly reason?: PersonalDataForgottenReason;
+      readonly categories?: readonly string[] | null | undefined;
+      readonly committed?: false | undefined;
+      readonly outcome?: LedgerOutcome | undefined;
+    },
+  ): Promise<Keeping>;
+}
+
+// What a forgetting applied again keeps: what it kept, where its entry says so, else what the rules
+// of then would, and those of now too while it may not have happened.
+export const keepingAgain: KeepingAgainFunction = async (
+  stores,
+  categories,
+  { forgottenAt, reason, categories: asked = null, committed, outcome },
+) => {
+  // One of what a retention found due names the keys it destroyed, and keeps nothing.
+  const byKeys = reason === "retention" && asked !== null;
+  const done = byKeys ? committed !== false : outcome !== undefined;
+  const keeping = await keepingOf(stores, categories, forgottenAt, done);
+  if (outcome === undefined || byKeys) return keeping;
+  const { forgotten, retained } = outcome;
+  return {
+    ...keeping,
+    keeps: (name) => retained.includes(name) && !forgotten.includes(name),
+    ends: (why) => (name) => why === "objection" && !retained.includes(name),
+  };
+};
 
 export interface DeclaredKeepingFunction {
   (categories: PersonalCategories): Keeping;
@@ -575,6 +656,17 @@ export const acceptedOf: AcceptedRuleFunction = (declaration, name) =>
   declaration !== null && Object.hasOwn(declaration.categories, name)
     ? declaration.categories[name]
     : undefined;
+
+export interface RulesOverFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+  ): (category: string, at: string) => AcceptedRule | undefined;
+}
+
+export const rulesOver: RulesOverFunction = (declaration) => (name, at) => {
+  const category = acceptedOf(declaration, name);
+  return category === undefined ? undefined : categoryRuleAt(category, at);
+};
 
 export interface KindsEverInFunction {
   (kinds: AcceptedDeclaration["kinds"], category: string): readonly string[];
@@ -1151,10 +1243,16 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     storage.transact(async (transaction) => {
       const accepted = (await transaction.acceptedDeclaration.get()) ?? { categories: {} };
       const replaced = await next(transaction, accepted);
+      const rules = Object.fromEntries(
+        Object.entries(replaced.categories).map(([name, rule]) => [
+          name,
+          ruledBy(rule, acceptedOf(accepted, name)),
+        ]),
+      );
       const moved = Object.keys(replaced.fields).length > 0;
       const taken: AcceptedDeclaration = {
         ...accepted,
-        categories: { ...accepted.categories, ...replaced.categories },
+        categories: { ...accepted.categories, ...rules },
         ...(moved ? { fields: { ...accepted.fields, ...replaced.fields } } : {}),
       };
       const laws = lawsOver(taken);
@@ -1332,7 +1430,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               ? rule
               : widest(known, rule);
           if (known === undefined || !sameRule(known, settled)) {
-            replaced.set(name, { ...settled, acceptedAt });
+            replaced.set(name, ruledBy({ ...settled, acceptedAt }, known));
           }
         }
         // A field's values stay in a category that keeps more than the one the code marks it in,
@@ -1521,11 +1619,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
       const accepting = declared.filter(({ name }) => waiting.has(name));
       const moving = [...new Set(moves.flatMap(({ ids }) => ids))];
       const at = Math.max(clock.now().getTime(), latestOf(listed) + 1, held.latest + 1);
-      const acceptingAt = (time: number): Readonly<Record<string, AcceptedCategory>> =>
+      const acceptingAt = (
+        from: AcceptedDeclaration,
+        time: number,
+      ): Readonly<Record<string, AcceptedCategory>> =>
         Object.fromEntries(
           accepting.map(({ name, rule }) => [
             name,
-            { ...rule, acceptedAt: new Date(time).toISOString() },
+            ruledBy({ ...rule, acceptedAt: new Date(time).toISOString() }, acceptedOf(from, name)),
           ]),
         );
       const movingAt = (
@@ -1565,7 +1666,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           held.record(
             {
               ...listed,
-              categories: { ...listed.categories, ...acceptingAt(at) },
+              categories: { ...listed.categories, ...acceptingAt(listed, at) },
               fields: { ...listed.fields, ...movingAt(listed, at) },
             },
             () => {
@@ -1597,7 +1698,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const latest = latestOf(accepted);
           const unchanged = latest === latestOf(listed);
           const time = unchanged ? at : Math.max(latest, at) + 1;
-          const rules = acceptingAt(time);
+          const rules = acceptingAt(accepted, time);
           const placed = movingAt(accepted, time);
           return {
             categories: Object.fromEntries(

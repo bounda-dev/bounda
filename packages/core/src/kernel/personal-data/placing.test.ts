@@ -14,12 +14,18 @@ import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { withReadGuard } from "../aggregate/upcasting.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
-import { createTestSealer, newStoredKey, openedKey, testWrapping } from "../test-support.ts";
+import {
+  createTestSealer,
+  NEVER_DUE,
+  newStoredKey,
+  openedKey,
+  testWrapping,
+} from "../test-support.ts";
 import { BACKFILL_PREFIX } from "./backfill.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { commandPlaces, eventPlaces } from "./places.ts";
 import { createValuePlacing } from "./placing.ts";
-import { NEVER_DUE } from "./reconciliation.ts";
+
 import { NO_STORED_MARKS } from "./stored-marks.ts";
 
 const day = (count: number): string =>

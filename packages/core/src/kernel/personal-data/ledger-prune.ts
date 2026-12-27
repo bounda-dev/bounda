@@ -93,7 +93,7 @@ import { redactionSeals } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
-import { appRetentionDue } from "./retention.ts";
+import { retentionDueOf } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 import { openTenantKeyStore } from "./tenant-key-source.ts";
 
@@ -330,7 +330,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
   if (restriction !== undefined) return restrictionDue(storage, { ...entry, restriction });
   // Only the newer code that declares the category can tell whether it holds the forgetting.
   if (entry.categories?.some((category) => rules.categories.ahead(category))) return true;
-  const retentionDue = appRetentionDue({
+  const retentionDue = retentionDueOf({
     categories: rules.categories,
     batchSize: rules.batchSize,
   });

@@ -59,6 +59,7 @@ import {
   failurePlaces,
   letterPlaces,
 } from "./personal-data/places.ts";
+import type { RetentionDueFunction } from "./personal-data/reconciliation.ts";
 import { marksFingerprint, openSealedWith, resealElsewhere } from "./personal-data/resealing.ts";
 import type { FieldPlaces, SealedAt, SealedPlace } from "./personal-data/sealed-place.ts";
 import { marksSetFingerprint, withStoredMarks } from "./personal-data/stored-marks.ts";
@@ -1266,3 +1267,6 @@ export const underAsWritten: UnderFunction = (module, laws) => {
   bringLaws(declared, laws);
   return declared;
 };
+
+// The retention of an app that forgot nobody by it.
+export const NEVER_DUE: RetentionDueFunction = async () => false;

@@ -87,6 +87,7 @@ import type {
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
   LedgerEntryAhead,
+  LedgerOutcome,
   LedgerReached,
   LedgerRedaction,
   LedgerRestriction,
@@ -731,6 +732,7 @@ describe("defineConfig", () => {
       readonly appliedAgain?: ForgetLedgerAppliedAgain;
       readonly endedMoves?: readonly EndedMove[];
       readonly waitsForLift?: true;
+      readonly outcome?: LedgerOutcome;
     }>();
     // A record of a hand application, or a copy carried, names the entry it stands for by where it
     // sits in a ledger, and whether the ledger read it committed.
@@ -753,6 +755,10 @@ describe("defineConfig", () => {
       readonly type: string | null;
     }>();
     expectTypeOf(ledgerEntryAheadOf).toEqualTypeOf<(entry: object) => LedgerEntryAhead | null>();
+    expectTypeOf<LedgerOutcome>().toEqualTypeOf<{
+      readonly forgotten: readonly string[];
+      readonly retained: readonly string[];
+    }>();
     expectTypeOf<LedgerReached>().toEqualTypeOf<{
       readonly position: number;
       readonly generation: number;

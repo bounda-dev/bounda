@@ -1,4 +1,4 @@
-import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
+import type { AcceptedRule } from "../../adapter/storage/accepted-declaration-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -14,7 +14,8 @@ export interface PastItsDaysArgs {
   readonly held: readonly HeldPersonalKey[];
   // When the database accepted its field in another.
   readonly acceptedAt: string;
-  readonly ruleOf: (category: string) => AcceptedCategory | undefined;
+  // What the database held the category to at a time.
+  readonly ruleOf: (category: string, at: string) => AcceptedRule | undefined;
 }
 
 export interface PastItsDaysFunction {
@@ -22,8 +23,8 @@ export interface PastItsDaysFunction {
 }
 
 // Whether every key was past its days when the database accepted the field elsewhere, as the
-// retention judges them then: that time, not the one a walk comes at, decides, in the database and
-// in a copy of it alike. A category accepted again since tells nothing of then.
+// retention judges them then: that time and the rule of then, not those a walk comes at, decide, in
+// the database and in a copy of it alike. A category first accepted since tells nothing.
 export const pastItsDays: PastItsDaysFunction = async ({
   stores,
   due,
@@ -34,7 +35,7 @@ export const pastItsDays: PastItsDaysFunction = async ({
 }) => {
   const at = Date.parse(acceptedAt);
   const ended = held.every(({ category, lastActiveAt }) => {
-    const rule = ruleOf(category);
+    const rule = ruleOf(category, acceptedAt);
     return (
       rule !== undefined &&
       rule.retention !== null &&
@@ -55,11 +56,11 @@ export const pastItsDays: PastItsDaysFunction = async ({
   );
 };
 
-// Whether they surely were not. A category accepted again since tells nothing of then either, nor
+// Whether they surely were not. A category first accepted since tells nothing of then either, nor
 // does a key whose activity since hides what there was by then.
 export const withinItsDays: PastItsDaysFunction = async (args) =>
   args.held.every(({ category, lastActiveAt }) => {
-    const rule = args.ruleOf(category);
+    const rule = args.ruleOf(category, args.acceptedAt);
     return (
       rule !== undefined &&
       rule.acceptedAt <= args.acceptedAt &&

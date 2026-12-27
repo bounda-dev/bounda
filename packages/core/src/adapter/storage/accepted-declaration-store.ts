@@ -1,9 +1,9 @@
 import type { Retention } from "../../contracts/duration.ts";
 
 /**
- * What decides when the data of a category is destroyed, as the database accepted it.
+ * What decides when the data of a category is destroyed, as the database accepted it at a time.
  */
-export interface AcceptedCategory {
+export interface AcceptedRule {
   /**
    * How long it is kept past the person's last activity, `null` without end.
    */
@@ -24,6 +24,18 @@ export interface AcceptedCategory {
    * When the database took this in, as an ISO timestamp.
    */
   readonly acceptedAt: string;
+}
+
+/**
+ * What decides when the data of a category is destroyed now, and what decided it before.
+ */
+export interface AcceptedCategory extends AcceptedRule {
+  /**
+   * Every rule before this one, oldest first: what a forgetting applied again to a restored copy
+   * destroyed, and what a move ended, is judged by the rule of then. Left out of a category that
+   * never had another.
+   */
+  readonly before?: readonly AcceptedRule[];
 }
 
 /**

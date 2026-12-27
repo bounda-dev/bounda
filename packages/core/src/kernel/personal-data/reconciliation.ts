@@ -5,6 +5,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerLanding,
   LandedForgetLedgerEntry,
+  LedgerOutcome,
   LedgerReached,
 } from "../../adapter/storage/forget-ledger.ts";
 import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
@@ -33,7 +34,7 @@ import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
-import { type Keeping, keepingOf } from "./accepted-declaration.ts";
+import { type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { lastActivity } from "./activity.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
@@ -177,6 +178,12 @@ export interface ForgetAgainEntry {
    * forgotten again while a restriction keeps what it asked for.
    */
   readonly waitsForLift?: true;
+  /**
+   * What the forgetting did, which is done again whatever the declaration says by now: the
+   * categories it forgot, and those it left something kept of. Left out, it is judged by the rules
+   * the database had accepted by then, and in doubt keeps the data.
+   */
+  readonly outcome?: LedgerOutcome;
 }
 
 /**
@@ -195,10 +202,10 @@ export interface RetentionDueFunction {
     keys: readonly HeldPersonalKey[] | null,
     // When the forgetting was asked for, by which a field that moved since counts.
     asked?: string,
+    // Whether the forgetting is known to have committed.
+    done?: boolean,
   ): Promise<boolean>;
 }
-
-export const NEVER_DUE: RetentionDueFunction = async () => false;
 
 export interface ForgetAgainArgs {
   readonly storage: Pick<
@@ -420,7 +427,8 @@ export const dueKeysOf: DueKeysOfFunction =
   async (stores) => {
     const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
-    const keeping = await keepingOf(stores, categories, asked);
+    const keeping = await keepingAgain(stores, categories, asked === undefined ? {} : entry);
+    const done = entry.committed !== false;
     const coverage = coverageOf(entry, categories, keeping);
     if (coverage === null) return null;
     if (eventId !== undefined) {
@@ -449,15 +457,16 @@ export const dueKeysOf: DueKeysOfFunction =
       if (scope.kind === "keys") {
         return keptEnded({ stores, keeping, personId, keys, at: judgedAt.getTime() });
       }
-      if (scope.kind === "whole") return retentionDue(stores, personId, judgedAt, null, asked);
-      if (await retentionDue(stores, personId, judgedAt, keys, asked)) return true;
+      if (scope.kind === "whole")
+        return retentionDue(stores, personId, judgedAt, null, asked, done);
+      if (await retentionDue(stores, personId, judgedAt, keys, asked, done)) return true;
       if (asked === undefined) return false;
       // A copy from before its retention recorded what it holds: the events tell the last activity.
       const { persons, eventStore } = stores;
       const last = await lastActivity({ persons, eventStore, person: personId, batchSize });
       if (last === null) return false;
       const told = keys.map((key) => ({ ...key, retainedSince: asked, lastActiveAt: last }));
-      return retentionDue(stores, personId, judgedAt, told, asked);
+      return retentionDue(stores, personId, judgedAt, told, asked, done);
     };
     if (covered.length > 0) {
       return reason !== "retention" || (await isDue(covered)) ? covered : null;
@@ -602,6 +611,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
       reason,
       ...(endedMoves === undefined ? {} : { endedMoves }),
       ...actedBy(by),
+      ...(entry.outcome === undefined ? {} : { outcome: entry.outcome }),
       ...(entry.waitsForLift === undefined ? {} : { waitsForLift: entry.waitsForLift }),
     };
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
@@ -637,6 +647,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
         ...(fingerprints === undefined ? {} : { fingerprints }),
         endedMoves: untold,
         ...actedBy(by),
+        ...(entry.outcome === undefined ? {} : { outcome: entry.outcome }),
         ...(entry.waitsForLift === undefined ? {} : { waitsForLift: entry.waitsForLift }),
       });
     } catch (error) {
@@ -657,7 +668,16 @@ export const forgetAgain: ForgetAgainFunction = async ({
   // meanwhile, as `forget` does.
   for (;;) {
     const intention: ForgetIntention = complete
-      ? { eventId, forgottenAt, reason, fingerprints, endedMoves }
+      ? {
+          eventId,
+          forgottenAt,
+          reason,
+          fingerprints,
+          endedMoves,
+          categories: asked,
+          committed: entry.committed,
+          outcome: entry.outcome,
+        }
       : await intentions.intend({
           personId,
           reason: reason ?? "requested",
@@ -677,7 +697,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
         if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
-          const then = await keepingOf(transaction, categories, forgottenAt);
+          const then = await keepingAgain(transaction, categories, entry);
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,

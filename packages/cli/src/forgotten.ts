@@ -10,7 +10,7 @@ import {
 } from "@bounda-dev/core";
 import { endedMovesOf, type ForgetLedgerEntry, forgottenReasonOf } from "@bounda-dev/core/adapter";
 import { InvalidArgumentError } from "commander";
-import { checkKnownLine } from "./ledger-entries.ts";
+import { checkKnownLine, isOutcome } from "./ledger-entries.ts";
 
 const PAGE = 1_000;
 const POSITION = /^\d+$/;
@@ -102,6 +102,10 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
       }
       const reason = fieldOf(event.payload, "reason");
       const fingerprints = fieldOf(event.payload, "fingerprints");
+      const outcome = {
+        forgotten: fieldOf(event.payload, "categories"),
+        retained: fieldOf(event.payload, "retained"),
+      };
       lines.push({
         personId: event.aggregateId,
         eventId: event.id,
@@ -110,6 +114,7 @@ export const readForgotten: ReadForgottenFunction = async ({ events, since }) =>
         reason: forgottenReasonOf(reason),
         ...(isTextList(fingerprints) ? { fingerprints } : {}),
         ...(event.metadata.actor === undefined ? {} : { actor: event.metadata.actor }),
+        ...(isOutcome(outcome) ? { outcome } : {}),
       });
     }
     const last = page.at(-1);
@@ -148,6 +153,7 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
   const fingerprints = fieldOf(parsed, "fingerprints");
   const categories = fieldOf(parsed, "categories");
   const actor = fieldOf(parsed, "actor");
+  const outcome = fieldOf(parsed, "outcome");
   const named = fieldOf(parsed, "endedMoves");
   const endedMoves = endedMovesOf(named);
   if (
@@ -158,10 +164,11 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
     (fingerprints !== undefined && !isTextList(fingerprints)) ||
     (categories !== undefined && categories !== null && !isTextList(categories)) ||
     (actor !== undefined && typeof actor !== "string") ||
-    (named !== undefined && endedMoves === null)
+    (named !== undefined && endedMoves === null) ||
+    (outcome !== undefined && !isOutcome(outcome))
   ) {
     throw new Error(
-      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, and "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids`,
+      `line ${number} needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, and "outcome" only as "forgotten" and "retained", lists of strings`,
     );
   }
   return {
@@ -173,6 +180,9 @@ const entryOf = (line: string, number: number): ForgetAgainEntry => {
     ...(categories === undefined ? {} : { categories }),
     ...(actor === undefined ? {} : { actor }),
     ...(endedMoves === null ? {} : { endedMoves }),
+    ...(outcome === undefined
+      ? {}
+      : { outcome: { forgotten: outcome.forgotten, retained: outcome.retained } }),
   };
 };
 

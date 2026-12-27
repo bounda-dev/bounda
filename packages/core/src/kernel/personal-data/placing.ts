@@ -21,6 +21,7 @@ import {
   keepingUnder,
   keepsAsMuch,
   leftWaiting,
+  rulesOver,
   waitingMovesOf,
   walkedPast,
 } from "./accepted-declaration.ts";
@@ -307,7 +308,7 @@ const endedElsewhere = async ({
         person,
         held: [{ ...key, category }],
         acceptedAt,
-        ruleOf: (name) => acceptedOf(declaration, name),
+        ruleOf: rulesOver(declaration),
       });
       if (judged) past.add(id(key.key.fingerprint, move));
     }
@@ -740,7 +741,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           person,
           held: [{ ...kept, category }],
           acceptedAt: next.acceptedAt,
-          ruleOf: (name) => acceptedOf(declaration, name),
+          ruleOf: rulesOver(declaration),
         });
         if (past) return true;
         if (walkedPast(next, position, schemaVersion)) category = markedIn(next) ?? category;

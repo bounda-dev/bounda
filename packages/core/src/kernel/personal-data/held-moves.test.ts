@@ -197,8 +197,8 @@ describe("what a value was sealed under before", () => {
       rule: declared(null).categories.invoices,
       ruleOf,
     });
-    expect(note?.ruleOf?.("invoices")).toEqual(declared(null).categories.invoices);
-    expect(note?.ruleOf?.("nowhere")).toBeUndefined();
+    expect(note?.ruleOf?.("invoices", AT)).toEqual(declared(null).categories.invoices);
+    expect(note?.ruleOf?.("nowhere", AT)).toBeUndefined();
     expect(reads()).toBe(1);
     expect(await sealedIn(null).of(address)).toEqual({
       record: "e-1",

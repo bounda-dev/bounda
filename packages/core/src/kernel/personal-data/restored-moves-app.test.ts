@@ -570,18 +570,13 @@ describe("a copy from before the moves the database made since, on SQLite (node:
       },
     );
 
-    it("keeps what the days of that category, longer since, would not end now", async () => {
+    it("ends what the days of that category ended, though longer since", async () => {
       const { live, copy } = await ended("offers", {
         fields: { address: "census" },
         as: { offers: "archive" },
       });
       expect(live).toMatchObject({ address: null, read: false });
-      expect(copy).toEqual({
-        address: "census",
-        scheduled: ["census"],
-        letters: ["census"],
-        read: true,
-      });
+      expect(copy).toEqual(live);
     });
   });
 

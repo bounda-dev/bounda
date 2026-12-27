@@ -4,12 +4,13 @@ import type {
   AcceptedDeclaration,
   AcceptedField,
   AcceptedFieldPlace,
+  AcceptedRule,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { placesOf } from "./field-moves.ts";
 
-type Rule = Omit<AcceptedCategory, "acceptedAt">;
+type Rule = Omit<AcceptedRule, "acceptedAt">;
 
 // What a forget ledger holds of the declarations the database accepted, in marks, whose values are
 // numbers. Each change is kept whole, every category's rule under the change's time, so the latest
@@ -18,6 +19,9 @@ type Rule = Omit<AcceptedCategory, "acceptedAt">;
 const CHANGES = "personal-data:declaration";
 const begunAt = (at: number): string => `${CHANGES}:${at}`;
 const ruleAt = (at: number, category: string): string => `${CHANGES}:${at}:${category}`;
+// The same of each rule the category had before, numbered from `0`, the oldest.
+const ruleBeforeAt = (at: number, category: string, nth: number): string =>
+  `${CHANGES}:${at}:rule-before:${category}:${nth}`;
 // A field's categories, one mark each, numbered from `0`: what a mark holds is a number, so each
 // names its category by a digest, which the reader tells among the names it knows.
 const fieldAt = (at: number, field: string, nth: number): string =>
@@ -109,6 +113,11 @@ const decoded = (value: number): Rule => {
   };
 };
 
+const ruleIn = ({ value, raisedAt }: ForgetLedgerMark): AcceptedRule => ({
+  ...decoded(value),
+  acceptedAt: raisedAt,
+});
+
 type Told = Pick<ForgetLedgerMark, "value" | "ended" | "endedOwn">;
 
 // How far the walk of a place went, with what it ended once it ended whole.
@@ -176,7 +185,7 @@ export interface DeclarationLedger {
    */
   readonly latest: number;
   /**
-   * The rule the latest declaration they hold has of each of `categories`.
+   * The rule the latest declaration they hold has of each of `categories`, with those before it.
    */
   rules(categories: readonly string[]): Promise<ReadonlyMap<string, AcceptedCategory>>;
   /**
@@ -314,9 +323,14 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       if (store === null || latest === 0) return rules;
       for (const category of categories) {
         const [mark] = await store.readMark(ruleAt(latest, category));
-        if (mark !== undefined) {
-          rules.set(category, { ...decoded(mark.value), acceptedAt: mark.raisedAt });
+        if (mark === undefined) continue;
+        const before: AcceptedRule[] = [];
+        for (;;) {
+          const [earlier] = await store.readMark(ruleBeforeAt(latest, category, before.length));
+          if (earlier === undefined) break;
+          before.push(ruleIn(earlier));
         }
+        rules.set(category, { ...ruleIn(mark), ...(before.length === 0 ? {} : { before }) });
       }
       return rules;
     },
@@ -448,6 +462,12 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           value: encoded(rule),
           raisedAt: rule.acceptedAt,
         });
+        for (const [nth, earlier] of (rule.before ?? []).entries()) {
+          await ledger.raiseMark(ruleBeforeAt(at, category, nth), {
+            value: encoded(earlier),
+            raisedAt: earlier.acceptedAt,
+          });
+        }
       }
       const place = async (
         { categories, acceptedAt }: AcceptedFieldPlace,
