@@ -2,6 +2,7 @@
 // Protection Act 2018, the instruments its search finds, and the effects other legislation has on one. Anything
 // an answer does not hold as expected fails as unreadable, never as fewer items.
 import { UnreadableSourceError } from "./eurlex.ts";
+import { decode, textOf } from "./xml.ts";
 
 export const LEGISLATION = "https://www.legislation.gov.uk";
 
@@ -70,26 +71,6 @@ export interface ReadEffectsFunction {
 
 export const effectsUrl: EffectsUrlFunction = (path) =>
   `${LEGISLATION}/changes/affected/${path}/data.feed?results-count=${RESULTS}`;
-
-const ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  quot: '"',
-};
-
-const decode = (text: string): string =>
-  text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (entity, decimal, hex, name) => {
-    if (decimal !== undefined) return String.fromCodePoint(Number(decimal));
-    if (hex !== undefined) return String.fromCodePoint(Number.parseInt(hex, 16));
-    return ENTITIES[name] ?? entity;
-  });
-
-const textOf = (xml: string): string =>
-  decode(xml.replace(/<[^>]*>/g, ""))
-    .replace(/\s+/g, " ")
-    .trim();
 
 const attributeOf = (tag: string, name: string): string => {
   const value = new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
