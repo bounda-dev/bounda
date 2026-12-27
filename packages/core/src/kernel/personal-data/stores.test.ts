@@ -37,18 +37,20 @@ it("tells each law of a store kept abroad with the safeguard the store gives tha
     ["second", "standard-contractual-clauses", "46(2)(c)"],
   ];
   expect(
-    transferredStores({ config, laws, personal: () => true }).map(
-      ({ store, readModel, location, laws: told }) => [
-        store,
-        readModel,
-        location,
-        Object.entries(told).map(([law, { transfer }]) => [
-          law,
-          transfer?.safeguard,
-          transfer?.article,
-        ]),
-      ],
-    ),
+    transferredStores({
+      config,
+      categories: { laws, declaredLaws: laws },
+      personal: () => true,
+    }).map(({ store, readModel, location, laws: told }) => [
+      store,
+      readModel,
+      location,
+      Object.entries(told).map(([law, { transfer }]) => [
+        law,
+        transfer?.safeguard,
+        transfer?.article,
+      ]),
+    ]),
   ).toEqual([
     ["read-model", "search", "in", said],
     ["master-key", null, "in", said],

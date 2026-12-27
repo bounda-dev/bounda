@@ -281,11 +281,9 @@ export const resolveConfig: ResolveConfigFunction = (config, laws) => {
     throw new ConfigurationError(`Invalid bounda.config.ts:\n${formatIssues(result.error.issues)}`);
   }
   const parsed = result.data;
+  const names = laws.map(({ name }) => name);
   for (const definition of [parsed.storage, ...Object.values(parsed.readModels ?? {})]) {
-    definition.check?.(
-      config,
-      laws.map(({ name }) => name),
-    );
+    definition.check?.(config, names);
   }
   checkFormerLedgers({
     storage: parsed.storage,
@@ -353,6 +351,7 @@ export const resolveConfig: ResolveConfigFunction = (config, laws) => {
         },
       },
       personalData: {
+        laws: names,
         retention: parsed.runtime?.personalData?.retention ?? null,
         keyWrapper: parsed.runtime?.personalData?.keyWrapper ?? null,
         tenantKeys: parsed.runtime?.personalData?.tenantKeys ?? null,

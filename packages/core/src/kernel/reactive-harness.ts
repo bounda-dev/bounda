@@ -169,6 +169,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   const personalCategories = buildPersonalCategories({
     module: registry.personalData,
     retention: config.runtime.personalData.retention,
+    laws: config.runtime.personalData.laws,
   });
   const recipients = buildRecipients({ registry, categories: personalCategories, ports });
   const intentions = createForgetIntentions({

@@ -987,6 +987,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     watching === undefined ? tracer : teedTracer(tracer, watching.tracer);
   // Built from what the start compared from here on, whatever the modules hold later.
   const registry = validateRegistry(givenRegistry);
+  // Every law the app declares, which each configuration is resolved under; what the tenant is
+  // under is what its resolved configuration names.
   const laws = lawsOf(registry.personalData);
   const unkeyed = resolveConfig(rawConfig, laws);
   checkConfigNames({ registry, config: unkeyed });
@@ -1381,7 +1383,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     );
     const stores = transferredStores({
       config,
-      laws: personalCategories.laws,
+      categories: personalCategories,
       personal: (name) => personalReadModels.has(name),
     });
     const returns = buildPortReturns({ registry, categories: personalCategories });
