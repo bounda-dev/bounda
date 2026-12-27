@@ -1,7 +1,9 @@
 import type { PersonStore, StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { KeyedPerson, PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import { ProcessingRestrictedError } from "../../contracts/errors.ts";
+import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
+import type { ForgetScope } from "./forget.ts";
 
 /**
  * Whether `basis` lets through what a person asked to restrict: only the exceptions of article
@@ -67,6 +69,42 @@ export interface CoversFunction {
 
 export const covers: CoversFunction = (restrictions, category) =>
   restrictions.some((row) => row.category === null || row.category === category);
+
+export interface RefuseRestrictedForgetArgs {
+  readonly persons: Pick<PersonStore, "restrictions">;
+  readonly personId: string;
+  readonly scope: ForgetScope;
+  readonly reason: PersonalDataForgottenReason;
+  readonly basis?: RestrictionBasis | undefined;
+}
+
+export interface RefuseRestrictedForgetFunction {
+  (args: RefuseRestrictedForgetArgs): Promise<void>;
+}
+
+/**
+ * Throws `ProcessingRestrictedError` when a restriction the person asked for keeps any of what a
+ * policy or a process would forget, unless `basis` opens it. As for the retention, any restriction
+ * holds the person as a whole. One pending on an objection does not hold the forgetting that
+ * upholds it.
+ */
+export const refuseRestrictedForget: RefuseRestrictedForgetFunction = async ({
+  persons,
+  personId,
+  scope,
+  reason,
+  basis,
+}) => {
+  if (opensRequested(basis)) return;
+  const restrictions = (await persons.restrictions(personId)).filter(
+    ({ ground }) => reason !== "objection" || ground !== "objection-pending",
+  );
+  const held =
+    scope.kind === "categories"
+      ? scope.categories.some((category) => covers(restrictions, category))
+      : restrictions.length > 0;
+  if (held) throw new ProcessingRestrictedError(personId);
+};
 
 /**
  * What of the work's reads is restricted, read outside any transaction: the store checks again
