@@ -32,6 +32,15 @@ describe("the keys this instance made", () => {
     expect(newKeys.storedIn([event({ state: { name: sealed("c-1/default") } })])).toBe(false);
   });
 
+  it("take no reading of the events while there is none", () => {
+    const unread = {
+      get payload(): never {
+        throw new Error("read");
+      },
+    } as unknown as StoredEvent;
+    expect(createNewKeys().storedIn([unread])).toBe(false);
+  });
+
   it("are forgotten, the oldest first, past a limit", async () => {
     const newKeys = createNewKeys();
     const keys = newKeys.over(wrapping).over({} as never);

@@ -246,6 +246,8 @@ describe("personTouchedByEvent", () => {
     expect(touched("OrderSigned", { signature: null })).toBe("o-1");
     expect(touched("OrderPaid", {})).toBe("o-1");
     expect(touched("CustomerRegistered", {}, "customer")).toBe("o-1");
+    // A type the code no longer has: the order is a person all the same.
+    expect(touched("OrderForgotten", {})).toBe("o-1");
     expect(touched("Shipped", {}, "shipment")).toBeNull();
     expect(touched("OrderPaid", {}, "bounda")).toBeNull();
   });
