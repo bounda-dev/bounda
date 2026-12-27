@@ -188,7 +188,7 @@ kept still come out, named in `restricted`.
 | `categories` | The same | The category of each field of `data` |
 | `restricted` | All | [What of the record a restriction covers](#restrictions) |
 | `redacted` | Events | The fields of `data` a [redaction](#redactions) sealed. They read `null` |
-| `withheld` | Dead letters, subscriber failures, answers | What the export [holds back](/personal-data/exporting/#someone-elses-data), since it may quote someone else |
+| `withheld` | Dead letters, subscriber failures, answers | What the export [holds back](/personal-data/exporting/#someone-elses-data), since it may quote someone else. Under [the CCPA](/reference/ccpa/#what-an-export-never-shows), events and rows have it too |
 
 ### What each kind adds
 
@@ -283,9 +283,9 @@ and the `categories` it reaches, `null` for all of their data:
 | `complaint` | 77 | All | Always |
 
 Under the UK GDPR, `laws["uk-gdpr"].rights` differs in [the complaints, the objection and human
-intervention](/reference/uk-gdpr/#what-it-tells). [The FADP](/reference/fadp/#what-it-tells) and [the
-LGPD](/reference/lgpd/#what-it-tells) give rights of their own, in `laws.fadp.rights` and
-`laws.lgpd.rights`.
+intervention](/reference/uk-gdpr/#what-it-tells). [The FADP](/reference/fadp/#what-it-tells), [the
+LGPD](/reference/lgpd/#what-it-tells) and [the CCPA](/reference/ccpa/#what-it-tells) give rights of their
+own, in the `rights` of each.
 
 ## Restrictions
 

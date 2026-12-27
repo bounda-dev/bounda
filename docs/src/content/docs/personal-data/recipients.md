@@ -231,7 +231,7 @@ the laws not named, and always gives the `safeguard` so, never alone nor under `
 contract, or a decision, of [one law](/personal-data/categories/#what-rests-on-a-rule-of-one-law), and
 clauses signed for one are none under another. In the United States, where the GDPR and [the UK
 GDPR](/reference/uk-gdpr/#transfers) each take one, as [the FADP](/reference/fadp/#transfers) and [the
-LGPD](/reference/lgpd/#transfers) do:
+LGPD](/reference/lgpd/#transfers) do ([the CCPA](/reference/ccpa/#recipients) takes none, and has its own words for `kind`):
 
 ```ts
 export const recipient = {

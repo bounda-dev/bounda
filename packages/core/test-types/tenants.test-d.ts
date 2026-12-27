@@ -578,7 +578,7 @@ describe("a database file encrypted under the tenant's keys", () => {
       | ListForgetLedgerTenantsArgs["laws"]
     >().toEqualTypeOf<readonly PrivacyLaw[] | undefined>();
     // @ts-expect-error a law Bounda does not admit
-    void migrateTables({ config: { storage: sqlite }, laws: ["ccpa"] });
+    void migrateTables({ config: { storage: sqlite }, laws: ["pipeda"] });
   });
 
   it("names the laws of a registry, or of those named, for what hands them on", () => {
@@ -591,7 +591,7 @@ describe("a database file encrypted under the tenant's keys", () => {
     expectTypeOf(privacyLawsOf).returns.toEqualTypeOf<readonly PrivacyLaw[]>();
     expectTypeOf(privacyLawsOf).returns.toExtend<NonNullable<MigrateTablesArgs["laws"]>>();
     // @ts-expect-error a law Bounda does not admit
-    privacyLawsOf({ laws: ["ccpa"] });
+    privacyLawsOf({ laws: ["pipeda"] });
   });
 });
 

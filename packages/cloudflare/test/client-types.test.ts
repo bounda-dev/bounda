@@ -92,7 +92,7 @@ describe("the object's export methods", () => {
     // Never called: the object would export.
     const refused = () =>
       // @ts-expect-error: a law Bounda does not admit
-      stub.exportPersonalData("ana", undefined, { laws: ["ccpa"] });
+      stub.exportPersonalData("ana", undefined, { laws: ["pipeda"] });
     expectTypeOf(refused).toBeFunction();
     expectTypeOf(stub).toExtend<BoundaStub>();
   });
@@ -123,7 +123,7 @@ describe("tenantStub", () => {
     >();
     const config = { storage: cloudflare() };
     // @ts-expect-error a law Bounda does not admit
-    void (() => boundaNamespace({ config, env, laws: ["ccpa"] }));
+    void (() => boundaNamespace({ config, env, laws: ["pipeda"] }));
   });
 });
 

@@ -85,6 +85,35 @@ export {
   TENANT_FORGOTTEN_EVENT,
 } from "./bounda-events.ts";
 export type {
+  CcpaAutomatedDecision,
+  CcpaBasis,
+  CcpaCategory,
+  CcpaDecisionSubject,
+  CcpaEnumeratedCategory,
+  CcpaErasureExemption,
+  CcpaExport,
+  CcpaExportedErasureExemption,
+  CcpaExportedRight,
+  CcpaPersonalDataRight,
+  CcpaRecipient,
+  CcpaRecipientCategory,
+  CcpaRecipientKind,
+  CcpaRecord,
+  CcpaSensitiveData,
+  CcpaSensitiveKind,
+  CcpaStore,
+  CcpaUndisclosedKind,
+  CcpaWithholding,
+} from "./ccpa.ts";
+export {
+  CCPA_BASES,
+  CCPA_DECISION_SUBJECTS,
+  CCPA_ERASURE_EXEMPTIONS,
+  CCPA_RECIPIENT_KINDS,
+  CCPA_SENSITIVE_KINDS,
+  CCPA_UNDISCLOSED_KINDS,
+} from "./ccpa.ts";
+export type {
   CommandHandlerArgs,
   CommandRejectionsArgs,
   RejectFunction,

@@ -268,7 +268,7 @@ export const SECTIONS: readonly DocsSection[] = [
   {
     label: "Reference",
     summary:
-      "Every command, key, file and error, the GDPR by article, the UK GDPR, the Swiss FADP and the Brazilian LGPD.",
+      "Every command, key, file and error, the GDPR by article, the UK GDPR, the Swiss FADP, the Brazilian LGPD and the Californian CCPA.",
     groups: [
       {
         label: "Look it up",
@@ -322,6 +322,7 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "reference/uk-gdpr" },
           { slug: "reference/fadp" },
           { slug: "reference/lgpd" },
+          { slug: "reference/ccpa" },
           { slug: "reference/limitations" },
         ],
       },

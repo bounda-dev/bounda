@@ -1,4 +1,13 @@
 import type {
+  CCPA_NORMS,
+  CcpaBasis,
+  CcpaDecisionSubject,
+  CcpaErasureExemption,
+  CcpaRecipientKind,
+  CcpaUndisclosedKind,
+  NO_SALE,
+} from "./ccpa.ts";
+import type {
   FADP_NORMS,
   FadpAutomatedDecisionGround,
   FadpBasis,
@@ -34,6 +43,7 @@ import type { SpecialCategoryKind } from "./personal-data-kind.ts";
 import type {
   AdequateCountry,
   EeaCountry,
+  NoSafeguard,
   PartiallyAdequateCountry,
   PartialSafeguard,
   RecipientKind,
@@ -150,6 +160,18 @@ export interface LawVocabularies {
       readonly occasional: Exclude<LgpdTransferSafeguard, LgpdStoreSafeguard>;
     };
   };
+  readonly ccpa: {
+    readonly basis: CcpaBasis;
+    readonly erasureExemption: CcpaErasureExemption;
+    readonly about: CcpaDecisionSubject;
+    readonly optional: "basis";
+    readonly ownName: "basis" | "kind";
+    // The second member takes nothing: the compiler prints why where it refuses a sale.
+    readonly kind: CcpaRecipientKind | NoSafeguard<typeof NO_SALE>;
+    readonly undisclosedKinds: CcpaUndisclosedKind;
+    readonly exportedAlone: true;
+    readonly norms: { readonly basis: (typeof CCPA_NORMS)["basis"][number] };
+  };
 }
 
 /**
@@ -158,14 +180,16 @@ export interface LawVocabularies {
  * Regulation, Regulation (EU) 2016/679; `uk-gdpr` is that of the United Kingdom, with the Data
  * Protection Act 2018; `fadp` is the Federal Act on Data Protection of Switzerland, with its
  * Ordinance (DPO); `lgpd` is the General Data Protection Law of Brazil, Law 13,709/2018, with the
- * resolutions of its national authority (ANPD) on transfers.
+ * resolutions of its national authority (ANPD) on transfers; `ccpa` is the California Consumer
+ * Privacy Act, sections 1798.100 to 1798.199.100 of the Civil Code, with the regulations of the
+ * California Privacy Protection Agency.
  */
 export type PrivacyLaw = keyof LawVocabularies;
 
 /**
  * Every law Bounda admits.
  */
-export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr", "fadp", "lgpd"];
+export const PRIVACY_LAWS: readonly PrivacyLaw[] = ["gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"];
 
 // Every list of `All` that names at least one and none twice.
 export type Distinct<All extends string, Each extends string = All> = Each extends All

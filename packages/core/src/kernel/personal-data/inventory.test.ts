@@ -218,7 +218,7 @@ describe("personalDataInventory", () => {
     });
     expect(personalDataInventory({ registry, config, laws: ["gdpr"] })).toEqual(inventory);
     const expected = 'one or more of "gdpr", the laws the app is under, each once';
-    for (const laws of [["ccpa"], [], ["gdpr", "gdpr"], "gdpr"]) {
+    for (const laws of [["pipeda"], [], ["gdpr", "gdpr"], "gdpr"]) {
       expect(() => personalDataInventory({ registry, config, laws: laws as never })).toThrow(
         new ValidationError(
           `personalDataInventory needs the laws the record is drawn for: ${expected}`,

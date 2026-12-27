@@ -124,3 +124,18 @@ describe("what a store keeps of a recipient under the LGPD", () => {
     ).toBeNull();
   });
 });
+
+describe("what a store keeps of a recipient under the CCPA", () => {
+  it("is read back with who it is to the business, and no transfer", () => {
+    const said: RecipientLaws = { ccpa: { kind: "service-provider", transfer: null } };
+    expect(storedRecipientLawsOf(JSON.parse(recipientLawsText(said)))).toEqual(said);
+  });
+
+  it("is none under another law's word, nor with a transfer", () => {
+    for (const kind of ["processor", "sale", undefined]) {
+      expect(read({ ccpa: { kind, transfer: null } })).toBeNull();
+    }
+    expect(read({ ccpa: { kind: "contractor", transfer: { safeguard: "adequacy" } } })).toBeNull();
+    expect(read({ ccpa: { kind: "contractor" } })).toBeNull();
+  });
+});

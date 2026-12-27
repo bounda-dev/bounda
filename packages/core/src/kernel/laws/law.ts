@@ -80,8 +80,10 @@ export interface ReadCategoryArgs {
 }
 
 export interface ReadDecisionArgs<Category = DeclaredPersonalCategory> {
-  // What `bounda.personal-data.ts` gives the law as the decision's ground, unchecked.
+  // What `bounda.personal-data.ts` gives the law as the decision's ground and as what it is about,
+  // unchecked.
   readonly ground: unknown;
+  readonly about: unknown;
   readonly measures: string | undefined;
   // Those it decides on, in the order the app declares them.
   readonly categories: readonly Category[];
@@ -137,7 +139,8 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly readCategory: (args: ReadCategoryArgs) => Values;
   // Whether it takes a ground of a decision on those categories.
   readonly takesGround: (categories: readonly CategoryUnder<Values>[]) => boolean;
-  // As `readCategory`, of an automated decision's ground.
+  // As `readCategory`, of an automated decision's ground, or of what a law that asks for none reads
+  // in its place.
   readonly readDecision: (args: ReadDecisionArgs<CategoryUnder<Values>>) => Ground;
   readonly keeps: (category: CategoryUnder<Values>) => KeptUnderLaw;
   // Why the law has the category end whatever keeps it, as a consent withdrawn does, in words that
@@ -182,8 +185,8 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   ) => LawStatements[Name]["export"];
   readonly record: LawStatements[Name]["record"];
   // What data kept in an unknown place may have been transferred out of, with the article that asks
-  // the record to say so.
-  readonly transferred: string;
+  // the record to say so; `null` for a law that has no rule on transfers.
+  readonly transferred: string | null;
   readonly findings: readonly InventoryFindingKind[];
 }
 
@@ -225,8 +228,8 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly export: (args: ExportArgs) => LawStatements[Name]["export"];
   readonly record: LawStatements[Name]["record"];
   // What data kept in an unknown place may have been transferred out of, with the article that asks
-  // the record to say so.
-  readonly transferred: string;
+  // the record to say so; `null` for a law that has no rule on transfers.
+  readonly transferred: string | null;
   readonly findings: readonly InventoryFindingKind[];
 }
 

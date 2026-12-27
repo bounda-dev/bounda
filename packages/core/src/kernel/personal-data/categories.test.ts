@@ -413,7 +413,7 @@ describe("buildPersonalCategories", () => {
     const at = 'bounda.personal-data.ts: category "news"';
     for (const wrong of [null, [], ["whim"], "direct-marketing", ["direct-marketing", 1]]) {
       expect(refusal({ news: { basis: "consent", ...said, processedFor: wrong } })).toBe(
-        `${at} must name in processedFor at least one of "direct-marketing", "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics"`,
+        `${at} must name in processedFor at least one of "direct-marketing", "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics", "inferring-characteristics"`,
       );
     }
     const archival = `${at} holds special categories of data on archiving-research-or-statistics and must name the purpose of article 89(1) it serves in processedFor, one of "archiving-in-the-public-interest", "scientific-or-historical-research", "statistics"`;

@@ -21,6 +21,13 @@ import type {
   CatchUpReadModelsArgs,
   CategoryRetentionStatus,
   CausationContext,
+  CcpaAutomatedDecision,
+  CcpaCategory,
+  CcpaExport,
+  CcpaRecipient,
+  CcpaRecipientCategory,
+  CcpaRecord,
+  CcpaStore,
   CheckActorFunction,
   Clock,
   CommandHandlerArgs,
@@ -1354,8 +1361,8 @@ describe("personal data", () => {
     expectTypeOf<PersonalCategory>().toEqualTypeOf<"delivery" | "invoices" | "dietary">();
     expectTypeOf<PersonalDataDeclaration>().toEqualTypeOf<true>();
     expectTypeOf<PersonalData.Laws>().toEqualTypeOf<PersonalDataLaws>();
-    expectTypeOf<PersonalDataLaws["length"]>().toEqualTypeOf<1 | 2 | 3 | 4>();
-    expectTypeOf<["lgpd", "fadp", "gdpr", "uk-gdpr"]>().toExtend<PersonalDataLaws>();
+    expectTypeOf<PersonalDataLaws["length"]>().toEqualTypeOf<1 | 2 | 3 | 4 | 5>();
+    expectTypeOf<["ccpa", "lgpd", "fadp", "gdpr", "uk-gdpr"]>().toExtend<PersonalDataLaws>();
     expectTypeOf<["gdpr", "lgpd", "gdpr"]>().not.toExtend<PersonalDataLaws>();
     expectTypeOf<Extract<PersonalDataLaws, { readonly length: 1 | 2 }>>().toEqualTypeOf<
       | readonly ["gdpr"]
@@ -1374,8 +1381,17 @@ describe("personal data", () => {
       | readonly ["lgpd", "uk-gdpr"]
       | readonly ["fadp", "lgpd"]
       | readonly ["lgpd", "fadp"]
+      | readonly ["ccpa"]
+      | readonly ["gdpr", "ccpa"]
+      | readonly ["ccpa", "gdpr"]
+      | readonly ["uk-gdpr", "ccpa"]
+      | readonly ["ccpa", "uk-gdpr"]
+      | readonly ["fadp", "ccpa"]
+      | readonly ["ccpa", "fadp"]
+      | readonly ["lgpd", "ccpa"]
+      | readonly ["ccpa", "lgpd"]
     >();
-    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr" | "fadp" | "lgpd">();
+    expectTypeOf<PrivacyLaw>().toEqualTypeOf<"gdpr" | "uk-gdpr" | "fadp" | "lgpd" | "ccpa">();
     expectTypeOf(PRIVACY_LAWS).toEqualTypeOf<readonly PrivacyLaw[]>();
     expectTypeOf<
       typeof import("./fixtures/order-app/bounda.personal-data.ts").laws
@@ -1497,6 +1513,7 @@ describe("personal data", () => {
       | "archiving-in-the-public-interest"
       | "scientific-or-historical-research"
       | "statistics"
+      | "inferring-characteristics"
     >();
     expectTypeOf(SPECIFIC_PURPOSES).toEqualTypeOf<readonly SpecificPurpose[]>();
     expectTypeOf<ErasureExemption>().toEqualTypeOf<
@@ -1609,6 +1626,8 @@ describe("personal data", () => {
     >().toExtend<Categories>();
     expectTypeOf<AutomatedDecisionsOf<Module<["gdpr"]>, string>>().toExtend<Decisions>();
     expectTypeOf<AutomatedDecisionsOf<Module<["lgpd"]>, string>>().toExtend<Decisions>();
+    expectTypeOf<PersonalDataCategoriesOf<Module<["ccpa"]>>>().toExtend<Categories>();
+    expectTypeOf<AutomatedDecisionsOf<Module<["ccpa"]>, string>>().toExtend<Decisions>();
     expectTypeOf<AutomatedDecisionsOf<Module<["gdpr", "uk-gdpr"]>, string>>().toExtend<Decisions>();
     expectTypeOf<{ readonly a: { readonly retention: "1y" } }>().not.toExtend<Categories>();
     expectTypeOf<{ readonly a: { readonly logic: "A score" } }>().not.toExtend<Decisions>();
@@ -1660,7 +1679,7 @@ describe("personal data", () => {
     // @ts-expect-error: no law is none to ask under
     void client.exportPersonalData("ana", { laws: [] });
     // @ts-expect-error: a law Bounda does not admit
-    void client.exportPersonalData("ana", { laws: ["ccpa"] });
+    void client.exportPersonalData("ana", { laws: ["pipeda"] });
     // @ts-expect-error: a law twice
     void client.streamPersonalData("ana", { laws: ["gdpr", "gdpr"] });
     // @ts-expect-error: the laws are a list
@@ -1719,6 +1738,15 @@ describe("personal data", () => {
         readonly store: LgpdStore;
         readonly export: LgpdExport;
         readonly record: LgpdRecord;
+      };
+      readonly ccpa: {
+        readonly category: CcpaCategory;
+        readonly decision: CcpaAutomatedDecision;
+        readonly recipient: CcpaRecipient;
+        readonly recipientCategory: CcpaRecipientCategory;
+        readonly store: CcpaStore;
+        readonly export: CcpaExport;
+        readonly record: CcpaRecord;
       };
     }>();
     expectTypeOf<AppLawStatements<"store">>().toEqualTypeOf<{ readonly gdpr: GdprStore }>();
@@ -1813,6 +1841,7 @@ describe("personal data", () => {
     expectTypeOf<PersonalDataExportPart<"uk-gdpr">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<PersonalDataExportPart<"fadp">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<PersonalDataExportPart<"lgpd">>().toExtend<PersonalDataExportPart<never>>();
+    expectTypeOf<PersonalDataExportPart<"ccpa">>().toExtend<PersonalDataExportPart<never>>();
     expectTypeOf<ExportedCategory>().toEqualTypeOf<{
       readonly retired: boolean;
       readonly holds: readonly PersonalDataKind[] | null;

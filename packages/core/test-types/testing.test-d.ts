@@ -163,7 +163,7 @@ describe("expectRestricted", () => {
     void expectRestricted(client, "ana", { places: {} });
     void expectRestricted(client, "ana", { values: ["a"], laws: ["gdpr"] });
     // @ts-expect-error: a law Bounda does not admit
-    void expectRestricted(client, "ana", { laws: ["ccpa"] });
+    void expectRestricted(client, "ana", { laws: ["pipeda"] });
     // @ts-expect-error: no law is none to ask under
     void expectRestricted(client, "ana", { laws: [] });
   });

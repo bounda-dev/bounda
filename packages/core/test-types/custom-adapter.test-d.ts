@@ -1,4 +1,5 @@
 import type {
+  CcpaRecipient,
   FadpRecipient,
   GdprRecipient,
   LgpdRecipient,
@@ -109,6 +110,7 @@ describe("an adapter of your own", () => {
       readonly "uk-gdpr"?: UkGdprRecipient;
       readonly fadp?: FadpRecipient;
       readonly lgpd?: LgpdRecipient;
+      readonly ccpa?: CcpaRecipient;
     }>();
     expectTypeOf<Disclosure["laws"]>().toEqualTypeOf<RecipientLaws>();
     expectTypeOf<ForgottenRecipient["laws"]>().toEqualTypeOf<RecipientLaws>();

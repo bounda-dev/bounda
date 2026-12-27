@@ -22,6 +22,16 @@ describe("createHeldValues", () => {
     expect(["4", 4].map(quoted)).toEqual([false, false]);
   });
 
+  it("finds a document held as JSON text whole, and not by the words it has in it", () => {
+    const text = JSON.stringify({ number: "J7654321", issued: "Spain" });
+    const quoted = holding(text);
+    const copies = [text, `Label: ${text}`, { copies: [text] }, JSON.stringify({ document: text })];
+    expect(copies.map(quoted)).toEqual(copies.map(() => true));
+    expect(quoted("Spain")).toBe(false);
+    expect(holding("J7654321")(text)).toBe(true);
+    expect(quoted(new Date(Number.NaN))).toBe(false);
+  });
+
   it("finds a short one only where it is all the other says, and never one of a letter or two", () => {
     const quoted = holding("1234", "x7");
     expect(["1234", "x7"].map(quoted)).toEqual([true, false]);

@@ -146,8 +146,8 @@ describe("bounda personal-data inventory", () => {
   });
 
   it.each([
-    ["a law the app is not under", ["ccpa"]],
-    ["one beside a law it is under", ["gdpr", "ccpa"]],
+    ["a law the app is not under", ["pipeda"]],
+    ["one beside a law it is under", ["gdpr", "pipeda"]],
     ["a law twice", ["gdpr", "gdpr"]],
   ])("exits 2 for %s, naming those it is under, and prints no record", async (_, laws) => {
     const given = laws.flatMap((law) => ["--law", law]);

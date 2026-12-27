@@ -120,21 +120,21 @@ describe("where a store's placement is judged", () => {
   it.each(ALONE)(
     "has the laws %s is given judge it, and refuses a list that names none or one Bounda does not admit",
     async (_, run) => {
-      await expect(run(placed, ["ccpa" as PrivacyLaw])).rejects.toThrow(
+      await expect(run(placed, ["pipeda" as PrivacyLaw])).rejects.toThrow(
         new ConfigurationError(
-          'laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+          'laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
         ),
       );
       await expect(run(placed, [])).rejects.toThrow(
         new ConfigurationError(
-          'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", not []',
+          'laws must be a list of the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa", not []',
         ),
       );
     },
   );
 
   it("goes by the registry's laws where a caller hands both", async () => {
-    const laws = ["ccpa" as PrivacyLaw];
+    const laws = ["pipeda" as PrivacyLaw];
     expect(
       await withEncryptedFiles({ config: placed, registry, laws, env, work: async () => "ran" }),
     ).toBe("ran");

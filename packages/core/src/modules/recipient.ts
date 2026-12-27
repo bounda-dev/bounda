@@ -7,6 +7,7 @@ import type {
   ProcessingRestrictionLiftedEvent,
   TenantForgottenEvent,
 } from "./bounda-events.ts";
+import type { CcpaUnadmittedKind, NO_SALE } from "./ccpa.ts";
 import type { LegalRegime } from "./data-location.ts";
 import type { FadpPartiallyAdequateCountry, FadpPartialSafeguard } from "./fadp-transfer.ts";
 import type { PrivacyLaw } from "./law.ts";
@@ -18,6 +19,7 @@ import type {
   NeedingNames,
   PerLaw,
   SafeguardTo,
+  Said,
   Transfers,
 } from "./per-law.ts";
 import type {
@@ -870,7 +872,27 @@ type Take<Laws extends readonly string[]> =
 // value given per law, and nothing else is read; under several, what `givenEachLaw` refuses at the
 // start, a word a law does not admit, a safeguard no law takes there and one a law takes and is not
 // given.
-type UnderLawsFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
+type UnderLawsFault<Declared, Laws extends readonly PrivacyLaw[]> = [
+  SaleFault<Declared, Laws>,
+] extends [never]
+  ? EachLawFault<Declared, Laws>
+  : SaleFault<Declared, Laws>;
+
+// A kind the CCPA has and Bounda does not admit.
+type SaleFault<Declared, Laws extends readonly PrivacyLaw[]> = "ccpa" extends Laws[number]
+  ? Declared extends { readonly kind: infer Kind }
+    ? Extract<
+        Laws extends readonly [PrivacyLaw] ? Kind : Said<Kind, "ccpa", "kind">,
+        CcpaUnadmittedKind
+      > extends infer Sale extends string
+      ? Sale extends unknown
+        ? `recipient gives its kind "${Sale}", and ${typeof NO_SALE}`
+        : never
+      : never
+    : never
+  : never;
+
+type EachLawFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared extends {
   readonly country: infer Country extends CountryCode;
 }
   ? Laws extends readonly [PrivacyLaw]
