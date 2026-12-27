@@ -29,8 +29,8 @@ name: Adequacy decisions
 # LGPD_ADEQUATE_COUNTRIES is Brazil's, held against the page of its authority, the ANPD, on
 # international transfers, which says in prose whom it has recognised: it fails when any sentence
 # of the page comes, goes or changes, since no choice of words tells which could matter. On a drift,
-# update .github/scripts/adequacy/lgpd-page.txt; and if a country was recognised, or no longer is,
-# lgpd-expected.ts beside it, LGPD_ADEQUATE_COUNTRIES, its JSDoc and
+# update .github/scripts/adequacy/lgpd-page.txt, and lgpd-expected.ts beside it when the sentence
+# recognises a country; if the countries changed, LGPD_ADEQUATE_COUNTRIES too, with its JSDoc and
 # docs/src/content/docs/reference/lgpd.md, with a changeset for core. Its reader is anpd.ts.
 
 on:

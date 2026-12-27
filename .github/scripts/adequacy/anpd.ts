@@ -16,7 +16,7 @@ export interface ReadTransfersPageFunction {
 }
 
 const BLOCK =
-  /<\/?(?:blockquote|br|dd|div|dl|dt|h[1-6]|li|ol|p|table|tbody|td|th|thead|tr|ul)\b[^>]*>/gi;
+  /<\/?(?:article|blockquote|br|button|dd|details|div|dl|dt|footer|h[1-6]|header|li|ol|p|section|summary|table|tbody|td|th|thead|tr|ul)\b[^>]*>/gi;
 
 // "n. 32/2026" and "art. 13" end no sentence: what follows them is no capital letter.
 const SENTENCE_END = /(?<=[.!?])\s+(?=\p{Lu})/u;

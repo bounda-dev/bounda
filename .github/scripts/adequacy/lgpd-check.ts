@@ -30,9 +30,13 @@ export const checkLgpd: CheckLgpdFunction = ({ html, expected }) => {
   let sentences: readonly string[];
   try {
     sentences = readTransfersPage(html);
-    // Another page of the site, served in its place.
-    if (!sentences.some((sentence) => expected.sentences.includes(sentence))) {
-      throw new UnreadableSourceError("it says nothing the page said");
+    // Another page of the site served in its place shares a heading or two; a page rewritten is
+    // read by hand all the same.
+    const kept = expected.sentences.filter((sentence) => sentences.includes(sentence)).length;
+    if (kept < expected.sentences.length / 2) {
+      throw new UnreadableSourceError(
+        `it has ${kept} of the ${expected.sentences.length} sentences the page had`,
+      );
     }
   } catch (error) {
     if (!(error instanceof UnreadableSourceError)) throw error;

@@ -60,7 +60,9 @@ describe("checkLgpd", () => {
   it("passes when the markup changes and the words do not", () => {
     const html = page
       .replace(/ (?:class|style|id|role)="[^"]*"/g, "")
-      .replace(/<a [^>]*>|<\/a>/g, "");
+      .replace(/<a [^>]*>|<\/a>/g, "")
+      .replace(/<(\/?)(?:div|h3|p)\b/g, "<$1section")
+      .replace(/\n/g, "");
     expect(html).not.toBe(page);
     expect(checkLgpd({ html, expected: LGPD_EXPECTED }).failed).toBe(false);
   });
@@ -103,13 +105,13 @@ describe("checkLgpd", () => {
 
   it("takes another page of the site for unreadable", () => {
     const { failed, lines } = checkLgpd({
-      html: "<title>ANPD</title><main><p>Página não encontrada</p></main>",
+      html: "<title>ANPD</title><main><h1>Transferência Internacional de Dados</h1><p>Página não encontrada</p></main>",
       expected: LGPD_EXPECTED,
     });
     expect(failed).toBe(true);
     expect(lines).toEqual([
       expect.stringMatching(
-        /^::error title=ANPD unreadable::.* it says nothing the page said \(received \d+ characters titled "ANPD"\)\./,
+        /^::error title=ANPD unreadable::.* it has 1 of the 93 sentences the page had \(received \d+ characters titled "ANPD"\)\./,
       ),
     ]);
   });
