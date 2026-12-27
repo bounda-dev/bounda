@@ -40,6 +40,7 @@ const COMPLAINT: ExportedRight = { right: "complaint", article: "77", categories
 export const gdprReading: GdprReading = {
   fields: ["basis", "special", "criminal", "erasureExemption", "ground", "kind"],
   optional: [],
+  ownName: [],
   specialKinds: SPECIAL_CATEGORY_KINDS,
   conditionForBasis: false,
   norms: GDPR_NORMS,

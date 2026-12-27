@@ -15,8 +15,9 @@ interface InventedLaw {
 
 // Laws Bounda does not admit: two that let a declaration leave out a category's basis and a
 // decision's ground, one that has no notion of either, one that asks for a condition on more
-// kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by, and
-// one that does so on kinds of its own.
+// kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by, one
+// that does so on kinds of its own, and one that reads a basis under its own name alone and asks for
+// none.
 const INVENTED = {
   lax: {
     vocabulary: `
@@ -88,6 +89,23 @@ const INVENTED = {
       readonly ends: Category extends { readonly special: { readonly condition: infer Condition } }
         ? Condition extends "explicit-consent" ? "it is on explicit-consent" : never
         : Category extends { readonly basis: "consent" } ? "it is on consent" : never;
+      // Of a category that gives the law no basis, so that a test sees what it is given.
+      readonly weighs: Category extends { readonly basis: {} } ? false : true;
+      readonly keeps: false;
+    };`,
+  },
+  terse: {
+    vocabulary: `
+    readonly terse: {
+      readonly basis: "legal-obligation" | "consent";
+      readonly optional: "basis";
+      readonly ownName: "basis";
+      readonly norms: { readonly basis: "legal-obligation" };
+    };`,
+    reading: `
+    readonly terse: {
+      readonly requires: Category extends { readonly basis: "legal-obligation" } ? true : false;
+      readonly ends: Category extends { readonly basis: "consent" } ? "it is on consent" : never;
       // Of a category that gives the law no basis, so that a test sees what it is given.
       readonly weighs: Category extends { readonly basis: {} } ? false : true;
       readonly keeps: false;
@@ -241,6 +259,58 @@ const PROJECTS: Readonly<Record<string, Project>> = {
   },
 };
 
+// Under a law that reads a basis under its own name alone, beside one law, two, one whose condition
+// stands in for a basis, and none.
+const NAMED_PROJECTS: Readonly<Record<string, Project>> = {
+  namedOfTwo: {
+    laws: ["gdpr", "terse"],
+    categories: {
+      shared: GIVEN.shared,
+      ownWord: `{ basis: "consent", ${SAID} }`,
+      unnamed: `{ basis: { gdpr: "legal-obligation" }, ${SAID} }`,
+      named: `{ basis: { gdpr: "legal-obligation", terse: "legal-obligation" }, ${SAID} }`,
+      rest: `{ basis: { terse: "legal-obligation", otherwise: "contract" }, ${SAID} }`,
+      left: GIVEN.left,
+      ruleAlone: `{ basis: "legal-obligation", ${SAID} }`,
+      notItsWord: `{ basis: { gdpr: "contract", terse: "contract" }, ${SAID} }`,
+      asked: `{ basis: { terse: "legal-obligation" }, ${SAID} }`,
+      restForNone: `{ basis: { gdpr: "contract", otherwise: "contract" }, ${SAID} }`,
+      restAlone: `{ basis: { otherwise: "contract" }, ${SAID} }`,
+    },
+    decisions: {},
+  },
+  namedOfThree: {
+    laws: ["gdpr", "fadp", "terse"],
+    categories: {
+      shared: GIVEN.shared,
+      rest: `{ basis: { gdpr: "legal-obligation", otherwise: "contract" }, ${SAID} }`,
+      restBesideIt: `{ basis: { gdpr: "consent", terse: "legal-obligation", otherwise: "contract" }, ${SAID} }`,
+      restOfBoth: `{ basis: { terse: "legal-obligation", otherwise: "contract" }, ${SAID} }`,
+      restNotItsWord: `{ basis: { gdpr: "consent", terse: "contract", otherwise: "contract" }, ${SAID} }`,
+    },
+    decisions: {},
+  },
+  namedBesideACondition: {
+    laws: ["own", "terse"],
+    categories: {
+      shared: GIVEN.shared,
+      health: `{ special: { condition: "legal-claims" }, ${HEALTH} }`,
+      healthNamed: `{ basis: { terse: "legal-obligation" }, special: { condition: "legal-claims" }, ${HEALTH} }`,
+      healthOnBasis: `{ basis: "consent", special: { condition: "legal-claims" }, ${HEALTH} }`,
+    },
+    decisions: {},
+  },
+  namedAlone: {
+    laws: ["terse"],
+    categories: {
+      left: GIVEN.left,
+      ruled: `{ basis: "legal-obligation", ${SAID} }`,
+      notItsWord: GIVEN.shared,
+    },
+    decisions: {},
+  },
+};
+
 const linesOf = (name: string, { laws, categories, decisions }: Project): readonly string[] => [
   'import type * as core from "@bounda-dev/core";',
   `export const laws = ${JSON.stringify(laws)} as const;`,
@@ -368,6 +438,32 @@ const HELD_COMPILING = [
   "consentUnread",
 ];
 
+const NAMED = ["gdpr", "terse"];
+const OWN_AND_NAMED = ["own", "terse"];
+const CHECKED_NAMED = {
+  alone: checked(NAMED, '"contract"'),
+  // Read by the GDPR alone, or the two would contradict each other.
+  consentUnread: checked(NAMED, '"consent"'),
+  unnamed: checked(NAMED, '{ gdpr: "legal-obligation" }'),
+  rest: checked(NAMED, '{ terse: "legal-obligation"; otherwise: "contract" }'),
+  restOfThree: checked(["gdpr", "fadp", "terse"], '{ gdpr: "consent"; otherwise: "contract" }'),
+  oneLaw: checked(["terse"], '"legal-obligation"'),
+  ruleAlone: checked(NAMED, '"legal-obligation"'),
+  notAdmittedAlone: checked(["gdpr", "fadp", "terse"], '"public-interest"'),
+  asked: checked(NAMED, '{ terse: "legal-obligation" }'),
+  notAdmitted: checked(NAMED, '{ gdpr: "contract"; terse: "contract" }'),
+  restForNone: checked(NAMED, '{ gdpr: "contract"; otherwise: "contract" }'),
+  restAlone: checked(NAMED, '{ otherwise: "contract" }'),
+  contradicted: checked(NAMED, '{ terse: "legal-obligation"; otherwise: "consent" }'),
+  readByNone: holding(
+    OWN_AND_NAMED,
+    '"health"',
+    'basis: "consent"; special: { condition: "legal-claims" }',
+  ),
+} as const;
+const NAMED_COMPILING = ["alone", "consentUnread", "unnamed", "rest", "restOfThree", "oneLaw"];
+const NAMED_WEIGHED = `{ readonly laws: ["gdpr", "terse"]; readonly categories: { alone: { basis: "contract"; ${ORDERS} }; unnamed: { basis: { gdpr: "contract" }; ${ORDERS} }; named: { basis: { gdpr: "contract"; terse: "consent" }; ${ORDERS} } } }`;
+
 const CHECKING = [
   'import type { DeclaresPersonalData, ObjectionPendingCategoriesOf } from "@bounda-dev/core";',
   "type Expect<Check extends true> = Check;",
@@ -380,12 +476,20 @@ const checkedLines = (declarations: Readonly<Record<string, string>>): readonly 
 
 const FILES: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(
-    Object.entries(PROJECTS).map(([name, project]) => [`${name}.ts`, linesOf(name, project)]),
+    Object.entries({ ...PROJECTS, ...NAMED_PROJECTS }).map(([name, project]) => [
+      `${name}.ts`,
+      linesOf(name, project),
+    ]),
   ),
   "checked.ts": [
     ...CHECKING,
     ...checkedLines(CHECKED),
     `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${WEIGHED}>, "unnamed">>;`,
+  ],
+  "named.ts": [
+    ...CHECKING,
+    ...checkedLines(CHECKED_NAMED),
+    `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${NAMED_WEIGHED}>, "alone" | "unnamed">>;`,
   ],
   "held.ts": [
     ...CHECKING,
@@ -404,6 +508,16 @@ const COMPILATIONS = {
   "beside-a-condition": {
     laws: ["lax", "own"],
     files: ["conditions.ts", "conditionAlone.ts", "conditionOfThree.ts", "conditionOrNone.ts"],
+  },
+  "by-name": {
+    laws: ["terse", "own"],
+    files: [
+      "namedOfTwo.ts",
+      "namedOfThree.ts",
+      "namedBesideACondition.ts",
+      "namedAlone.ts",
+      "named.ts",
+    ],
   },
   "by-condition": { laws: ["own", "narrow", "silent"], files: ["held.ts"] },
 } as const;
@@ -727,6 +841,100 @@ describe("what .bounda/types.ts says of a basis and a condition asked by what is
     expect([...refusedIn("held.ts")].sort()).toEqual(
       Object.keys(HELD)
         .filter((name) => !HELD_COMPILING.includes(name))
+        .sort(),
+    );
+  });
+});
+
+describe("a basis a law reads under its own name alone, where it is declared", () => {
+  it("compiles given for the others, alone or by otherwise, and by its name", () => {
+    expect([...refusedIn("namedOfTwo.ts")].sort()).toEqual([
+      "asked",
+      "left",
+      "notItsWord",
+      "restAlone",
+      "restForNone",
+      "ruleAlone",
+    ]);
+    expect(refusedIn("namedOfThree.ts")).toEqual(["restNotItsWord"]);
+  });
+
+  it("takes the value alone under that law alone, held to its words", () => {
+    expect(refusedIn("namedAlone.ts")).toEqual(["notItsWord"]);
+  });
+
+  it("refuses one given alone that no law reads, and says who reads it by name", () => {
+    expect(refusedIn("namedBesideACondition.ts")).toEqual(["healthOnBasis"]);
+    expect(errors.get("namedBesideACondition.ts healthOnBasis")).toEqual([
+      expect.stringContaining(
+        "terse reads one under its own name only: give a category's basis per law, { terse: … }, where terse may be left out",
+      ),
+    ]);
+  });
+
+  it("tells that the words given alone are not that law's", () => {
+    expect(errors.get("namedOfTwo.ts ruleAlone")).toEqual([
+      expect.stringContaining(
+        "a category's basis is one of those, which every law but terse admits and none of which rests on a rule or a contract of one law, or one per law: { gdpr: …, terse: … } or { terse: …, otherwise: ",
+      ),
+    ]);
+  });
+});
+
+describe("what .bounda/types.ts says of a basis a law reads under its own name alone", () => {
+  const AT = 'bounda.personal-data.ts: category "shared"';
+
+  it.each([
+    [
+      "a word that rests on a rule of one law, alone",
+      "ruleAlone",
+      `${AT} gives its basis "legal-obligation" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, terse: … }, where terse may be left out`,
+    ],
+    [
+      "a word the laws that read it do not admit, alone",
+      "notAdmittedAlone",
+      `${AT} gives its basis "public-interest" alone, which gdpr and fadp do not admit: give one per law, { gdpr: …, fadp: …, terse: … } or { terse: …, otherwise: … }, where fadp and terse may be left out`,
+    ],
+    [
+      "the law that asks alone",
+      "asked",
+      `${AT} gives its basis under terse and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named`,
+    ],
+    [
+      "a word it does not admit under its name",
+      "notAdmitted",
+      `${AT} gives its basis "contract" under terse, which terse does not admit`,
+    ],
+    [
+      "an otherwise that would answer for it alone",
+      "restForNone",
+      `${AT} gives otherwise for its basis, which answers for no law left, since terse reads one under its own name only: leave otherwise out`,
+    ],
+    [
+      "an otherwise beside no law",
+      "restAlone",
+      `${AT} gives otherwise for its basis and names no law: give the value alone if every law but terse admits it, or one per law, { gdpr: …, terse: … }, where terse may be left out`,
+    ],
+    [
+      "what it requires and another ends",
+      "contradicted",
+      `${AT} must be kept under terse, while under gdpr it is on consent, which a withdrawal ends: declare two categories`,
+    ],
+    [
+      "one given alone that no law reads",
+      "readByNone",
+      `${AT} gives its basis "consent" alone, while terse reads one under its own name only: give one per law, { terse: … }, where terse may be left out`,
+    ],
+  ])("names %s", (_, name, message) => {
+    expect(errors.get(`named.ts ${name}`)).toEqual([
+      `Type '${JSON.stringify(message)}' does not satisfy the constraint 'true'.`,
+    ]);
+  });
+
+  it("refuses nothing else, and gives the law nothing given for others", () => {
+    expect([...refusedIn("named.ts")].sort()).toEqual(
+      Object.keys(CHECKED_NAMED)
+        .filter((name) => !NAMED_COMPILING.includes(name))
         .sort(),
     );
   });

@@ -11,7 +11,15 @@ import type { LegalRegime } from "./data-location.ts";
 import type { FadpPartiallyAdequateCountry, FadpPartialSafeguard } from "./fadp-transfer.ts";
 import type { PrivacyLaw } from "./law.ts";
 import type { AppLawStatements, LawStatements } from "./law-statements.ts";
-import type { Admits, Having, Joined, PerLaw, SafeguardTo, Transfers } from "./per-law.ts";
+import type {
+  Admits,
+  Having,
+  Joined,
+  NeedingNames,
+  PerLaw,
+  SafeguardTo,
+  Transfers,
+} from "./per-law.ts";
 import type {
   IsPerLaw,
   OneOf,
@@ -895,11 +903,13 @@ type UnderLawsFault<Declared, Laws extends readonly PrivacyLaw[]> = Declared ext
 // A kind given alone that the one law answering for it does not admit.
 type SoleKindFault<Value, Laws extends readonly PrivacyLaw[]> =
   Having<Laws, "kind"> extends readonly [infer Law extends PrivacyLaw]
-    ? IsPerLaw<"kind", Value, Laws> extends true
+    ? NeedingNames<[Law], "kind"> extends readonly [string]
       ? never
-      : Value extends Admits<Law, "kind">
+      : IsPerLaw<"kind", Value, Laws> extends true
         ? never
-        : `recipient gives its kind${Quoted<Value>}, which ${Law} does not admit`
+        : Value extends Admits<Law, "kind">
+          ? never
+          : `recipient gives its kind${Quoted<Value>}, which ${Law} does not admit`
     : never;
 
 type Ungiven<Laws extends readonly PrivacyLaw[], Country extends CountryCode> =

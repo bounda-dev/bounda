@@ -5,6 +5,7 @@ import { PERSONAL_DATA_KINDS, SPECIAL_CATEGORY_KINDS } from "../../modules/perso
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { gdpr, gdprReading } from "../laws/gdpr.ts";
+import type { Law } from "../laws/law.ts";
 import { keepsNothing, lawSaying, under, underAsWritten } from "../test-support.ts";
 import {
   buildPersonalCategories,
@@ -1101,6 +1102,59 @@ describe("a declaration under a law that lets a basis and a ground be left out",
     );
     expect(() => built([gdpr, lax], { basis: "contract" }, { ground: { lax: "law" } })).toThrow(
       'bounda.personal-data.ts: automated decision "scoring" gives its ground under lax and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named',
+    );
+  });
+});
+
+describe("a declaration under a law that reads a basis under its own name alone", () => {
+  // It hands on what it is given, so that a test sees it.
+  const readCategory: Law["readCategory"] = ({ written: { basis } }) => ({
+    ...gdprReading.undeclared,
+    basis: basis ?? null,
+  });
+  const terse = lawSaying("terse", {
+    optional: ["basis"],
+    ownName: ["basis"],
+    readCategory: readCategory as typeof gdprReading.readCategory,
+  });
+  const conditioned = lawSaying("conditioned", {
+    conditionForBasis: true,
+    readCategory: readCategory as typeof gdprReading.readCategory,
+  });
+  const said = { retention: "30d", purposes: ["Serve the person"], sources: ["data-subject"] };
+  const built = (laws: Parameters<typeof underAsWritten>[1], holds: string[], given: object) =>
+    buildPersonalCategories({
+      module: underAsWritten(
+        {
+          categories: { orders: { ...said, holds, ...given } },
+          automatedDecisions: {},
+        } as unknown as PersonalDataModule,
+        laws,
+      ),
+      retention: null,
+    }).of("orders");
+
+  it("reads none of a basis given for the others, and its own", () => {
+    expect(built([gdpr, terse], ["identifiers"], { basis: "contract" })?.under).toMatchObject({
+      gdpr: { basis: "contract" },
+      terse: { basis: null },
+    });
+    const basis = { terse: "legal-obligation", otherwise: "contract" };
+    const kept = built([gdpr, terse], ["identifiers"], { basis });
+    expect(kept?.under).toMatchObject({
+      gdpr: { basis: "contract" },
+      terse: { basis: "legal-obligation" },
+    });
+    expect(kept?.survives).toEqual(KEPT);
+  });
+
+  it("refuses one given alone where the others read the condition in special instead", () => {
+    const special = { condition: "explicit-consent" };
+    expect(built([conditioned, terse], ["health"], { special })?.under.terse).toMatchObject({
+      basis: null,
+    });
+    expect(() => built([conditioned, terse], ["health"], { basis: "contract", special })).toThrow(
+      'bounda.personal-data.ts: category "orders" gives its basis "contract" alone, while terse reads one under its own name only: give one per law, { terse: … }, where terse may be left out',
     );
   });
 });

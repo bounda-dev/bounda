@@ -463,6 +463,23 @@ describe("implementationRecipients", () => {
     });
   });
 
+  it("asks for its own kind a law that reads one under its name alone", () => {
+    const named = lawSaying("named", {
+      ownName: ["kind"],
+      takesSafeguard: () => false,
+      recipient: ({ kind }) => ({ kind, transfer: null }) as never,
+    });
+    const laws = [gdpr, named];
+    const own = { named: "third-party", otherwise: "processor" };
+    expect(read({ kind: own, country: "FR" }, laws)).toEqual({
+      gdpr: { kind: "processor", transfer: null },
+      named: { kind: "third-party", transfer: null },
+    });
+    expect(refusal({ kind: "third-party", country: "FR" }, laws)).toBe(
+      `${AT}: recipient gives its kind "third-party" alone, while named reads one under its own name only: give one per law, { gdpr: …, named: … } or { named: …, otherwise: … }`,
+    );
+  });
+
   it("gives a safeguard to the laws that take one in the country alone, the others unnamed", () => {
     expect(
       read({
