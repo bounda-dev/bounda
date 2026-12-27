@@ -40,7 +40,6 @@ app starts, before it serves anything, or before the deploy with
 
 Whatever the version of its tables, personal values that Bounda 0.7 or earlier sealed no longer
 open: an app that holds some starts from a new database.
-  
 
 Stop every instance of the previous version before the first one of the new version starts:
 instances already running never read the version again, and their code was written for the tables
