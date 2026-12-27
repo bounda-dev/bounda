@@ -131,9 +131,10 @@ finds in another field. What the app declares rules, though, and these come out 
 - A value in a category whose `holds` you edited to say it holds no such number, with the field left
   there.
 - A copy in a category that does not say what it is, such as an event that repeats the number, or a column
-  with its last four digits. The export looks only for the whole of a value whose field changed category,
-  not for a part a handler took out of a JSON text, and finds none when the original is gone, when its old category was retired, or when the copy
-  was stored first. So mark every copy in a category that says what it holds.
+  with its last four digits. The export looks only for the values whose field changed category, whole and
+  as they were stored: not trimmed, nor taken out of a JSON text. It finds none when the original is
+  gone, when its old category was retired, or when the copy was stored first. So mark every copy in a
+  category that says what it holds.
 
 Once the database has recorded it, everything left from a removed field or a retired event of a category
 that ever held such data is held back whole. A tenant's export carries all of these values: it is for

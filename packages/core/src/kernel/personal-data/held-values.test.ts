@@ -25,8 +25,8 @@ describe("createHeldValues", () => {
   it("finds a document held as JSON text whole, and not by the words it has in it", () => {
     const text = JSON.stringify({ number: "J7654321", issued: "Spain" });
     const quoted = holding(text);
-    for (const copy of [text, `Label: ${text}`, { copies: [text] }])
-      expect(quoted(copy)).toBe(true);
+    const copies = [text, `Label: ${text}`, { copies: [text] }, JSON.stringify({ document: text })];
+    expect(copies.map(quoted)).toEqual(copies.map(() => true));
     expect(quoted("Spain")).toBe(false);
     expect(holding("J7654321")(text)).toBe(true);
     expect(quoted(new Date(Number.NaN))).toBe(false);

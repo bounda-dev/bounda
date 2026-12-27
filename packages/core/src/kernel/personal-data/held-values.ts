@@ -1,4 +1,4 @@
-import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf } from "../shared/value-search.ts";
+import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf, parsedJson } from "../shared/value-search.ts";
 
 // Under this length a value says too little to tell whose it is: a month, or a country's code.
 const MIN_LENGTH = 3;
@@ -17,7 +17,7 @@ export interface CreateHeldValuesFunction {
 // The texts a value has as they are. `leavesIn` tells of one that is JSON its parts alone, while a held
 // one is looked for whole.
 const textsIn = (value: unknown): readonly string[] => {
-  if (typeof value === "string") return [value.toLowerCase()];
+  if (typeof value === "string") return [value.toLowerCase(), ...textsIn(parsedJson(value))];
   if (typeof value !== "object" || value === null) return [];
   return Object.values(value).flatMap(textsIn);
 };
