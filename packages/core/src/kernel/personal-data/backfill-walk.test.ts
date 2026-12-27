@@ -3245,3 +3245,75 @@ describe("what the walk leaves for later", () => {
     ]);
   });
 });
+
+describe("the walk of a restored copy", () => {
+  it("counts the dead letters it seals where the database it was taken from had their values", async () => {
+    const storage = await memory().createStorage();
+    const code = {
+      ...aggregates,
+      commandLineage: new Map([
+        [
+          "ShipOrder",
+          { aggregate: { identity: "order" }, command: { ...shipOrder.command, identity: "ship" } },
+        ],
+      ]),
+    } as unknown as AggregatesRuntime;
+    const FIELD = "command:order.ship:address";
+    const later = (ms: number) => new Date(START.getTime() + ms).toISOString();
+    await storage.transact((transaction) =>
+      transaction.acceptedDeclaration.put({
+        categories: {},
+        fields: {
+          [FIELD]: {
+            categories: ["default", "profile"],
+            acceptedAt: later(2),
+            before: [{ categories: ["default"], acceptedAt: later(1) }],
+            brought: {},
+          },
+        },
+      }),
+    );
+    await storage.deadLetterStore.add({
+      id: "l-1",
+      kind: "scheduled",
+      handler: "ShipOrder",
+      eventId: "e-1",
+      eventType: "ShipOrder",
+      aggregateType: "order",
+      aggregateId: "o-1",
+      payload: { customerId: "c-1", address: "x" },
+      person: null,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "boom",
+      attempts: 1,
+      schemaVersion: 1,
+      firstFailedAt: START.toISOString(),
+      lastFailedAt: START.toISOString(),
+    });
+    const categories = buildPersonalCategories({
+      module: {
+        laws: ["gdpr"],
+        automatedDecisions: {},
+        categories: {
+          profile: {
+            basis: "consent",
+            retention: "1y",
+            purposes: ["Serve the person"],
+            holds: ["identifiers"],
+            sources: ["data-subject"],
+          },
+        },
+      } as unknown as PersonalDataModule,
+      retention: null,
+      fields: new Map([[FIELD, { name: "order.ShipOrder.address", category: "profile" }]]),
+    });
+    const { logs, logger } = recording();
+    await walker({ storage, code, categories, logger }).backfill.sweep(START);
+    expect(logs).toContainEqual([
+      "info",
+      "personal data written before its marks is sealed",
+      expect.objectContaining({ deadLetters: 1 }),
+    ]);
+  });
+});

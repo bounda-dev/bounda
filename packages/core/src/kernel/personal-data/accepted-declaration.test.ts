@@ -219,6 +219,10 @@ describe("what a declaration keeps for less than the database accepted", () => {
     expect(entries).toEqual([
       expect.objectContaining({ level: "warn", fields: { categories: ["orders"] } }),
     ]);
+    await acceptance.accept();
+    entries.length = 0;
+    await acceptance.settle();
+    expect(entries).toEqual([]);
   });
 
   it("warns of nothing at a start where nothing waits", async () => {
@@ -275,6 +279,35 @@ describe("when a declaration is accepted", () => {
     expect((await database.storage.acceptedDeclaration.get())?.kinds).toEqual({
       orders: ["identifiers"],
     });
+  });
+
+  it("is not written again once another instance took it from the ledger meanwhile", async () => {
+    const database = await opened();
+    await at(declaring({ retention: "30d" }), database).settle();
+    const restore = await copyOf(database);
+    const longer = declaring({ retention: "6y" });
+    await at(longer, database, days(1)).settle();
+    await restore();
+    let puts = 0;
+    const counted: Storage = {
+      ...database.storage,
+      transact: (work) =>
+        database.storage.transact((transaction) =>
+          work({
+            ...transaction,
+            acceptedDeclaration: {
+              ...transaction.acceptedDeclaration,
+              put: async (declaration) => {
+                puts += 1;
+                await transaction.acceptedDeclaration.put(declaration);
+              },
+            },
+          }),
+        ),
+    };
+    const storage = meanwhileOn(counted, () => at(longer, database, days(2)).settle());
+    await at(longer, { ...database, storage }, days(3)).settle();
+    expect(puts).toBe(0);
   });
 
   it("leaves what another instance took from the ledger and accepted past it meanwhile", async () => {
@@ -2411,6 +2444,12 @@ describe("a field moved to another category", () => {
       categories: ["audits"],
       acceptedAt: days(2).now,
     });
+  });
+
+  it("lists no move of a field the database knows nothing of yet", async () => {
+    const database = await opened();
+    await at({ ...marking("orders"), fields: new Map() }, database).settle();
+    expect(await at(marking("orders"), database).changes()).toEqual([]);
   });
 
   it("has nothing walked again at a start that brings no values", async () => {
