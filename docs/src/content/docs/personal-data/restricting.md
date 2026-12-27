@@ -92,7 +92,8 @@ commits:
 | [What a port answered, or a raw read returned](#what-a-port-answered-or-a-raw-read-returned) | Never reaches the handler |
 | [Dead letters and subscriber failures](#dead-letters-and-subscriber-failures) | Stay sealed, and are kept |
 | A projection or a rebuild | Goes on: storing is what a restriction keeps |
-| `forget`, [`redact`](/personal-data/correcting/) and the [export](/personal-data/exporting/) | Allowed. A restriction is not an erasure, and the right of access holds |
+| [`forget` in a policy or a process](#a-forget-of-your-code) | Waits as a dead letter, and forgets once the restriction is lifted |
+| `forget` on the app or from the CLI, [`redact`](/personal-data/correcting/) and the [export](/personal-data/exporting/) | Allowed. Someone asked for it, and the right of access holds |
 
 The export lists the person's `restrictions` and, on each record, the fields one covers in
 `restricted`.
@@ -128,7 +129,8 @@ the person in `person`:
   restricted data;
 - a scheduled command whose payload does;
 - a reaction whose command is refused, even when its event names nobody: a policy on `Invited`, an
-  event of the newsletter, that dispatches `registerCustomer` for the restricted customer.
+  event of the newsletter, that dispatches `registerCustomer` for the restricted customer;
+- a reaction that [forgets](#a-forget-of-your-code) what a restriction covers.
 
 These run:
 
@@ -136,6 +138,35 @@ These run:
   carry ids alone, and such a policy is there to tell the person;
 - the notices to [recipients](/personal-data/recipients/). Disclosing restricted data to one is
   refused, as a command would be.
+
+### A forget of your code
+
+The `forget` a [policy or a process](/personal-data/retention/#end-of-purpose) receives waits, as the
+retention does. The person asked you to keep their data, and nobody asked for this erasure but your
+code.
+
+| It forgets | It waits while the person has a restriction |
+| --- | --- |
+| The person as a whole | of any category, or of them as a whole |
+| Some `categories` | of any of those, or of them as a whole |
+
+- **It rejects with `ProcessingRestrictedError`** and the run fails, even if the handler catches the
+  error. Nothing the run decided is stored. It is checked again as the run commits, so a person
+  restricted meanwhile is not forgotten either.
+- **It forgets once the restriction is lifted**, when the [lift](#what-a-lift-does) retries the dead
+  letter. Discard the letter to call it off.
+- **A process looks first at what happened meanwhile.** It handles the events that arrived while it
+  waited, and then its deadline [if it is still
+  due](/guides/dead-letters/#a-failed-process). A customer who reopened their account is not
+  forgotten. A policy has nothing to look at: it forgets, as its event asked.
+- **With `objection: true` it does not wait for `objection-pending`**: the forgetting is how you
+  uphold the objection. It waits for any other ground.
+- **To forget all the same**, export [`restricted`](#processing-restricted-data-anyway) from the policy
+  or the process, with the basis that allows it. `erasure-exemption` does not: it never opens a
+  restriction a person asked for.
+
+A person who asks you to erase their data while restricted is another matter: call `forget` on the
+app, or `bounda forget`, which never wait.
 
 ### Queries
 
@@ -222,8 +253,9 @@ await app.commands.correctAddress(payload, { processRestricted: "consent" });
 ```
 
 **A policy or a process** declares the basis it runs on, in the policy's module or the process's
-`index.ts`. The commands it dispatches carry it as `processRestricted`, except those with a `delay`. An unknown basis fails the
-start with `ConfigurationError`:
+`index.ts`. The commands it dispatches carry it as `processRestricted`, except those with a `delay`, and its
+[`forget`](#a-forget-of-your-code) does not wait. An unknown basis fails the start with
+`ConfigurationError`:
 
 ```ts
 export const restricted = "legal-claims";

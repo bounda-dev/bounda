@@ -24,11 +24,12 @@ import {
 } from "../personal-data/forget.ts";
 import type { ForgetIntention, ForgetIntentions } from "../personal-data/intention.ts";
 import type { MovedValue } from "../personal-data/moved-values.ts";
+import { opensRequested, refuseRestrictedForget } from "../personal-data/refusal.ts";
 import { checkPersonId } from "../personal-data/transact.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createReactionCommandIds } from "../shared/idempotency-key.ts";
 import { errorDetails } from "../shared/retry.ts";
-import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
+import type { BeforeCommitStores, UnitStores } from "../unit-of-work/unit-of-work.ts";
 import { type CommandsFacadeRuntime, createCommandsFacade } from "./facade.ts";
 import type { CommandPipeline } from "./pipeline.ts";
 
@@ -75,7 +76,9 @@ export interface ReactionCommands {
    * Forgets the person when the run's attempt commits, in its transaction: once however often the
    * attempt runs, and once for a person named twice. Its intention goes to the forget ledger just
    * before the transaction opens, so an attempt whose transaction then fails leaves it for the
-   * next reconciliation, which commits it.
+   * next reconciliation, which commits it unless the person was restricted since. Refused with
+   * `ProcessingRestrictedError`, which fails the run as a command's refusal does, while a
+   * restriction `restricted` does not open covers it.
    */
   forget(personId: string, options?: ForgetOptions): Promise<void>;
   /**
@@ -91,6 +94,12 @@ export interface ReactionCommands {
    * committed.
    */
   abandon(reason: unknown): void;
+}
+
+// A forgetting the run asked for, as its commit starts.
+interface PlannedForget {
+  readonly refuse: () => Promise<void>;
+  readonly intend: (storage: BeforeCommitStores) => Promise<void>;
 }
 
 export interface CreateReactionCommandsArgs {
@@ -170,6 +179,9 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
 }) => {
   const commandIds = createReactionCommandIds(idempotencyKey);
   const forgetting = new Set<string>();
+  const planned: PlannedForget[] = [];
+  // What `forget` threw that fails the run whatever the handler does with it.
+  const failedForgets = new Set<unknown>();
   const handler = new AbortController();
   // A second signal, so the commands are refused with the reason wrapped while the handler's
   // signal carries it as it is.
@@ -178,7 +190,7 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
   // process on that. Each is marked handled when it is made, and `decided` reports the failure, or
   // the logger the refusal of one made once the run was abandoned or had finished; the handler
   // still sees either through its own await.
-  const dispatched = new Set<Promise<ReactionDispatchResult>>();
+  const dispatched = new Set<Promise<unknown>>();
   const results: ReactionDispatchResult[] = [];
   let failure: { readonly error: unknown } | undefined;
   let finished = false;
@@ -250,44 +262,68 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
       return dispatch;
     },
   });
-  return {
-    commands,
-    signal: handler.signal,
-    forget: async (personId, options) => {
-      const record = (outcome: CallOutcome, error: unknown, detail: ForgetAccess["detail"]) =>
-        recordAccess({
-          operation: "forget",
-          detail,
-          actor: context.actor,
-          persons: [],
-          personCount: detail === null ? 0 : 1,
-          outcome,
-          error,
-        });
-      // The run's commit forgets, so a call either is refused or forgets once the run commits.
-      const { scope, reason, depth } = await checked(
-        (outcome, error) => record(outcome, error, null),
-        () => {
-          checkPersonId(personId, "forget");
-          const scope = forgetScopeOf({ categories: personalCategories, options });
-          const reason = forgetReasonOf(options);
-          if (abandoned.signal.aborted) throw abandoned.signal.reason;
-          if (finished) {
-            throw new ReactionFinishedError(
-              "forget",
-              "forget was called after its run had finished: call it while the handler runs",
-            );
-          }
-          const depth = context.depth + 1;
-          if (depth > maxChainDepth) throw new ChainDepthExceededError(depth, maxChainDepth);
-          return { scope, reason, depth };
-        },
-      );
-      const asked = JSON.stringify([personId, scope, reason]);
-      if (forgetting.has(asked)) return;
-      forgetting.add(asked);
-      let intention: ForgetIntention | undefined;
+  const forget: ReactionCommands["forget"] = async (personId, options) => {
+    const record = (outcome: CallOutcome, error: unknown, detail: ForgetAccess["detail"]) =>
+      recordAccess({
+        operation: "forget",
+        detail,
+        actor: context.actor,
+        persons: [],
+        personCount: detail === null ? 0 : 1,
+        outcome,
+        error,
+      });
+    // The run's commit forgets, so a call either is refused or forgets once the run commits.
+    const { scope, reason, depth } = await checked(
+      (outcome, error) => record(outcome, error, null),
+      () => {
+        checkPersonId(personId, "forget");
+        const scope = forgetScopeOf({ categories: personalCategories, options });
+        const reason = forgetReasonOf(options);
+        if (abandoned.signal.aborted) throw abandoned.signal.reason;
+        if (finished) {
+          throw new ReactionFinishedError(
+            "forget",
+            "forget was called after its run had finished: call it while the handler runs",
+          );
+        }
+        const depth = context.depth + 1;
+        if (depth > maxChainDepth) throw new ChainDepthExceededError(depth, maxChainDepth);
+        return { scope, reason, depth };
+      },
+    );
+    const basis = restricted ?? undefined;
+    const refuseHeld = (persons: Pick<UnitStores["persons"], "restrictions">) =>
+      refuseRestrictedForget({
+        persons,
+        personId,
+        categories: scope.kind === "categories" ? scope.categories : null,
+        reason,
+        basis,
+      });
+    await checked(
+      (outcome, error) => record(outcome, error, null),
+      () => refuseHeld(within.persons),
+    ).catch((error: unknown) => {
+      failure ??= { error };
+      failedForgets.add(error);
+      throw error;
+    });
+    const asked = JSON.stringify([personId, scope, reason]);
+    if (forgetting.has(asked)) return;
+    forgetting.add(asked);
+    let intention: ForgetIntention | undefined;
+    if (planned.length === 0) {
       within.beforeCommit(async (storage) => {
+        // A restriction made while the handler ran is met before the ledger takes the intention of
+        // any: the run forgets all it asked for or none.
+        for (const { refuse } of planned) await refuse();
+        for (const { intend } of planned) await intend(storage);
+      });
+    }
+    planned.push({
+      refuse: () => refuseHeld(within.persons),
+      intend: async (storage) => {
         intention = await intentions.intend({
           personId,
           reason,
@@ -295,38 +331,57 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
           ends: (await keepingOf(storage, personalCategories)).ends(reason),
           keys: storage.personalKeys,
           actor: context.actor,
+          waitsForLift: !opensRequested(basis),
         });
-      });
-      within.atCommit(async (transaction) => {
-        const intended = intention as ForgetIntention;
-        const forget = (named: ForgetIntention) =>
-          forgetWithin({
-            transaction,
-            ids,
-            clock,
-            personId,
-            intention: named,
-            context: { ...context, depth },
-            categories: personalCategories,
-            recipients,
-            scope,
-            batchSize,
-          });
-        // A key given after the intention goes too, and what a move ended under one since is not
-        // told: the commit is one, and a run whose commit fails is delivered again, with an
-        // intention that names both.
-        let outcome = await forget(intended);
-        if (outcome === STALE_INTENTION)
-          outcome = await forget({ ...intended, fingerprints: undefined });
-        if (outcome === STALE_INTENTION) return;
-        const forgotten = outcome;
-        within.afterCommit(async () => {
-          if (!("held" in forgotten)) logForgotten(logger, forgotten);
-          const event = "held" in forgotten ? forgotten.held : forgotten.event;
-          // The run committed: a record the hook fails to take is logged, and the run stands.
-          await record("ok", undefined, forgettingDetail(event, handlerKey)).catch(() => undefined);
+      },
+    });
+    within.atCommit(async (transaction) => {
+      // One made since is met here. The ledger keeps the intention, which says it waits, so no
+      // reconciliation commits it meanwhile.
+      await refuseHeld(transaction.persons);
+      const intended = intention as ForgetIntention;
+      const forget = (named: ForgetIntention) =>
+        forgetWithin({
+          transaction,
+          ids,
+          clock,
+          personId,
+          intention: named,
+          context: { ...context, depth },
+          categories: personalCategories,
+          recipients,
+          scope,
+          batchSize,
         });
+      // A key given after the intention goes too, and what a move ended under one since is not
+      // told: the commit is one, and a run whose commit fails is delivered again, with an
+      // intention that names both.
+      let outcome = await forget(intended);
+      if (outcome === STALE_INTENTION)
+        outcome = await forget({ ...intended, fingerprints: undefined });
+      if (outcome === STALE_INTENTION) return;
+      const forgotten = outcome;
+      within.afterCommit(async () => {
+        if (!("held" in forgotten)) logForgotten(logger, forgotten);
+        const event = "held" in forgotten ? forgotten.held : forgotten.event;
+        // The run committed: a record the hook fails to take is logged, and the run stands.
+        await record("ok", undefined, forgettingDetail(event, handlerKey)).catch(() => undefined);
       });
+    });
+  };
+  return {
+    commands,
+    signal: handler.signal,
+    forget: (personId, options) => {
+      const forgetting = forget(personId, options);
+      const answer = forgetting.then(() => undefined);
+      // A handler that neither awaits it nor lets its failure through still fails, as with a
+      // command.
+      forgetting.catch((error: unknown) => {
+        if (failedForgets.has(error)) answer.catch(() => undefined);
+      });
+      dispatched.add(forgetting);
+      return answer;
     },
     decided: async () => {
       for (let settled = 0; settled < dispatched.size; ) {

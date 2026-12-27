@@ -751,6 +751,29 @@ describe("pruning, with the app's registry, the intentions only the app decides"
     }
   });
 
+  it("removes the intention of a process's forgetting a restriction refused, though the restriction was lifted since, and keeps one nothing refused", async () => {
+    for (const [restricted, unapplied] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const ledgerAdapter = memory();
+      const config = configOf(memory(), ledgerAdapter, "30d");
+      const app = await start(config);
+      await register(app, "ana");
+      if (restricted) {
+        await app.restrict("ana", { ground: "legal-claims" });
+        await app.unrestrict("ana", { notice: "given" });
+      }
+      await app.runUntilIdle();
+      await app.stop();
+      const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      await ledger.append([intention("ana", "process-ana", START, { waitsForLift: true })]);
+      expect(
+        await pruneTenantForgetLedger({ logger: silentLogger, registry, config, now: LATER }),
+      ).toMatchObject({ unapplied });
+    }
+  });
+
   it("refuses a registry the app would refuse, once it opens the database", async () => {
     const ledgerAdapter = memory();
     const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });

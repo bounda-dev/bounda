@@ -110,6 +110,7 @@ const instance = (overrides: Partial<ProcessInstance> = {}): ProcessInstance => 
   correlationId: "c",
   parked: [],
   followUps: new Set(),
+  heldByRestriction: false,
   failure: { eventId: "e-1", letterId: "letter-1" },
   persons: [],
   carrier: null,

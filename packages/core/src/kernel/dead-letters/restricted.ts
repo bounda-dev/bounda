@@ -39,8 +39,8 @@ export interface RestrictedRetries {
    * as `DeadLetterRetry.retry` does, in its own transaction. One that fails again for good is
    * written again as that failure's letter, under the same id, through `unit`; one that fails in
    * a way worth retrying stays as it is, and the run rejects with that failure once the rest have
-   * run, so the entry is retried. One refused because the person is restricted again stops the
-   * run, the rest left for the next lift. A letter the app cannot retry is logged and left as it
+   * run, so the entry is retried. One refused because the person still has a restriction that
+   * covers it, another ground's or category's, is left for the next lift. A letter the app cannot retry is logged and left as it
    * is.
    */
   retryAll(args: RetryAllArgs): Promise<void>;
@@ -114,8 +114,8 @@ export const createRestrictedRetries: CreateRestrictedRetriesFunction = ({
         } catch (error) {
           if (error instanceof DeadLetterSettledError) continue;
           if (error instanceof ProcessingRestrictedError && error.personId === personId) {
-            logger.info("dead letters wait: the person is restricted again", fields);
-            return;
+            logger.info("dead letter waits: the person is still restricted", fields);
+            continue;
           }
           if (error instanceof DeadLetterNotRetriableError || error instanceof NotFoundError) {
             logger.warn("dead letter cannot be retried once the restriction was lifted", {

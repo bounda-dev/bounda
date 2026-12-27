@@ -37,7 +37,11 @@ import { buildPersonalCategories, type PersonalCategories } from "./categories.t
 import { untoldEntryId } from "./ended-moves.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import { HOLD_MS } from "./hold.ts";
-import { createForgetIntentions, type ForgetIntentions } from "./intention.ts";
+import {
+  type ChangeBeforeLift,
+  createForgetIntentions,
+  type ForgetIntentions,
+} from "./intention.ts";
 import {
   landingLedger as formerLanding,
   type Landing,
@@ -3428,6 +3432,117 @@ describe("the reconciliation's status and restores", () => {
         { error: expect.objectContaining({ message: "down" }) },
       ],
     ]);
+  });
+});
+
+describe("the intention of a forgetting that waits for a lift", () => {
+  const waiting: ForgetLedgerEntry = { ...intended("c-1", "e-1", at(10)), waitsForLift: true };
+  const { committed: _, ...committed } = waiting;
+  const restriction = (
+    minute: number,
+    categories: readonly ["default"] | null = null,
+    ground: "legal-claims" | "objection-pending" = "legal-claims",
+  ): ForgetLedgerEntry => ({
+    ...entry("c-1", `r-${minute}`, at(minute)),
+    restriction: {
+      type: "ProcessingRestricted",
+      payload: { personId: "c-1", ground, categories, callsOff: [], restrictions: [] },
+    } as LedgerRestriction,
+  });
+
+  it("is left while the person is restricted, unlike a request's or one that committed", async () => {
+    for (const [asked, forgotten] of [
+      [waiting, 0],
+      [intended("c-1", "e-1", at(10)), 1],
+      [committed, 1],
+    ] as const) {
+      const { reconciliation, storage } = await setUp({ entries: [asked], persons: ["c-1"] });
+      await storage.persons.restrict("c-1", {
+        ground: "legal-claims",
+        categories: null,
+        since: new Date(at(5)),
+        by: "r-0",
+      });
+      expect(await reconciliation.reconcile(NOW)).toBe(forgotten);
+      expect((await storage.personalKeys.get("c-1", "default")) === null).toBe(forgotten === 1);
+    }
+  });
+
+  it("is committed when nothing restricts the person", async () => {
+    const { reconciliation } = await setUp({ entries: [waiting], persons: ["c-1"] });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+  });
+
+  it("is left when the ledger holds a restriction made after it that the database has yet to read", async () => {
+    for (const [asked, held, forgotten] of [
+      [waiting, restriction(20), 0],
+      [waiting, restriction(10), 0],
+      // Dated before it committed, or by a clock running behind.
+      [waiting, restriction(9.5), 0],
+      [waiting, restriction(5), 1],
+      [waiting, restriction(20, ["default"]), 0],
+      [{ ...waiting, categories: ["other"] }, restriction(20, ["default"]), 1],
+      [{ ...waiting, reason: "objection" }, restriction(20, ["default"], "objection-pending"), 1],
+      [committed, restriction(20), 1],
+    ] satisfies [ForgetLedgerEntry, ForgetLedgerEntry, number][]) {
+      const ids = createSequentialIdGenerator();
+      const clock = createFixedClock(NOW);
+      const { reconciliation, storage } = await setUp({
+        entries: [asked],
+        persons: ["c-1"],
+        categories: buildPersonalCategories({
+          module: {
+            laws: ["gdpr"],
+            automatedDecisions: {},
+            categories: {
+              other: {
+                basis: "consent",
+                retention: "730d",
+                purposes: ["Make offers"],
+                holds: ["identifiers"],
+                sources: ["data-subject"],
+              },
+            },
+          } as unknown as PersonalDataModule,
+          retention: null,
+        }),
+        intentions: {
+          ...withoutLedger({ ids, clock }),
+          asked: async () => [held as ChangeBeforeLift],
+        },
+      });
+      await storage.transact(({ personalKeys }) =>
+        personalKeys.add("c-1", "other", { key: "k-other", fingerprint: "f-other", kid: null }),
+      );
+      expect([held.eventId, await reconciliation.reconcile(NOW)]).toEqual([
+        held.eventId,
+        forgotten,
+      ]);
+    }
+  });
+});
+
+describe("the intention of a forgetting that waits for a lift, beside an entry only newer code knows", () => {
+  it("waits alone for that code: the entries after it are applied", async () => {
+    const ids = createSequentialIdGenerator();
+    const clock = createFixedClock(NOW);
+    const newer = new ForgetLedgerEntryAheadError({ eventId: "x-1", field: "consent", type: null });
+    const { reconciliation, storage } = await setUp({
+      entries: [
+        { ...intended("c-1", "e-1", at(10)), waitsForLift: true },
+        entry("c-2", "e-2", at(20)),
+      ],
+      persons: ["c-1", "c-2"],
+      intentions: {
+        ...withoutLedger({ ids, clock }),
+        asked: async () => {
+          throw newer;
+        },
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await storage.personalKeys.get("c-1", "default")).not.toBeNull();
+    expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
   });
 });
 

@@ -490,6 +490,7 @@ describe("createReactionCommands", () => {
         reason: "requested",
         fingerprints: ["f-1"],
         committed: false,
+        waitsForLift: true,
       },
     ]);
   });

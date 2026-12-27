@@ -25,6 +25,7 @@ import type { AccessOutcome } from "../../modules/audit.ts";
 import {
   BOUNDA_AGGREGATE,
   type PersonalDataForgottenReason,
+  PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
@@ -47,6 +48,7 @@ import {
 } from "./forget.ts";
 import { holdAfter } from "./hold.ts";
 import {
+  type ChangeBeforeLift,
   commitsAfterLifts,
   coveredBy,
   type EndsKeptFunction,
@@ -61,6 +63,7 @@ import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
 import { dropWaitsRows } from "./redaction-waits.ts";
 import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
+import { type HoldsForgettingArgs, holdsForgetting } from "./refusal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
@@ -163,6 +166,15 @@ export interface ForgetAgainEntry {
    * way.
    */
   readonly disclosure?: unknown;
+  /**
+   * `false` on a ledger entry whose commit the ledger never read.
+   */
+  readonly committed?: false;
+  /**
+   * Set on a forgetting a policy or a process asked for: with `committed: false`, it is not
+   * forgotten again while a restriction keeps what it asked for.
+   */
+  readonly waitsForLift?: true;
 }
 
 /**
@@ -300,6 +312,44 @@ const tellsMore = async (
   return events.some(({ id }) => untoldEntryId(id, endedMoves) === eventId);
 };
 
+// Whether the entry is of a forgetting a policy or a process asked for that may never have
+// committed.
+const waits = ({ waitsForLift, committed }: ForgetAgainEntry): boolean =>
+  waitsForLift === true && committed === false;
+
+const heldFromForgetting = (
+  { categories = null, reason = "requested" }: ForgetAgainEntry,
+  restrictions: HoldsForgettingArgs["restrictions"],
+): boolean => holdsForgetting({ restrictions, categories, reason });
+
+export interface RestrictedSinceFunction {
+  (
+    entry: ForgetAgainEntry,
+    // The changes of a person's restrictions the ledger holds.
+    asked: (personId: string) => Promise<readonly ChangeBeforeLift[]>,
+  ): Promise<boolean>;
+}
+
+// Whether a restriction the ledger holds, made once the entry was written, keeps what it asked for:
+// the run that asked for it was refused or is still to ask again, and a copy restored from before
+// the restriction reads the entry first. One lifted since counts too, as the run asks again then.
+// A restriction is dated before it commits, by the clock of its own instance, so one dated shortly
+// before the entry may have refused the run too.
+export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => {
+  const { personId, forgottenAt } = entry;
+  if (!waits(entry) || forgottenAt === undefined) return false;
+  const from = Date.parse(forgottenAt) - FORGET_LEDGER_GRACE_MS;
+  const since = (await asked(personId)).flatMap(({ forgottenAt: at, restriction }) =>
+    restriction.type === PROCESSING_RESTRICTED_EVENT && Date.parse(at) >= from
+      ? (restriction.payload.categories ?? [null]).map((category) => ({
+          ground: restriction.payload.ground,
+          category,
+        }))
+      : [],
+  );
+  return heldFromForgetting(entry, since);
+};
+
 // The keys in force the entry covers and names, as the stores given hold them, `null` when the
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not have forgotten them
@@ -323,6 +373,9 @@ export const dueKeysOf: DueKeysOfFunction =
     }
     if (asked !== undefined && reaches !== undefined && (await tellsMore(stores, entry))) {
       return (await reaches(stores, personId, asked, () => false, endedMoves)) ? [] : null;
+    }
+    if (waits(entry) && heldFromForgetting(entry, await stores.persons.restrictions(personId))) {
+      return null;
     }
     const held = await stores.personalKeys.list(personId);
     const covered = namedKeysOf(coverage, held, fingerprints);
@@ -457,7 +510,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
     byKeys ? { kind: "keys", fingerprints: covered.map(({ key }) => key.fingerprint) } : asScope;
   const due = await dueKeys(storage);
-  if (due === null) return null;
+  if (due === null || (await restrictedSince(entry, intentions.asked))) return null;
   // Who asked for it, over who commits it again.
   const by = entry.actor ?? actor;
   const complete = eventId !== undefined && forgottenAt !== undefined && reason !== undefined;
@@ -470,6 +523,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
       reason,
       ...(endedMoves === undefined ? {} : { endedMoves }),
       ...actedBy(by),
+      ...(entry.waitsForLift === undefined ? {} : { waitsForLift: entry.waitsForLift }),
     };
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
   }
@@ -504,6 +558,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
         ...(fingerprints === undefined ? {} : { fingerprints }),
         endedMoves: untold,
         ...actedBy(by),
+        ...(entry.waitsForLift === undefined ? {} : { waitsForLift: entry.waitsForLift }),
       });
     } catch (error) {
       if (!(error instanceof ForgetLedgerUnavailableError) && !isFenceError(error)) throw error;
@@ -793,8 +848,13 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     retentionDue,
     record,
     actor,
+  }).catch((error: unknown) => {
+    // Newer code wrote another entry of the person, which may keep them restricted: this one waits
+    // for that code, and the entries after it do not.
+    if (waits(entry) && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
+    throw error;
   });
-  if (again === null) return null;
+  if (again === null || "waits" in again) return again;
   logForgotten(logger, again);
   return "forgetting";
 };

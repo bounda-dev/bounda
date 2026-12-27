@@ -48,10 +48,17 @@ export type PolicyHandlerArgs<Event, Commands, Ports extends object = EmptyPaylo
   readonly signal: AbortSignal;
   /**
    * Forgets a person, as `forget` on the app does, with the commands of this run: when its
-   * attempt commits, in the same transaction, once however often the attempt runs. Resolves at
-   * once; rejects with `ValidationError` an empty id. With a forget ledger, its intention goes to
-   * the ledger just before the run's transaction opens, so a run whose transaction then fails is
-   * forgotten by the next reconciliation; a ledger that does not take it fails the run.
+   * attempt commits, in the same transaction, once however often the attempt runs. Resolves
+   * before that commit; rejects with `ValidationError` an empty id.
+   *
+   * While a restriction the person asked for covers what it would forget, it rejects with
+   * `ProcessingRestrictedError` and the run fails, even if the handler catches it: its dead letter
+   * is retried once the restriction is lifted. A policy that exports `restricted` with a basis of
+   * article 18(2), any but `erasure-exemption`, forgets all the same.
+   *
+   * With a forget ledger, its intention goes to the ledger just before the run's transaction opens,
+   * so a run whose transaction then fails is forgotten by the next reconciliation, unless the person
+   * was restricted since; a ledger that does not take it fails the run.
    */
   readonly forget: ReactionForgetFunction;
 } & Readonly<Ports>;

@@ -55,6 +55,14 @@ describe("dead letter output", () => {
     expect(formatLetter({ ...letter, eventId: "deadline:timeout", parked: 2 })).toContain(
       "2 events are parked behind it; retrying it times the process out and drops them",
     );
+    expect(
+      formatLetter({
+        ...letter,
+        eventId: "deadline:timeout",
+        errorCode: "PROCESSING_RESTRICTED",
+        parked: 2,
+      }),
+    ).toContain("2 events are parked behind it; retrying it handles them in order");
   });
 
   it("says when a resolved letter was retried or discarded", () => {

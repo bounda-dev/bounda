@@ -24,8 +24,8 @@ import type { ProcessUnits } from "./units.ts";
 export interface ResumeParked {
   /**
    * Called once the failed step succeeded on a dead-letter retry. Drains the parked events in
-   * order, each deadline that came due before one of them running first, then writes
-   * `ProcessResumed`, acted by `actor`, as the retried step was. Each step is one unit of work.
+   * order, each deadline that came due before one of them running first unless a restriction held
+   * the instance, then writes `ProcessResumed`, acted by `actor`, as the retried step was. Each step is one unit of work.
    * Stops as soon as the instance is no longer failed on `letter`. A step that meets what newer
    * code wrote rejects with that error and records no failure, leaving it to the next retry.
    */
@@ -275,6 +275,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
       if (
         event !== undefined &&
         due !== null &&
+        !instance.heldByRestriction &&
         Date.parse(due.at) <= Date.parse(event.timestamp)
       ) {
         if (!(await drainDeadline(process, instanceId, due, letter))) return;

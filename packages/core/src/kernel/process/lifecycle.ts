@@ -1,5 +1,6 @@
 import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
+import { PROCESSING_RESTRICTED } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import type { ProcessStateEventType } from "../../modules/redaction.ts";
@@ -129,6 +130,12 @@ export interface ProcessInstance {
    */
   readonly failure: ProcessFailure | null;
   /**
+   * Whether a restriction of processing refused a step since the instance last ran, whatever it
+   * failed on after: what was parked then goes before any deadline, which was held for the person
+   * and not for the process.
+   */
+  readonly heldByRestriction: boolean;
+  /**
    * The people whose personal fields loading the instance opened, each with the key that opened
    * them: what its next lifecycle events depend on, and what a failure of its step read.
    */
@@ -246,6 +253,7 @@ export const foldProcess: FoldProcessFunction = ({
   const parked = new Map<string, ParkedEvent>();
   const followUps = new Set<string>();
   let failure: ProcessFailure | null = null;
+  let heldByRestriction = false;
   let status: ProcessStatus = "started";
   let state = initialState;
   let timeoutAt: string | null = null;
@@ -314,7 +322,9 @@ export const foldProcess: FoldProcessFunction = ({
           readonly deadline?: string;
           readonly at?: string;
           readonly letterId?: string;
+          readonly errorCode?: string;
         };
+        heldByRestriction ||= payload.errorCode === PROCESSING_RESTRICTED;
         failure = {
           ...(payload.eventId === undefined ? {} : { eventId: payload.eventId }),
           ...(payload.letterId === undefined ? {} : { letterId: payload.letterId }),
@@ -336,6 +346,7 @@ export const foldProcess: FoldProcessFunction = ({
       }
       case PROCESS_EVENTS.resumed:
         if (status === "failed") status = "started";
+        heldByRestriction = false;
         break;
       case PROCESS_EVENTS.abandoned:
         if (status === "failed") status = "abandoned";
@@ -357,6 +368,7 @@ export const foldProcess: FoldProcessFunction = ({
     parked: [...parked.values()],
     followUps,
     failure,
+    heldByRestriction,
   };
 };
 

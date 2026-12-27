@@ -35,6 +35,7 @@ an entry holds ids, names, a time and fingerprints, and no field of theirs.
 | `actor` | Who asked for it, by the id [`as`](/concepts/ids-causation-and-correlation/#who-acts) gave them. Missing when nobody was named |
 | `restriction`, `redaction`, `disclosure` | What the entry records when it is not a forgetting, [below](#the-kinds-of-entry) |
 | `committed` | `false` on an intention, until its commit is copied. Missing on an entry that committed |
+| `waitsForLift` | `true` on the intention of a forgetting a policy or a process asked for, which [waits for a restriction](/personal-data/forget-ledger/#when-a-commit-never-happens). Missing on any other |
 | `reached` | On an intention, where the database stood when it was written: the `position` of its newest event and its restore `generation` |
 | `appliedAgain` | On an entry that stands for another, [that one's id and time](#an-entry-that-stands-for-another) |
 | `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended): each of those moves, and what held the values |
@@ -224,6 +225,7 @@ later version wrote, and its entry then waits for that version.
 | `committed` | Keep `false` until the same entry is appended without it, in the same call or a later one. From then on it reads committed, whatever is appended again |
 | `restriction` | Take the one of the entry that turned it committed, when that names one: it says which announced lifts the restriction called off as it committed, which its intention could not. Nothing else of what is appended again changes |
 | `reached` | You may drop it once the entry is committed |
+| `waitsForLift` | Keep it at least until the entry is committed. Without it the reconciliation forgets someone who asked you to keep their data |
 | `disclosure` | Keep its `laws` as appended, never derived again. Read it back with `ledgerDisclosureOf`, which returns `null` for one it cannot read, one stored before disclosures kept their `laws` included |
 | `appliedAgain` | Keep it as appended, its `committed` when `true` included. Read it back with `ledgerAppliedAgainOf`, which returns `null` for one it cannot read |
 

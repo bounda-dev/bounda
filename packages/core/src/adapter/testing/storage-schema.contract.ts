@@ -79,7 +79,7 @@ const LATEST = [
 ];
 
 const CHECKPOINTS_LATEST = 6;
-const FORGET_LEDGER_LATEST = 21;
+const FORGET_LEDGER_LATEST = 22;
 
 // Each storage takes one the other does without: PostgreSQL's, the indexes that compare text by
 // bytes, as SQLite's do; SQLite's, the triggers that index its rows by person.
@@ -1522,6 +1522,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 19 },
         { scope: "forget-ledger", version: 20 },
         { scope: "forget-ledger", version: 21 },
+        { scope: "forget-ledger", version: 22 },
       ]);
     });
 
@@ -1779,6 +1780,47 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
           endedMoves: [
             { acceptedAt: "2025-12-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
           ],
+        };
+        await ledger.append([since]);
+        expect(await ledger.read({ limit: 10 })).toEqual([before, since]);
+      } finally {
+        await ledger.close?.();
+      }
+    });
+
+    it("keeps that a forgetting waits for a lift from the twenty-second version, and nothing for an entry before", async () => {
+      const target = await create();
+      const table = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
+      );
+      const migrated = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        await migrated.read({ limit: 1 });
+      } finally {
+        await migrated.close?.();
+      }
+      await target.execute(`ALTER TABLE ${table} DROP COLUMN "waits_for_lift"`);
+      await target.execute(
+        `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at") VALUES ('t-1', 'e-1', 'p-1', '2026-01-01T00:00:01.000Z')`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 22`,
+      );
+      const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        const before = {
+          personId: "p-1",
+          eventId: "e-1",
+          forgottenAt: "2026-01-01T00:00:01.000Z",
+          categories: null,
+          reason: "requested" as const,
+        };
+        const since = {
+          ...before,
+          eventId: "e-2",
+          forgottenAt: "2026-01-01T00:00:02.000Z",
+          committed: false as const,
+          waitsForLift: true as const,
         };
         await ledger.append([since]);
         expect(await ledger.read({ limit: 10 })).toEqual([before, since]);

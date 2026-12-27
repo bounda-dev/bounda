@@ -426,7 +426,7 @@ describe("the retry of a restricted person's dead letters", () => {
     });
   });
 
-  it("skips a letter settled meanwhile, stops when the person is restricted again, and hands a letter refused for someone else to them", async () => {
+  it("skips a letter settled meanwhile, leaves one the person is still restricted for and goes on, and hands a letter refused for someone else to them", async () => {
     const { harness, entries } = await setup();
     const { deadLetterStore } = harness.storage;
     const retried: string[] = [];
@@ -447,7 +447,7 @@ describe("the retry of a restricted person's dead letters", () => {
       clock: harness.clock,
       logger: harness.logger,
     });
-    const ids = ["settled", "ok", "theirs", "again", "never"];
+    const ids = ["settled", "ok", "theirs", "again", "after"];
     for (const [index, id] of ids.entries()) {
       await deadLetterStore.add(
         refused(id, "TouchOrder", `o-${id}`, "c-1", `2026-01-01T00:0${index}:00Z`),
@@ -463,8 +463,8 @@ describe("the retry of a restricted person's dead letters", () => {
       },
     });
     await unit.commit();
-    expect(retried).toEqual(["settled", "ok", "theirs", "again"]);
-    expect(renewals).toBe(4);
+    expect(retried).toEqual(["settled", "ok", "theirs", "again", "after"]);
+    expect(renewals).toBe(5);
     expect(await deadLetterStore.get("theirs")).toMatchObject({
       person: "c-9",
       status: "failed",
@@ -474,14 +474,14 @@ describe("the retry of a restricted person's dead letters", () => {
     expect(await deadLetterStore.get("again")).toMatchObject({ person: "c-1", attempts: 1 });
     expect(entries).toContainEqual({
       level: "info",
-      message: "dead letters wait: the person is restricted again",
+      message: "dead letter waits: the person is still restricted",
       fields: { id: "again", kind: "scheduled", handler: "TouchOrder", personId: "c-1" },
     });
     expect(
       (await deadLetterStore.listFailed({ person: "c-1", errorCode: "PROCESSING_RESTRICTED" })).map(
         ({ id }) => id,
       ),
-    ).toEqual(["settled", "ok", "again", "never"]);
+    ).toEqual(["settled", "ok", "again", "after"]);
   });
 
   it("keeps the person of a process's state on a letter it files again, but for the one the refusal names now", async () => {

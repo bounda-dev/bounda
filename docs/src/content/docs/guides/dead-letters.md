@@ -181,6 +181,12 @@ the retry goes on with what is parked. When the failure is the process's `timeou
 the process as timed out and drops what is parked, as for any timed-out instance; what its
 `at-timeout.ts` causes still reaches its handlers.
 
+**A process a [restriction](/personal-data/restricting/) held** takes what is parked before any
+deadline, the one it failed on included. Its deadlines waited for the person and not for the process,
+so what the person did meanwhile counts: an account that reopened completes the process, and nobody is
+forgotten. Once the instance resumes, a deadline still due runs. It stays so until the instance resumes,
+even when a parked event fails for a reason of its own first.
+
 An event that arrives during the retry is parked too and handled before the instance resumes, so
 nothing overtakes an older event. If a parked event fails again, it becomes the new failure at
 once: it is dead-lettered without retries, the instance stays failed, and the events after it stay

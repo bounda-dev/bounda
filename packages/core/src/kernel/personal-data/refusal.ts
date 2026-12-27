@@ -1,6 +1,7 @@
 import type { PersonStore, StoredRestriction } from "../../adapter/storage/person-store.ts";
 import type { KeyedPerson, PersonalKeyStore } from "../../adapter/storage/personal-key-store.ts";
 import { ProcessingRestrictedError } from "../../contracts/errors.ts";
+import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import type { RestrictionBasis } from "../../modules/personal-data.ts";
 
 /**
@@ -62,11 +63,69 @@ export interface RestrictedRead {
 }
 
 export interface CoversFunction {
-  (restrictions: readonly StoredRestriction[], category: string | null): boolean;
+  (restrictions: readonly Pick<StoredRestriction, "category">[], category: string | null): boolean;
 }
 
 export const covers: CoversFunction = (restrictions, category) =>
   restrictions.some((row) => row.category === null || row.category === category);
+
+export interface HoldsForgettingArgs {
+  readonly restrictions: readonly Pick<StoredRestriction, "ground" | "category">[];
+  /**
+   * What would be forgotten, `null` for the person as a whole.
+   */
+  readonly categories: readonly string[] | null;
+  readonly reason: PersonalDataForgottenReason;
+}
+
+export interface HoldsForgettingFunction {
+  (args: HoldsForgettingArgs): boolean;
+}
+
+/**
+ * Whether the restrictions keep any of what a policy or a process would forget. As for the
+ * retention, any of them holds the person as a whole. One pending on an objection does not hold the
+ * forgetting that upholds it.
+ */
+export const holdsForgetting: HoldsForgettingFunction = ({ restrictions, categories, reason }) => {
+  const holding = restrictions.filter(
+    ({ ground }) => reason !== "objection" || ground !== "objection-pending",
+  );
+  return categories === null
+    ? holding.length > 0
+    : categories.some((category) => covers(holding, category));
+};
+
+export interface RefuseRestrictedForgetArgs {
+  readonly persons: Pick<PersonStore, "restrictions">;
+  readonly personId: string;
+  /**
+   * `null` for the person as a whole.
+   */
+  readonly categories: readonly string[] | null;
+  readonly reason: PersonalDataForgottenReason;
+  readonly basis?: RestrictionBasis | undefined;
+}
+
+export interface RefuseRestrictedForgetFunction {
+  (args: RefuseRestrictedForgetArgs): Promise<void>;
+}
+
+/**
+ * Throws `ProcessingRestrictedError` when a restriction the person asked for `holdsForgetting`,
+ * unless `basis` opens it.
+ */
+export const refuseRestrictedForget: RefuseRestrictedForgetFunction = async ({
+  persons,
+  personId,
+  basis,
+  ...forgetting
+}) => {
+  if (opensRequested(basis)) return;
+  if (holdsForgetting({ restrictions: await persons.restrictions(personId), ...forgetting })) {
+    throw new ProcessingRestrictedError(personId);
+  }
+};
 
 /**
  * What of the work's reads is restricted, read outside any transaction: the store checks again

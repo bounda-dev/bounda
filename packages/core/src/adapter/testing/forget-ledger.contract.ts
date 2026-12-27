@@ -746,6 +746,32 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       );
     });
 
+    it("keeps that a forgetting waits for a lift, as it was appended, once it is committed too", async () => {
+      const intention: ForgetLedgerEntry = {
+        ...entry("c-1", "e-1", 1),
+        committed: false,
+        waitsForLift: true,
+      };
+      const without: ForgetLedgerEntry = { ...entry("c-1", "e-2", 2), committed: false };
+      await ledger.append([intention, without]);
+      expect(await ledger.read({ limit: 10 })).toEqual([intention, without]);
+      const { committed: _, waitsForLift: __, ...committed } = intention;
+      await ledger.append([committed]);
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([
+        { ...committed, waitsForLift: true },
+        without,
+      ]);
+      expect(
+        (await ledger.readLanded({ limit: 10 })).map(({ eventId, waitsForLift }) => [
+          eventId,
+          waitsForLift,
+        ]),
+      ).toEqual([
+        ["e-2", undefined],
+        ["e-1", true],
+      ]);
+    });
+
     it("keeps each tenant's entries apart", async () => {
       const other = await ledgerFor("tenant-b");
       const third = await ledgerFor("tenant-c");

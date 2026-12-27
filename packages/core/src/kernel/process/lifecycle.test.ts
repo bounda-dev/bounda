@@ -51,7 +51,24 @@ describe("foldProcess", () => {
       parked: [],
       followUps: new Set(),
       failure: null,
+      heldByRestriction: false,
     });
+  });
+
+  it("is held by a restriction from the failure it caused, whatever failed after, until it resumes", () => {
+    const events = [
+      lifecycle(PROCESS_EVENTS.started, { state: {}, eventId: "e1" }, 1),
+      lifecycle(PROCESS_EVENTS.failed, { eventId: "e2", errorCode: "PROCESSING_RESTRICTED" }, 2),
+      lifecycle(PROCESS_EVENTS.failed, { eventId: "e3", errorCode: "VALIDATION" }, 3),
+      lifecycle(PROCESS_EVENTS.resumed, {}, 4),
+      lifecycle(PROCESS_EVENTS.failed, { eventId: "e4", errorCode: "VALIDATION" }, 5),
+    ];
+    expect(
+      events.map(
+        (_, index) =>
+          fold({ initialState: {}, events: events.slice(0, index + 1) }).heldByRestriction,
+      ),
+    ).toEqual([false, true, true, false, false]);
   });
 
   it("tracks state, handled events and status through the lifecycle", () => {
@@ -89,6 +106,7 @@ describe("foldProcess", () => {
       parked: [],
       followUps: new Set(),
       failure: null,
+      heldByRestriction: false,
     });
   });
 
