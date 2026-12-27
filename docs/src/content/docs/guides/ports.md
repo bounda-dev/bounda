@@ -67,7 +67,7 @@ export const create: CreateImplementation<Inventory> = ({ env, logger }) => {
 `create` receives the host's environment as `env` (`process.env` after `.env` is loaded under
 `boot()`, the Durable Object's `env` on Cloudflare, what a test passes to `createTestApp`), the
 name of the store the app serves as `tenant` (the Durable Object's name on Cloudflare, what a test
-passes, none under `boot()`: see
+passes, `default` under `boot()` unless it names one: see
 [an account per tenant](/guides/calling-the-outside-world/#an-account-per-tenant)), the app's
 `logger` and its `clock`. It runs once per app: once per process under `boot()`, once per Durable
 Object, once per `createTestApp`. When what it returns has `[Symbol.asyncDispose]`,
@@ -77,8 +77,10 @@ the process shares the module.
 
 Open no connection and read no environment at the top of an implementation module: the registry
 imports every implementation, also those the configuration does not choose. Only the chosen one's
-`create` runs. Keeping SDKs and clients under `infrastructure/` also keeps the rest of the
-aggregate free of them, which a lint rule can hold by path.
+`create` runs, until [a notice to a recipient needs
+another](/personal-data/recipients/#when-the-configuration-chose-another-since). Keeping SDKs and
+clients under `infrastructure/` also keeps the rest of the aggregate free of them, which a lint
+rule can hold by path.
 
 `bounda.config.ts` picks one implementation per port, by aggregate or read model and port in camelCase, with
 the implementation's file name as the value. The generator emits the type of that section, so a

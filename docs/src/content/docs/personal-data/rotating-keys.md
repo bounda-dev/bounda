@@ -229,10 +229,5 @@ copy brings the old keys back.
 ## Upgrading from a version before tenant keys
 
 A database written by a version of Bounda that wrapped the persons' keys under the master key, or
-kept them as they were, opens as it is: the first start creates the tenant's key and binds the
-database, and the worker rewraps every key under the tenant's, as a tenant key rotation does,
-reading each raw key once, the only time a key's bytes reach JavaScript. The database's key of such
-a version is replaced by one wrapped under the tenant's key, and the blind indexes are computed
-again under it. The migration deletes the snapshots, whose states were kept in the clear, and the
-answers remembered for rejections, whose messages may quote what a caller sent: the streams fold
-from their events, and a command sent again after the upgrade runs again.
+kept them as they were, holds personal values that no longer open: reading one throws
+[`SEALED_ELSEWHERE`](/reference/errors/#sealed_elsewhere). Start from a new database.
