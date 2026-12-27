@@ -42,7 +42,6 @@ import { isRecord } from "../shared/merge-fields.ts";
 import { keepingUnder } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { categoriesSince } from "./categories-since.ts";
 import { commandAsHeld, commandCategoriesOf } from "./command-shapes.ts";
 import { openCommandPayload, sealedKeys } from "./commands.ts";
 import {
@@ -79,7 +78,6 @@ import {
   type PersonalDataExportRecord,
 } from "./export.ts";
 import { storesUnder } from "./export-laws.ts";
-import { commandOwner, eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { createHeldValues } from "./held-values.ts";
 import { personalDataInformation } from "./information.ts";
@@ -464,17 +462,26 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // and commands that hold their data come before any text.
   let hasUndisclosed =
     undisclosed !== null && personKeys.some(({ category }) => undisclosed(category));
+  // Read again before the texts, live as they are: a person's first such value may have come since.
+  const metUndisclosed = async (): Promise<void> => {
+    if (undisclosed === null || hasUndisclosed) return;
+    const now = await storage.personalKeys.list(personId);
+    hasUndisclosed = now.some(({ category }) => undisclosed(category));
+  };
   const keepsUndisclosed =
     undisclosed !== null && categories.all.some(({ name }) => undisclosed(name));
-  // A record written from one held back, as a row or a process's state, may have it in a category
-  // that is disclosed, and nothing else tells it is that value.
+  // The values held back whose field was, or is, in a category that is disclosed too: a row or a
+  // state written from one since the move has it there, and nothing else tells it is that value.
+  // One that never moved is where the app says it is, whatever another field says alike.
   const heldValues = createHeldValues(personId);
   const disclosing: Disclosing = (marked, counted) => {
     if (undisclosed === null) return marked;
     const { data } = marked;
     const given = Object.keys(data).filter((field) => data[field] != null);
     const own = given.filter((field) => counted(field).some(undisclosed));
-    heldValues.add(own.map((field) => data[field]));
+    heldValues.add(
+      own.filter((field) => !counted(field).every(undisclosed)).map((field) => data[field]),
+    );
     const held = given.filter((field) => own.includes(field) || heldValues.quotedBy(data[field]));
     hasUndisclosed ||= held.length > 0;
     return {
@@ -495,17 +502,6 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     const marks = running === undefined ? eventMarksOf({ aggregates, event }) : running.personal;
     const sealedIn = sealedCategoriesIn(event);
     const today = categoriesTodayOf({ aggregates, event, marks });
-    const owner = eventOwner({ aggregates, processes }, event);
-    const since =
-      owner === null
-        ? () => []
-        : categoriesSince({
-            declaration,
-            marked: categories.fields,
-            owner,
-            written: event.timestamp,
-            position: event.position,
-          });
     return disclosing(
       heldFields(
         marks,
@@ -513,7 +509,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         envelopesIn(event),
         personId,
       ),
-      (field) => [...sealedIn(field), ...today(field), ...since(field)],
+      (field) => [...sealedIn(field), ...today(field)],
     );
   };
   // Each key read once a page, and let go with it. A stored command's data is read in the shape
@@ -525,8 +521,6 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       openedData: async (
         stored: StoredCommand,
         payload: unknown,
-        // The earliest there is where nothing says when it was scheduled: every move may be later.
-        scheduledAt = "",
       ): Promise<{ readonly type: string; readonly data: ReturnType<Disclosing> }> => {
         const of = await storedCommands.of(stored);
         const opened = await openCommandPayload({
@@ -537,19 +531,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         });
         const held = commandAsHeld({ of, stored, ...opened, person: personId });
         const counted = commandCategoriesOf({ of, envelopes: opened.envelopes, held });
-        const since = categoriesSince({
-          declaration,
-          marked: categories.fields,
-          owner: of === undefined ? null : commandOwner(of),
-          written: scheduledAt,
-          position: Number.POSITIVE_INFINITY,
-        });
         return {
           type: of?.command.type ?? stored.type,
-          data: disclosing(
-            heldFields(held.marks, held.payload, held.envelopes, personId),
-            (field) => [...counted(field), ...since(field)],
-          ),
+          data: disclosing(heldFields(held.marks, held.payload, held.envelopes, personId), counted),
         };
       },
     };
@@ -612,7 +596,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     // Before the text, which may quote what it holds.
     const { withheld = [], ...data } =
       letter.kind === "scheduled"
-        ? (await openedData(letterCommandOf(letter), letter.payload, letter.scheduledAt)).data
+        ? (await openedData(letterCommandOf(letter), letter.payload)).data
         : disclosing(NOTHING_MARKED, () => []);
     const text = theirs ? await exportedText(openText, sealedUnder, letterText(letter)) : null;
     return {
@@ -675,11 +659,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (entries) => {
         const { openedData } = opener();
         return built(entries, async (entry) => {
-          const { type, data } = await openedData(
-            scheduledCommandOf(entry),
-            entry.command.payload,
-            entry.scheduledAt,
-          );
+          const { type, data } = await openedData(scheduledCommandOf(entry), entry.command.payload);
           return {
             kind: "scheduledCommand",
             scheduledCommand: {
@@ -700,8 +680,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (after) =>
         storage.deadLetterStore.listByPerson({ person: personId, after, limit: batchSize }),
       ({ id }) => id,
-      (letters) => {
+      async (letters) => {
         const opening = opener();
+        await metUndisclosed();
         return built(letters, async (letter) => ({
           kind: "deadLetter",
           deadLetter: await exportedLetter(opening, letter),
@@ -712,7 +693,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // One row per subscriber: few enough to read whole, as one page.
   const failuresPage = async (): Promise<readonly PersonalDataExportRecord[]> => {
     const { openText } = opener();
-    return built(await storage.subscriberFailures.list(), async (stored) => {
+    const failures = await storage.subscriberFailures.list();
+    await metUndisclosed();
+    return built(failures, async (stored) => {
       const sealedUnder = textPersons(stored);
       if (!sealedUnder.includes(personId)) return null;
       const failure = await failureUnderCurrentName(stored);
@@ -747,8 +730,9 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
       (after) =>
         storage.idempotencyStore.listByPerson({ person: personId, now, after, limit: batchSize }),
       ({ key }) => key,
-      (records) =>
-        built(records, async (record) => {
+      async (records) => {
+        await metUndisclosed();
+        return built(records, async (record) => {
           const remembered = await openAnswer({
             keys: storage.personalKeys,
             atRest: storage.atRest,
@@ -777,7 +761,8 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
               withheld: opened.withheld,
             },
           };
-        }),
+        });
+      },
     );
   };
 

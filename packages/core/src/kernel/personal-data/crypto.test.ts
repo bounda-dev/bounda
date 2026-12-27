@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-store.ts";
 import { SealedElsewhereError } from "../../contracts/errors.ts";
 import {
+  categoriesSealedIn,
   categoryOf,
   createDisposableKey,
   fingerprintOf,
@@ -54,6 +55,24 @@ describe("personal data crypto", () => {
     expect(invoices.$personal.category).toBe("invoices");
     expect(categoryOf(invoices)).toBe("invoices");
     expect(await unseal({ key, sealed: invoices, ...at })).toBe(1);
+  });
+
+  it("names the other categories the value was sealed in, once each, only when there is one", async () => {
+    const key = await createDisposableKey();
+    const args = { key, place, person: "c-1", category: "contact", value: 1 };
+    const fresh = await seal({ ...args, sealedIn: ["contact"] });
+    expect(fresh.$personal).not.toHaveProperty("before");
+    expect(categoriesSealedIn(fresh)).toEqual(["contact"]);
+    const moved = await seal({ ...args, sealedIn: ["invoices", "contact", "cards", "invoices"] });
+    expect(moved.$personal.before).toEqual(["cards", "invoices"]);
+    expect(categoriesSealedIn(moved)).toEqual(["contact", "cards", "invoices"]);
+    expect(await unseal({ key, sealed: moved, ...at })).toBe(1);
+    const { before: _, ...forgetful } = moved.$personal;
+    for (const written of [forgetful, { ...moved.$personal, before: ["cards"] }]) {
+      await expect(unseal({ key, sealed: { $personal: written }, ...at })).rejects.toThrow(
+        SealedElsewhereError,
+      );
+    }
   });
 
   it("leaves no trace of the value in the sealed text", async () => {
@@ -266,6 +285,10 @@ describe("personal data crypto", () => {
     expect(isSealed({ $personal: envelope })).toBe(true);
     expect(isSealed({ $personal: { ...envelope, category: "invoices" } })).toBe(true);
     expect(isSealed({ $personal: { ...envelope, category: 1 } })).toBe(false);
+    expect(isSealed({ $personal: { ...envelope, before: ["cards"] } })).toBe(true);
+    expect(isSealed({ $personal: { ...envelope, before: "cards" } })).toBe(false);
+    expect(isSealed({ $personal: { ...envelope, before: [1] } })).toBe(false);
+    expect(isSealed({ $personal: { ...envelope, before: null } })).toBe(false);
     expect(isSealed({ $personal: { ...envelope, category: null } })).toBe(false);
     expect(isSealed({ $personal: envelope, more: 1 })).toBe(false);
     expect(isSealed({ $personal: { ...envelope, data: 1 } })).toBe(false);

@@ -2,7 +2,7 @@ import type { CommandUpcastContext } from "../../modules/upcast.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import type { EnvelopedField, Envelopes } from "./event-store.ts";
+import { type EnvelopedField, type Envelopes, everSealedIn } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
 import { fedFrom, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
 
@@ -167,8 +167,8 @@ export const commandCategoriesOf: CommandCategoriesOfFunction = ({ of, envelopes
     const feeding = (held.feeding.get(field) ?? []).flatMap((from) => envelopes[from] ?? []);
     return [
       ...new Set([
-        ...(own === undefined ? [] : [own.category]),
-        ...feeding.map(({ category }) => category),
+        ...(own === undefined ? [] : everSealedIn(own)),
+        ...feeding.flatMap(everSealedIn),
         ...marked(field),
       ]),
     ];

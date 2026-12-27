@@ -168,8 +168,12 @@ export const openCommandPayload: OpenCommandPayloadFunction = async ({
   let forgotten = false;
   for (const [field, value] of Object.entries(payload)) {
     if (!isSealed(value)) continue;
-    const { person } = value.$personal;
-    envelopes[field] = { person, category: categoryOf(value) };
+    const { person, before } = value.$personal;
+    envelopes[field] = {
+      person,
+      category: categoryOf(value),
+      ...(before === undefined ? {} : { before }),
+    };
     const key = await keyOf(person, value.$personal.key);
     if (key === null) forgotten = true;
     else {

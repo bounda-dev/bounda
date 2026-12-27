@@ -1,7 +1,7 @@
 import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf } from "../shared/value-search.ts";
 
-// Under this length a text says too little to tell whose it is: a month, or a letter.
-const MIN_LENGTH = 3;
+// Under this length a part of a value says too little to tell whose it is: a month, or a letter.
+const MIN_PART_LENGTH = 3;
 
 export interface HeldValues {
   // Those of a person's values an export holds back.
@@ -14,9 +14,8 @@ export interface CreateHeldValuesFunction {
   (personId: string): HeldValues;
 }
 
-// A value held back whole is looked for inside others too. One part of it, or one too short for
-// that not to be a coincidence, only where it is all another says: a card's country is no reason to
-// hold back an address.
+// A value, and each part of one that has several, is looked for inside others too, but for one too
+// short for that not to be a coincidence, which counts only where it is all another says.
 export const createHeldValues: CreateHeldValuesFunction = (personId) => {
   const within = new Set<string>();
   const whole = new Set<string>();
@@ -25,8 +24,8 @@ export const createHeldValues: CreateHeldValuesFunction = (personId) => {
       for (const value of values) {
         const single = typeof value !== "object";
         for (const { lower } of needlesOf({ values: [value], personId })) {
-          if (single && lower.length >= MIN_SUBSTRING_LENGTH) within.add(lower);
-          else if (lower.length >= MIN_LENGTH) whole.add(lower);
+          if (lower.length >= MIN_SUBSTRING_LENGTH) within.add(lower);
+          else if (single || lower.length >= MIN_PART_LENGTH) whole.add(lower);
         }
       }
     },

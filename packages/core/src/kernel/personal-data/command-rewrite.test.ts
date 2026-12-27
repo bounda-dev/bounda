@@ -63,7 +63,7 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
-      sealing: [{ field: "email", person: "c-1", category: "contact", from: [] }],
+      sealing: [{ field: "email", person: "c-1", category: "contact", from: [], sealedIn: [] }],
       current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
     });
   });
@@ -91,6 +91,7 @@ describe("planCommandRewrite", () => {
           person: "c-9",
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
+          sealedIn: ["default"],
         },
       ],
       current: { customerId: "c-1", email: "ada@example.com" },
@@ -135,7 +136,13 @@ describe("planCommandRewrite", () => {
       }),
     ).toMatchObject({
       sealing: [
-        { field: "contact", person: "c-1", category: "default", from: [ADA.$personal.key] },
+        {
+          field: "contact",
+          person: "c-1",
+          category: "default",
+          from: [ADA.$personal.key],
+          sealedIn: ["default"],
+        },
       ],
       current: { customerId: "c-1", email: ADA, contact: "ada@example.com" },
     });
@@ -178,6 +185,7 @@ describe("planCommandRewrite", () => {
           person: "c-9",
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
+          sealedIn: ["default"],
         },
       ],
       current: { customerId: "c-1", label: "C-1@EXAMPLE.COM", email: "c-1@example.com" },
@@ -230,7 +238,15 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
-      sealing: [{ field: "email", person: "c-1", category: "contact", from: [ADA.$personal.key] }],
+      sealing: [
+        {
+          field: "email",
+          person: "c-1",
+          category: "contact",
+          from: [ADA.$personal.key],
+          sealedIn: ["default"],
+        },
+      ],
       current: { customerId: "c-1", email: "ada@example.com" },
     });
   });
@@ -261,6 +277,7 @@ describe("planCommandRewrite", () => {
           person: "c-9",
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
+          sealedIn: ["default"],
         },
       ],
       current: { email: "ada@example.com", name: undefined, note: "hi" },
@@ -338,7 +355,13 @@ describe("rewriteCommand", () => {
         renamed: {},
         sealing: [
           { field: "name", person: "c-1", category: "contact", from: [] },
-          { field: "email", person: "c-1", category: "contact", from: ["k"] },
+          {
+            field: "email",
+            person: "c-1",
+            category: "contact",
+            from: ["k"],
+            sealedIn: ["cards"],
+          },
           { field: "phone", person: "c-9", category: "contact", from: [] },
         ],
         current: {
@@ -357,6 +380,8 @@ describe("rewriteCommand", () => {
     );
     expect(chosen).toEqual(["name:c-1:contact:", "email:c-1:contact:k", "phone:c-9:contact:"]);
     expect(written.discarded).toBe(true);
+    expect(written.payload.email).toMatchObject({ $personal: { before: ["cards"] } });
+    expect(written.payload.name).not.toHaveProperty(["$personal", "before"]);
     const kept = await rewriteCommand(
       {
         person: "c-1",

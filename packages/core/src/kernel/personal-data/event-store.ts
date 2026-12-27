@@ -96,11 +96,24 @@ export interface EnvelopedField {
   readonly person: string;
   readonly category: string;
   /**
+   * The other categories it was sealed in before, where there is any.
+   */
+  readonly before?: readonly string[];
+  /**
    * In an event handed out, the fingerprint of the key that opened it, as `openedUnder` tells it;
    * left out when none did.
    */
   readonly key?: string;
 }
+
+export interface EverSealedInFunction {
+  (enveloped: EnvelopedField): readonly string[];
+}
+
+export const everSealedIn: EverSealedInFunction = ({ category, before = [] }) => [
+  category,
+  ...before,
+];
 
 export type Envelopes = Readonly<Record<string, EnvelopedField>>;
 
@@ -160,7 +173,9 @@ export const sealedCategoriesIn: SealedCategoriesInFunction = (event) => {
       ...untold,
     ];
     return [
-      ...new Set(sealed.flatMap(({ category, key }) => (key === undefined ? [] : [category]))),
+      ...new Set(
+        sealed.flatMap((enveloped) => (enveloped.key === undefined ? [] : everSealedIn(enveloped))),
+      ),
     ];
   };
 };
@@ -454,12 +469,13 @@ export const withPersonalData: WithPersonalDataFunction = ({
     for (const field in fields) {
       const value = fields[field];
       if (!isSealed(value)) continue;
-      const { person, key: sealedUnder, redacted: gone } = (value as SealedValue).$personal;
+      const { person, key: sealedUnder, redacted: gone, before } = (value as SealedValue).$personal;
       if (gone === true) redacted.push(field);
       const personal = await key(person, sealedUnder);
       sealed[field] = {
         person,
         category: categoryOf(value as SealedValue),
+        ...(before === undefined ? {} : { before }),
         ...(personal === null ? {} : { key: heldFingerprint(personal) }),
       };
       unsealed[field] = await unseal({

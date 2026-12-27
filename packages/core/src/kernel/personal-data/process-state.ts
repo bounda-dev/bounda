@@ -76,6 +76,8 @@ export const checkStatePerson: CheckStatePersonFunction = (args) => {
 export interface SealedUnder {
   readonly key: PersonalKey;
   readonly category: string;
+  // As `seal` takes it, for a value sealed before.
+  readonly sealedIn?: readonly string[] | undefined;
 }
 
 export interface SealStateArgs {

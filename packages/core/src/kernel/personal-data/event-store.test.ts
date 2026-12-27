@@ -1568,7 +1568,12 @@ describe("carryOpening", () => {
       hidden,
       envelopes: () => {
         told += 1;
-        return { envelopes: { note }, givers: {}, shared: {}, untold: [] };
+        return {
+          envelopes: { note },
+          givers: {},
+          shared: {},
+          untold: [],
+        };
       },
     });
     const again = carryOpening({ from: to, to: event("e-4") });

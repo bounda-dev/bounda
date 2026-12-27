@@ -706,7 +706,7 @@ describe("planEventReseal", () => {
       sealing: [{ field: "email", category: "profile", from: [key.fingerprint] }],
     });
     const { state } = (await opened.seal(() => key)) as { state: Record<string, unknown> };
-    expect(categoryOf(state.email as never)).toBe("profile");
+    expect(state.email).toMatchObject({ $personal: { category: "profile", before: ["default"] } });
     expect(await unseal({ key, sealed: state.email as never, ...at })).toBe("a@b.c");
   });
 });
@@ -1865,7 +1865,12 @@ describe("planUpcastReseal", () => {
         opens ? { value: await unseal({ key, sealed: value, ...at }), key } : null,
       );
       expect(opened?.sealing).toEqual([
-        { field: "email", category: "default", from: opens ? [key.fingerprint] : [] },
+        {
+          field: "email",
+          category: "default",
+          from: opens ? [key.fingerprint] : [],
+          sealedIn: opens ? ["default"] : [],
+        },
       ]);
       const rewritten = (await opened?.seal(() => key)) as Record<string, unknown>;
       expect(rewritten.customerId).toBe("c-1");
@@ -2149,7 +2154,9 @@ describe("planUpcastReseal", () => {
       { ...marked, categories: { email: "profile" } },
     );
     expect(categoriesIn(opened)).toEqual(["profile", "default"]);
-    expect(categoryOf(rewritten.email as never)).toBe("profile");
+    expect(rewritten.email).toMatchObject({
+      $personal: { category: "profile", before: ["default"] },
+    });
     expect(rewritten.domain).toMatchObject({ $personal: { person: "c-1" } });
     expect(categoryOf(rewritten.domain as never)).toBe("default");
     expect(await unseal({ key, sealed: rewritten.domain as never, ...inEvent("domain") })).toBe(

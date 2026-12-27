@@ -34,8 +34,8 @@ const NEVER = "never-disclosed";
 type Category = "cards" | "contact" | "both" | undefined;
 
 // What a deploy makes of the card: its field as it was, under another name by an upcast, read into
-// a text with the name, or its event, its command and its process retired, or the whole aggregate.
-type Shape = "same" | "renamed" | "joined" | "unread" | "retired" | "aggregateRetired";
+// a text with the name or into the name itself, or its event, its command and its process retired, or the whole aggregate.
+type Shape = "same" | "renamed" | "joined" | "folded" | "unread" | "retired" | "aggregateRetired";
 
 interface Deploy {
   readonly card?: Category;
@@ -88,14 +88,20 @@ const registryOf = (deploy: Deploy): Registry => {
       readModels: {},
     } as unknown as Registry);
   }
-  const field = shape === "renamed" ? "number" : shape === "joined" ? "text" : "card";
+  const fields: Partial<Record<Shape, string>> = {
+    renamed: "number",
+    joined: "text",
+    folded: "name",
+  };
+  const field = fields[shape] ?? "card";
   const rename = ({ card: held, name, ...rest }: Record<string, unknown>) => {
     if (shape === "unread") throw new Error("cannot be read");
+    if (shape === "folded") return { ...rest, name: `${name} ${held}` };
     if (shape === "joined") return { ...rest, name, text: `${name} ${held}` };
     return { ...rest, name, number: held };
   };
   const upcasts = { upcasts: [rename] };
-  const reshaped = shape === "renamed" || shape === "joined";
+  const reshaped = field !== "card";
   const marks = ({ z, personal }: EventPayloadArgs) => ({
     name: personal(z.string(), { category: "contact" as never }),
     [field]:
@@ -470,6 +476,28 @@ describe.each(adapters)(
       expect(JSON.stringify(await app.exportPersonalData("ada"))).not.toContain(CARD);
     });
 
+    it("holds back what a moved field gave another before the upcast that folded it in", async () => {
+      const folded = { card: "contact", shape: "folded" } as const;
+      for (const later of [[folded], [{ card: "contact" } as const, folded]]) {
+        const database = adapter();
+        const first = await start(database, card);
+        await fill(first, {});
+        await first.stop();
+        let exported: PersonalDataExport | undefined;
+        for (const [at, deploy] of later.entries()) {
+          const { app, stop } = await start(database, deploy, at + 1);
+          await app.runUntilIdle();
+          exported = await app.exportPersonalData("ada");
+          await stop();
+        }
+        expect(cardAdded(exported as PersonalDataExport)).toMatchObject({
+          data: { name: null },
+          withheld: [{ field: "name", reason: NEVER }],
+        });
+        expect(JSON.stringify(exported)).not.toContain(CARD);
+      }
+    });
+
     it("hands out what a field holds since it moved out of the category, and not what it held", async () => {
       const database = adapter();
       const first = await start(database, card);
@@ -516,18 +544,21 @@ describe.each(adapters)(
       await old.send("chargeCard", given({}), { delay: "30d" });
       await old.stop();
       await fresh.stop();
-      const { app } = await start(database, { card: "contact" }, 2);
-      await app.runUntilIdle();
-      expect((await app.exportPersonalData("ada")).scheduledCommands).toMatchObject([
-        { data: { card: null }, withheld: [{ field: "card", reason: NEVER }] },
-      ]);
+      for (const day of [2, 3]) {
+        const { app, stop } = await start(database, { card: "contact" }, day);
+        await app.runUntilIdle();
+        expect((await app.exportPersonalData("ada")).scheduledCommands).toMatchObject([
+          { data: { card: null }, withheld: [{ field: "card", reason: NEVER }] },
+        ]);
+        await stop();
+      }
     });
 
-    it("holds back a copy a row keeps in a category that is disclosed", async () => {
+    it("hands out what the app says is in a category that is disclosed, whatever it is alike", async () => {
       const deploy = { ...card, copied: "contact" } as const;
       const exported = await exportedAfter(adapter(), deploy, deploy);
       expect(exported.readModels.cards).toMatchObject([
-        { data: { number: null, name: NAME }, categories: { number: "contact" } },
+        { data: { number: CARD, name: NAME }, withheld: [] },
       ]);
     });
 

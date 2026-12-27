@@ -1,6 +1,6 @@
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { categoryOf, isSealed, seal, unseal } from "./crypto.ts";
+import { categoriesSealedIn, categoryOf, isSealed, seal, unseal } from "./crypto.ts";
 import type { FieldPlaces, SealedAt } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -74,7 +74,14 @@ export const createRekeying: CreateRekeyingFunction = (keys) => {
     if (key.successor === undefined && inside === opened) return value;
     const under = key.successor === undefined ? key : await keys.opened(person, key.successor);
     if (under === null) return forgotten(value, at);
-    return seal({ key: under, place: at.place, person, category, value: inside });
+    return seal({
+      key: under,
+      place: at.place,
+      person,
+      category,
+      sealedIn: categoriesSealedIn(value),
+      value: inside,
+    });
   };
 
   const field = async (name: string, value: unknown, places: FieldPlaces): Promise<unknown> => {

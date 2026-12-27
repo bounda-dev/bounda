@@ -16,15 +16,16 @@ describe("createHeldValues", () => {
     expect(quoted("4111")).toBe(false);
   });
 
-  it("finds a short one, and part of one, only where it is all the other says", () => {
-    const quoted = holding("1234", { number: "4111-1111", country: "Germany", month: 4 });
-    expect(["1234", "4111-1111", "Germany"].map(quoted)).toEqual([true, true, true]);
-    expect(["1234 Main Street", "Berlin, Germany", "4", 4].map(quoted)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ]);
+  it("finds each part of one", () => {
+    const quoted = holding({ number: "4111-1111", cvv: "973", month: 4 });
+    expect(["card 4111-1111", "973"].map(quoted)).toEqual([true, true]);
+    expect(["4", 4].map(quoted)).toEqual([false, false]);
+  });
+
+  it("finds a short one only where it is all the other says", () => {
+    const quoted = holding("1234", "x7");
+    expect(["1234", "x7"].map(quoted)).toEqual([true, true]);
+    expect(["1234 Main Street", "x7 turbo"].map(quoted)).toEqual([false, false]);
   });
 
   it("finds a number wherever it is kept as text, and nothing in the person's id or while it holds none", () => {
