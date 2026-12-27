@@ -26,9 +26,7 @@ export interface CreateNewKeysFunction {
 }
 
 const sealedUnder = (payload: unknown): readonly string[] =>
-  typeof payload === "object" && payload !== null
-    ? Object.values(payload).flatMap((value) => (isSealed(value) ? [value.$personal.key] : []))
-    : [];
+  Object.values(payload ?? {}).flatMap((value) => (isSealed(value) ? [value.$personal.key] : []));
 
 export const createNewKeys: CreateNewKeysFunction = () => {
   const made = new Set<string>();

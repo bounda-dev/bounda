@@ -398,7 +398,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
     },
     further: async (fields) => {
       const further = new Map<string, Pick<AcceptedFieldPlace, "walked" | "skipped">>();
-      if (store === null || latest === 0) return further;
+      if (store === null) return further;
       for (const [id, field] of Object.entries(fields)) {
         if (!cutShort(field)) continue;
         const { acceptedAt, before = [] } = field;

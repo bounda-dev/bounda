@@ -1251,13 +1251,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         ([id, { category }]) =>
           !solelyIn(sinceFields.get(id) ?? acceptedFieldOf(current, id), category),
       );
-    if (
-      since.size > 0 ||
-      sinceFields.size > 0 ||
-      differs ||
-      !underDeclared(current) ||
-      kindsOver(current?.kinds) !== null
-    ) {
+    if (since.size > 0 || sinceFields.size > 0 || differs || !underDeclared(current)) {
       await replace(async ({ personalKeys, eventStore, scheduler }, accepted) => {
         // Another instance may have taken it meanwhile, and gone on from there.
         const taking = held.latest > latestOf(accepted);
