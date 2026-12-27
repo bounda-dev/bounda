@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { PROCESSING_RESTRICTED } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
@@ -14,6 +16,7 @@ import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { createTestApp } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
+import { defineForgetLedger, type ForgetLedgerSource } from "./forget-ledger.ts";
 
 const DAY = 86_400_000;
 
@@ -124,11 +127,18 @@ afterEach(async () => {
 
 const whole: Forgets = (forget, personId) => forget(personId);
 
-const setUp = async (forgets: Forgets, basis?: RestrictionBasis) => {
+const setUp = async (
+  forgets: Forgets,
+  basis?: RestrictionBasis,
+  { adapter = memory(), store }: { adapter?: Adapter; store?: ForgetLedgerSource } = {},
+) => {
   const accesses: PersonalDataAccess[] = [];
   const { app, clock } = await createTestApp({
     registry: registryOf(forgets, basis),
-    adapter: memory(),
+    adapter,
+    ...(store === undefined
+      ? {}
+      : { config: { runtime: { personalData: { forgetLedger: { store } } } } }),
     onPersonalDataAccess: ({ access }) => {
       accesses.push(access);
     },
@@ -140,6 +150,10 @@ const setUp = async (forgets: Forgets, basis?: RestrictionBasis) => {
   return {
     app,
     accesses,
+    pass: async (days: number) => {
+      clock.set(new Date(clock.now().getTime() + days * DAY));
+      await app.runUntilIdle();
+    },
     timeOut: async () => {
       await run.closeAccount?.({ customerId: "c-1" });
       await app.runUntilIdle();
@@ -273,5 +287,59 @@ describe("a forget of a policy or a process while the person is restricted", () 
     await request();
     expect(await forgotten()).toBe(0);
     expect(await letters()).toEqual([[PROCESSING_RESTRICTED, "c-1"]]);
+  });
+
+  // A ledger that runs `taken` once, after it takes the intention of a forgetting and before the
+  // commit that follows.
+  const ledgerThat = (taken: () => Promise<unknown>) => {
+    const inner = memory();
+    const entries: ForgetLedgerEntry[] = [];
+    let armed = true;
+    const store = defineForgetLedger(async ({ tenant }) => {
+      const ledger = await inner.createForgetLedger({ tenant });
+      return {
+        ...ledger,
+        append: async (appended, options) => {
+          await ledger.append(appended, options);
+          entries.push(...appended);
+          const intention = appended.some(
+            ({ committed, restriction }) => committed === false && restriction === undefined,
+          );
+          if (!armed || !intention) return;
+          armed = false;
+          await taken();
+        },
+      };
+    });
+    return { store, entries };
+  };
+
+  it("waits for a restriction made once the ledger took its intention, which no reconciliation commits", async () => {
+    let restrict: () => Promise<unknown> = async () => undefined;
+    const { store, entries } = ledgerThat(() => restrict());
+    const { app, request, forgotten, letters, pass } = await setUp(whole, undefined, { store });
+    restrict = () => app.restrict("c-1", { ground: "legal-claims" });
+    await request();
+    expect(entries).toContainEqual(
+      expect.objectContaining({ personId: "c-1", committed: false, waitsForLift: true }),
+    );
+    expect(await letters()).toEqual([[PROCESSING_RESTRICTED, "c-1"]]);
+    await pass(2);
+    expect(await forgotten()).toBe(0);
+    await app.unrestrict("c-1", { notice: "given" });
+    await app.runUntilIdle();
+    await pass(2);
+    expect(await forgotten()).toBe(1);
+    expect(await letters()).toEqual([]);
+  });
+
+  it("records nothing that waits for a module that names a basis, nor for the app's own forget", async () => {
+    for (const byApp of [true, false]) {
+      const { store, entries } = ledgerThat(async () => undefined);
+      const { app, request } = await setUp(whole, "legal-claims", { store });
+      await (byApp ? app.forget("c-1") : request());
+      expect(entries.filter(({ committed }) => committed === false)).toHaveLength(1);
+      expect(entries.filter(({ waitsForLift }) => waitsForLift !== undefined)).toEqual([]);
+    }
   });
 });

@@ -114,6 +114,7 @@ export {
   forgetLedgerRedactionStatement,
   forgetLedgerRestrictionStatement,
   forgetLedgerStatements,
+  forgetLedgerWaitsForLiftStatement,
 } from "./forget-ledger.ts";
 export {
   DEFAULT_TABLE_PREFIX,

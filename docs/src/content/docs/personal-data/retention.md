@@ -120,8 +120,6 @@ Before you rely on it:
   before you deployed it has no deadline. Keep `runtime.personalData.retention`, longer than the
   deadline, for them. It goes on counting by the table above, so give every event the process counts
   a field marked `person`, or it forgets whoever only logs in.
-- **It does not wait for a [restriction](/personal-data/restricting/)**, as the retention does. Its
-  `forget` erases someone who asked you to keep their data.
 - **A declared category** still has its own retention, counted from any activity.
 
 ## End of purpose
@@ -154,9 +152,14 @@ Policies and processes receive `forget(personId, options)` in their arguments, n
 with the same `categories` a client's `forget` takes. It
 forgets as `forget` on the app does, with `reason: "requested"`, inside the run's own unit of work:
 the forgetting commits with the run's commands and its step, in the same transaction, or not at
-all, so a run that fails and is retried forgets once. It resolves at once, before the commit, and
+all, so a run that fails and is retried forgets once. It resolves before the commit, and
 rejects an empty id with `ValidationError`. The `PersonalDataForgotten` it appends is caused by the
 event the handler reacted to, one hop deeper, as its commands are.
+
+It waits while the person has a [restriction](/personal-data/restricting/#a-forget-of-your-code) that
+covers what it would forget, as the retention does. The run becomes a dead letter, and forgets them
+once the restriction is lifted. A policy or a process that has to forget all the same exports the
+basis that allows it, as `restricted`.
 
 ## Each category for its own time
 

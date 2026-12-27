@@ -34,6 +34,7 @@ import {
   forgetLedgerRedactionStatement,
   forgetLedgerRestrictionStatement,
   forgetLedgerStatements,
+  forgetLedgerWaitsForLiftStatement,
 } from "../sql/forget-ledger.ts";
 import { quoteIdentifier, storageTableNameFor } from "../sql/identifiers.ts";
 import { indexKeysTableStatement } from "../sql/index-key-store.ts";
@@ -724,6 +725,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
         for (const statement of forgetLedgerMarkEndedStatements(table, sqliteDialect)) {
           await tx.run(statement, []);
         }
+      },
+    },
+    {
+      version: 22,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("waits_for_lift")) return;
+        await tx.run(forgetLedgerWaitsForLiftStatement(table, sqliteDialect), []);
       },
     },
   ],

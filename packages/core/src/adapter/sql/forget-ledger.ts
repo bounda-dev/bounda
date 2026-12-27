@@ -37,6 +37,7 @@ const COLUMNS = [
   "reached",
   "applied_again",
   "ended_moves",
+  "waits_for_lift",
   "landed",
 ] as const;
 // Within the hundred parameters a Durable Object's SQLite binds to one statement.
@@ -140,6 +141,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "applied_again" TEXT,
     "actor" TEXT,
     "ended_moves" TEXT,
+    "waits_for_lift" INTEGER,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -513,6 +515,21 @@ export const forgetLedgerEndedMovesStatement: ForgetLedgerEndedMovesStatementFun
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"ended_moves" TEXT`;
 
+export interface ForgetLedgerWaitsForLiftStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The twenty-second version: `1` on a forgetting that waits for a restriction to be lifted, `NULL`
+ * on any other entry, which every entry written before reads as. SQLite has no `IF NOT EXISTS`
+ * there, so its caller runs it only on a table without the column.
+ */
+export const forgetLedgerWaitsForLiftStatement: ForgetLedgerWaitsForLiftStatementFunction = (
+  table,
+  { name },
+) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"waits_for_lift" INTEGER`;
+
 // One entry per event, committed when any of its appends is, with the change of restrictions the
 // first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {
@@ -570,10 +587,11 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(reached === null ? {} : { reached }),
     ...(appliedAgain === null ? {} : { appliedAgain }),
     ...(endedMoves === null ? {} : { endedMoves }),
+    ...(Number(row.waits_for_lift ?? 0) === 1 ? { waitsForLift: true as const } : {}),
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves", "waits_for_lift"`;
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
@@ -661,6 +679,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   reached,
                   appliedAgain,
                   endedMoves,
+                  waitsForLift,
                 },
                 row,
               ) => [
@@ -685,6 +704,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                       ...(appliedAgain.committed === true ? { committed: true } : {}),
                     }),
                 endedMoves === undefined ? null : JSON.stringify(endedMoves),
+                waitsForLift === true ? 1 : null,
                 first + start + row,
               ],
             ),

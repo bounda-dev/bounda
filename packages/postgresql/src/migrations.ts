@@ -31,6 +31,7 @@ import {
   forgetLedgerRedactionStatement,
   forgetLedgerRestrictionStatement,
   forgetLedgerStatements,
+  forgetLedgerWaitsForLiftStatement,
   forgottenRecipientsTableStatement,
   indexKeysTableStatement,
   instancesOfEarlierLetters,
@@ -745,6 +746,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
           await tx.run(statement, []);
         }
       },
+    },
+    {
+      version: 22,
+      migrate: (tx) => tx.run(forgetLedgerWaitsForLiftStatement(table, postgresqlDialect), []),
     },
   ],
 });

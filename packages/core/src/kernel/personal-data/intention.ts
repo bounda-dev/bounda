@@ -89,6 +89,10 @@ export interface IntendArgs {
   readonly keys: Pick<PersonalKeyStore, "list" | "predecessors">;
   // Who asked for it, whom the entry names for the event that commits it again.
   readonly actor?: string | undefined;
+  /**
+   * The entry says it `waitsForLift`.
+   */
+  readonly waitsForLift?: boolean | undefined;
 }
 
 export interface ForgetIntentions {
@@ -321,7 +325,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
   const record = (entry: ForgetLedgerEntry): Promise<void> =>
     append(async () => [{ ...entry, committed: false, ...(await stood()) }]);
   return {
-    intend: async ({ personId, reason, scope, ends, keys, actor }) => {
+    intend: async ({ personId, reason, scope, ends, keys, actor, waitsForLift }) => {
       await declarationCurrent?.();
       await placing()?.now(
         personId,
@@ -345,6 +349,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
         fingerprints,
         ...(endedMoves.length === 0 ? {} : { endedMoves }),
         ...actedBy(actor),
+        ...(waitsForLift === true ? { waitsForLift } : {}),
       });
       return { eventId, forgottenAt, reason, fingerprints, endedMoves };
     },

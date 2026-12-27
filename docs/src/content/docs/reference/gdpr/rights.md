@@ -100,7 +100,7 @@ The person has you keep their data and stop using it, for a while.
 | What | While the restriction lasts |
 | --- | --- |
 | A command that would touch the data | Refused, with `ProcessingRestrictedError` |
-| A policy or a process | Waits as a dead letter |
+| A policy or a process, one that forgets the person included | Waits as a dead letter |
 | A query | Leaves the rows out, in the database itself, so no page or count holds them. That covers the SQL it runs through `client.get` and `client.all` |
 | A dead letter that holds the data | Keeps it sealed |
 | A disclosure to a recipient | Refused |

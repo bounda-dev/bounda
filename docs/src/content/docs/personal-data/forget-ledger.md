@@ -190,6 +190,11 @@ no [restore](/personal-data/restores/) for it.
   activity this database holds now. Someone who came back, or whose processing was restricted, keeps
   their data. Who became due only since is left to this database's own
   [retention](/personal-data/retention/).
+- **A forgetting a policy or a process asked for** is not committed while a
+  [restriction](/personal-data/restricting/#a-forget-of-your-code) covers what it would forget, nor
+  ever once the person was restricted after it was written. Its run failed, so its dead letter
+  forgets them once the restriction is lifted. One whose module names a basis for restricted data is
+  committed as any other.
 - **A young intention waits.** The reconciliation leaves one younger than a minute
   (`FORGET_LEDGER_GRACE_MS`, from `@bounda-dev/core`) to the next, due once it is old enough: its
   forgetting may still be committing, with its own actor. After a restore the instances find, the

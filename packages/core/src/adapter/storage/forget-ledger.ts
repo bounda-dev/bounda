@@ -165,6 +165,14 @@ export interface ForgetLedgerEntry {
    * applied to what its keys seal where their fields were at `forgottenAt`, and to nothing else.
    */
   readonly endedMoves?: readonly EndedMove[];
+  /**
+   * `true` on a forgetting a policy or a process asked for on no basis that opens a restriction. It
+   * is read on an intention alone: the reconciliation does not commit it while a restriction the
+   * person asked for keeps what it would forget, nor once the ledger holds such a restriction made
+   * after it, since the run that asked for it waits for the lift and asks again. A commit is
+   * forgotten again whatever restricts the person.
+   */
+  readonly waitsForLift?: true;
 }
 
 /**

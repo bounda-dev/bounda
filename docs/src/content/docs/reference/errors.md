@@ -188,6 +188,7 @@ covers, on no basis that opens it. Nothing is stored and nothing is recorded.
 | Before the handler runs | A command that touches a person restricted as a whole: the one its payload names with `person`, or whose aggregate is the person |
 | | A command whose aggregate's events hold data a restriction covers |
 | | A policy, a process step or a scheduled command on such data |
+| When a policy or a process calls `forget`, and again as its run commits | [What it would forget](/personal-data/restricting/#a-forget-of-your-code) is under a restriction the person asked for |
 | As its events are appended | A person restricted while the command ran |
 | | Events that seal a field of a restricted category |
 | Instead of the answer | A dispatch whose `idempotencyKey` would replay an answer that names such a person |

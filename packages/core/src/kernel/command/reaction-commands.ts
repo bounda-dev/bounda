@@ -28,7 +28,7 @@ import {
 } from "../personal-data/forget.ts";
 import type { ForgetIntention, ForgetIntentions } from "../personal-data/intention.ts";
 import type { MovedValue } from "../personal-data/moved-values.ts";
-import { refuseRestrictedForget } from "../personal-data/refusal.ts";
+import { opensRequested, refuseRestrictedForget } from "../personal-data/refusal.ts";
 import { checkPersonId } from "../personal-data/transact.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createReactionCommandIds } from "../shared/idempotency-key.ts";
@@ -80,7 +80,7 @@ export interface ReactionCommands {
    * Forgets the person when the run's attempt commits, in its transaction: once however often the
    * attempt runs, and once for a person named twice. Its intention goes to the forget ledger just
    * before the transaction opens, so an attempt whose transaction then fails leaves it for the
-   * next reconciliation, which commits it. Refused with `ProcessingRestrictedError`, which fails
+   * next reconciliation, which commits it unless the person is restricted by then. Refused with `ProcessingRestrictedError`, which fails
    * the run as a command's refusal does, while a restriction `restricted` does not open covers it.
    */
   forget(personId: string, options?: ForgetOptions): Promise<void>;
@@ -286,23 +286,26 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
         return { scope, reason, depth };
       },
     );
-    const refuseHeld = () =>
+    const basis = restricted ?? undefined;
+    const refuseHeld = (persons: Pick<UnitStores["persons"], "restrictions">) =>
       refuseRestrictedForget({
-        persons: within.persons,
+        persons,
         personId,
-        scope,
+        categories: scope.kind === "categories" ? scope.categories : null,
         reason,
-        basis: restricted ?? undefined,
+        basis,
       });
-    await checked((outcome, error) => record(outcome, error, null), refuseHeld);
+    await checked(
+      (outcome, error) => record(outcome, error, null),
+      () => refuseHeld(within.persons),
+    );
     const asked = JSON.stringify([personId, scope, reason]);
     if (forgetting.has(asked)) return;
     forgetting.add(asked);
     let intention: ForgetIntention | undefined;
     within.beforeCommit(async (storage) => {
-      // Once the ledger takes the intention it commits whatever happens to the run, so a
-      // restriction made while the handler ran is met before.
-      await refuseHeld();
+      // A restriction made while the handler ran is met before the ledger takes anything.
+      await refuseHeld(within.persons);
       intention = await intentions.intend({
         personId,
         reason,
@@ -310,9 +313,13 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
         ends: (await keepingOf(storage, personalCategories)).ends(reason),
         keys: storage.personalKeys,
         actor: context.actor,
+        waitsForLift: !opensRequested(basis),
       });
     });
     within.atCommit(async (transaction) => {
+      // One made since is met here. The ledger keeps the intention, which says it waits, so no
+      // reconciliation commits it meanwhile.
+      await refuseHeld(transaction.persons);
       const intended = intention as ForgetIntention;
       const forget = (named: ForgetIntention) =>
         forgetWithin({

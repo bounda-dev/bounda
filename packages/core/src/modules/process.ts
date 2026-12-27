@@ -290,8 +290,11 @@ export type ProcessHandlerArgs<Event, State, Commands, Ports extends object = Em
   readonly signal: AbortSignal;
   /**
    * Forgets a person, as `forget` on the app does, with the commands of this run: when the step
-   * commits, in the same transaction. Resolves at once; rejects with `ValidationError` an empty
-   * id.
+   * commits, in the same transaction. Resolves before that commit; rejects with `ValidationError`
+   * an empty id. While a restriction the person asked for covers what it would forget, it rejects
+   * with `ProcessingRestrictedError` and the step fails, even if the handler catches it: its dead
+   * letter is retried once the restriction is lifted. A process whose `index.ts` exports
+   * `restricted` with a basis of article 18(2), any but `erasure-exemption`, forgets all the same.
    */
   readonly forget: ReactionForgetFunction;
   /**
@@ -330,8 +333,12 @@ export type ProcessDeadlineArgs<
   readonly signal: AbortSignal;
   /**
    * Forgets a person, as `forget` on the app does, with the commands of this run: when the step
-   * commits, in the same transaction. Resolves at once; rejects with `ValidationError` an empty
-   * id. What `at-timeout.ts` calls to forget someone once a purpose ends.
+   * commits, in the same transaction. Resolves before that commit; rejects with `ValidationError`
+   * an empty id. While a restriction the person asked for covers what it would forget, it rejects
+   * with `ProcessingRestrictedError` and the step fails, even if the handler catches it: its dead
+   * letter is retried once the restriction is lifted. A process whose `index.ts` exports
+   * `restricted` with a basis of article 18(2), any but `erasure-exemption`, forgets all the same.
+   * What `at-timeout.ts` calls to forget someone once a purpose ends.
    */
   readonly forget: ReactionForgetFunction;
   /**
