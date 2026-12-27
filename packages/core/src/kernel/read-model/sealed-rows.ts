@@ -13,6 +13,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { FieldsRecord, FieldType } from "../../modules/view.ts";
 import { type BlindIndexer, indexedText } from "../personal-data/blind-index.ts";
 import {
+  categoryOf,
   isSealed,
   type PersonalKey,
   type SealedValue,
@@ -20,7 +21,7 @@ import {
   unseal,
 } from "../personal-data/crypto.ts";
 import { movedIn } from "../personal-data/event-store.ts";
-import { sealedInOf } from "../personal-data/moved-values.ts";
+import { type MovedValue, sealedInOf } from "../personal-data/moved-values.ts";
 import { rowPlaces } from "../personal-data/places.ts";
 import { type FieldPlaces, unlessElsewhere } from "../personal-data/sealed-place.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
@@ -195,6 +196,21 @@ export interface SealedValuesFunction {
   (args: SealedValuesArgs): Promise<Row>;
 }
 
+// What a value written may be of that moved: of the events that may give it, as `handlings` tells
+// them, or of a row their projections read.
+const movedOf = (context: SealingContext, person: string): readonly MovedValue[] => {
+  const handlings = context.handlings?.() ?? [];
+  const events = new Set([context.event(), ...handlings.map(({ event }) => event)]);
+  return [
+    ...[...events].flatMap((event) => (event === null ? [] : movedIn(event))),
+    ...handlings.flatMap(({ reads }) =>
+      reads.flatMap(({ person: of, value, sealedIn }) =>
+        of === person && sealedIn !== undefined ? [{ value, sealedIn }] : [],
+      ),
+    ),
+  ];
+};
+
 // `values` as the adapter stores them: each sealed field as the JSON of its envelope, under the key
 // `writtenKey` gives, with its blind index when the person holds that key; each personal
 // field's key field. A blank sealed field that may be left out stays blank; one that may not is
@@ -253,7 +269,7 @@ export const sealedValues: SealedValuesFunction = async ({
       place: places(field.field).place,
       person: person ?? "",
       category: field.category,
-      sealedIn: person === null || event === null ? [] : sealedInOf(movedIn(event), person, value),
+      sealedIn: person === null ? [] : sealedInOf(movedOf(context, person), person, value),
       value: isBlank(value) ? null : value,
     });
     stored[field.field] = JSON.stringify(envelope);
@@ -463,12 +479,17 @@ export const openRow: OpenRowFunction = async ({
     row[field.field] = opened;
     if (opened !== null) {
       if (!key.retained) inForce = true;
-      onRead?.({
-        person: envelope.$personal.person,
-        category: field.category,
-        value: opened,
-        key,
-      });
+      if (onRead !== undefined) {
+        const { person, before = [] } = envelope.$personal;
+        const sealedIn = [...new Set([field.category, categoryOf(envelope), ...before])];
+        onRead({
+          person,
+          category: field.category,
+          value: opened,
+          key,
+          ...(sealedIn.length > 1 ? { sealedIn } : {}),
+        });
+      }
     }
   }
   return {

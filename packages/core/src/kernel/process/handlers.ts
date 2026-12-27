@@ -13,7 +13,7 @@ import type { CommandPipeline } from "../command/pipeline.ts";
 import { createReactionCommands, type ReactionCommands } from "../command/reaction-commands.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
-import { openedUnder, withoutRetained } from "../personal-data/event-store.ts";
+import { movedIn, openedUnder, withoutRetained } from "../personal-data/event-store.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { personTouchedByEvent } from "../personal-data/persons.ts";
 import { checkStatePerson } from "../personal-data/process-state.ts";
@@ -35,7 +35,7 @@ import type { ProcessRuntime } from "./build-processes.ts";
 import { afterFrom, type Deadline } from "./deadlines.ts";
 import { carriedState, instancePersonOf, type ProcessInstance } from "./lifecycle.ts";
 import { handlerOf } from "./routes.ts";
-import { decided } from "./state-keys.ts";
+import { type DecidedOn, decided } from "./state-keys.ts";
 
 export interface RunEventHandlerArgs {
   readonly process: ProcessRuntime;
@@ -184,6 +184,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     context: CausationContext,
     idempotencyKey: string,
     within: UnitStores,
+    { carrier, event }: DecidedOn,
   ): ReactionCommands =>
     createReactionCommands({
       aggregates,
@@ -202,6 +203,10 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       restricted: process.restricted,
       handler: process.name,
       recordAccess,
+      moved: [
+        ...(carrier === null ? [] : movedIn(carrier, process.personal ?? undefined)),
+        ...(event === null ? [] : movedIn(event)),
+      ],
     });
 
   const handlerArgs = (
@@ -287,7 +292,10 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       retryId,
     });
     const context = { ...causedBy(event), ...actedBy(actor) };
-    const reaction = reactionFor(process, context, idempotencyKey, within);
+    const reaction = reactionFor(process, context, idempotencyKey, within, {
+      carrier: instance.carrier,
+      event,
+    });
     const statePerson = instancePersonOf(process, instanceId, instance);
     const eventPerson = personTouchedByEvent({ aggregates, event });
     return runOf(reaction, () =>
@@ -385,6 +393,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       { ...context, causationId, depth: 0 },
       idempotencyKey,
       within,
+      atDeadline,
     );
     return runOf(reaction, () =>
       restrictedStep(process, context.actor, reads, within, async (letThrough) => {

@@ -24,6 +24,9 @@ describe("sealedInOf", () => {
     expect(sealedInOf(moved, "ada", { paid: "with 4111-1111" })).toEqual(["cards", "contact"]);
     expect(sealedInOf(moved, "ada", "4111-1111 hunter22")).toHaveLength(4);
     expect(sealedInOf(moved, "ada", "Ada")).toEqual([]);
+    for (const value of [true, "A+", '{"pan":"4111"}']) {
+      expect(sealedInOf([{ value, sealedIn: ["cards", "contact"] }], "ada", value)).toHaveLength(2);
+    }
     expect(sealedInOf([], "ada", "4111-1111")).toEqual([]);
   });
 });

@@ -231,6 +231,22 @@ describe("sealCommandPayload and openCommandPayload", () => {
     });
   });
 
+  it("tells of a value that moved what it was sealed in before", async () => {
+    const storage = await memory().createStorage();
+    const { payload } = await sealCommandPayload({
+      dedupeKey: "command:c",
+      type: "RemindCustomer",
+      aggregateId: "c-1",
+      payload: { email: "ana@example.com", name: "Ana" },
+      marks: marks({ email: personal(z.email()), name: personal(z.string()) }),
+      keys: keysOver(storage.personalKeys),
+      moved: [{ value: "ana@example.com", sealedIn: ["cards", DEFAULT_PERSONAL_CATEGORY] }],
+    });
+    const sealed = payload as Record<string, SealedValue>;
+    expect(sealed.email?.$personal.before).toEqual(["cards"]);
+    expect(sealed.name?.$personal).not.toHaveProperty("before");
+  });
+
   it("seals under the person a field names, and keeps the key in force", async () => {
     const storage = await memory().createStorage();
     const kept = await storage.personalKeys.add(

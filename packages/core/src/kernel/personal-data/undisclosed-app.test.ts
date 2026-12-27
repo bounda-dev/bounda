@@ -64,7 +64,14 @@ interface Deploy {
   readonly column?: "sealed" | "clear" | "key";
   // The category the read model marks it in, that of the event when left out.
   readonly copied?: Category;
+  // Whether a policy charges what an event adds, which writes it again, at once or on a schedule.
+  readonly relays?: "at once" | "later";
+  // Whether the projection writes back the number its row had.
+  readonly rewrites?: boolean;
 }
+
+// The name of what a policy had written again.
+const RELAYED = "Relayed";
 
 const said = {
   basis: "contract",
@@ -181,7 +188,33 @@ const registryOf = (deploy: Deploy): Registry => {
                 reshaped || shape === "unread" ? { upcasts } : {},
               ),
             },
-        policies: {},
+        policies:
+          gone || deploy.relays === undefined
+            ? {}
+            : {
+                relayOnCardAdded: {
+                  module: {
+                    on: "CardAdded",
+                    handler: async ({
+                      event,
+                      commands,
+                    }: {
+                      event: { aggregateId: string; payload: Record<string, unknown> };
+                      commands: Record<string, (payload: object, options: object) => Promise<void>>;
+                    }) => {
+                      if (event.payload.name === RELAYED) return;
+                      await commands.chargeCard?.(
+                        {
+                          customerId: event.aggregateId,
+                          name: RELAYED,
+                          [field]: event.payload[field],
+                        },
+                        deploy.relays === "later" ? { delay: "1ms" } : {},
+                      );
+                    },
+                  },
+                },
+              },
         ...(gone
           ? { processes: {}, retiredProcesses: { charging: { retired: true } } }
           : {
@@ -252,9 +285,12 @@ const registryOf = (deploy: Deploy): Registry => {
                     event: StoredEvent<"CardAdded", Record<string, string>>;
                     table: Table<Record<string, unknown>>;
                   }) => {
+                    const row = deploy.rewrites
+                      ? await table.findOne({ customerId: event.aggregateId })
+                      : null;
                     await table.upsert({
                       customerId: event.aggregateId,
-                      number: event.payload[field] ?? "none",
+                      number: row?.number ?? event.payload[field] ?? "none",
                       name: event.payload.name,
                     });
                   },
@@ -631,6 +667,48 @@ describe.each(adapters)(
       expect(JSON.stringify(readModels)).not.toContain(CARD);
     });
 
+    it.each(["at once", "later"] as const)(
+      "holds back what a policy passed on %s of a field that moved, once an upcast folds it in",
+      async (relays) => {
+        const database = adapter();
+        // Knows the policy, which an instance without it leaves the event to.
+        await (await start(database, { ...card, relays })).stop();
+        const first = await start(database, card);
+        await first.send("addCard", given({}));
+        await first.stop();
+        const moved = await start(database, { card: "contact", relays, charges: true }, 1);
+        await moved.app.runUntilIdle();
+        moved.clock.advance(1);
+        await moved.app.runUntilIdle();
+        await moved.stop();
+        const { app } = await start(database, { card: "contact", shape: "folded" }, 2);
+        await app.runUntilIdle();
+        const exported = await app.exportPersonalData("ada");
+        const added = exported.events.filter(({ type }) => type === "CardAdded");
+        expect(added.map(({ data }) => data)).toEqual([{ name: null }, { name: null }]);
+        expect(JSON.stringify(exported)).not.toContain(CARD);
+      },
+    );
+
+    it("holds back what a projection wrote back of a row whose field moved, once an upcast folds it in", async () => {
+      const database = adapter();
+      const first = await start(database, card);
+      await first.send("addCard", given({}));
+      await first.app.runUntilIdle();
+      await first.stop();
+      const moved = await start(database, { card: "contact", rewrites: true }, 1);
+      await moved.app.runUntilIdle();
+      await moved.send("addCard", { ...given({}), card: "5500-0000" });
+      await moved.app.runUntilIdle();
+      await moved.stop();
+      const { app } = await start(database, { card: "contact", shape: "folded" }, 2);
+      await app.runUntilIdle();
+      const { readModels } = await app.exportPersonalData("ada");
+      expect(readModels.cards).toMatchObject([
+        { data: { number: null }, withheld: [{ field: "number", reason: NEVER }] },
+      ]);
+    });
+
     it("hands out what the app says is in a category that is disclosed, whatever it is alike", async () => {
       const deploy = { ...card, copied: "contact" } as const;
       const exported = await exportedAfter(adapter(), deploy, deploy);
@@ -723,6 +801,16 @@ describe.each(adapters)(
         await rebuilt.stop();
         await rebuild();
         await none(await start(database, split, 0.4));
+      });
+
+      it("holds back what was in it once an upcast folds it into a field of another", async () => {
+        const database = await filled();
+        const folded = { ...split, card: "contact", shape: "folded" } as const;
+        const { app } = await start(database, folded, 0.2);
+        await app.runUntilIdle();
+        const exported = await app.exportPersonalData("ada");
+        expect(cardAdded(exported)).toMatchObject({ data: { name: null } });
+        expect(JSON.stringify(exported)).not.toContain(CARD);
       });
 
       it.each(["retired", "dropped"] as const)(

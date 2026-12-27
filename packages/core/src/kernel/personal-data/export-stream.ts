@@ -181,8 +181,8 @@ interface Disclosing {
   (
     marked: Marked,
     counted: CategoriesOfField,
-    // Whether the code marks the field today, and so says what it is.
-    declared: (field: string) => boolean,
+    // The category the code marks the field in today, and so says what it is; `null` for none.
+    declared: (field: string) => string | null,
   ): Marked & { readonly withheld?: readonly ExportedWithheld[] };
 }
 
@@ -323,7 +323,7 @@ async function* exportedRows(
               marked,
               (field) =>
                 [categories[field], ...(sealedIn.get(field) ?? [])].filter((name) => name != null),
-              () => true,
+              (field) => categories[field] ?? null,
             );
       rows.push({
         kind: "row",
@@ -471,15 +471,15 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // keys, or by a value met so far, sealed in another category before its field moved. The events
   // and commands that hold their data come before any text.
   let hasUndisclosed =
-    undisclosed !== null && personKeys.some(({ category }) => undisclosed.now(category));
+    undisclosed !== null && personKeys.some(({ category }) => undisclosed.ever(category));
   // Read again before the texts, live as they are: a person's first such value may have come since.
   const metUndisclosed = async (): Promise<void> => {
     if (undisclosed === null || hasUndisclosed) return;
     const now = await storage.personalKeys.list(personId);
-    hasUndisclosed = now.some(({ category }) => undisclosed.now(category));
+    hasUndisclosed = now.some(({ category }) => undisclosed.ever(category));
   };
   const keepsUndisclosed =
-    undisclosed !== null && categories.all.some(({ name }) => undisclosed.now(name));
+    undisclosed !== null && categories.all.some(({ name }) => undisclosed.ever(name));
   // The values held back whose field was, or is, in a category that is disclosed too: a row or a
   // state written from one since the move has it there, and nothing else tells it is that value.
   // One that never moved is where the app says it is, whatever another field says alike.
@@ -488,8 +488,14 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
     if (undisclosed === null) return marked;
     const { data } = marked;
     const given = Object.keys(data).filter((field) => data[field] != null);
-    const never = (field: string) => (declared(field) ? undisclosed.now : undisclosed.ever);
-    const own = given.filter((field) => counted(field).some(never(field)));
+    // What another category gave a field may be of a kind that one dropped since.
+    const own = given.filter((field) =>
+      counted(field).some((category) =>
+        category === declared(field) ? undisclosed.now(category) : undisclosed.ever(category),
+      ),
+    );
+    const never = (field: string) =>
+      declared(field) === null ? undisclosed.ever : undisclosed.now;
     heldValues.add(
       own.filter((field) => !counted(field).every(never(field))).map((field) => data[field]),
     );
@@ -522,7 +528,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         personId,
       ),
       (field) => [...sealedIn(field), ...today(field)],
-      (field) => !retired && marks?.fields.includes(field) === true,
+      (field) => (!retired && marks?.fields.includes(field) ? fieldCategory(marks, field) : null),
     );
   };
   // Each key read once a page, and let go with it. A stored command's data is read in the shape
@@ -549,7 +555,10 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
           data: disclosing(
             heldFields(held.marks, held.payload, held.envelopes, personId),
             counted,
-            (field) => !held.unshaped && of?.command.personal?.fields.includes(field) === true,
+            (field) =>
+              !held.unshaped && held.marks?.fields.includes(field)
+                ? fieldCategory(held.marks, field)
+                : null,
           ),
         };
       },
@@ -617,7 +626,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
         : disclosing(
             NOTHING_MARKED,
             () => [],
-            () => true,
+            () => null,
           );
     const text = theirs ? await exportedText(openText, sealedUnder, letterText(letter)) : null;
     return {

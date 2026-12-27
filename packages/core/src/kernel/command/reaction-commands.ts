@@ -23,6 +23,7 @@ import {
   STALE_INTENTION,
 } from "../personal-data/forget.ts";
 import type { ForgetIntention, ForgetIntentions } from "../personal-data/intention.ts";
+import type { MovedValue } from "../personal-data/moved-values.ts";
 import { checkPersonId } from "../personal-data/transact.ts";
 import type { RecipientsRuntime } from "../recipients/build.ts";
 import { createReactionCommandIds } from "../shared/idempotency-key.ts";
@@ -131,6 +132,10 @@ export interface CreateReactionCommandsArgs {
    */
   readonly handler: string;
   readonly recordAccess: RecordAccess;
+  /**
+   * What the run read of fields that moved to another category, which its commands may pass on.
+   */
+  readonly moved?: readonly MovedValue[];
 }
 
 export interface CreateReactionCommandsFunction {
@@ -161,6 +166,7 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
   restricted,
   handler: handlerKey,
   recordAccess,
+  moved,
 }) => {
   const commandIds = createReactionCommandIds(idempotencyKey);
   const forgetting = new Set<string>();
@@ -227,6 +233,7 @@ export const createReactionCommands: CreateReactionCommandsFunction = ({
               aggregates.commandsByType[command.type]?.command.identity ?? command.type,
             ),
             within,
+            moved,
             signal: abandoned.signal,
           }),
         );

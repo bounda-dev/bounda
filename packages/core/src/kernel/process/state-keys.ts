@@ -4,6 +4,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { heldFingerprint, type PersonalKey } from "../personal-data/crypto.ts";
 import { movedIn, openedFieldsOf, sealedCategoriesIn } from "../personal-data/event-store.ts";
 import { coverOf } from "../personal-data/forgettings.ts";
+import type { PersonalMarks } from "../personal-data/marks.ts";
 import { sealedInOf } from "../personal-data/moved-values.ts";
 import { lifecycleStateOf, type SealedUnder } from "../personal-data/process-state.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
@@ -57,6 +58,7 @@ const leftSealedIn = (
 
 export interface StateKeysArgs {
   readonly state: object;
+  readonly marks: PersonalMarks;
   readonly keys: PersonalKeys;
   readonly eventStore: Pick<EventStore, "loadMany">;
   // The key new data goes under, created if the person has none.
@@ -76,7 +78,14 @@ export interface StateKeysFunction {
 // does (`writtenKey`), with the state and the event the step read in place of rows. Whatever comes
 // of nothing kept goes under the key in force. `null` for a copy of a kept value in a category the
 // forgetting destroyed, which no one may read.
-export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce, onKept }) => {
+export const stateKeys: StateKeysFunction = ({
+  state,
+  marks,
+  keys,
+  eventStore,
+  inForce,
+  onKept,
+}) => {
   const { carrier, event } = decisions.get(state) ?? { carrier: null, event: null };
   const source = sealingKeySource({ keys, eventStore });
   const ring = createSealingKeyRing({ keys: source, fetching: true });
@@ -140,7 +149,10 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
     const under = await underKey(person, category, field);
     if (under === null) return null;
     const value = (state as Readonly<Record<string, unknown>>)[field];
-    const moved = [carrier, event].flatMap((read) => (read === null ? [] : movedIn(read)));
+    const moved = [
+      ...(carrier === null ? [] : movedIn(carrier, marks)),
+      ...(event === null ? [] : movedIn(event)),
+    ];
     return {
       ...under,
       sealedIn: [...leftSealedIn(carrier, field, value), ...sealedInOf(moved, person, value)],

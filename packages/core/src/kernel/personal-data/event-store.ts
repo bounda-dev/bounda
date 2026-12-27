@@ -182,15 +182,16 @@ export const sealedCategoriesIn: SealedCategoriesInFunction = (event) => {
 };
 
 export interface MovedInFunction {
-  (event: StoredEvent): readonly MovedValue[];
+  (event: StoredEvent, state?: PersonalMarks): readonly MovedValue[];
 }
 
 /**
- * What `event`, as handed out, reads of fields that moved.
+ * What `event`, as handed out, reads of fields that moved: a process's lifecycle event, by what
+ * its `state` marks.
  */
-export const movedIn: MovedInFunction = (event) => {
+export const movedIn: MovedInFunction = (event, state) => {
   const sealedIn = sealedCategoriesIn(event);
-  const marks = marked.get(event);
+  const marks = state ?? marked.get(event);
   return movedAmong(holderOf(event), (field) => [
     ...sealedIn(field),
     ...(marks?.fields.includes(field) ? [fieldCategory(marks, field)] : []),
@@ -426,7 +427,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       marks,
       event,
       places: eventPlaces(aggregates, event),
-      key: stateKeys({ state, keys, eventStore, inForce: key, onKept }),
+      key: stateKeys({ state, marks, keys, eventStore, inForce: key, onKept }),
     });
     if (sealed.person !== null) touched.add(sealed.person);
     return sealed;

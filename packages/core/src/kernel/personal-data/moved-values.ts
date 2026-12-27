@@ -1,3 +1,4 @@
+import { sameValueText } from "../shared/value-search.ts";
 import { createHeldValues } from "./held-values.ts";
 
 // A value read of a field that moved, which its own category no longer tells: what it was ever
@@ -27,6 +28,7 @@ export interface SealedInOfFunction {
 // what it read may be gone by the time an export asks.
 export const sealedInOf: SealedInOfFunction = (moved, person, value) =>
   moved.flatMap((one) => {
+    if (sameValueText(one.value) === sameValueText(value)) return one.sealedIn;
     const held = createHeldValues(person);
     held.add([one.value]);
     return held.quotedBy(value) ? one.sealedIn : [];

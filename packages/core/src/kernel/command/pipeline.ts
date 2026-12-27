@@ -107,7 +107,7 @@ export interface DispatchArgs {
   readonly opened?: readonly KeyedPerson[] | undefined;
   /**
    * What of that payload sat in fields that moved to another category, which the events the command
-   * writes it into are sealed with.
+   * writes it into, or the command stored for later, are sealed with.
    */
   readonly moved?: readonly MovedValue[] | undefined;
 }
@@ -803,6 +803,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
           payload: input,
           marks: runtime.personal,
           keys: storage.personalKeys,
+          moved,
         });
         if (idempotency === undefined) return schedule(stores.scheduler, delay, sealed);
         const scheduling = async (

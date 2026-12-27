@@ -39,8 +39,8 @@ export interface UndisclosedUnderArgs {
 export interface Undisclosed {
   // By what the category holds as the app declares it.
   now(category: string): boolean;
-  // By what it ever held: for a field the app declares no more, whose value may be of a kind the
-  // category dropped since.
+  // By what it ever held: for a value the app does not say is in it today, or a text that may quote
+  // one, of a kind the category dropped since.
   ever(category: string): boolean;
 }
 

@@ -1196,8 +1196,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
     }
   };
   let warnedOf = "";
+  // By itself, as what follows waits for a ledger that may not answer while data goes on coming.
+  const takeKinds = async (current: AcceptedDeclaration | null): Promise<void> => {
+    if (current === null || kindsOver(current.kinds) === null) return;
+    await storage.transact(async ({ acceptedDeclaration }) => {
+      const accepted = (await acceptedDeclaration.get()) ?? current;
+      const kinds = kindsOver(accepted.kinds);
+      if (kinds !== null) await acceptedDeclaration.put({ ...accepted, kinds });
+    });
+  };
   const takeIn = async (): Promise<void> => {
     const current = await storage.acceptedDeclaration.get();
+    await takeKinds(current);
     const held = await fromLedger(() => readDeclarationLedger({ ledger, formers }));
     const behind = held.latest > latestOf(current);
     const known = [

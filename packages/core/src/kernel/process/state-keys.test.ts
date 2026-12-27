@@ -133,6 +133,7 @@ const setUp = async () => {
       const state = { [field]: value };
       const under = await stateKeys({
         state: on === null ? state : decided(state, on),
+        marks,
         keys,
         eventStore,
         inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
@@ -144,9 +145,15 @@ const setUp = async () => {
       const name = names.get(fingerprint) ?? `${held?.category} in force`;
       return under.category === name.split(" ")[0] ? name : `${name}, as ${under.category}`;
     },
-    sealedIn: async (on: DecidedOn, field: string, value: unknown) => {
+    sealedIn: async (
+      on: DecidedOn,
+      field: string,
+      value: unknown,
+      moved: Readonly<Record<string, string>> = {},
+    ) => {
       const under = await stateKeys({
         state: decided({ [field]: value }, on),
+        marks: { ...marks, categories: { ...marks.categories, ...moved } },
         keys,
         eventStore,
         inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
@@ -238,6 +245,12 @@ describe("stateKeys", () => {
     expect(await world.sealedIn({ carrier, event }, "first", "T-2")).toEqual([]);
     expect(await world.sealedIn({ carrier, event }, "mail", "T-1")).toEqual([]);
     expect(await world.sealedIn({ carrier: null, event }, "first", "T-1")).toEqual([]);
+    // Into another field, once the one the state had it in moved.
+    const on = { carrier, event };
+    expect(await world.sealedIn(on, "mail", "T-1", { first: "contact" })).toEqual([
+      "invoices",
+      "contact",
+    ]);
   });
 
   it("leaves kept what a step left as it was, whatever else the event says the same of", async () => {

@@ -2276,6 +2276,17 @@ describe("the kinds each category ever held", () => {
     expect(await kindsAfter(["identifiers", "purchases"], 4)).toEqual({
       orders: ["credentials", "identifiers", "purchases"],
     });
+    const down = {
+      ...database,
+      ledger: {
+        ...database.ledger,
+        readLanded: () => Promise.reject(new Error("the ledger is down")),
+        read: () => Promise.reject(new Error("the ledger is down")),
+        readMark: () => Promise.reject(new Error("the ledger is down")),
+      },
+    };
+    await at(declaring({ holds: ["identifiers", "finances"] }), down, days(5)).settle();
+    expect((await database.storage.acceptedDeclaration.get())?.kinds?.orders).toContain("finances");
     expect(kindsEverIn(undefined, "orders")).toEqual([]);
     expect(kindsEverIn({}, "constructor")).toEqual([]);
   });

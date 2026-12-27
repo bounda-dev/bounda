@@ -8,7 +8,7 @@ import type { CommandPipeline } from "../command/pipeline.ts";
 import { createReactionCommands } from "../command/reaction-commands.ts";
 import { type RecordAccess, recorded } from "../personal-data/access.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
-import { openedUnder, withoutRetained } from "../personal-data/event-store.ts";
+import { movedIn, openedUnder, withoutRetained } from "../personal-data/event-store.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { personTouchedByEvent } from "../personal-data/persons.ts";
 import { refuseRestrictedRead } from "../personal-data/refusal.ts";
@@ -137,6 +137,7 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
       restricted: policy.restricted,
       handler: policy.name,
       recordAccess,
+      moved: movedIn(event),
     });
     const handled = traced({
       tracer,

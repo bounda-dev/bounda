@@ -12,6 +12,7 @@ import {
 } from "./crypto.ts";
 import type { EnvelopedField, Envelopes } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type MovedValue, sealedInOf } from "./moved-values.ts";
 import { commandPlaces } from "./places.ts";
 import type { FieldPlaces } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
@@ -26,6 +27,8 @@ export interface SealCommandPayloadArgs {
   readonly payload: unknown;
   readonly marks: PersonalMarks | null;
   readonly keys: PersonalKeys;
+  // What the payload may hold of fields that moved to another category.
+  readonly moved?: readonly MovedValue[];
 }
 
 /**
@@ -93,7 +96,7 @@ export const sealedKeys: SealedKeysFunction = (keys) => {
  * `openCommandPayload` tells.
  */
 export const sealCommandPayload: SealCommandPayloadFunction = async (args) => {
-  const { payload, marks, keys } = args;
+  const { payload, marks, keys, moved = [] } = args;
   if (!isRecord(payload)) return { payload, persons: [] };
   refuseSealed({ payload, subject: `Command ${args.type}`, writer: "caller" });
   if (marks === null) return { payload, persons: [] };
@@ -112,6 +115,7 @@ export const sealCommandPayload: SealCommandPayloadFunction = async (args) => {
       place: places(field).place,
       person,
       category,
+      sealedIn: sealedInOf(moved, person, payload[field]),
       value: payload[field],
     });
   }
