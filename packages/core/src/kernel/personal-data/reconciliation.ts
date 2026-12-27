@@ -930,8 +930,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
     actor,
   }).catch((error: unknown) => {
     // Newer code wrote another entry of the person, which may keep them restricted: this one waits
-    // for that code, and the entries after it do not.
-    if (heldSince(entry) && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
+    // for that code, and the entries after it do not. An end given by hand is in no ledger yet to be
+    // read again from, so whoever gave it hears of it.
+    const left = waits(entry) || (!record && mayHaveEnded(entry));
+    if (left && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
     throw error;
   });
   if (again === null || "waits" in again) return again;

@@ -2235,6 +2235,46 @@ describe("dueKeysOf", () => {
       expect(await applies([{ ...entry("c-1", "e-2", at(2)), restriction }])).toBe(false);
     });
 
+    it("refuses one given by hand while newer code may keep the person restricted, as no ledger holds it to be read again", async () => {
+      const storage = await memory().createStorage();
+      await storage.personalKeys.add("c-1", "default", testPersonalKey("kept"));
+      await storage.personalKeys.retain("c-1", testPersonalKey("kept").fingerprint, {
+        since: at(0),
+        lastActiveAt: at(0),
+      });
+      const newer = new ForgetLedgerEntryAheadError({
+        eventId: "x-1",
+        field: "consent",
+        type: null,
+      });
+      const ids = createSequentialIdGenerator();
+      const clock = createFixedClock(NOW);
+      const given = (record: boolean) =>
+        applyEntryAgain({
+          recipients: NO_RECIPIENTS,
+          storage,
+          intentions: {
+            ...withoutLedger({ ids, clock }),
+            asked: async () => {
+              throw newer;
+            },
+          },
+          ids,
+          clock,
+          logger: silentLogger,
+          concurrencyRetries: 3,
+          categories: NO_CATEGORIES,
+          batchSize: 10,
+          retentionDue: NEVER_DUE,
+          redactions: undefined,
+          ledger: null,
+          entry: { ...ended, committed: false },
+          record,
+        });
+      await expect(given(true)).rejects.toBe(newer);
+      expect(await given(false)).toEqual({ waits: newer });
+    });
+
     it("waits for newer code that may keep the person restricted, and holds up nobody after it", async () => {
       const { reconciliation, storage } = await setUp({
         entries: [
