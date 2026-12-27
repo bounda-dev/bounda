@@ -3,6 +3,7 @@ import { DEFAULT_PERSONAL_CATEGORY } from "../../adapter/storage/personal-key-st
 import { describeNames } from "../../config/ports.ts";
 import { parseRetention, type Retention } from "../../contracts/duration.ts";
 import { ConfigurationError, ValidationError } from "../../contracts/errors.ts";
+import type { PrivacyLaw } from "../../modules/law.ts";
 import type { CategoryField } from "../../modules/per-law.ts";
 import {
   type AutomatedDecision,
@@ -107,9 +108,15 @@ export interface DeclaredDecision extends Omit<AutomatedDecision<string>, "groun
  */
 export interface PersonalCategories {
   /**
-   * The laws the app is under, which say what each export and the record tell of a category.
+   * The laws the tenant is under, which say what outlives a forgetting and what each export and the
+   * record tell of a category, in the order the app declares them.
    */
   readonly laws: readonly Law[];
+  /**
+   * Every law the app declares: what is declared is read and checked under all of them, whichever
+   * the tenant is under, since a value may be given per law.
+   */
+  readonly declaredLaws: readonly Law[];
   readonly all: readonly PersonalCategory[];
   /**
    * The declared ones alone, retired ones included, whose retention a sweep of their keys applies.
@@ -142,6 +149,11 @@ export interface BuildPersonalCategoriesArgs {
    * `runtime.personalData.retention`, the default category's.
    */
   readonly retention: Retention | null;
+  /**
+   * The laws the tenant is under, as `ResolvedConfig` names them; every one `module` declares
+   * without them.
+   */
+  readonly laws?: readonly PrivacyLaw[];
   /**
    * The categories the store recorded when the app started, each of which the app must declare or
    * retire; without them, none is ahead.
@@ -433,17 +445,20 @@ const decisionsIn = (
 export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   module,
   retention,
+  laws: names,
   recorded,
   fields = new Map(),
 }) => {
-  const laws = lawsOf(module);
+  const declaredLaws = lawsOf(module);
+  const laws =
+    names === undefined ? declaredLaws : declaredLaws.filter(({ name }) => names.includes(name));
   const underLaws = (category: DeclaredPersonalCategory): PersonalCategory => ({
     ...category,
     survives: survives(laws, category),
     objectable: objectable(laws, category),
     pendsObjection: pendsObjection(laws, category),
   });
-  const declared = declaredIn(module, laws).map(underLaws);
+  const declared = declaredIn(module, declaredLaws).map(underLaws);
   const fallback: PersonalCategory = {
     ...underLaws({
       name: DEFAULT_PERSONAL_CATEGORY,
@@ -453,7 +468,7 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
       holds: null,
       processedFor: [],
       retired: false,
-      under: Object.fromEntries(laws.map((law) => [law.name, law.undeclared])),
+      under: Object.fromEntries(declaredLaws.map((law) => [law.name, law.undeclared])),
     }),
     pendsObjection: true,
   };
@@ -462,12 +477,13 @@ export const buildPersonalCategories: BuildPersonalCategoriesFunction = ({
   const atStart = recorded === undefined ? undefined : new Set(recorded);
   return {
     laws,
+    declaredLaws,
     all,
     declared,
     default: fallback,
     of: (name) => byName.get(name),
     ahead: (name) => atStart !== undefined && !byName.has(name) && !atStart.has(name),
-    decisions: decisionsIn(module, laws, byName),
+    decisions: decisionsIn(module, declaredLaws, byName),
     fields,
   };
 };

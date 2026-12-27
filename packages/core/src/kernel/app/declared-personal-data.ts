@@ -75,6 +75,7 @@ export const checkDeclaredPersonalData: CheckDeclaredPersonalDataFunction = asyn
   const personalCategories = buildPersonalCategories({
     module: registry.personalData,
     retention: config.runtime.personalData.retention,
+    laws: config.runtime.personalData.laws,
     recorded: catalogued,
     fields: declaredFields({ aggregates, processes: processDefinitions }),
   });

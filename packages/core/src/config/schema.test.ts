@@ -105,6 +105,7 @@ describe("resolveConfig", () => {
         catchUp: { timeoutMs: 2_000, pollIntervalMs: 15 },
       },
       personalData: {
+        laws: ["gdpr"],
         retention: null,
         keyWrapper: null,
         tenantKeys: null,
@@ -184,6 +185,7 @@ describe("resolveConfig", () => {
       catchUp: { timeoutMs: 5_000, pollIntervalMs: 50 },
     });
     expect(resolved.runtime.personalData).toEqual({
+      laws: ["gdpr"],
       retention: { months: 0, ms: 2_592_000_000 },
       keyWrapper,
       tenantKeys,

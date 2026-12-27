@@ -17,7 +17,7 @@ import {
 } from "../../modules/recipient.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { givenEachLaw } from "../laws/each-law.ts";
-import { type Law, statedUnder } from "../laws/law.ts";
+import { type Law, saidUnder, statedUnder } from "../laws/law.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { CreatedPorts } from "../ports/ports.ts";
 
@@ -28,7 +28,8 @@ export interface ImplementationRecipient {
   readonly implementation: string;
   readonly name: string;
   readonly country: CountryCode;
-  // What each law the app declares says of it, as its lists read now.
+  // What each law says of it, as its lists read now: in a `RecipientRuntime`, those the tenant is
+  // under.
   readonly laws: AppLawStatements<"recipient">;
 }
 
@@ -384,11 +385,20 @@ export const buildRecipients: BuildRecipientsFunction = ({ registry, categories,
       }
       const declared = checked(port, module, categories);
       const modules = entry.ports[name];
-      const implementations = implementationRecipients({
-        port,
-        implementations: modules,
-        laws: categories.laws,
-      });
+      const implementations = new Map(
+        [
+          ...implementationRecipients({
+            port,
+            implementations: modules,
+            laws: categories.declaredLaws,
+          }),
+        ].map(([implementation, recipient]) => [
+          implementation,
+          recipient === null
+            ? null
+            : { ...recipient, laws: saidUnder(recipient.laws, categories.laws) },
+        ]),
+      );
       const chosen = ports.chosen[port] ?? null;
       all.push({
         port,

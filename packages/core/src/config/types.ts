@@ -3,6 +3,7 @@ import type { DurationInput, Retention, RetentionInput } from "../contracts/dura
 import type { ForgetLedgerSource } from "../kernel/personal-data/forget-ledger.ts";
 import type { KeyWrapperDefinition } from "../kernel/personal-data/key-wrapper.ts";
 import type { TenantKeySource } from "../kernel/personal-data/tenant-key-source.ts";
+import type { PrivacyLaw } from "../modules/law.ts";
 import type { AppPortsConfig } from "../register/index.ts";
 
 /**
@@ -483,6 +484,11 @@ export interface ResolvedConfig {
       readonly catchUp: { readonly timeoutMs: number; readonly pollIntervalMs: number };
     };
     readonly personalData: {
+      /**
+       * The privacy laws the tenant is under, by name, among those `bounda.personal-data.ts`
+       * declares.
+       */
+      readonly laws: readonly PrivacyLaw[];
       /**
        * `null` when no retention is configured.
        */

@@ -150,6 +150,7 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: config.runtime.personalData.retention,
+    laws: config.runtime.personalData.laws,
     recorded,
   });
   return {

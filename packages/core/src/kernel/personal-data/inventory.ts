@@ -867,6 +867,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: resolved.runtime.personalData.retention,
+    laws: resolved.runtime.personalData.laws,
   });
   const laws =
     asked === undefined
@@ -876,7 +877,7 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
           asked,
           needs: "personalDataInventory needs the laws the record is drawn for",
         });
-  const reading: RecordLaws = { declared: categories.laws, asked: laws };
+  const reading: RecordLaws = { declared: categories.declaredLaws, asked: laws };
   const collected = collect(registry, resolved, reading);
   const counts = new Map<string, number>();
   for (const holder of collected.holders) {
