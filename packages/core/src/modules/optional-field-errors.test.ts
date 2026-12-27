@@ -9,8 +9,9 @@ const REPO = join(import.meta.dirname, "../../../..");
 const module = (file: string) => join(import.meta.dirname, file).replaceAll("\\", "/");
 
 // Laws Bounda does not admit: two that let a declaration leave out a category's basis and a
-// decision's ground, one that has no notion of either, and one that asks for a condition on more
-// kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by.
+// decision's ground, one that has no notion of either, one that asks for a condition on more
+// kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by, and
+// one that does so on kinds of its own.
 const LAWS = `
 import type {} from "@bounda-dev/core";
 import type {} from "@bounda-dev/core/law";
@@ -28,6 +29,12 @@ declare module "@bounda-dev/core/law" {
       readonly optional: "basis" | "ground";
     };
     readonly silent: { readonly kind: "processor" };
+    readonly narrow: {
+      readonly basis: "consent" | "contract";
+      readonly special: { readonly condition: "explicit-consent" };
+      readonly specialKinds: "health" | "neural";
+      readonly conditionForBasis: true;
+    };
     readonly own: {
       readonly basis: "consent" | "contract" | "legal-obligation";
       readonly special: {
@@ -55,6 +62,7 @@ declare module "@bounda-dev/core" {
     };
     readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
     readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+    readonly narrow: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
     readonly own: {
       readonly requires: Category extends
         | { readonly basis: "legal-obligation" }
@@ -290,6 +298,13 @@ const HELD = {
     'basis: "contract"; special: { condition: "legal-claims" }',
   ),
   basisOrdinary: holding(CONDITIONS, '"identifiers"', 'basis: { gdpr: "contract" }'),
+  basisLeft: holding(["own", "narrow"], '"neural"', 'special: { condition: "explicit-consent" }'),
+  basisLeftUnderOne: holding(["own"], '"identifiers"', 'special: { condition: "legal-claims" }'),
+  basisLeftToBoth: holding(
+    ["own", "narrow"],
+    '"health"',
+    'special: { condition: "explicit-consent" }',
+  ),
   conditionNamed: holding(CONDITIONS, NOT_IDENTIFYING, `basis: "contract"; ${EACH}`),
   conditionWithout: holding(
     ["gdpr", "own", "silent"],
@@ -313,7 +328,14 @@ const HELD = {
     'basis: { gdpr: "legal-obligation" }; special: { own: { condition: "explicit-consent" } }',
   ),
 } as const;
-const HELD_COMPILING = ["health", "age", "ageAlone", "underOne", "consentUnread"];
+const HELD_COMPILING = [
+  "basisLeftToBoth",
+  "health",
+  "age",
+  "ageAlone",
+  "underOne",
+  "consentUnread",
+];
 
 const FILES: Readonly<Record<string, readonly string[]>> = {
   "laws.ts": LAWS.trim().split("\n"),
@@ -603,6 +625,16 @@ describe("what .bounda/types.ts says of a basis and a condition asked by what is
       "a basis that law asks for of ordinary data",
       "basisOrdinary",
       `${AT} gives its basis under gdpr and leaves own unanswered: add own, or otherwise for the laws not named`,
+    ],
+    [
+      "a basis left out where only another law's condition stands in for it",
+      "basisLeft",
+      `${AT}, under own, must name its basis`,
+    ],
+    [
+      "a basis left out of ordinary data, under one law",
+      "basisLeftUnderOne",
+      `${AT} must name its basis`,
     ],
     [
       "a condition under a law that asks for none on that kind",

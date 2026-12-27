@@ -1320,6 +1320,21 @@ type AskedFault<
       : PerLawFault<At, Field, Value, Laws, "asks for none of what it holds", OnSpecial>
     : PerLawFault<At, Field, Value, Laws>;
 
+// A category without a basis some law asks for of what it holds. Where a condition may stand in for
+// one, `CategoryByAsking` takes a category by the `special` it gives, whichever its kinds.
+type BaselessFault<At extends string, Declared, Laws extends readonly PrivacyLaw[]> = [
+  ConditionForBasis<Laws[number]>,
+] extends [never]
+  ? never
+  : Declared extends { readonly basis: Given }
+    ? never
+    : Demanding<
+          AskingBasis<Laws, AskingSpecial<Laws, KindsOf<Declared>>[number]>,
+          "basis"
+        > extends readonly [infer Law extends PrivacyLaw, ...PrivacyLaw[]]
+      ? `${At}${Laws extends readonly [PrivacyLaw] ? "" : `, under ${Law},`} must name its basis`
+      : never;
+
 // The laws the categories a decision names hold special categories of data under.
 type OnSpecialIn<Module, Decision> = {
   [Law in LawsOf<Module>[number]]: [ConditionsOf<Module, DecidedOn<Decision>, Law>] extends [never]
@@ -1348,11 +1363,17 @@ type NoGround = "asks none of a decision on no special categories of data";
 
 type EachPerLawFaultIn<Module> =
   | {
-      [Name in keyof CategoriesOf<Module> & string]: PerLawFaultsOf<
-        `bounda.personal-data.ts: category "${Name}"`,
-        CategoriesOf<Module>[Name],
-        LawsOf<Module>
-      >;
+      [Name in keyof CategoriesOf<Module> & string]:
+        | PerLawFaultsOf<
+            `bounda.personal-data.ts: category "${Name}"`,
+            CategoriesOf<Module>[Name],
+            LawsOf<Module>
+          >
+        | BaselessFault<
+            `bounda.personal-data.ts: category "${Name}"`,
+            CategoriesOf<Module>[Name],
+            LawsOf<Module>
+          >;
     }[keyof CategoriesOf<Module> & string]
   | {
       [Name in keyof DecisionsOf<Module> & string]: GroundFaultOf<
@@ -1376,20 +1397,6 @@ type EachIsPerLaw<
     : never
   : never;
 
-// Whether a category of `Declared` gives a basis while the condition of every law that asks for one
-// stands in for it.
-type GivesUnreadBasis<Declared, Laws extends readonly PrivacyLaw[]> = [
-  ConditionForBasis<Laws[number]>,
-] extends [never]
-  ? never
-  : Declared[keyof Declared] extends infer Each
-    ? Each extends { readonly basis: Given }
-      ? AskingBasis<Laws, AskingSpecial<Laws, KindsOf<Each>>[number]> extends readonly []
-        ? true
-        : never
-      : never
-    : never;
-
 // Whether a category of `Declared` gives a field no law has.
 type GivesUnheld<Declared, Laws extends readonly PrivacyLaw[]> = {
   [Field in CategoryField]: Having<Laws, Field> extends readonly []
@@ -1401,13 +1408,13 @@ type GivesUnheld<Declared, Laws extends readonly PrivacyLaw[]> = {
     : never;
 }[CategoryField];
 
-// Under one law a fault is a value given per law, or for no law, which one look at every value finds or rules
-// out before each is told by its name.
+// Under one law, unless its condition may stand in for a basis, a fault is a value given per law, or
+// for no law, which one look at every value finds or rules out before each is told by its name.
 type PerLawFaultsIn<Module> =
   LawsOf<Module> extends readonly [PrivacyLaw]
     ? true extends
         | GivesUnheld<CategoriesOf<Module>, LawsOf<Module>>
-        | GivesUnreadBasis<CategoriesOf<Module>, LawsOf<Module>>
+        | ([ConditionForBasis<LawsOf<Module>[number]>] extends [never] ? never : true)
         | EachIsPerLaw<CategoriesOf<Module>, CategoryField, LawsOf<Module>>
         | EachIsPerLaw<DecisionsOf<Module>, "ground", LawsOf<Module>>
       ? EachPerLawFaultIn<Module>
