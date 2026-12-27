@@ -10,8 +10,10 @@ import { ignoredRetries } from "../shared/pending-retries.ts";
 import { tracer } from "../telemetry.ts";
 import {
   breakNextCommit,
+  createRecordingLogger,
   type OrderProcessConfigArgs,
   orderAggregateEntry,
+  type RecordingLogger,
   unrecordedAccess,
 } from "../test-support.ts";
 import { buildProcesses, type ProcessRuntime } from "./build-processes.ts";
@@ -63,8 +65,11 @@ const registry: Registry = {
 
 // The delivery as the process runner builds it, over the harness's stores, so a test reads what
 // each event comes to, how many transactions it opened and how many times it read an instance.
-const setUp = async () => {
-  const harness = await createReactiveHarness({ registry });
+const setUp = async (recording?: RecordingLogger) => {
+  const harness = await createReactiveHarness({
+    registry,
+    ...(recording === undefined ? {} : { logger: recording.logger }),
+  });
   const { storage, config, aggregates, ids, clock, logger } = harness;
   const units = createProcessUnits({ storage, config, ids, clock });
   const delivery = createEventDelivery({
@@ -232,6 +237,26 @@ describe("delivering an event to a process", () => {
       transactions: 0,
     });
     expect(await types("o-1")).toEqual([PROCESS_EVENTS.started, PROCESS_EVENTS.failed]);
+  });
+
+  it("is done with an event the inbox holds as handled, saying nothing of it", async () => {
+    const recording = createRecordingLogger();
+    const { harness, checkout, place, types, deliver } = await setUp(recording);
+    const placed = await place("o-1");
+    await harness.dispatcher.runUntilIdle();
+    const key = { handler: checkout.identity, eventId: "paid-o-1" };
+    const claimId = await harness.storage.inboxLedger.tryClaim({
+      ...key,
+      now: harness.clock.now(),
+      leaseMs: 1_000,
+    });
+    if (claimId === null) throw new Error("not claimed");
+    await harness.storage.inboxLedger.complete({ ...key, claimId });
+    expect((await deliver(checkout, paid(placed, "o-1"))).outcome).toBe("done");
+    expect(await types("o-1")).toEqual([PROCESS_EVENTS.started]);
+    expect(recording.entries.map((entry) => entry.message)).not.toContain(
+      "process event parked behind a failure",
+    );
   });
 
   it("is done with an event once the step it takes without a claim commits", async () => {
