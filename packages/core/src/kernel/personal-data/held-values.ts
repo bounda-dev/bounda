@@ -1,4 +1,4 @@
-import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf } from "../shared/value-search.ts";
+import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf, parsedJson } from "../shared/value-search.ts";
 
 // Under this length a value says too little to tell whose it is: a month, or a country's code.
 const MIN_LENGTH = 3;
@@ -14,6 +14,14 @@ export interface CreateHeldValuesFunction {
   (personId: string): HeldValues;
 }
 
+// The texts a value has as they are. `leavesIn` tells of one that is JSON its parts alone, while a held
+// one is looked for whole.
+const textsIn = (value: unknown): readonly string[] => {
+  if (typeof value === "string") return [value.toLowerCase(), ...textsIn(parsedJson(value))];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(textsIn);
+};
+
 // A value, and each part of one that has several, is looked for inside others too, but for one too
 // short for that not to be a coincidence, which counts only where it is all another says.
 export const createHeldValues: CreateHeldValuesFunction = (personId) => {
@@ -28,8 +36,8 @@ export const createHeldValues: CreateHeldValuesFunction = (personId) => {
     },
     quotedBy: (value) =>
       within.size + whole.size > 0 &&
-      leavesIn(value).some(
-        ({ lower }) => whole.has(lower) || [...within].some((held) => lower.includes(held)),
+      [...leavesIn(value).map(({ lower }) => lower), ...textsIn(value)].some(
+        (text) => whole.has(text) || [...within].some((held) => text.includes(held)),
       ),
   };
 };

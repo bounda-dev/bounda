@@ -238,6 +238,25 @@ const byChoice = (
   recipients.filter(({ chosen }) => !chosen),
 ];
 
+interface RecipientGroup {
+  // `null` where the law lists all its recipients at once.
+  readonly heading: string | null;
+  readonly recipients: readonly InventoryRecipient[];
+}
+
+const grouped = (
+  recipients: readonly InventoryRecipient[],
+  printer: LawWords,
+): readonly RecipientGroup[] =>
+  printer.recipients === null
+    ? [{ heading: null, recipients }]
+    : printer.recipients.groups.map(({ heading, kinds }) => ({
+        heading,
+        recipients: recipients.filter(({ laws }) =>
+          kinds.some((kind) => kind === printer.recipient(laws).kind),
+        ),
+      }));
+
 // Each category with what a law says of it.
 const categoriesUnder = (
   { categories }: PersonalDataInventory,
@@ -318,8 +337,12 @@ const formatUnder: FormatUnderFunction = (inventory, law, printer) => {
   }
   lines.push("", "Recipients");
   const [received, notChosen] = byChoice(inventory.recipients);
-  if (received.length === 0) lines.push("  none declared");
-  lines.push(...received.map(recipientLine));
+  if (printer.recipients !== null) lines.push(`  ${printer.recipients.statement}`);
+  for (const { heading, recipients } of grouped(received, printer)) {
+    if (heading !== null) lines.push(heading);
+    if (recipients.length === 0) lines.push("  none declared");
+    lines.push(...recipients.map(recipientLine));
+  }
   if (notChosen.length > 0) lines.push("", NOT_CHOSEN, ...notChosen.map(recipientLine));
   lines.push("", "Kept by the runtime");
   for (const record of inventory.records) {
@@ -452,7 +475,7 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
             "Decision",
             "Categories",
             "Profiling",
-            "Ground",
+            columns.decision,
             "Logic",
             "Significance",
             "Consequences",
@@ -496,10 +519,15 @@ const formatMarkdownUnder: FormatUnderFunction = (inventory, law, printer, alone
   }
   lines.push("", "## Recipients", "");
   const [received, notChosen] = byChoice(inventory.recipients);
+  if (printer.recipients !== null) lines.push(printer.recipients.statement, "");
   lines.push(
-    ...(received.length === 0
-      ? ["No implementation chosen declares a recipient."]
-      : recipientTable(received)),
+    ...grouped(received, printer).flatMap(({ heading, recipients }, index) => [
+      ...(index === 0 ? [] : [""]),
+      ...(heading === null ? [] : [`### ${heading}`, ""]),
+      ...(recipients.length === 0
+        ? [heading === null ? "No implementation chosen declares a recipient." : "None declared."]
+        : recipientTable(recipients)),
+    ]),
   );
   if (notChosen.length > 0) lines.push("", `${NOT_CHOSEN}:`, "", ...recipientTable(notChosen));
   lines.push(

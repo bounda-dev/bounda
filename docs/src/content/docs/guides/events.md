@@ -92,10 +92,10 @@ and nothing else at run time: those names are an event's alone. One that exports
 `retired = true` is an event type the domain no longer records, whose stored events stay
 ([retiring an event type](/guides/retiring-events/#retiring-an-event-type)). A module there is a
 port when
-`infrastructure/` holds a directory named after it. Anything else there, files and directories
-alike, is yours: a value object, a domain service, a helper the handlers import, which the
-generator leaves alone. `state.ts` and `<event>.upcast.ts` are the only other names it reads.
+`infrastructure/` holds a directory named after it. Any other `.ts` file or directory there is
+yours: a value object, a domain service, a helper the handlers import, which the generator leaves
+alone. `state.ts` and `<event>.upcast.ts` are the only other names it reads.
 
-A mistake that leaves the layout valid, such as an event that lost its `evolve` export or a
-directory named `policy` instead of `policies`, gets a warning instead of a failure; the full list
-is in [Conventions](/reference/conventions/checks/#what-the-generator-warns-about).
+A mistake that leaves the layout valid, such as an event left with none of `payload`, `begin` and
+`evolve` that still imports its `+types`, or a directory named `policy` instead of `policies`, gets
+a warning instead of a failure; the full list is in [Conventions](/reference/conventions/checks/#what-the-generator-warns-about).

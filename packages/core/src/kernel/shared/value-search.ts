@@ -83,7 +83,12 @@ const isEnvelope = (value: Record<string, unknown>): boolean => {
   return typeof envelope === "object" && envelope !== null && !Array.isArray(envelope);
 };
 
-const parsedJson = (text: string): unknown => {
+export interface ParsedJsonFunction {
+  (text: string): unknown;
+}
+
+// The object or list a text holds as JSON, `undefined` for any other text.
+export const parsedJson: ParsedJsonFunction = (text) => {
   const trimmed = text.trimStart();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined;
   try {

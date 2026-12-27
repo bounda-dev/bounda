@@ -147,9 +147,10 @@ rest.
 ## The laws the app is under
 
 `laws` names the privacy laws the app is under. A file without it does not compile, and the app
-refuses to start on one. Bounda admits four: `"gdpr"`, the General Data Protection Regulation,
+refuses to start on one. Bounda admits five: `"gdpr"`, the General Data Protection Regulation,
 `"uk-gdpr"`, [the law of the United Kingdom](/reference/uk-gdpr/), `"fadp"`, [the law of
-Switzerland](/reference/fadp/), and `"lgpd"`, [the law of Brazil](/reference/lgpd/). A list with any other name, with none,
+Switzerland](/reference/fadp/), `"lgpd"`, [the law of Brazil](/reference/lgpd/), and `"ccpa"`, [the law of
+California](/reference/ccpa/). A list with any other name, with none,
 or with one twice does not compile either. An app without `bounda.personal-data.ts` is under the GDPR.
 These guides give the GDPR's words, and those pages what each of the others has different.
 
@@ -196,6 +197,9 @@ invoices: {
 - What a law asks for can follow from what the category holds. Under [the
   LGPD](/reference/lgpd/#sensitive-data) the condition in `special` takes the place of the `basis` of
   sensitive data, so a basis given alone there is the other laws', and one under `lgpd` is refused.
+- Under [the CCPA](/reference/ccpa/), a `basis` and a recipient's `kind` are read under its own name
+  alone: one given alone is the other laws'. It also reads what a decision is `about`, which no other law
+  does.
 - `special` and `criminal` go whole under a law's name, `special: { gdpr: { condition: … } }`, never
   word by word inside them, and not alone and per law at once.
 - A law named is given a value: `undefined` under its name, or under `otherwise`, leaves it
@@ -417,6 +421,9 @@ decide which [objections](/personal-data/forgetting/#after-an-objection) the per
 - `scientific-or-historical-research` and `statistics`: an objection on grounds of the person's
   particular situation (article 21(6)), on every basis but `public-task`, whose task carried out for
   reasons of public interest is the one exception the article makes. Archiving has none.
+
+It also takes `inferring-characteristics`, about the person, which [the
+CCPA](/reference/ccpa/#sensitive-data) alone has a rule for and no other law reads.
 
 Special data on `archiving-research-or-statistics` (9(2)(j)) names at least one purpose of article
 89(1), so the export can tell research from archiving.

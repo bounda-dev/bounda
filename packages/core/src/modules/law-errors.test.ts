@@ -825,7 +825,7 @@ describe("what .bounda/types.ts says of a declaration that exports no laws", () 
     expect(errors.get("lawlesscheck.ts")?.get("lawless")).toEqual([
       {
         at: "core",
-        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp and lgpd')}' does not satisfy the constraint 'true'.`,
+        says: `Type '${JSON.stringify('bounda.personal-data.ts must export laws, the privacy laws the app is under, such as ["gdpr"]: Bounda admits gdpr, uk-gdpr, fadp, lgpd and ccpa')}' does not satisfy the constraint 'true'.`,
       },
     ]);
   });

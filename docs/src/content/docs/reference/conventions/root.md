@@ -38,10 +38,10 @@ name with other characters, a retention of no time, and blank words.
 ### `laws`
 
 The [privacy laws the app is under](/personal-data/categories/#the-laws-the-app-is-under):
-one or more of `"gdpr"`, `"uk-gdpr"`, `"fadp"` and `"lgpd"`, as `["gdpr"]`. Refused: none, another one,
+one or more of `"gdpr"`, `"uk-gdpr"`, `"fadp"`, `"lgpd"` and `"ccpa"`, as `["gdpr"]`. Refused: none, another one,
 or one twice. The tables below are the GDPR's words: [the UK GDPR](/reference/uk-gdpr/), [the Swiss
-FADP](/reference/fadp/) and [the Brazilian LGPD](/reference/lgpd/) have some of their own, and the last
-two ask for less.
+FADP](/reference/fadp/), [the Brazilian LGPD](/reference/lgpd/) and [the Californian
+CCPA](/reference/ccpa/) have some of their own, and the last three ask for less.
 
 ### `categories`
 
@@ -101,6 +101,7 @@ What the app decides about a person by automated means alone, each by a name of 
 | `logic`, `significance`, `consequences` | required | In words for the person |
 | `profiling` | required | `true` or `false` |
 | `ground` | required | `contract`, `law` or `explicit-consent` |
+| `about` | under `ccpa` alone | [What it decides](/reference/ccpa/#automated-decisions), as `housing` |
 | `measures` | on special data | What safeguards the person, in words |
 
 A decision on special data is refused unless its condition is `explicit-consent` or

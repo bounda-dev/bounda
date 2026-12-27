@@ -5,7 +5,7 @@ description: Declare where each store keeps its data, and what allows one that k
 
 Keeping personal data in another country is a transfer, and the GDPR asks what allows it (articles
 44 to 49), as [the UK GDPR](/reference/uk-gdpr/#transfers), [the Swiss
-FADP](/reference/fadp/#transfers) and [the Brazilian LGPD](/reference/lgpd/#transfers) do with words and countries of their own. So every store says where it keeps its data, in **`location`**, and the app refuses to
+FADP](/reference/fadp/#transfers) and [the Brazilian LGPD](/reference/lgpd/#transfers) do with words and countries of their own. [The Californian CCPA](/reference/ccpa/#recipients) has no such rule. So every store says where it keeps its data, in **`location`**, and the app refuses to
 start on one kept where nothing allows it:
 
 ```ts

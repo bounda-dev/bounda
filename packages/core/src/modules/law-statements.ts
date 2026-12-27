@@ -1,5 +1,14 @@
 import type { AppLaws } from "../register/index.ts";
 import type {
+  CcpaAutomatedDecision,
+  CcpaCategory,
+  CcpaExport,
+  CcpaRecipient,
+  CcpaRecipientCategory,
+  CcpaRecord,
+  CcpaStore,
+} from "./ccpa.ts";
+import type {
   FadpAutomatedDecision,
   FadpCategory,
   FadpExport,
@@ -79,6 +88,15 @@ export interface LawStatements {
     readonly store: LgpdStore;
     readonly export: LgpdExport;
     readonly record: LgpdRecord;
+  };
+  readonly ccpa: {
+    readonly category: CcpaCategory;
+    readonly decision: CcpaAutomatedDecision;
+    readonly recipient: CcpaRecipient;
+    readonly recipientCategory: CcpaRecipientCategory;
+    readonly store: CcpaStore;
+    readonly export: CcpaExport;
+    readonly record: CcpaRecord;
   };
 }
 

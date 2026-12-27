@@ -1126,3 +1126,88 @@ describe("the record of an app under the LGPD", () => {
     expect(printed).toContain("| BR | inside Brazil | contact |");
   });
 });
+
+describe("the record of an app under the CCPA", () => {
+  const recipient = (name: string, kind: string, chosen = true) => ({
+    port: `customer.${name}`,
+    implementation: name,
+    chosen,
+    name,
+    laws: { ccpa: { kind, transfer: null } },
+    country: "US",
+    categories: ["contact"],
+  });
+  const record = (recipients: readonly object[]) =>
+    ({
+      ...empty,
+      laws: { ccpa: { article: "1798.130(a)(5)", withheld: [] } },
+      categories: [],
+      automatedDecisions: [
+        {
+          name: "scoring",
+          laws: { ccpa: { about: "housing" } },
+          categories: ["contact"],
+          logic: "A score",
+          significance: "A flat",
+          consequences: "None",
+          profiling: true,
+        },
+      ],
+      recipients,
+      records: [],
+    }) as unknown as PersonalDataInventory;
+  const UNSOLD =
+    "The app declares no recipient that personal information is sold to or shared with (section 1798.130(a)(5)(C)(i)). What it does outside Bounda is not in this record.";
+
+  it("lists service providers and contractors apart from third parties, after saying none is a sale", () => {
+    const printed = formatInventory(
+      record([
+        recipient("maps", "third-party"),
+        recipient("mailer", "service-provider"),
+        recipient("auditor", "contractor"),
+        recipient("spare", "third-party", false),
+      ]),
+    );
+    expect(printed).toContain(
+      [
+        "Recipients",
+        `  ${UNSOLD}`,
+        "Service providers and contractors",
+        "  customer.mailer.mailer  mailer, service-provider in US: contact",
+        "  customer.auditor.auditor  auditor, contractor in US: contact",
+        "Third parties",
+        "  customer.maps.maps  maps, third-party in US: contact",
+        "",
+        "Declared by implementations the configuration does not choose",
+        "  customer.spare.spare  spare, third-party in US: contact",
+      ].join("\n"),
+    );
+    expect(printed).toContain(
+      "  scoring  profiling, on housing (11 CCR 7001(ddd)), from contact\n",
+    );
+  });
+
+  it("does so in the Markdown, and says of each group that has none that it has none", () => {
+    const printed = formatInventoryMarkdown(record([recipient("mailer", "service-provider")]));
+    expect(printed).toContain(
+      [
+        "## Recipients",
+        "",
+        UNSOLD,
+        "",
+        "### Service providers and contractors",
+        "",
+        "| Port | Implementation | Recipient | Kind | Country | Transfer | Categories |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `customer.mailer` | `mailer` | mailer | service-provider | US | no rule in the act | contact |",
+        "",
+        "### Third parties",
+        "",
+        "None declared.",
+        "",
+        "## Kept by the runtime",
+      ].join("\n"),
+    );
+    expect(printed).toContain("| Decision | Categories | Profiling | About |");
+  });
+});

@@ -50,7 +50,7 @@ Restricting them as a whole on a ground takes the place of the categories restri
 | On another basis | No |
 
 Under the UK GDPR those on a [recognised legitimate interest](/reference/uk-gdpr/#lawful-basis) can be
-held on it too. [The FADP](/reference/fadp/#basis) and [the LGPD](/reference/lgpd/#objections) weigh no
+held on it too. [The FADP](/reference/fadp/#basis), [the LGPD](/reference/lgpd/#objections) and [the CCPA](/reference/ccpa/) weigh no
 objection, so under them alone only `default` can. The objection of article 21(1), the one that is weighed, reaches no other basis. A person who no longer
 wants a category on `consent` withdraws the consent, and you forget it with
 `forget(person, { categories })`.

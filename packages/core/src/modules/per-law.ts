@@ -4,11 +4,14 @@ import type { CountryCode, EeaCountry, NoSafeguard } from "./recipient.ts";
 
 /**
  * What a law has a say on in a declaration: in `bounda.personal-data.ts`, a category's `basis`,
- * `special`, `criminal` and `erasureExemption`, and an automated decision's `ground`; in an
+ * `special`, `criminal` and `erasureExemption`, and an automated decision's `ground` and `about`; in an
  * implementation's `recipient`, its `kind` and its `safeguard`; in a store's options, its
  * `safeguard`.
  */
-export type LawField = CategoryField | "ground" | "kind" | "safeguard";
+export type LawField = DecisionField | CategoryField | "kind" | "safeguard";
+
+// Those an automated decision gives.
+export type DecisionField = "ground" | "about";
 
 // Those a category gives.
 export type CategoryField = "basis" | "special" | "criminal" | "erasureExemption";
@@ -505,7 +508,7 @@ export type Listed<
   : never;
 
 // What declares the field.
-type Declaring<Field extends AskedField> = Field extends "ground"
+type Declaring<Field extends AskedField> = Field extends DecisionField
   ? "decision"
   : Field extends "kind" | SafeguardTo
     ? "recipient"

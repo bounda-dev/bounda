@@ -1,3 +1,4 @@
+import { CCPA_RECIPIENT_KINDS } from "../../modules/ccpa.ts";
 import { FADP_TRANSFER_ARTICLES } from "../../modules/fadp-transfer.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { LawStatements } from "../../modules/law-statements.ts";
@@ -21,6 +22,15 @@ const KEPT: { readonly [Law in PrivacyLaw]: KeptRecipient<LawStatements[Law]["re
     decision: ["decision", "covers", "condition"],
   }),
   lgpd: keptTransferToCountry({ articles: LGPD_TRANSFER_ARTICLES, decision: [] }),
+  ccpa: {
+    told: ({ kind }) => ({ kind, transfer: null }),
+    read: (said) => {
+      const kind = CCPA_RECIPIENT_KINDS.find((word) => word === Reflect.get(said, "kind"));
+      return kind === undefined || Reflect.get(said, "transfer") !== null
+        ? null
+        : { kind, transfer: null };
+    },
+  },
 };
 
 const isLaw = (name: string): name is PrivacyLaw => Object.hasOwn(KEPT, name);

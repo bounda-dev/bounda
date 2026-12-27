@@ -921,7 +921,7 @@ describe("bounda forgotten and bounda forget", () => {
     // In the flag's name: the app's own refusal names the function it was asked through.
     const refusal =
       'error: --law takes one or more of "gdpr", the laws the app is under, each once\n';
-    for (const laws of [["ccpa"], ["gdpr", "ccpa"], ["gdpr", "gdpr"]]) {
+    for (const laws of [["pipeda"], ["gdpr", "pipeda"], ["gdpr", "gdpr"]]) {
       const refused = await cli(
         ["personal-data", "export", memberId, ...laws.flatMap((law) => ["--law", law])],
         fixture,
@@ -3702,14 +3702,16 @@ export default { storage: adapter };
         code: EXIT_FAILURE,
         stdout: "",
         stderr:
-          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"\n',
+          'error: bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"\n',
       });
-      expect(await cli(command, await placed('export const laws = ["gdpr", "ccpa"];\n'))).toEqual({
-        code: EXIT_FAILURE,
-        stdout: "",
-        stderr:
-          'error: bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"\n',
-      });
+      expect(await cli(command, await placed('export const laws = ["gdpr", "pipeda"];\n'))).toEqual(
+        {
+          code: EXIT_FAILURE,
+          stdout: "",
+          stderr:
+            'error: bounda.personal-data.ts: laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"\n',
+        },
+      );
       expect(
         await cli(command, await placed('throw new Error("personal data does not import");\n')),
       ).toEqual({
@@ -3734,13 +3736,13 @@ export default { storage: adapter };
       process.env.BOUNDA_ERROR_TEXT = "include";
       try {
         const none =
-          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd"';
+          'bounda.personal-data.ts must export laws, the privacy laws the app is under, at least one of "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"';
         for (const [declared, refusal] of [
           ["{ laws: [] }", none],
           ["{}", none],
           [
-            '{ laws: ["ccpa"] }',
-            'bounda.personal-data.ts: laws names "ccpa", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd"',
+            '{ laws: ["pipeda"] }',
+            'bounda.personal-data.ts: laws names "pipeda", which Bounda does not admit; it admits "gdpr", "uk-gdpr", "fadp", "lgpd", "ccpa"',
           ],
         ] as const) {
           Reflect.deleteProperty(globalThis, "storesOpened");

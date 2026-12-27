@@ -2035,7 +2035,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--include-withheld",
-        "open, still marked, the text article 15(4) holds back because it may quote someone else's data, for the controller to weigh before handing it over",
+        "open, still marked, what the export holds back, for the controller to weigh: text that may quote someone else's data, and what a law never lets the person be shown",
         false,
       )
       .option(

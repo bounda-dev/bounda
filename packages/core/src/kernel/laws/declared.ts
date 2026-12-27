@@ -3,6 +3,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import { PRIVACY_LAWS, type PrivacyLaw } from "../../modules/law.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { ccpa } from "./ccpa.ts";
 import { fadp } from "./fadp.ts";
 import { gdpr } from "./gdpr.ts";
 import type { Law } from "./law.ts";
@@ -14,6 +15,7 @@ const BY_NAME: { readonly [Name in PrivacyLaw]: Law<Name> } = {
   "uk-gdpr": ukGdpr,
   fadp,
   lgpd,
+  ccpa,
 };
 
 const isPrivacyLaw = (name: unknown): name is PrivacyLaw =>
