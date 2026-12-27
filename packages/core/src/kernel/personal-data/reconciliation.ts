@@ -336,6 +336,13 @@ const waits = ({ waitsForLift, committed }: ForgetAgainEntry): boolean =>
 const mayHaveEnded = ({ categories, reason, committed }: ForgetAgainEntry): boolean =>
   categories?.length === 0 && reason === "retention" && committed === false;
 
+export interface HeldSinceFunction {
+  (entry: ForgetAgainEntry): boolean;
+}
+
+// Whether a restriction made once the entry was written may hold it, as `restrictedSince` tells.
+export const heldSince: HeldSinceFunction = (entry) => waits(entry) || mayHaveEnded(entry);
+
 const heldFromForgetting = (
   { categories = null, reason = "requested" }: ForgetAgainEntry,
   restrictions: HoldsForgettingArgs["restrictions"],
@@ -344,6 +351,8 @@ const heldFromForgetting = (
 export interface RestrictedSinceFunction {
   (
     entry: ForgetAgainEntry,
+    // The keys it is due for.
+    due: readonly HeldPersonalKey[],
     // The changes of a person's restrictions the ledger holds.
     asked: (personId: string) => Promise<readonly ChangeBeforeLift[]>,
   ): Promise<boolean>;
@@ -354,12 +363,10 @@ export interface RestrictedSinceFunction {
 // the restriction reads the entry first. One lifted since counts too, as the run asks again then.
 // A restriction is dated before it commits, by the clock of its own instance, so one dated shortly
 // before the entry may have refused the run too. A retention's end of what was kept is held the same
-// way by a restriction of anything of theirs, as its entry names no category: this database's own
-// retention ends it once they are lifted.
-export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => {
+// way, by a restriction of a category it is due for, as its entry names none.
+export const restrictedSince: RestrictedSinceFunction = async (entry, due, asked) => {
   const { personId, forgottenAt } = entry;
-  const ends = mayHaveEnded(entry);
-  if ((!waits(entry) && !ends) || forgottenAt === undefined) return false;
+  if (!heldSince(entry) || forgottenAt === undefined) return false;
   const from = Date.parse(forgottenAt) - FORGET_LEDGER_GRACE_MS;
   const since = (await asked(personId)).flatMap(({ forgottenAt: at, restriction }) =>
     restriction.type === PROCESSING_RESTRICTED_EVENT && Date.parse(at) >= from
@@ -369,7 +376,10 @@ export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => 
         }))
       : [],
   );
-  return ends ? since.length > 0 : heldFromForgetting(entry, since);
+  return heldFromForgetting(
+    mayHaveEnded(entry) ? { ...entry, categories: due.map(({ category }) => category) } : entry,
+    since,
+  );
 };
 
 interface KeptEndedArgs {
@@ -579,7 +589,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
   const scopeOf = (covered: readonly HeldPersonalKey[]): ForgetScope =>
     byKeys ? { kind: "keys", fingerprints: covered.map(({ key }) => key.fingerprint) } : asScope;
   const due = await dueKeys(storage);
-  if (due === null || (await restrictedSince(entry, intentions.asked))) return null;
+  if (due === null || (await restrictedSince(entry, due, intentions.asked))) return null;
   // Who asked for it, over who commits it again.
   const by = entry.actor ?? actor;
   const complete = eventId !== undefined && forgottenAt !== undefined && reason !== undefined;
@@ -921,7 +931,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   }).catch((error: unknown) => {
     // Newer code wrote another entry of the person, which may keep them restricted: this one waits
     // for that code, and the entries after it do not.
-    if (waits(entry) && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
+    if (heldSince(entry) && error instanceof ForgetLedgerEntryAheadError) return { waits: error };
     throw error;
   });
   if (again === null || "waits" in again) return again;

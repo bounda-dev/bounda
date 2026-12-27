@@ -48,6 +48,7 @@ import {
   landedRowIn,
   landedRowOf,
 } from "./landing.ts";
+import { appliesNow, type ReconciliationRules } from "./ledger-prune.ts";
 import type { ReachesFunction, ValuePlacing } from "./placing.ts";
 import {
   applyEntryAgain,
@@ -2181,19 +2182,84 @@ describe("dueKeysOf", () => {
       expect((await dueIn(storage))?.map(({ key }) => key.fingerprint)).toEqual(ended.fingerprints);
     });
 
-    it("is held by a restriction made since only when it may never have committed", async () => {
-      const restricted = async () => [
+    it("is held by a restriction made since of what it is due for, only when it may never have committed", async () => {
+      const storage = await memory().createStorage();
+      await storage.personalKeys.add("c-1", "default", testPersonalKey("kept"));
+      const held = await storage.personalKeys.list("c-1");
+      const restricted = (categories: readonly string[] | null) => async () => [
         {
           ...entry("c-1", "e-2", at(2)),
           restriction: {
             type: "ProcessingRestricted",
-            payload: { ground: "accuracy-contested", categories: null },
+            payload: { ground: "accuracy-contested", categories },
           },
         } as unknown as ChangeBeforeLift,
       ];
-      expect(await restrictedSince(ended, restricted)).toBe(false);
-      expect(await restrictedSince({ ...ended, committed: false }, restricted)).toBe(true);
-      expect(await restrictedSince({ ...ended, committed: false }, async () => [])).toBe(false);
+      const uncommitted = { ...ended, committed: false } as const;
+      expect(await restrictedSince(ended, held, restricted(null))).toBe(false);
+      expect(await restrictedSince(uncommitted, held, restricted(null))).toBe(true);
+      expect(await restrictedSince(uncommitted, held, restricted(["default"]))).toBe(true);
+      expect(await restrictedSince(uncommitted, held, restricted(["other"]))).toBe(false);
+      // One that only tells what a move had ended names no key it is due for.
+      expect(await restrictedSince(uncommitted, [], restricted(["default"]))).toBe(false);
+      expect(await restrictedSince(uncommitted, held, async () => [])).toBe(false);
+    });
+
+    it("lets the prune tell it applied as the reconciliation leaves it, a restriction made since lifted", async () => {
+      const storage = await memory().createStorage();
+      await storage.personalKeys.add("c-1", "default", testPersonalKey("kept"));
+      await storage.personalKeys.retain("c-1", testPersonalKey("kept").fingerprint, {
+        since: at(0),
+        lastActiveAt: at(0),
+      });
+      const restriction = {
+        type: "ProcessingRestricted",
+        payload: {
+          personId: "c-1",
+          ground: "legal-claims",
+          categories: null,
+          callsOff: [],
+          restrictions: [],
+        },
+      } as LedgerRestriction;
+      const rules = { categories: NO_CATEGORIES, batchSize: 10 } as ReconciliationRules;
+      const applies = (entries: readonly ForgetLedgerEntry[]) =>
+        appliesNow(
+          storage,
+          { ...ended, committed: false },
+          rules,
+          NOW,
+          recordingLedger(entries).ledger,
+        );
+      expect(await applies([])).toBe(true);
+      expect(await applies([{ ...entry("c-1", "e-2", at(2)), restriction }])).toBe(false);
+    });
+
+    it("waits for newer code that may keep the person restricted, and holds up nobody after it", async () => {
+      const { reconciliation, storage } = await setUp({
+        entries: [
+          { ...ended, fingerprints: ["f-c-1"], committed: false },
+          entry("c-2", "e-2", at(20)),
+        ],
+        persons: ["c-1", "c-2"],
+        intentions: {
+          ...withoutLedger({
+            ids: createSequentialIdGenerator(),
+            clock: createFixedClock(NOW),
+          }),
+          asked: async () => {
+            throw new ForgetLedgerEntryAheadError({
+              eventId: "x-1",
+              field: "consent",
+              type: null,
+            });
+          },
+        },
+      });
+      await storage.personalKeys.retain("c-1", "f-c-1", { since: at(0), lastActiveAt: at(0) });
+      expect(await reconciliation.reconcile(NOW)).toBe(1);
+      expect(await storage.personalKeys.list("c-1")).toHaveLength(1);
+      expect(await storage.personalKeys.get("c-2", "default")).toBeNull();
     });
   });
 });
