@@ -155,6 +155,10 @@ code.
   restricted meanwhile is not forgotten either.
 - **It forgets once the restriction is lifted**, when the [lift](#what-a-lift-does) retries the dead
   letter. Discard the letter to call it off.
+- **A process looks first at what happened meanwhile.** It handles the events that arrived while it
+  waited, and then its deadline [if it is still
+  due](/guides/dead-letters/#a-failed-process). A customer who reopened their account is not
+  forgotten. A policy has nothing to look at: it forgets, as its event asked.
 - **With `objection: true` it does not wait for `objection-pending`**: the forgetting is how you
   uphold the objection. It waits for any other ground.
 - **To forget all the same**, export [`restricted`](#processing-restricted-data-anyway) from the policy

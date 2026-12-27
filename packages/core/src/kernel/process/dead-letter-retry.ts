@@ -77,7 +77,8 @@ export interface ProcessDeadLetters {
   retry(args: RetryProcessArgs): Promise<boolean>;
   /**
    * Runs again the deadline a process failed on, with a new `idempotencyKey`, then resumes the
-   * instance as `retry` does.
+   * instance as `retry` does. When a restriction held the instance, the parked events run first
+   * instead, and the deadline is scheduled again if it is still pending.
    */
   retryDeadline(args: RetryDeadlineArgs): Promise<void>;
   /**
@@ -277,6 +278,9 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
       ) {
         return;
       }
+      // What arrived while a restriction held the deadline may end the process or move the
+      // deadline: it is drained first, and the worker then runs the deadline if it is still due.
+      if (current.heldByRestriction && current.parked.length > 0) return;
       await deadlineStep.attempt({
         unit,
         process,

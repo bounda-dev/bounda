@@ -158,7 +158,8 @@ event the handler reacted to, one hop deeper, as its commands are.
 
 It waits while the person has a [restriction](/personal-data/restricting/#a-forget-of-your-code) that
 covers what it would forget, as the retention does. The run becomes a dead letter, and forgets them
-once the restriction is lifted. A policy or a process that has to forget all the same exports the
+once the restriction is lifted. A process handles first what arrived meanwhile, so the customer
+above who reopened their account is not forgotten. A policy or a process that has to forget all the same exports the
 basis that allows it, as `restricted`.
 
 ## Each category for its own time
