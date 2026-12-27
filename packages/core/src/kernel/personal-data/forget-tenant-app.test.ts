@@ -1088,6 +1088,75 @@ describe("forgetTenant", () => {
     expect((await other.app.runUntilIdle()).idle).toBe(true);
   });
 
+  it("records nothing of what newer code declares as it starts on a restored copy of a forgotten tenant", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bounda-forget-tenant-"));
+    const file = join(directory, "store.db");
+    const copy = join(directory, "copy.db");
+    const tenantKeys = createMemoryTenantKeyStore();
+    const env = { BOUNDA_MASTER_KEY: randomKey() };
+    const ledger = memory();
+    const start = async (adapter: Adapter, of: Registry): Promise<BoundaApp> => {
+      const app = await createApp({
+        registry: of,
+        config: {
+          storage: adapter,
+          runtime: {
+            personalData: {
+              keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+              tenantKeys: defineTenantKeyStore(() => tenantKeys),
+              forgetLedger: { store: ledger },
+            },
+          },
+        },
+        env,
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const first = createNodeSqliteAdapter(file);
+    const before = await start(first.adapter, registry);
+    await register(before, "c-1");
+    await before.runUntilIdle();
+    first.db.exec(`VACUUM INTO '${copy}'`);
+    await before.forgetTenant("default", { despiteLegalObligations: true });
+    await before.stop();
+    first.db.close();
+    copyFileSync(copy, file);
+
+    const restored = createNodeSqliteAdapter(file);
+    const held = async () => {
+      const storage = await restored.adapter.createStorage();
+      return [await storage.acceptedDeclaration.get(), await storage.eventStore.lineageNames()];
+    };
+    const then = await held();
+    // A category and an event this code declares and the one before did not.
+    const { customer } = registry.aggregates;
+    await start(restored.adapter, {
+      ...registry,
+      personalData: {
+        ...registry.personalData,
+        categories: {
+          ...registry.personalData?.categories,
+          health: {
+            basis: "consent",
+            retention: "1y",
+            purposes: ["Serve the person"],
+            holds: ["identifiers"],
+            sources: ["data-subject"],
+          },
+        },
+      },
+      aggregates: {
+        ...registry.aggregates,
+        customer: {
+          ...customer,
+          events: { ...customer?.events, customerClosed: { evolve: () => ({}) } },
+        },
+      },
+    } as unknown as Registry);
+    expect(await held()).toEqual(then);
+  });
+
   it("starts forgotten, serving nothing, and settles again a database restored from a copy", async () => {
     const directory = mkdtempSync(join(tmpdir(), "bounda-forget-tenant-"));
     const file = join(directory, "store.db");
