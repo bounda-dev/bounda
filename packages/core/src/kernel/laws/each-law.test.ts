@@ -252,6 +252,18 @@ describe("givenEachLaw", () => {
     });
   });
 
+  it("tells that a law without the word may be left out only where some law that answers has a word another lacks", () => {
+    const sharing = lawSaying("sharing", { claims: ["public-health"] });
+    const RULE =
+      "which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: …, sharing: … }";
+    expect(refusal("public-health", [gdpr, sharing], "erasureExemption")).toBe(
+      `${AT} gives its erasureExemption "public-health" alone, ${RULE}, where a law without the word may be left out`,
+    );
+    expect(refusal("legal-obligation", [gdpr, sharing])).toBe(
+      `${AT} gives its basis "legal-obligation" alone, ${RULE}`,
+    );
+  });
+
   describe("of a field a law reads under its own name alone", () => {
     const strict = lawSaying("strict", { ownName: ["basis", "kind"] });
     const terse = lawSaying("terse", { optional: ["basis"], ownName: ["basis", "kind"] });
