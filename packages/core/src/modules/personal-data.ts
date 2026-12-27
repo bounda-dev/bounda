@@ -602,13 +602,25 @@ export type AutomatedDecisionsOf<
   Category extends string = PersonalCategoryName,
 > = AutomatedDecisionsUnder<LawsOf<Module>, Category>;
 
+// What a category and a decision give whichever laws the app is under. What those laws have a say on
+// is theirs to check, and nobody's here: a word of one law is none of another.
+type CategoryUnderSomeLaws = Omit<DeclaredCategory, CategoryField> &
+  HoldsAny & { readonly [Field in CategoryField]?: unknown };
+
+type DecisionUnderSomeLaws = Omit<AutomatedDecision<string>, "ground"> & {
+  readonly ground?: unknown;
+};
+
 /**
- * `bounda.personal-data.ts`.
+ * `bounda.personal-data.ts`, whichever laws it names: what those laws ask of each category and
+ * decision is `PersonalDataCategoriesOf`'s and `AutomatedDecisionsOf`'s to say.
  */
+// Told once for every law rather than for each list of `PersonalDataLaws`, whose number grows as the
+// factorial of the laws: every app's registry is checked against it.
 export interface PersonalDataModule {
   readonly laws: PersonalDataLaws;
-  readonly categories: CategoriesUnder<PersonalDataLaws>;
-  readonly automatedDecisions: AutomatedDecisionsUnder<PersonalDataLaws, string>;
+  readonly categories: Readonly<Record<string, CategoryUnderSomeLaws | NoCategory>>;
+  readonly automatedDecisions: Readonly<Record<string, DecisionUnderSomeLaws>>;
 }
 
 /**

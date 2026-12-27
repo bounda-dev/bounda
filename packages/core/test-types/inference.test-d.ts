@@ -159,6 +159,7 @@ import type {
   PersonalDataInventoryLaws,
   PersonalDataKind,
   PersonalDataLaws,
+  PersonalDataModule,
   PersonalDataRedactedEvent,
   PersonalDataRedactedPayload,
   PersonalDataRight,
@@ -1586,6 +1587,31 @@ describe("personal data", () => {
     expectTypeOf<OrderPlaced.EvolveArgs["event"]["payload"]["note"]>().toEqualTypeOf<
       string | null | undefined
     >();
+  });
+
+  it("takes in a registry a declaration under any laws, told once whatever their number", () => {
+    type Categories = PersonalDataModule["categories"];
+    type Decisions = PersonalDataModule["automatedDecisions"];
+    type Declared = PersonalDataCategory["retention"];
+    // One type for each list of laws would make every app's check grow as the factorial of the laws.
+    type Members<Whole> = Whole extends unknown ? [Whole["holds" & keyof Whole]] : never;
+    expectTypeOf<Members<Categories[string]>>().toEqualTypeOf<
+      [readonly PersonalDataKind[]] | [undefined]
+    >();
+    expectTypeOf<Categories[string]["retention"]>().toEqualTypeOf<Declared>();
+    type Module<Laws> = { readonly laws: Laws };
+    expectTypeOf<PersonalDataCategories>().toExtend<Categories>();
+    expectTypeOf<PersonalDataCategoriesOf<Module<["lgpd"]>>>().toExtend<Categories>();
+    expectTypeOf<PersonalDataCategoriesOf<Module<["fadp"]>>>().toExtend<Categories>();
+    expectTypeOf<PersonalDataCategoriesOf<Module<["gdpr", "uk-gdpr"]>>>().toExtend<Categories>();
+    expectTypeOf<
+      PersonalDataCategoriesOf<Module<["gdpr", "uk-gdpr", "fadp", "lgpd"]>>
+    >().toExtend<Categories>();
+    expectTypeOf<AutomatedDecisionsOf<Module<["gdpr"]>, string>>().toExtend<Decisions>();
+    expectTypeOf<AutomatedDecisionsOf<Module<["lgpd"]>, string>>().toExtend<Decisions>();
+    expectTypeOf<AutomatedDecisionsOf<Module<["gdpr", "uk-gdpr"]>, string>>().toExtend<Decisions>();
+    expectTypeOf<{ readonly a: { readonly retention: "1y" } }>().not.toExtend<Categories>();
+    expectTypeOf<{ readonly a: { readonly logic: "A score" } }>().not.toExtend<Decisions>();
   });
 
   it("lets every client forget a person, answering like a command", () => {
