@@ -207,7 +207,11 @@ const setup = async (from: Registry = registry) => {
   const aggregates = buildAggregates({ registry: from, ports: {} });
   const readModels = await buildReadModels({
     registry: from,
-    config: resolveConfig({ storage: memory(), readModels: { orderNotes: memory() } }, [gdpr]),
+    config: resolveConfig(
+      { storage: memory(), readModels: { orderNotes: memory() } },
+      [gdpr],
+      null,
+    ),
     logger: silentLogger,
   });
   const written = await memory().createStorage();

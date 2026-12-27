@@ -141,7 +141,7 @@ describe("bounda personal-data inventory", () => {
     expect(help).toContain("--law <law>");
     expect(help).not.toContain("default: []");
     expect(help.replace(/\s+/g, " ")).toContain(
-      "a law to print the record of, among those bounda.personal-data.ts declares: once for each, instead of every one",
+      "a law to print the record of, among those the tenant is under, or the app is when no tenant is named: once for each, instead of every one",
     );
   });
 

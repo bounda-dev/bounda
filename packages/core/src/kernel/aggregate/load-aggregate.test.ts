@@ -80,6 +80,7 @@ const setUp = async ({
       runtime: snapshots ? { overrides: { order: { snapshot: { every, verify } } } } : {},
     },
     [gdpr],
+    null,
   );
   const aggregate = buildAggregates({ registry, ports: choosePorts(registry, config), config })
     .byName.order;

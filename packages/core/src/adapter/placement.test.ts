@@ -31,9 +31,14 @@ const both = [gdpr, second];
 const PATH = "readModels.search";
 const fix = (where: DataLocation): string => `give its sqlite() location: "${where}"`;
 
-const judged = (holder: object, laws: readonly Law[] = both, where: DataLocation = "eu") => {
+const judged = (
+  holder: object,
+  laws: readonly Law[] = both,
+  where: DataLocation = "eu",
+  active: readonly Law[] = laws,
+) => {
   try {
-    judgePlacement({ path: PATH, holder, where, fix, laws });
+    judgePlacement({ path: PATH, holder, where, fix, laws, active });
     return null;
   } catch (error) {
     if (error instanceof ConfigurationError) return error.message;
@@ -163,6 +168,75 @@ describe("a store's safeguard under several laws", () => {
     expect(judged({ location: "us", safeguard: "data-privacy-framework" }, [second])).toBe(
       `${PATH} declares the safeguard "data-privacy-framework", which second does not have`,
     );
+  });
+});
+
+describe("a store's safeguard for a tenant under some of the app's laws", () => {
+  const under = (active: readonly Law[], holder: object) => judged(holder, both, "eu", active);
+
+  it.each([
+    ["none, where only a law the tenant is not under takes one", [second], { location: "us" }],
+    ["the tenant's alone", [second], { location: "in", safeguard: { second: "treaty" } }],
+    [
+      "one per law, the other's left unused",
+      [second],
+      { location: "in", safeguard: { gdpr: "certification", second: "treaty" } },
+    ],
+    [
+      "another law's where the tenant's takes none",
+      [second],
+      { location: "us", safeguard: { gdpr: "certification" } },
+    ],
+  ])("takes %s", (_, active, holder) => {
+    expect(under(active, holder)).toBeNull();
+  });
+
+  it("judges the place under the tenant's laws alone", () => {
+    const refusing = lawSaying("second", {
+      keepsUnderSafeguard: () => false,
+      storeSafeguard: () => undefined,
+      placement: ({ path }) => {
+        throw new ConfigurationError(`${path} is refused`);
+      },
+    });
+    const laws = [gdpr, refusing];
+    expect(judged({ location: "de" }, laws, "eu", [gdpr])).toBeNull();
+    expect(judged({ location: "de" }, laws)).toBe(`${PATH}, under second, is refused`);
+  });
+
+  it.each([
+    [
+      "none where the tenant's law takes one, naming it alone",
+      [gdpr],
+      { location: "in" },
+      `${PATH} keeps its data in "in" without a safeguard, storage keeps the app's in "eu", and gdpr takes one for a store kept in "in": give it the safeguard keeping it there rests on, or keep it where the storage is and give its sqlite() location: "eu"`,
+    ],
+    [
+      "another law's where the tenant's takes one",
+      [gdpr],
+      { location: "in", safeguard: { second: "treaty" } },
+      `${PATH} gives its safeguard under second and leaves gdpr unanswered: add gdpr`,
+    ],
+    [
+      "one alone, though one law of the tenant's reads it",
+      [gdpr],
+      { location: "in", safeguard: "certification" },
+      `${PATH} gives its safeguard "certification" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: … }`,
+    ],
+    [
+      "one alone where only another law takes one",
+      [second],
+      { location: "us", safeguard: "certification" },
+      `${PATH} gives its safeguard "certification" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { gdpr: … }`,
+    ],
+    [
+      "a word another law does not have, under its name",
+      [second],
+      { location: "in", safeguard: { gdpr: "trust", second: "treaty" } },
+      `${PATH}, under gdpr, declares the safeguard "trust", which is none of `,
+    ],
+  ])("refuses %s", (_, active, holder, refusal) => {
+    expect(under(active, holder)?.slice(0, refusal.length)).toBe(refusal);
   });
 });
 

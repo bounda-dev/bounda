@@ -5,7 +5,11 @@ import type { LawField, NormField, OptionalField, OwnNameField } from "../../mod
 import type { SpecificPurpose } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { CountryCode } from "../../modules/recipient.ts";
-import type { DeclaredDecision, DeclaredPersonalCategory } from "../personal-data/categories.ts";
+import type {
+  DeclaredDecision,
+  DeclaredPersonalCategory,
+  PersonalCategory,
+} from "../personal-data/categories.ts";
 import type { InventoryFindingKind } from "../personal-data/inventory.ts";
 
 /**
@@ -50,12 +54,32 @@ export type LawNorms = {
 // law's own `readCategory` gave of it.
 export type CategoryUnder<Values> = Omit<DeclaredPersonalCategory, "under"> & Values;
 
+// A category with what every law the tenant is under leaves of it together.
+export interface ToldCategory
+  extends DeclaredPersonalCategory,
+    Pick<PersonalCategory, "survives"> {}
+
+// As `CategoryUnder`, of a law that tells of the category rather than judges it.
+export type ToldUnder<Values> = CategoryUnder<Values> & Pick<PersonalCategory, "survives">;
+
+export interface ExemptionsKeepingFunction {
+  <Exemption>(
+    category: Pick<PersonalCategory, "survives">,
+    exemptions: readonly Exemption[],
+  ): readonly Exemption[];
+}
+
+// Of what a law spares from erasure, what does keep the category: nothing where a forgetting
+// erases it under another law of the tenant, since what is told is what will happen.
+export const exemptionsKeeping: ExemptionsKeepingFunction = ({ survives }, exemptions) =>
+  survives.request ? exemptions : [];
+
 // A decision as one law reads it, with the ground its `readDecision` gave.
 export interface DecisionUnder<Ground> extends Omit<DeclaredDecision, "under"> {
   readonly ground: Ground;
 }
 
-export interface ExportArgs<Category = DeclaredPersonalCategory, Decision = DeclaredDecision> {
+export interface ExportArgs<Category = ToldCategory, Decision = DeclaredDecision> {
   readonly categories: {
     readonly all: readonly Category[];
     readonly declared: readonly Category[];
@@ -152,7 +176,7 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly objectable: (category: CategoryUnder<Values>) => boolean;
   // Whether such an objection is weighed for it, so that it can be held while it is.
   readonly pendsObjection: (category: CategoryUnder<Values>) => boolean;
-  readonly category: (category: CategoryUnder<Values>) => LawStatements[Name]["category"];
+  readonly category: (category: ToldUnder<Values>) => LawStatements[Name]["category"];
   readonly decision: (decision: DecisionUnder<Ground>) => LawStatements[Name]["decision"];
   // Whether sending data to a recipient in the country rests on a safeguard its declaration gives
   // the law: not within its territory, nor where it takes the country for adequate as a whole.
@@ -181,7 +205,7 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly store: (storage: PlacedStore, store: PlacedStore) => LawStatements[Name]["store"];
   // What it says of the export of a person who has those categories and decisions.
   readonly export: (
-    args: ExportArgs<CategoryUnder<Values>, DecisionUnder<Ground>>,
+    args: ExportArgs<ToldUnder<Values>, DecisionUnder<Ground>>,
   ) => LawStatements[Name]["export"];
   readonly record: LawStatements[Name]["record"];
   // What data kept in an unknown place may have been transferred out of, with the article that asks
@@ -214,7 +238,7 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly weighed: readonly string[];
   readonly objectable: (category: DeclaredPersonalCategory) => boolean;
   readonly pendsObjection: (category: DeclaredPersonalCategory) => boolean;
-  readonly category: (category: DeclaredPersonalCategory) => LawStatements[Name]["category"];
+  readonly category: (category: ToldCategory) => LawStatements[Name]["category"];
   readonly decision: (decision: DeclaredDecision) => LawStatements[Name]["decision"];
   readonly takesSafeguard: (country: CountryCode) => boolean;
   readonly recipient: (args: ReadRecipientArgs) => LawStatements[Name]["recipient"];
@@ -250,6 +274,10 @@ export const lawOf: LawOfFunction = <Name extends PrivacyLaw, Values, Ground>(
     ...category,
     ...(under[name] as Values),
   });
+  const told = (category: ToldCategory): ToldUnder<Values> => ({
+    ...seen(category),
+    survives: category.survives,
+  });
   const decided = ({ under, ...decision }: DeclaredDecision): DecisionUnder<Ground> => ({
     ...decision,
     ground: under[name] as Ground,
@@ -264,13 +292,13 @@ export const lawOf: LawOfFunction = <Name extends PrivacyLaw, Values, Ground>(
     ends: (category) => reading.ends(seen(category)),
     objectable: (category) => reading.objectable(seen(category)),
     pendsObjection: (category) => reading.pendsObjection(seen(category)),
-    category: (category) => reading.category(seen(category)),
+    category: (category) => reading.category(told(category)),
     decision: (decision) => reading.decision(decided(decision)),
     recipientCategory: (category) =>
       reading.recipientCategory(category === undefined ? undefined : seen(category)),
     export: ({ categories, decisions }) =>
       reading.export({
-        categories: { all: categories.all.map(seen), declared: categories.declared.map(seen) },
+        categories: { all: categories.all.map(told), declared: categories.declared.map(told) },
         decisions: decisions.map(decided),
       }),
   };

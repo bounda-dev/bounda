@@ -33,7 +33,7 @@ describe("logClearFields", () => {
     const recording = createRecordingLogger();
     logClearFields({
       readModels,
-      config: resolveConfig({ storage: files, readModels: { notes } }, [gdpr]),
+      config: resolveConfig({ storage: files, readModels: { notes } }, [gdpr], null),
       encrypted: new Set(),
       logger: recording.logger,
     });
@@ -52,7 +52,7 @@ describe("logClearFields", () => {
     const recording = createRecordingLogger();
     logClearFields({
       readModels,
-      config: resolveConfig({ storage: files, readModels: { notes: memory() } }, [gdpr]),
+      config: resolveConfig({ storage: files, readModels: { notes: memory() } }, [gdpr], null),
       encrypted: new Set([files]),
       logger: recording.logger,
     });

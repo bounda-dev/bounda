@@ -60,25 +60,22 @@ export const contradiction: ContradictionFunction = (laws, category) => {
     : `must be kept under ${requiring.map(({ name }) => name).join(" and ")}, while ${ending.join(", and ")}: declare two categories`;
 };
 
-export interface UnkeptArgs {
-  readonly laws: readonly Law[];
-  readonly category: DeclaredPersonalCategory;
-  // What the declaration gives each law as the category's `erasureExemption`.
-  readonly claimed: (law: Law) => unknown;
+export interface Unkept {
+  // The laws it is claimed under, and those by which a forgetting erases the category all the same.
+  readonly claiming: readonly Law[];
+  readonly erasing: readonly Law[];
 }
 
 export interface UnkeptFunction {
-  (args: UnkeptArgs): string | null;
+  (laws: readonly Law[], category: DeclaredPersonalCategory): Unkept | null;
 }
 
-// What an exemption claimed under some laws comes to nothing by, in words that follow the
-// category's name: a law it leaves out, since it has not the word, that does not keep the category
-// itself, while none requires it kept. `null` when a forgetting keeps what the claim says it does.
-export const unkept: UnkeptFunction = ({ laws, category, claimed }) => {
-  const claiming = laws.filter((law) => claimed(law) !== undefined);
+// What an exemption claimed under some laws comes to nothing by: a law it leaves out, since it has
+// not the word, that does not keep the category itself, while none requires it kept. `null` when a
+// forgetting keeps what the claim says it does.
+export const unkept: UnkeptFunction = (laws, category) => {
+  const claiming = laws.filter(({ name }) => category.claiming.includes(name));
   if (claiming.length === 0 || laws.some((law) => law.keeps(category).obliged)) return null;
   const erasing = laws.filter((law) => !claiming.includes(law) && !law.keeps(category).request);
-  if (erasing.length === 0) return null;
-  const names = erasing.map(({ name }) => name).join(" and ");
-  return `claims an erasureExemption under ${claiming.map(({ name }) => name).join(" and ")}, while ${names} ${erasing.length === 1 ? "does" : "do"} not keep it, so a forgetting erases it: declare what keeps it under ${names}, or leave erasureExemption out`;
+  return erasing.length === 0 ? null : { claiming, erasing };
 };

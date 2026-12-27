@@ -23,6 +23,7 @@ by category:
 | An [exemption](/personal-data/categories/) dropped, such as `legal-obligation` to `contract`, that keeps the category past a forgetting, an [objection](/personal-data/forgetting/#after-an-objection) or [the tenant's](/personal-data/forgetting-a-tenant/) | waits |
 | Keeps longer in one way and for less in another | the longer part is accepted by the start, and the rest waits |
 | A law added to [`laws`](/personal-data/categories/#the-laws-the-app-is-under) that does not let a category outlive a forgetting it outlived | waits, the law with it |
+| A tenant [put under fewer or other laws](/personal-data/laws-per-tenant/#changing-a-tenants-laws), where a category is then kept for less | waits, in that tenant's database |
 | A law added that ends nothing kept | accepted by the start |
 | A law removed | nothing to accept; what it alone required kept waits by its category |
 | Every law replaced by others | each new one is judged against what the database accepted each category kept, and waits with what it ends |

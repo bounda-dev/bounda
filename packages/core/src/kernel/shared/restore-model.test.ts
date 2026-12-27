@@ -628,7 +628,7 @@ const createWorld = (
   };
   const rules = reconciliationRulesOf({
     registry,
-    config: resolveConfig(config, [gdpr]),
+    config: resolveConfig(config, [gdpr], null),
     recorded: [],
   });
   const instances: (Live | null)[] = [null, null];

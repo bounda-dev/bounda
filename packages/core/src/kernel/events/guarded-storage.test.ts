@@ -18,7 +18,7 @@ const aggregates = buildAggregates({
   registry,
   ports: choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
   ),
 });
 

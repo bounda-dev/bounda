@@ -96,7 +96,7 @@ const registry = stamped({
   readModels: {},
 } satisfies HandBuiltRegistry);
 
-const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]);
+const config = resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null);
 const aggregates = buildAggregates({
   registry,
   ports: choosePorts(registry, config),

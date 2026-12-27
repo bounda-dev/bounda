@@ -348,7 +348,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -413,7 +413,7 @@ describe("the runner of a forgotten tenant", () => {
           },
         },
       } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -479,7 +479,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -522,7 +522,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -581,7 +581,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -634,7 +634,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -672,7 +672,7 @@ describe("the runner of a forgotten tenant", () => {
       names: { aggregates: { byName: {}, commandLineage: new Map() } },
       tracer,
       storage: { ...storage, eventStore: readingAll(storage.eventStore) } as never,
-      config: resolveConfig({ storage: adapter }, [gdpr]),
+      config: resolveConfig({ storage: adapter }, [gdpr], null),
       notices: {} as never,
       delivery: { deliver: async () => "told" } as never,
       recordAccess: async () => undefined,
@@ -724,7 +724,7 @@ describe("the runner of a forgotten tenant", () => {
 
 describe("forgetTenant on a forgotten tenant's app", () => {
   it("records a call failed once the copies it tries again may have gone", async () => {
-    const config = resolveConfig({ storage: memory() }, [gdpr]);
+    const config = resolveConfig({ storage: memory() }, [gdpr], null);
     const down = new Error("key store down");
     const records: unknown[][] = [];
     const app = forgottenApp<Registry>({

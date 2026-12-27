@@ -115,6 +115,7 @@ describe("buildProcesses", () => {
       ports: { order: { notifier: "memory" } },
     },
     [gdpr],
+    null,
   );
 
   it("compiles config, state defaults, handlers and timeout", () => {
@@ -162,6 +163,7 @@ describe("buildProcesses", () => {
           },
         },
         [gdpr],
+        null,
       ),
     );
     expect(built.all[0]?.lifetimeMs).toBe(3_600_000);
@@ -582,9 +584,11 @@ describe("buildProcesses", () => {
 });
 
 describe("the names of a process", () => {
-  const config = resolveConfig({ storage: memory(), ports: { purchase: { notifier: "memory" } } }, [
-    gdpr,
-  ]);
+  const config = resolveConfig(
+    { storage: memory(), ports: { purchase: { notifier: "memory" } } },
+    [gdpr],
+    null,
+  );
   // The aggregate `purchase` was `shop`, and its process `checkout` was `payment`; `refund` is
   // retired, and was `giveBack`.
   const renamed: Registry = {
@@ -1362,7 +1366,11 @@ describe("process ports", () => {
     expect(() =>
       choosePorts(
         withAudit,
-        resolveConfig({ storage: memory(), ports: { order: { notifier: "memory" } } }, [gdpr]),
+        resolveConfig(
+          { storage: memory(), ports: { order: { notifier: "memory" } } },
+          [gdpr],
+          null,
+        ),
       ),
     ).toThrow(
       'Aggregate "order", port "audit": choose an implementation with ports.order.audit. Available: "log", "memory"',
@@ -1561,6 +1569,7 @@ describe("processes that listen to other aggregates", () => {
         ports: { order: { notifier: "memory" } },
       },
       [gdpr],
+      null,
     );
     const byReference = ({ z }: PayloadArgs) => z.object({ reference: z.string() });
     const referenced = {
@@ -1602,6 +1611,7 @@ describe("processes that listen to other aggregates", () => {
         ports: { order: { notifier: "memory" } },
       },
       [gdpr],
+      null,
     );
     const transformed = ({ z }: PayloadArgs) =>
       z.object({ orderId: z.string() }).transform((payload) => ({ ...payload, at: "now" }));
@@ -1634,6 +1644,7 @@ describe("processes that listen to other aggregates", () => {
         ports: { order: { notifier: "memory" } },
       },
       [gdpr],
+      null,
     );
     const withModule = (correlate: unknown): Registry => {
       const registry = withCorrelate(undefined);

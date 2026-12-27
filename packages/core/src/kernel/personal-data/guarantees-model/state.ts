@@ -1,4 +1,4 @@
-import type { Category, Declaration } from "./registry.ts";
+import { type Category, type Declaration, lawsLeft } from "./registry.ts";
 
 // What the model keeps: what a deploy declares of each category, which keys each person holds and
 // which value is under which key. It knows nothing of how the runtime stores any of it.
@@ -55,18 +55,24 @@ export const CATEGORIES: readonly Category[] = [
   "contact",
 ];
 
-// Under both laws, what the GDPR requires kept stays so, and what it only lets be kept does not.
-export const rulesOf = ({ laws, records, contact, idle }: Declaration): Rules => ({
-  default: { retention: idle, request: false, objection: false },
-  invoices: { retention: "6y", request: true, objection: true },
-  contracts: { retention: "6y", request: true, objection: true },
-  records: {
-    retention: records.retention,
-    request: records.exempt && !laws.some((law) => law === "keeps-nothing"),
-    objection: false,
-  },
-  contact: { retention: contact.retention, request: false, objection: false },
-});
+// What the GDPR requires kept stays so while the tenant is under it, and what it only lets be kept
+// while it is under no other law.
+export const rulesOf = (declaration: Declaration): Rules => {
+  const { records, contact, idle } = declaration;
+  const laws = lawsLeft(declaration);
+  const required = laws.includes("gdpr");
+  return {
+    default: { retention: idle, request: false, objection: false },
+    invoices: { retention: "6y", request: required, objection: required },
+    contracts: { retention: "6y", request: required, objection: required },
+    records: {
+      retention: records.retention,
+      request: records.exempt && !laws.includes("keeps-nothing"),
+      objection: false,
+    },
+    contact: { retention: contact.retention, request: false, objection: false },
+  };
+};
 
 export const DAY_MS = 86_400_000;
 

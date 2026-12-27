@@ -235,7 +235,7 @@ export const reachTenants: ReachTenantsFunction = async ({
   const visit = async (tenant: string, tenantConfig: Config, given?: OpenedForgetLedger) => {
     let resolved: ResolvedConfig;
     try {
-      resolved = resolveConfig(tenantConfig, laws);
+      resolved = resolveConfig(tenantConfig, laws, tenant);
       configs.set(tenant, resolved);
       const keys = tenantKeySourceOf(resolved);
       if (keys !== null) {

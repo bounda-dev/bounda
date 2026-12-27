@@ -58,6 +58,7 @@ Under `runtime.personalData`:
 | Key | Default | What it decides |
 |---|---|---|
 | [`retention`](/reference/configuration/personal-data/#retention) | none | How long an inactive person is kept |
+| [`laws`](/reference/configuration/personal-data/#laws) | every law of the app | The privacy laws a tenant is under |
 | [`keyWrapper`](/reference/configuration/personal-data/#keywrapper) | required with personal fields | The master key |
 | [`tenantKeys`](/reference/configuration/personal-data/#tenantkeys) | required with `keyWrapper` | Where the tenant's key lives |
 | [`formerTenantKeys`](/reference/configuration/personal-data/#formertenantkeys) | none | The stores that key lived in before |
@@ -116,7 +117,8 @@ export default defineConfig(({ tenant }) => ({
   `BOUNDA_TENANT`, `--tenant` or the host names, `default` without any.
 - `configForTenant({ config, tenant })` does the same for code of your own.
 - To keep one tenant's data in another country, return the
-  [`location`](/personal-data/transfers/#declaring-it) of its stores from the same function.
+  [`location`](/personal-data/transfers/#declaring-it) of its stores from the same function. To put it
+  under the privacy laws of its own, return [their list](/personal-data/laws-per-tenant/).
 
 Such a file may also export **`tenants`**: a list of the tenants it serves, or a function that
 resolves to one. What goes through every tenant reaches these beside those its stores list:

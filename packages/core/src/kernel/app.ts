@@ -990,7 +990,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   // Every law the app declares, which each configuration is resolved under; what the tenant is
   // under is what its resolved configuration names.
   const laws = lawsOf(registry.personalData);
-  const unkeyed = resolveConfig(rawConfig, laws);
+  const unkeyed = resolveConfig(rawConfig, laws, tenantId);
   checkConfigNames({ registry, config: unkeyed });
   const { errorText } = unkeyed.runtime.telemetry;
   // Told of every write a freeze refused, once the app knows of its tenant's fence.
@@ -1047,7 +1047,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       if (filesStore?.close !== undefined) await filesStore.close();
     });
     const keyedConfig = files.config;
-    const resolved = resolveConfig(keyedConfig, laws);
+    const resolved = resolveConfig(keyedConfig, laws, tenantId);
     // The storage's own, or the one that opens its file under the tenant's keys.
     const adapter = adapterOf(resolved);
     const registered = buildAggregates({ registry, ports: ports.byAggregate, config: resolved });
@@ -1620,6 +1620,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         tracer: appTracer,
         registry,
         config: keyedConfig,
+        tenant: tenantId,
         name,
         logger,
         wrapping,

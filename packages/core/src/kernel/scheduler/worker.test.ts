@@ -1660,7 +1660,7 @@ describe("a scheduled command stored by other code", () => {
     const [entry] = await storage.scheduler.list();
     expect(entry).toMatchObject({ attempts: 0, command: { type: LIFT_RESTRICTION_COMMAND } });
     expect(new Date(entry?.executeAt ?? 0).getTime()).toBe(
-      at + resolveConfig({ storage: adapter }, [gdpr]).runtime.dispatcher.backoff.baseDelayMs,
+      at + resolveConfig({ storage: adapter }, [gdpr], null).runtime.dispatcher.backoff.baseDelayMs,
     );
     expect(await storage.deadLetterStore.count()).toBe(0);
     await app.stop();

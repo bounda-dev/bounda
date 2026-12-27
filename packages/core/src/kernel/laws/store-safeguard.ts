@@ -8,7 +8,10 @@ import { type Law, type PlacedStore, underLaws } from "./law.ts";
 export interface StoreSafeguardUnderArgs {
   // What the store declares as its safeguard, unchecked: one alone, or one per law.
   readonly given: unknown;
+  // Those the app declares, and those of them the tenant is under: a store that says nothing for
+  // one the tenant is not under is not refused.
   readonly laws: readonly Law[];
+  readonly active: readonly Law[];
   // Where `storage` keeps the app's data, and where the store keeps its own.
   readonly storage: DataLocation;
   readonly location: DataLocation;
@@ -32,6 +35,7 @@ const kept = (location: DataLocation): string => `a store kept in ${JSON.stringi
 export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
   given,
   laws,
+  active,
   storage,
   location,
   at,
@@ -46,18 +50,28 @@ export const storeSafeguardUnder: StoreSafeguardUnderFunction = ({
       `${places} under a safeguard, ${home}, and no law the app is under takes one for ${kept(location)}: remove its safeguard`,
     );
   }
+  const judging = taking.filter((law) => active.includes(law));
   if (given === undefined) {
-    const [take, each] = taking.length === 1 ? ["takes", "it"] : ["take", "each"];
+    if (judging.length === 0) return () => undefined;
+    const [take, each] = judging.length === 1 ? ["takes", "it"] : ["take", "each"];
     throw new ConfigurationError(
-      `${places} without a safeguard, ${home}, and ${taking.map(({ name }) => name).join(" and ")} ${take} one for ${kept(location)}: give ${each} the safeguard keeping it there rests on, or keep it where the storage is and ${fix(storage)}`,
+      `${places} without a safeguard, ${home}, and ${judging.map(({ name }) => name).join(" and ")} ${take} one for ${kept(location)}: give ${each} the safeguard keeping it there rests on, or keep it where the storage is and ${fix(storage)}`,
     );
   }
+  const named = (key: string): boolean => isRecord(given) && key in given;
+  // An `otherwise` answers for every law that takes one, whichever laws the tenant is under.
+  const answering = named(OTHERWISE)
+    ? taking
+    : taking.filter((law) => judging.includes(law) || named(law.name));
   return givenEachLaw({
     given,
     field: "safeguard",
     laws,
     at,
-    asked: { laws: taking, unasked: `takes none for ${kept(location)}` },
+    asked: {
+      laws: answering.length === 0 ? taking : answering,
+      unasked: `takes none for ${kept(location)}`,
+    },
   });
 };
 

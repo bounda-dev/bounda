@@ -44,7 +44,7 @@ const forgetLedger = defineForgetLedger(() => ({
 const formerLedger = defineForgetLedger(forgetLedger.create);
 const message = (config: unknown): string => {
   try {
-    resolveConfig(config as never, [gdpr]);
+    resolveConfig(config as never, [gdpr], null);
   } catch (error) {
     if (error instanceof ConfigurationError) return error.message;
     throw error;
@@ -69,17 +69,23 @@ describe("resolveConfig", () => {
       },
     });
     const storage = checking("storage");
-    resolveConfig({ storage, readModels: { orders: checking("orders") } }, [gdpr, keepsNothing]);
+    resolveConfig(
+      { storage, readModels: { orders: checking("orders") } },
+      [gdpr, keepsNothing],
+      null,
+    );
     expect(checked).toEqual(["storage:true:gdpr+keeps-nothing", "orders:true:gdpr+keeps-nothing"]);
     expect(() =>
-      resolveConfig({ storage, readModels: { orders: checking("orders", "kept elsewhere") } }, [
-        gdpr,
-      ]),
+      resolveConfig(
+        { storage, readModels: { orders: checking("orders", "kept elsewhere") } },
+        [gdpr],
+        null,
+      ),
     ).toThrow(new ConfigurationError("kept elsewhere"));
   });
 
   it("fills every default from a minimal config", () => {
-    const resolved = resolveConfig({ storage: sqlite }, [gdpr]);
+    const resolved = resolveConfig({ storage: sqlite }, [gdpr], null);
     expect(resolved.storage).toBe(sqlite);
     expect(resolved.readModels).toEqual({});
     expect(resolved.ports).toEqual({});
@@ -160,6 +166,7 @@ describe("resolveConfig", () => {
         ports: { order: { inventory: "http" } },
       },
       [gdpr],
+      null,
     );
     expect(resolved.runtime.role).toBe("worker");
     expect(resolved.runtime.commands).toEqual({
@@ -207,6 +214,7 @@ describe("resolveConfig", () => {
         runtime: { personalData: { forgetLedger: { store: ledgerDatabase } } },
       },
       [gdpr],
+      null,
     ).runtime.personalData.forgetLedger;
     expect(defaulted).toEqual({
       store: ledgerDatabase,
@@ -233,6 +241,7 @@ describe("resolveConfig", () => {
         },
       },
       [gdpr],
+      null,
     );
     expect(resolved.forAggregate("order")).toEqual({
       commands: { timeoutMs: 10_000 },
@@ -271,6 +280,7 @@ describe("resolveConfig", () => {
         },
       },
       [gdpr],
+      null,
     );
     expect(resolved.forAggregate("order").snapshot).toEqual({
       every: 200,
@@ -311,6 +321,7 @@ describe("resolveConfig", () => {
           runtime: { overrides: { order: { snapshot: { every: 10, verify: 1, version: 1 } } } },
         },
         [gdpr],
+        null,
       ),
     ).not.toThrow();
   });
@@ -351,8 +362,11 @@ describe("resolveConfig", () => {
       "runtime.personalData.retention: Expected a retention longer than 0",
     );
     expect(
-      resolveConfig({ storage: sqlite, runtime: { personalData: { retention: "1mo" } } }, [gdpr])
-        .runtime.personalData.retention,
+      resolveConfig(
+        { storage: sqlite, runtime: { personalData: { retention: "1mo" } } },
+        [gdpr],
+        null,
+      ).runtime.personalData.retention,
     ).toEqual({ months: 1, ms: 0 });
     expect(message({ storage: sqlite, runtime: { deadLetters: { retention: 0 } } })).toContain(
       "runtime.deadLetters.retention: Expected a duration longer than 0",
@@ -434,6 +448,7 @@ describe("resolveConfig", () => {
           },
         },
         [gdpr],
+        null,
       ),
     ).not.toThrow();
     for (const store of [sqlite, "./ledger.db", { kind: "bounda-forget-ledger" }, null]) {
@@ -493,6 +508,7 @@ describe("resolveConfig", () => {
             },
           },
           [gdpr],
+          null,
         ).runtime.personalData.forgetLedger?.keepForMs,
       ).toBeGreaterThan(0);
     }
@@ -500,11 +516,15 @@ describe("resolveConfig", () => {
 
   it("takes whether the telemetry carries error text, and no mode it does not know", () => {
     expect(
-      resolveConfig({ storage: sqlite, runtime: { telemetry: { errorText: "include" } } }, [gdpr])
-        .runtime.telemetry,
+      resolveConfig(
+        { storage: sqlite, runtime: { telemetry: { errorText: "include" } } },
+        [gdpr],
+        null,
+      ).runtime.telemetry,
     ).toEqual({ errorText: "include" });
     expect(
-      resolveConfig({ storage: sqlite, runtime: { telemetry: {} } }, [gdpr]).runtime.telemetry,
+      resolveConfig({ storage: sqlite, runtime: { telemetry: {} } }, [gdpr], null).runtime
+        .telemetry,
     ).toEqual({ errorText: "omit" });
     expect(message({ storage: sqlite, runtime: { telemetry: { errorText: "all" } } })).toMatch(
       /runtime\.telemetry\.errorText/,

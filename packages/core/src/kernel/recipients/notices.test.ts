@@ -107,6 +107,7 @@ const config = resolveConfig(
     runtime: { policies: { retry: { strategy: "none" } } },
   },
   [gdpr],
+  null,
 );
 
 // Appends one event of the runtime's to the person's stream, and answers it as stored.
@@ -816,6 +817,7 @@ describe("createRecipientDelivery", () => {
           runtime: { overrides: { customer: { policies: { retry: { strategy: "none" } } } } },
         },
         [gdpr],
+        null,
       ),
       clock,
       pendingRetries: ignoredRetries,
@@ -833,7 +835,7 @@ describe("createRecipientDelivery", () => {
       recipients: runtime,
       notices: notices(),
       storage,
-      config: resolveConfig({ storage: memory() }, [gdpr]),
+      config: resolveConfig({ storage: memory() }, [gdpr], null),
       clock,
       pendingRetries: ignoredRetries,
       logger: recording.logger,

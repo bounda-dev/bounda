@@ -13,7 +13,7 @@ import { BACKFILL_FOLLOW_INTERVAL_MS } from "../backfill.ts";
 import { createEphemeralKeys } from "../ephemeral-keys.ts";
 import { HELD_RECHECK_MS } from "../held-text.ts";
 import type { Searched } from "./expected.ts";
-import { type Declaration, registryOf } from "./registry.ts";
+import { type Declaration, lawsLeft, registryOf } from "./registry.ts";
 import type { Basis, Person, ReadModel, Step, Value, Written } from "./state.ts";
 
 // The app the model is checked against: what a step does to it, and what each way of reading it
@@ -165,6 +165,8 @@ export const createWorld = async (
         storage: adapter,
         runtime: {
           personalData: {
+            // This repository's own types are under the GDPR alone.
+            laws: (() => (declared.left === null ? undefined : lawsLeft(declared))) as never,
             keyWrapper: keys.keyWrapper,
             tenantKeys: keys.tenantKeys,
             ...(declared.idle === null ? {} : { retention: declared.idle }),
@@ -306,7 +308,7 @@ export const createWorld = async (
   const served = async (): Promise<void> => {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       try {
-        await app.exportPersonalData("ana", askedUnder(...declared.laws));
+        await app.exportPersonalData("ana", askedUnder(...lawsLeft(declared)));
         return;
       } catch (error) {
         if (!(error instanceof ReadModelRestoringError)) throw error;
@@ -334,7 +336,7 @@ export const createWorld = async (
       await settle(step);
       return taken;
     },
-    exported: (person) => app.exportPersonalData(person, askedUnder(...declared.laws)),
+    exported: (person) => app.exportPersonalData(person, askedUnder(...lawsLeft(declared))),
     rows: (readModel, basis) => query(readModel, undefined, basis),
     search: (by, text, basis) =>
       query(by === "email" ? "entriesByEmail" : "entriesByTaxId", { [by]: text }, basis),

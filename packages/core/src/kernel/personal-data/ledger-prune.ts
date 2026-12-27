@@ -60,7 +60,7 @@ import {
   checkRecordedCategories,
   type PersonalCategories,
 } from "./categories.ts";
-import { withEncryptedFiles } from "./encrypted-files.ts";
+import { withEncryptedFilesUnder } from "./encrypted-files.ts";
 import {
   type ForgetLedgerSource,
   openForgetLedger,
@@ -715,7 +715,7 @@ export interface PrunableFunction {
 // The ledger the configuration names for the tenant, or the store given, with its `keepFor`,
 // refused when there is nothing for an operator to prune.
 export const prunable: PrunableFunction = async ({ config, laws, env, tenant, store, through }) => {
-  const resolved = resolveConfig(config, laws);
+  const resolved = resolveConfig(config, laws, tenant);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
   if (ledgerConfig === null) {
     throw refused("Pruning the forget ledger needs runtime.personalData.forgetLedger");
@@ -1057,12 +1057,13 @@ export const withTenantStorage: WithTenantStorageFunction = ({
   rules,
   work,
 }) =>
-  withEncryptedFiles({
+  withEncryptedFilesUnder({
     config,
+    laws,
     env,
     tenant,
     work: async (keyed) => {
-      const adapter = resolveConfig(keyed, laws).storage as Adapter;
+      const adapter = resolveConfig(keyed, laws, tenant).storage as Adapter;
       const versions = await adapter.schemaVersions();
       if (versions.some(({ scope, version }) => scope === "storage" && version === 0)) {
         return work(null);
@@ -1070,7 +1071,7 @@ export const withTenantStorage: WithTenantStorageFunction = ({
       const created = await adapter.createStorage();
       try {
         // What a frozen tenant's pending declarations name, as if they were written.
-        const resolved = resolveConfig(config, laws);
+        const resolved = resolveConfig(config, laws, tenant);
         const pending = (
           await tenantRecordOf({
             storage: resolved.storage as Adapter,

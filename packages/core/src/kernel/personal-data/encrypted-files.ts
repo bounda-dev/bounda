@@ -75,7 +75,7 @@ const refuseFormerRecord = async (
   env: AppEnv,
   tenant: string,
 ): Promise<void> => {
-  const { formerTenantKeys } = resolveConfig(config, laws).runtime.personalData;
+  const { formerTenantKeys } = resolveConfig(config, laws, tenant).runtime.personalData;
   if ((await store.get(tenant)) !== null) return;
   for (const source of formerTenantKeys) {
     const former = await openTenantKeyStore({ source, storage: config.storage, env });
@@ -192,25 +192,26 @@ export interface WithEncryptedFilesFunction {
   <T>(args: WithEncryptedFilesArgs<T>): Promise<T>;
 }
 
-/**
- * Runs `work` on the configuration with every database file its adapters encrypt opened under the
- * tenant's keys: for a tool that reads or migrates the databases without starting the app, as
- * `bounda migrate` does. A file in the clear, or under a previous key, is encrypted under the key
- * in force first. Without a key wrapper and a tenant key store, `work` gets the configuration as
- * it is.
- */
-export const withEncryptedFiles: WithEncryptedFilesFunction = async ({
+export interface WithEncryptedFilesUnderArgs<T>
+  extends Omit<WithEncryptedFilesArgs<T>, "registry" | "laws"> {
+  // Those the app declares, a law of Bounda's own tests included, which no name stands for.
+  readonly laws: readonly Law[];
+}
+
+export interface WithEncryptedFilesUnderFunction {
+  <T>(args: WithEncryptedFilesUnderArgs<T>): Promise<T>;
+}
+
+export const withEncryptedFilesUnder: WithEncryptedFilesUnderFunction = async ({
   config,
-  registry,
-  laws: names,
+  laws,
   env,
   tenant: named,
   logger = silentLogger,
   work,
 }) => {
   const tenant = tenantIdOf(named);
-  const laws = lawsGiven({ registry, laws: names });
-  const resolved = resolveConfig(config, laws);
+  const resolved = resolveConfig(config, laws, tenant);
   if (!isAdapter(resolved.storage)) return work(config);
   const sources = keySourcesOf({
     storage: resolved.storage,
@@ -236,3 +237,13 @@ export const withEncryptedFiles: WithEncryptedFilesFunction = async ({
     await files.store?.close?.();
   }
 };
+
+/**
+ * Runs `work` on the configuration with every database file its adapters encrypt opened under the
+ * tenant's keys: for a tool that reads or migrates the databases without starting the app, as
+ * `bounda migrate` does. A file in the clear, or under a previous key, is encrypted under the key
+ * in force first. Without a key wrapper and a tenant key store, `work` gets the configuration as
+ * it is.
+ */
+export const withEncryptedFiles: WithEncryptedFilesFunction = async ({ registry, laws, ...args }) =>
+  withEncryptedFilesUnder({ ...args, laws: lawsGiven({ registry, laws }) });

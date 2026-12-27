@@ -144,6 +144,43 @@ describe("where a store's placement is judged", () => {
   });
 });
 
+describe("a tool that opens the tenant's database", () => {
+  const clauses = { gdpr: "standard-contractual-clauses", lgpd: "brazilian-standard-clauses" };
+
+  it.each([
+    [["lgpd"], "br", clauses.lgpd],
+    [["gdpr", "lgpd"], "eu", clauses],
+  ])(
+    "has the laws of the registry judge its stores, as the start does: %j",
+    async (laws, location, safeguard) => {
+      const under = {
+        ...registry,
+        personalData: { laws, categories: {}, automatedDecisions: {} },
+      } as unknown as Registry;
+      const config = {
+        storage: memory({ location: location as "eu" }),
+        runtime: {
+          personalData: {
+            forgetLedger: {
+              store: memory({ location: "in", safeguard: safeguard as never }),
+              keepFor: "30d",
+            },
+          },
+        },
+      } satisfies Config;
+      const app = await createApp({ registry: under, config });
+      await app.stop();
+      expect(await pruneTenantForgetLedger({ registry: under, config, logger })).toMatchObject({
+        tenant: DEFAULT_TENANT,
+      });
+      expect(await listStrandedForgetLedgerEntries({ registry: under, config })).toMatchObject({
+        entries: [],
+        unreached: [],
+      });
+    },
+  );
+});
+
 // Two laws of the tests' own beside the GDPR: one takes a store wherever it is kept, and rests
 // keeping it nowhere on a safeguard, the other refuses one kept in Germany, which the GDPR takes
 // under a storage in the European Union.
@@ -163,6 +200,7 @@ describe("a store's placement under several laws", () => {
   const judge = (laws: readonly Law[], holder: object) => () =>
     judgePlacement({
       laws,
+      active: laws,
       path: "readModels.search",
       holder,
       where: "eu",

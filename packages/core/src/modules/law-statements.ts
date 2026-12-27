@@ -103,15 +103,25 @@ export interface LawStatements {
 // What every law is asked about.
 export type LawSubject = keyof LawStatements[PrivacyLaw];
 
+// A law of `Law`, every one of the app's for `never`, which stands for no law named: a type that
+// tells of a thing says so by leaving `Law` out.
+export type ToldLaw<Law extends PrivacyLaw> = [Law] extends [never] ? AppLaws[number] : Law;
+
 /**
  * What the laws the project registers say of one `Subject`, by the law's name: the `laws` of an
  * export, of the record of processing, of a status and of each thing they list. The GDPR's alone
- * when no project is registered. `Law` narrows them to some of those laws, as an export asked under
- * them alone holds them.
+ * when no project is registered. Under two laws or more each may be missing, since a tenant may be
+ * under some of them alone, as `runtime.personalData.laws` says. `Law` names laws that were asked
+ * for, as an export's are: those are there, and no other.
  */
 // Through a conditional type, which leaves the object without the alias's name: a hover prints its
 // members.
-export type AppLawStatements<
-  Subject extends LawSubject,
-  Law extends PrivacyLaw = AppLaws[number],
-> = [Subject] extends [never] ? never : { readonly [Each in Law]: LawStatements[Each][Subject] };
+export type AppLawStatements<Subject extends LawSubject, Law extends PrivacyLaw = never> = [
+  Subject,
+] extends [never]
+  ? never
+  : [Law] extends [never]
+    ? AppLaws extends readonly [PrivacyLaw]
+      ? { readonly [Each in AppLaws[number]]: LawStatements[Each][Subject] }
+      : { readonly [Each in AppLaws[number]]?: LawStatements[Each][Subject] }
+    : { readonly [Each in Law]: LawStatements[Each][Subject] };

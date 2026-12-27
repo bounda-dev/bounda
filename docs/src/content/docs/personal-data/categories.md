@@ -153,6 +153,7 @@ Switzerland](/reference/fadp/), `"lgpd"`, [the law of Brazil](/reference/lgpd/),
 California](/reference/ccpa/). A list with any other name, with none,
 or with one twice does not compile either. An app without `bounda.personal-data.ts` is under the GDPR.
 These guides give the GDPR's words, and those pages what each of the others has different.
+Every tenant is under all of them, unless you [put it under fewer](/personal-data/laws-per-tenant/).
 
 What the app declares is the app's, whatever the law: what a category holds, its purposes, sources
 and retention, a decision's logic, a recipient's name and country, where a store keeps its data. What

@@ -45,8 +45,10 @@ export interface PlacedArgs {
 }
 
 export interface JudgePlacementArgs extends PlacedArgs {
-  // The laws the app is under, each of which judges it.
+  // The laws the app declares, which its safeguard is read under, and those of them that judge it:
+  // the tenant's own.
   readonly laws: readonly Law[];
+  readonly active: readonly Law[];
 }
 
 export interface JudgePlacementFunction {
@@ -56,7 +58,14 @@ export interface JudgePlacementFunction {
 // What no law is needed for is refused here, and the rest is each law's to refuse: the words it has
 // for a safeguard, and whether keeping the store there takes one. Under several laws a law's
 // refusal names it, as a category's does.
-export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fix, laws }) => {
+export const judgePlacement: JudgePlacementFunction = ({
+  path,
+  holder,
+  where,
+  fix,
+  laws,
+  active,
+}) => {
   const location = locationOf(path, holder);
   const safeguard: unknown = Reflect.get(holder, "safeguard");
   const at = (law: Law): string => (laws.length === 1 ? path : `${path}, under ${law.name},`);
@@ -96,11 +105,21 @@ export const judgePlacement: JudgePlacementFunction = ({ path, holder, where, fi
   }
   const said =
     alone ??
-    storeSafeguardUnder({ given: safeguard, laws, storage: where, location, at: path, fix });
+    storeSafeguardUnder({
+      given: safeguard,
+      laws,
+      active,
+      storage: where,
+      location,
+      at: path,
+      fix,
+    });
   for (const law of laws) {
     const own = said(law);
     if (alone === undefined) law.storeSafeguard({ path: at(law), safeguard: own });
-    law.placement({ path: at(law), storage: where, location, safeguard: own, fix });
+    if (active.includes(law)) {
+      law.placement({ path: at(law), storage: where, location, safeguard: own, fix });
+    }
   }
 };
 

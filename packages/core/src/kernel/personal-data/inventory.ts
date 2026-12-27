@@ -7,7 +7,7 @@ import type { Config, ResolvedConfig } from "../../config/types.ts";
 import type { DataLocation } from "../../modules/data-location.ts";
 import type { WithholdingReason } from "../../modules/gdpr.ts";
 import type { Distinct, PrivacyLaw } from "../../modules/law.ts";
-import type { AppLawStatements } from "../../modules/law-statements.ts";
+import type { AppLawStatements, ToldLaw } from "../../modules/law-statements.ts";
 import { capitalize } from "../../modules/naming.ts";
 import type {
   AutomatedDecision,
@@ -29,9 +29,11 @@ import {
   statedUnder,
 } from "../laws/law.ts";
 import { storeStatements } from "../laws/store-statements.ts";
+import { unkept } from "../laws/together.ts";
 import { buildPortReturns, portsByCategory } from "../ports/returns.ts";
 import { processStateArgs } from "../process/deadlines.ts";
 import { implementationRecipients } from "../recipients/build.ts";
+import { tenantIdOf } from "../tenant.ts";
 import { buildPersonalCategories, formatRetention } from "./categories.ts";
 import {
   classifySchema,
@@ -78,7 +80,7 @@ export interface InventoryField {
   readonly sealing: InventorySealing;
 }
 
-export interface InventoryHolder<Law extends PrivacyLaw = AppLaws[number]> {
+export interface InventoryHolder<Law extends PrivacyLaw = never> {
   readonly kind: InventoryHolderKind;
   /**
    * `<aggregate>.<EventType>` for an event, `<aggregate>.<command>` for a command,
@@ -107,7 +109,7 @@ export interface InventoryHolder<Law extends PrivacyLaw = AppLaws[number]> {
   readonly laws: AppLawStatements<"store", Law>;
 }
 
-export interface InventoryCategory<Law extends PrivacyLaw = AppLaws[number]> {
+export interface InventoryCategory<Law extends PrivacyLaw = never> {
   readonly name: string;
   /**
    * Whether `bounda.personal-data.ts` retired it: no field is marked in it any more, and what was
@@ -149,13 +151,13 @@ export interface InventoryCategory<Law extends PrivacyLaw = AppLaws[number]> {
   readonly laws: AppLawStatements<"category", Law>;
 }
 
-export interface InventoryAutomatedDecision<Law extends PrivacyLaw = AppLaws[number]>
+export interface InventoryAutomatedDecision<Law extends PrivacyLaw = never>
   extends Omit<AutomatedDecision<string>, "ground"> {
   readonly name: string;
   readonly laws: AppLawStatements<"decision", Law>;
 }
 
-export interface InventoryRecipient<Law extends PrivacyLaw = AppLaws[number]> {
+export interface InventoryRecipient<Law extends PrivacyLaw = never> {
   /**
    * `<aggregate or read model>.<port>`.
    */
@@ -204,7 +206,7 @@ export type InventoryRecordName =
   | "access-log"
   | "host-log";
 
-export interface InventoryRecord<Law extends PrivacyLaw = AppLaws[number]> {
+export interface InventoryRecord<Law extends PrivacyLaw = never> {
   readonly name: InventoryRecordName;
   /**
    * The name of the adapter of the database that keeps it, `"key-wrapper"` for the master key,
@@ -263,7 +265,9 @@ export interface InventoryUnmarked {
  * personal field in the default category, which declares no legal basis nor purpose; `error-text`, logs that
  * carry the text of errors, which may quote personal data; `no-location`, a store of personal data,
  * or the key wrapper, that declares no `location`, so the record cannot say whether it is a
- * transfer out of the European Economic Area (article 30(1)(e)).
+ * transfer out of the European Economic Area (article 30(1)(e)); `void-exemption`, a category that
+ * claims an `erasureExemption` under one of the tenant's laws while another of them erases it: a
+ * law of the app's the tenant is not under is what keeps it for others.
  */
 export type InventoryFindingKind =
   | "unclassified"
@@ -272,9 +276,10 @@ export type InventoryFindingKind =
   | "unmarkable"
   | "no-basis"
   | "error-text"
-  | "no-location";
+  | "no-location"
+  | "void-exemption";
 
-export interface InventoryFinding<Law extends PrivacyLaw = AppLaws[number]> {
+export interface InventoryFinding<Law extends PrivacyLaw = never> {
   readonly kind: InventoryFindingKind;
   /**
    * The holder, as `InventoryHolder.name` names it, `null` for the app as a whole.
@@ -285,7 +290,7 @@ export interface InventoryFinding<Law extends PrivacyLaw = AppLaws[number]> {
   /**
    * The laws whose record it keeps from being complete.
    */
-  readonly askedBy: readonly Law[];
+  readonly askedBy: readonly ToldLaw<Law>[];
 }
 
 type Found = Omit<InventoryFinding, "askedBy">;
@@ -299,9 +304,10 @@ export const PERSONAL_DATA_INVENTORY_VERSION: 4 = 4;
  * The record of processing activities of article 30 of the GDPR, as far as the app's code and
  * configuration say it: what is personal, whose, in which category, on which basis, for how long,
  * where it is kept and how, and who receives it, with what keeps the record from being complete.
- * `Law` is the laws it was drawn for: every law of the app's where left out.
+ * `Law` is the laws it was drawn for. Left out, those of the app's its tenant is under: under two
+ * laws or more, what one says may be missing.
  */
-export interface PersonalDataInventory<Law extends PrivacyLaw = AppLaws[number]> {
+export interface PersonalDataInventory<Law extends PrivacyLaw = never> {
   /**
    * The version of the format the inventory is written in, which a reader checks before it reads
    * anything else: one that changes what a list holds, or adds one, is a new one. An inventory
@@ -360,9 +366,15 @@ export interface PersonalDataInventoryArgs<
   readonly registry: Registry;
   readonly config: Config;
   /**
-   * The laws to draw the record for, among those `bounda.personal-data.ts` declares, each once: the
-   * record's `laws`, and those of each thing it lists, hold what these laws say and no other's, in
-   * the order the app declares them. Defaults to every law the app is under.
+   * The tenant whose record it is, for a configuration whose `runtime.personalData.laws` is a
+   * function of the tenant. Without it, the record of the app as a whole, under every law
+   * `bounda.personal-data.ts` declares or, where the configuration gives a list, under those.
+   */
+  readonly tenant?: string | undefined;
+  /**
+   * The laws to draw the record for, among those the tenant is under, each once: the record's
+   * `laws`, and those of each thing it lists, hold what these laws say and no other's, in the order
+   * the app declares them. Defaults to every law the tenant is under.
    */
   readonly laws?: Asked | undefined;
 }
@@ -856,14 +868,19 @@ const unlocated = (
  * runtime keeps about persons. Throws `ConfigurationError` where the app would refuse to start: a
  * store kept where it may not be, a recipient whose transfer
  * nothing it declares allows, or a port with no implementation chosen. Throws `ValidationError` for
- * `laws` that are not laws the app is under, each once.
+ * `laws` that are not laws the tenant is under, each once.
  */
 export const personalDataInventory: PersonalDataInventoryFunction = ({
   registry,
   config,
+  tenant,
   laws: asked,
 }) => {
-  const resolved = resolveConfig(config, lawsOf(registry.personalData));
+  const resolved = resolveConfig(
+    config,
+    lawsOf(registry.personalData),
+    tenant === undefined ? null : tenantIdOf(tenant),
+  );
   const categories = buildPersonalCategories({
     module: registry.personalData,
     retention: resolved.runtime.personalData.retention,
@@ -916,6 +933,19 @@ export const personalDataInventory: PersonalDataInventoryFunction = ({
       field: null,
       message:
         'runtime.telemetry.errorText is "include": logs and spans carry the text of errors, which may quote personal data no forgetting reaches',
+    });
+  }
+  for (const category of categories.declared) {
+    const voided = unkept(categories.laws, category);
+    if (voided === null) continue;
+    const [claiming, erasing] = [voided.claiming, voided.erasing].map((laws) =>
+      laws.map(({ name }) => name).join(" and "),
+    );
+    findings.push({
+      kind: "void-exemption",
+      holder: null,
+      field: null,
+      message: `bounda.personal-data.ts: category "${category.name}" claims an erasureExemption under ${claiming}, and it keeps nothing here: ${erasing} ${voided.erasing.length === 1 ? "does" : "do"} not keep the category, and the tenant is under no law that requires it kept, so a forgetting erases it; declare what keeps it under ${erasing} if something does`,
     });
   }
   const recipients = recipientsOf(registry, resolved, reading);

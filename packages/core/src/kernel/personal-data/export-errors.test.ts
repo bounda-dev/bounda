@@ -143,7 +143,7 @@ export const ukStore = uk.stores[0]?.laws["uk-gdpr"].transfer;
 export const bothAsked = [both.laws.gdpr, both.laws["uk-gdpr"]];
 export const named = "gdpr" in either.laws ? either.laws.gdpr : either.laws["uk-gdpr"];
 export const ukRecorded = [ukRecord.laws["uk-gdpr"].article, ukRecord.categories[0]?.laws["uk-gdpr"].basis];
-export const recorded = [record.laws.gdpr.article, record.laws["uk-gdpr"].article];
+export const recorded = [record.laws.gdpr?.article, record.laws["uk-gdpr"]?.article];
 export const headers = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws.gdpr; };
 export const notAsked = uk.laws.gdpr;
 export const notAskedCategory = uk.categories.default?.laws.gdpr;
@@ -151,6 +151,8 @@ export const notAskedDecision = uk.automatedDecisions[0]?.laws.gdpr;
 export const notAskedStore = uk.stores[0]?.laws.gdpr;
 export const notKnown = either.laws.gdpr;
 export const notRecorded = ukRecord.laws.gdpr;
+export const notEveryTenants = record.laws.gdpr.article;
+export const notEveryTenantsCategory = record.categories[0]?.laws["uk-gdpr"].basis;
 export const notRecordedCategory = ukRecord.categories[0]?.laws.gdpr;
 export const notStreamed = async () => { for await (const part of parts) if (part.kind === "header") return part.header.laws["uk-gdpr"]; };
 `;
@@ -385,10 +387,16 @@ describe("an export and a record asked under some of the app's laws", () => {
       "notAskedCategory",
       "notAskedDecision",
       "notAskedStore",
+      "notEveryTenants",
+      "notEveryTenantsCategory",
       "notKnown",
       "notRecorded",
       "notRecordedCategory",
       "notStreamed",
+    ]);
+    // Under every law of the app's no one says which of them the tenant is under.
+    expect(said("narrowed", "notEveryTenants")).toEqual([
+      "'record.laws.gdpr' is possibly 'undefined'.",
     ]);
     expect(said("narrowed", "notAsked")?.[0]).toMatch(/^Property 'gdpr' does not exist on type /);
   });

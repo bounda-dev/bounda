@@ -132,20 +132,20 @@ describe("what the laws an app is under say, as an app reads it", () => {
     });
   });
 
-  it("is under two laws each one's own types, by its name", () => {
+  it("is under two laws each one's own types, by its name, none of them certain: a tenant may be under one alone", () => {
     expect(printed.get("two")).toEqual({
       category:
-        "{ readonly gdpr: GdprCategory; readonly second: { readonly sensitive: boolean; }; }",
+        "{ readonly gdpr?: GdprCategory; readonly second?: { readonly sensitive: boolean; }; }",
       decision:
-        '{ readonly gdpr: GdprAutomatedDecision; readonly second: { readonly review: "person"; }; }',
+        '{ readonly gdpr?: GdprAutomatedDecision; readonly second?: { readonly review: "person"; }; }',
       recipient:
-        '{ readonly gdpr: GdprRecipient; readonly second: { readonly role: "contractor"; }; }',
+        '{ readonly gdpr?: GdprRecipient; readonly second?: { readonly role: "contractor"; }; }',
       recipientCategory:
-        "{ readonly gdpr: GdprRecipientCategory; readonly second: { readonly sold: boolean; }; }",
-      store: "{ readonly gdpr: GdprStore; readonly second: { readonly abroad: boolean; }; }",
+        "{ readonly gdpr?: GdprRecipientCategory; readonly second?: { readonly sold: boolean; }; }",
+      store: "{ readonly gdpr?: GdprStore; readonly second?: { readonly abroad: boolean; }; }",
       export:
-        "{ readonly gdpr: GdprExport; readonly second: { readonly complaints: readonly string[]; }; }",
-      record: "{ readonly gdpr: GdprRecord; readonly second: { readonly schedule: number; }; }",
+        "{ readonly gdpr?: GdprExport; readonly second?: { readonly complaints: readonly string[]; }; }",
+      record: "{ readonly gdpr?: GdprRecord; readonly second?: { readonly schedule: number; }; }",
       kept: 'CcpaRecipient | FadpRecipient | GdprRecipient | LgpdRecipient | UkGdprRecipient | { readonly role: "contractor"; }',
     });
   });

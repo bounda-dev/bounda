@@ -5,6 +5,7 @@ import type { AppEnv } from "../register/index.ts";
 import { lawsGiven } from "./laws/declared.ts";
 import { withEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import { databasesOf, type SchemaStatus, schemaOf } from "./status.ts";
+import { tenantIdOf } from "./tenant.ts";
 
 export interface MigrateTablesArgs {
   readonly config: Config;
@@ -50,7 +51,9 @@ export const migrateTables: MigrateTablesFunction = ({ config, env = {}, tenant,
     ...(tenant === undefined ? {} : { tenant }),
     work: async (keyed) => {
       const migrated: SchemaStatus[] = [];
-      for (const database of databasesOf(resolveConfig(keyed, lawsGiven({ laws })))) {
+      for (const database of databasesOf(
+        resolveConfig(keyed, lawsGiven({ laws }), tenantIdOf(tenant)),
+      )) {
         migrated.push(...schemaOf(database, await database.adapter.migrate(database.scopes)));
       }
       return migrated;

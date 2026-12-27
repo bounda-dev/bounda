@@ -46,7 +46,7 @@ const aggregates = buildAggregates({
   registry,
   ports: choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
   ),
 });
 
@@ -74,7 +74,7 @@ const withProcesses = buildAggregates({
   } as unknown as Registry,
   ports: choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
   ),
 });
 
@@ -179,7 +179,7 @@ const beginning = buildAggregates({
   } as unknown as Registry,
   ports: choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
   ),
 });
 
@@ -514,7 +514,7 @@ describe("checkStoredTypes of renamed types", () => {
   const upcast = (payload: unknown): unknown => payload;
   const ports = choosePorts(
     registry,
-    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr]),
+    resolveConfig({ storage: memory(), ports: defaultPorts(registry) }, [gdpr], null),
   );
   const renamed = (begins: boolean) =>
     buildAggregates({
@@ -798,7 +798,7 @@ describe("checkRetiredMarks", () => {
       registry: twoAggregates,
       ports: choosePorts(
         twoAggregates,
-        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }, [gdpr]),
+        resolveConfig({ storage: memory(), ports: defaultPorts(twoAggregates) }, [gdpr], null),
       ),
     });
     const check = () =>
@@ -881,7 +881,7 @@ describe("checkRetiredMarks of retired processes and aggregates", () => {
     registry: retiring,
     ports: choosePorts(
       retiring,
-      resolveConfig({ storage: memory(), ports: defaultPorts(retiring) }, [gdpr]),
+      resolveConfig({ storage: memory(), ports: defaultPorts(retiring) }, [gdpr], null),
     ),
   });
   const GONE = processAggregateType("order.gone");

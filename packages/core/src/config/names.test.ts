@@ -23,6 +23,7 @@ describe("checkConfigNames", () => {
         runtime: { overrides: { customer: { commands: { timeout: "1s" } } } },
       },
       [gdpr],
+      null,
     );
     expect(() => checkConfigNames({ registry, config })).not.toThrow();
   });
@@ -35,6 +36,7 @@ describe("checkConfigNames", () => {
         runtime: { overrides: { ordr: { commands: { timeout: "1s" } } } },
       },
       [gdpr],
+      null,
     );
     expect(() => checkConfigNames({ registry, config })).toThrow(
       new ConfigurationError(
@@ -48,7 +50,11 @@ describe("checkConfigNames", () => {
   });
 
   it("says the registry has none when it is empty", () => {
-    const config = resolveConfig({ storage: memory(), readModels: { orders: memory() } }, [gdpr]);
+    const config = resolveConfig(
+      { storage: memory(), readModels: { orders: memory() } },
+      [gdpr],
+      null,
+    );
     expect(() =>
       checkConfigNames({ registry: { aggregates: {}, readModels: {} }, config }),
     ).toThrow('readModels.orders: there is no read model "orders"; the registry has: none');

@@ -110,7 +110,7 @@ export const listStrandedForgetLedgerEntries: ListStrandedForgetLedgerEntriesFun
   const tenant = tenantIdOf(asked);
   const tenantConfig = configForTenant({ config, tenant });
   const laws = lawsOf(registry.personalData);
-  const resolved = resolveConfig(tenantConfig, laws);
+  const resolved = resolveConfig(tenantConfig, laws, tenant);
   const ledgerConfig = resolved.runtime.personalData.forgetLedger;
   if (ledgerConfig === null && resolved.runtime.personalData.formerForgetLedgers.length === 0) {
     throw refused(

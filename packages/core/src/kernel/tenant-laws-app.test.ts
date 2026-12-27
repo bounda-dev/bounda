@@ -1,12 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Adapter } from "../adapter/adapter.ts";
-import type * as schema from "../config/schema.ts";
 import { resolveConfig } from "../config/schema.ts";
 import type { Config } from "../config/types.ts";
 import { memory } from "../memory/index.ts";
-import type { PrivacyLaw } from "../modules/law.ts";
+import type { FadpCategory, FadpExport } from "../modules/fadp.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../modules/payload.ts";
 import type { Registry } from "../modules/registry.ts";
+import type { FieldsArgs } from "../modules/view.ts";
 import { createTestApp } from "../testing/index.ts";
 import { stamped } from "../testing/stamped.ts";
 import { lawsOf } from "./laws/declared.ts";
@@ -15,30 +15,11 @@ import { reconciliationRulesOf } from "./personal-data/ledger-prune.ts";
 import type { TenantExportPart } from "./personal-data/tenant-export.ts";
 import { askedUnder } from "./test-support.ts";
 
-// No configuration narrows a tenant's laws yet: what one resolves to is narrowed here, so that
-// these tests see whatever still read the laws off the declaration.
-const tenant = vi.hoisted(() => ({ laws: [] as readonly string[] }));
-
-vi.mock("../config/schema.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof schema>();
-  const narrowed: typeof schema.resolveConfig = (config, laws) => {
-    const resolved = actual.resolveConfig(config, laws);
-    const { personalData } = resolved.runtime;
-    return {
-      ...resolved,
-      runtime: {
-        ...resolved.runtime,
-        personalData: { ...personalData, laws: tenant.laws as readonly PrivacyLaw[] },
-      },
-    };
-  };
-  return { ...actual, resolveConfig: narrowed };
-});
-
 const BOTH = ["gdpr", "lgpd"];
 
 // Each law's own clauses, so what one law is told of another's shows.
 const CLAUSES = { gdpr: "standard-contractual-clauses", lgpd: "brazilian-standard-clauses" };
+const SWISS = { fadp: "recognised-standard-clauses" };
 
 const INVOICES = {
   retention: "6y",
@@ -57,10 +38,10 @@ const HANDLERS = {
   onTenantForgotten: () => {},
 };
 
-const registryWith = (invoices: object = INVOICES): Registry =>
+const registryWith = (invoices: object = INVOICES, laws: readonly string[] = BOTH): Registry =>
   stamped({
     personalData: {
-      laws: BOTH,
+      laws,
       categories: { invoices },
       automatedDecisions: {
         scoring: {
@@ -109,7 +90,7 @@ const registryWith = (invoices: object = INVOICES): Registry =>
                 name: "Acme",
                 kind: "processor",
                 country: "IN",
-                safeguard: CLAUSES,
+                safeguard: laws.includes("fadp") ? { ...CLAUSES, ...SWISS } : CLAUSES,
               },
             },
           },
@@ -122,7 +103,10 @@ const registryWith = (invoices: object = INVOICES): Registry =>
     readModels: {},
   } as unknown as Registry);
 
-const keptAbroad = (): Pick<Config, "runtime"> => ({
+// What a project's types would take as its laws, which this repository's, under one, do not.
+const lawsOption = (laws: unknown) => ({ laws: laws as never });
+
+const keptAbroad = () => ({
   runtime: {
     personalData: {
       forgetLedger: {
@@ -138,10 +122,13 @@ const keptAbroad = (): Pick<Config, "runtime"> => ({
 // One ledger for the apps of a test, as the tenant's starts share it.
 let abroad = keptAbroad();
 
+const under = (laws: unknown) => ({
+  runtime: { personalData: { ...abroad.runtime.personalData, ...lawsOption(laws) } },
+});
+
 const stops: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
-  tenant.laws = BOTH;
   abroad = keptAbroad();
 });
 
@@ -150,11 +137,10 @@ afterEach(async () => {
 });
 
 const start = async (laws: readonly string[], adapter: Adapter = memory({ location: "eu" })) => {
-  tenant.laws = laws;
   const { app } = await createTestApp({
     registry: registryWith(),
     adapter,
-    config: abroad as never,
+    config: under(laws) as never,
     ports: { customer: { biller: "acme" } } as never,
   });
   stops.push(() => app.stop());
@@ -217,10 +203,9 @@ describe("a tenant under some of the laws its app declares", () => {
   });
 
   it("is told of those laws in the record of processing", () => {
-    tenant.laws = ["lgpd"];
     const inventory = personalDataInventory({
       registry: registryWith(),
-      config: { storage: memory({ location: "eu" }), ...abroad } as Config,
+      config: { storage: memory({ location: "eu" }), ...under(["lgpd"]) } as Config,
     });
     expect(lawsTold(inventory)).toEqual(["lgpd"]);
     expect(inventory.recipients).toHaveLength(1);
@@ -229,10 +214,10 @@ describe("a tenant under some of the laws its app declares", () => {
   it("has its ledger applied by a tool as its app applies it", () => {
     const registry = registryWith();
     const survives = (laws: readonly string[]) => {
-      tenant.laws = laws;
       const config = resolveConfig(
-        { storage: memory({ location: "eu" }) },
+        { storage: memory({ location: "eu" }), ...under(laws) },
         lawsOf(registry.personalData),
+        "acme",
       );
       return reconciliationRulesOf({ registry, config, recorded: [] }).categories.of("invoices")
         ?.survives.request;
@@ -254,10 +239,133 @@ describe("a tenant under some of the laws its app declares", () => {
     expect(await again.held()).toEqual({ name: null, taxId: null });
   });
 
+  it("is told of no exemption that keeps nothing under them, and warned of it in its record", async () => {
+    // What the GDPR requires kept, the app keeps, and fadp claims as much; Brazil's law does not.
+    const registry = registryWith(
+      {
+        ...INVOICES,
+        basis: { gdpr: "legal-obligation", otherwise: "contract" },
+        erasureExemption: { fadp: "legal-claims" },
+      },
+      ["gdpr", "lgpd", "fadp"],
+    );
+    const told = async (laws: readonly string[]) => {
+      const { app } = await createTestApp({
+        registry,
+        adapter: memory({ location: "eu" }),
+        config: { runtime: { personalData: lawsOption(laws) } } as never,
+        ports: { customer: { biller: "acme" } } as never,
+      });
+      stops.push(() => app.stop());
+      await app.commands.register?.({ customerId: "ada" });
+      const exported = await app.exportPersonalData("ada", askedUnder("fadp"));
+      const inventory = personalDataInventory({
+        registry,
+        config: {
+          storage: memory({ location: "eu" }),
+          runtime: { personalData: lawsOption(laws) },
+        },
+      });
+      const exemptions = (category: { readonly laws: object } | undefined) =>
+        (category?.laws as { readonly fadp: FadpCategory } | undefined)?.fadp.erasureExemptions;
+      const { fadp } = exported.laws as unknown as { readonly fadp: FadpExport };
+      return {
+        exported: exemptions(exported.categories.invoices),
+        erasable: fadp.rights.find(({ right }) => right === "erasure")?.categories,
+        recorded: exemptions(inventory.categories.find(({ name }) => name === "invoices")),
+        found: inventory.findings.filter(({ kind }) => kind === "void-exemption"),
+      };
+    };
+    expect(await told(["gdpr", "lgpd", "fadp"])).toMatchObject({
+      exported: [{ exemption: "legal-claims" }],
+      erasable: ["default"],
+      recorded: [{ exemption: "legal-claims" }],
+      found: [],
+    });
+    expect(await told(["lgpd", "fadp"])).toEqual({
+      exported: [],
+      erasable: ["default", "invoices"],
+      recorded: [],
+      found: [
+        {
+          kind: "void-exemption",
+          holder: null,
+          field: null,
+          message:
+            'bounda.personal-data.ts: category "invoices" claims an erasureExemption under fadp, and it keeps nothing here: lgpd does not keep the category, and the tenant is under no law that requires it kept, so a forgetting erases it; declare what keeps it under lgpd if something does',
+          askedBy: ["lgpd", "fadp"],
+        },
+      ],
+    });
+  });
+
+  it("is told of those laws alone in the app's status", async () => {
+    const { app } = await start(["lgpd"]);
+    expect(lawsTold((await app.status()).recipients)).toEqual(["lgpd"]);
+  });
+
+  it("may share a store with a tenant of other laws, each judging it by its own", async () => {
+    const laws = ({ tenant }: { readonly tenant: string }) =>
+      ({ "acme-es": ["gdpr"], "acme-br": ["lgpd"] })[tenant];
+    // Kept where the GDPR alone was given what it rests on.
+    const store = memory({ location: "in", safeguard: { gdpr: CLAUSES.gdpr } as never });
+    const startFor = async (tenant: string) => {
+      const { app } = await createTestApp({
+        registry: registryWith(),
+        adapter: memory({ location: "eu" }),
+        tenant,
+        config: {
+          runtime: { personalData: { ...lawsOption(laws), forgetLedger: { store } } },
+        } as never,
+        ports: { customer: { biller: "acme" } } as never,
+      });
+      stops.push(() => app.stop());
+      return app;
+    };
+    const app = await startFor("acme-es");
+    await app.commands.register?.({ customerId: "ada" });
+    expect(lawsTold(await app.exportPersonalData("ada"))).toEqual(["gdpr"]);
+    await expect(startFor("acme-br")).rejects.toThrow(
+      /^runtime\.personalData\.forgetLedger\.store gives its safeguard under gdpr and leaves lgpd unanswered/,
+    );
+    await expect(startFor("another")).rejects.toThrow(/leaves lgpd unanswered/);
+  });
+
+  it("rebuilds a read model on a store another law of the app would refuse", async () => {
+    const registry = stamped({
+      ...registryWith(),
+      readModels: {
+        bills: {
+          view: { fields: ({ f }: FieldsArgs) => ({ id: f.string().notPersonal().primaryKey() }) },
+          projections: {},
+          queries: {},
+        },
+      },
+    } as unknown as Registry);
+    const { app } = await createTestApp({
+      registry,
+      adapter: memory({ location: "eu" }),
+      tenant: "acme-es",
+      config: {
+        readModels: {
+          bills: memory({ location: "in", safeguard: { gdpr: CLAUSES.gdpr } as never }),
+        },
+        runtime: {
+          personalData: lawsOption(({ tenant }: { readonly tenant: string }) =>
+            tenant === "acme-es" ? ["gdpr"] : undefined,
+          ),
+        },
+      } as never,
+      ports: { customer: { biller: "acme" } } as never,
+    });
+    stops.push(() => app.stop());
+    expect(await app.rebuildReadModel("bills")).toMatchObject({ done: true });
+  });
+
   it("has its app refused for what is declared wrongly under another", async () => {
-    tenant.laws = ["lgpd"];
     await expect(
       createTestApp({
+        config: { runtime: { personalData: lawsOption(["lgpd"]) } } as never,
         registry: registryWith({
           ...INVOICES,
           basis: { gdpr: "credit-protection", lgpd: "contract" },
