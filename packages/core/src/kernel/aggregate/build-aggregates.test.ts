@@ -7,7 +7,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { gdpr } from "../laws/gdpr.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { choosePorts, orderAggregate, orderRegistry } from "../test-support.ts";
-import { buildAggregates } from "./build-aggregates.ts";
+import { buildAggregates, byEveryName, isRetiredProcess } from "./build-aggregates.ts";
 import { foldState } from "./fold-state.ts";
 
 const ports = choosePorts(
@@ -283,6 +283,45 @@ describe("buildAggregates", () => {
     expect(() => buildAggregates({ registry, ports: {} })).toThrow(
       'Command "Archive" is defined in both "order" and "customer"',
     );
+  });
+});
+
+// `validateRegistry` refuses a former name that is in use; built all the same, what has the name
+// now keeps it.
+describe("a former name another has now", () => {
+  it("stays with the aggregate of that name", () => {
+    const account = { name: "account", identity: "account", formerly: [] };
+    const customer = { name: "customer", identity: "account", formerly: ["account", "client"] };
+    expect(byEveryName([account, customer])).toEqual({ account, customer, client: customer });
+  });
+
+  it("stays with the state of that process", () => {
+    const registry = {
+      aggregates: {
+        order: {
+          ...orderAggregate,
+          processes: {
+            billing: { module: {} },
+            payment: {
+              module: { formerly: ["billing", "charge"] },
+              stateUpcasts: { upcasts: [{ upcast: () => ({}) }] },
+            },
+          },
+        },
+      },
+      readModels: {},
+    } as unknown as Registry;
+    const states = buildAggregates({ registry, ports }).byName.order?.processStates;
+    expect(states?.billing?.schemaVersion).toBe(1);
+    expect(states?.charge).toBe(states?.payment);
+  });
+});
+
+describe("isRetiredProcess", () => {
+  it("is never true of a name that says no aggregate", () => {
+    const retiredAggregates = [{ name: "shipment", identity: "shipment", formerly: [] }];
+    expect(isRetiredProcess({ byName: {}, retiredAggregates }, "shipment.dispatch")).toBe(true);
+    expect(isRetiredProcess({ byName: {}, retiredAggregates }, "shipments")).toBe(false);
   });
 });
 
