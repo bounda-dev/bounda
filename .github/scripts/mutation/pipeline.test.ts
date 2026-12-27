@@ -14,10 +14,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Killers } from "./killers.ts";
 import { NOT_TESTED_AGAIN } from "./mask.ts";
 import type { Mode } from "./mode.ts";
 import type { Planned } from "./planned.ts";
-import type { MutantResult, Report } from "./report.ts";
+import { type MutantResult, mutantKey, type Report } from "./report.ts";
 
 // The plan, shard and report scripts as the mutation workflow runs them, on a package of two
 // functions and with Stryker itself in between. The mask stands on what Stryker's incremental
@@ -99,6 +100,8 @@ interface Round {
   readonly planned: string;
   // What Stryker itself reported, before the report script; none when the plan took no shard.
   readonly raw: Report | undefined;
+  // Which test file the shard told each mutant to meet first; none when the plan took no shard.
+  readonly killers: Killers | undefined;
   readonly report: Report;
   readonly summary: string;
   readonly code: number;
@@ -166,6 +169,7 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
   ]);
   const { shards } = JSON.parse(readFileSync(at("plan/fixture/plan.json"), "utf8")) as Planned;
   let raw: Report | undefined;
+  let killers: Killers | undefined;
   if (shards.length > 0) {
     started = String(Math.floor(Date.now() / 1000));
     await succeed(join(scripts, "mutation-shard.ts"), ["fixture", "1"]);
@@ -180,6 +184,9 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
       recursive: true,
     });
     raw = readReport(at("shards/mutation-fixture-1-of-1/mutation.json"));
+    killers = JSON.parse(
+      readFileSync(at("packages/fixture/reports/mutation/killers.json"), "utf8"),
+    ) as Killers;
   }
   const { stdout: summary, code } = await run(
     join(scripts, "mutation-report.ts"),
@@ -190,6 +197,7 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
   return {
     planned,
     raw,
+    killers,
     report: readReport(at("mutation/out/fixture.json")),
     summary,
     code,
@@ -393,6 +401,20 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(summary).toContain("### fixture: 76.92");
     expect(summary).toContain("**Under the break threshold of 78.**");
     expect(code).toBe(2);
+  });
+
+  it("tells each mutant the test file that killed it in the run before", () => {
+    const { killers } = rounds.exact ?? ({} as Round);
+    const survivor = mutantsOf(rounds.changed?.report)[SUBTRACTS];
+    const killed = mutantsOf(rounds.changed?.report)["ConditionalExpression false"];
+    expect(rounds.first?.killers).toEqual({});
+    expect(killed?.status).toBe("Killed");
+    expect(killers?.["src/math.ts"]).toMatchObject({
+      [mutantKey(killed as MutantResult)]: expect.stringMatching(
+        /^test\/(positive|count)\.spec\.ts$/,
+      ),
+    });
+    expect(killers?.["src/math.ts"]).not.toHaveProperty([mutantKey(survivor as MutantResult)]);
   });
 
   it("tests the survivors owed, and only those, in an incremental run of the same tree", () => {

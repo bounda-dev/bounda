@@ -62,7 +62,7 @@ export const testKey: TestKeyFunction = (path, { name, location }) =>
   [path, name, location?.start.line ?? 1, location?.start.column ?? 1].join("\u0000");
 
 export interface MutantKeyFunction {
-  (mutant: MutantResult): string;
+  (mutant: Pick<MutantResult, "mutatorName" | "replacement" | "location">): string;
 }
 
 // What tells a mutant apart from the others of its file, as long as the file's source is the same.

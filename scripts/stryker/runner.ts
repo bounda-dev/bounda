@@ -1,28 +1,37 @@
-// Stryker's Vitest runner with two waits taken out of it, for the packages that name it in their
-// `plugins`. Two keep Stryker's own: `cloudflare`, whose tests run in workerd, where the heartbeat
-// does not, and `cli`, some of whose tests time how the reader of modules grows, which tests beside
-// them on every core would disturb.
+// Stryker's Vitest runner with two waits and a search taken out of it, for the packages that name it
+// in their `plugins`. Two keep Stryker's own: `cloudflare`, whose tests run in workerd, where the
+// heartbeat does not, and `cli`, some of whose tests time how the reader of modules grows, which
+// tests beside them on every core would disturb.
 // - The initial test run, which every shard makes before its first mutant, takes one worker for each
 //   core: Stryker starts no other runner until it ends. A mutant's run keeps the one worker, beside
 //   the runners of other mutants.
 // - A mutant that blocks its worker's event loop is a timeout once it has blocked it for longer than
 //   the test may take (stall.ts). Stryker's own limit grows with the tests that cover the mutant, to
 //   about ten minutes for one the whole of `core` covers.
+// - Given a `killersFile`, as a shard of the mutation workflow has one, a mutant an earlier run
+//   killed meets first the test file that killed it. The others that cover it follow if it survives
+//   that one, so its verdict rests on the same tests.
 //
 // Stryker's limit allows for the time Vitest takes to load the test files by what the initial run
 // took beyond its tests, which several workers leave at nothing. Each package's `timeoutMS` holds
 // that time instead, well over it: a limit too short would count a survivor as detected, and a
 // longer one costs little now that a blocked mutant does not wait for it.
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
-  strykerValidationSchema,
   strykerPlugins as vitestPlugins,
+  strykerValidationSchema as vitestSchema,
 } from "@stryker-mutator/vitest-runner";
-import type { Vitest } from "vitest/node";
+import type { TestSequencer, TestSpecification, Vitest } from "vitest/node";
+import type { Killers } from "../../.github/scripts/mutation/killers.ts";
+import { type Location, mutantKey, type Position } from "../../.github/scripts/mutation/report.ts";
 import { BEAT_MS, type Beat, watchStall } from "./stall.ts";
 
-export { strykerValidationSchema };
+export const strykerValidationSchema = {
+  ...vitestSchema,
+  properties: { ...vitestSchema.properties, killersFile: { type: "string" } },
+};
 
 // What this module touches of the types of `@stryker-mutator/api`, which only Stryker's own packages
 // install.
@@ -31,17 +40,31 @@ interface MutantRunResult {
   readonly reason?: string;
 }
 
+interface MutantRunOptions {
+  readonly activeMutant: {
+    readonly fileName: string;
+    readonly mutatorName: string;
+    readonly replacement: string;
+    // Counted from 0, where a report counts from 1.
+    readonly location: Location;
+  };
+}
+
 interface Runner {
   init: () => Promise<void>;
   dryRun: (options: unknown) => Promise<unknown>;
-  mutantRun: (options: unknown) => Promise<MutantRunResult>;
+  mutantRun: (options: MutantRunOptions) => Promise<MutantRunResult>;
   dispose: () => Promise<void>;
   // Private to the runner, which has no option for either change.
   readonly ctx?: Vitest;
 }
 
+interface Injector {
+  readonly resolve: (token: "options") => { readonly killersFile?: string };
+}
+
 interface CreateRunnerFunction {
-  (injector: unknown): Runner;
+  (injector: Injector): Runner;
   inject: readonly string[];
 }
 
@@ -77,8 +100,49 @@ const endRun = async (vitest: Vitest): Promise<void> => {
   await Promise.all([cancelled, vitest.cancelCurrentRun("keyboard-input")]);
 };
 
+const slashed = (path: string): string => path.replaceAll("\\", "/");
+
+const fromOne = ({ line, column }: Position): Position => ({ line: line + 1, column: column + 1 });
+
+const killerIn = (killers: Killers, { activeMutant }: MutantRunOptions): string | undefined => {
+  const { fileName, location, mutatorName, replacement } = activeMutant;
+  const path = slashed(relative(process.cwd(), fileName));
+  const reported = { start: fromOne(location.start), end: fromOne(location.end) };
+  return killers[path]?.[mutantKey({ mutatorName, replacement, location: reported })];
+};
+
+// Runs first, of the files a run takes, the one `first` names, and the others in the order they had.
+const putFirst = (vitest: Vitest, first: () => string | undefined): void => {
+  const { sequence } = vitest.config;
+  const Sequencer = sequence.sequencer;
+  sequence.sequencer = class implements TestSequencer {
+    readonly #inner: TestSequencer;
+
+    constructor(ctx: Vitest) {
+      this.#inner = new Sequencer(ctx);
+    }
+
+    async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+      return this.#inner.shard(files);
+    }
+
+    async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+      const sorted = await this.#inner.sort(files);
+      const path = first();
+      if (path === undefined) return sorted;
+      const id = slashed(join(process.cwd(), path));
+      const isFirst = ({ moduleId }: TestSpecification): boolean => moduleId === id;
+      return [...sorted.filter(isFirst), ...sorted.filter((file) => !isFirst(file))];
+    }
+  };
+};
+
 const createRunner: CreateRunnerFunction = (injector) => {
   const runner = vitestPlugin.factory(injector);
+  const { killersFile } = injector.resolve("options");
+  const killers =
+    killersFile === undefined ? {} : (JSON.parse(readFileSync(killersFile, "utf8")) as Killers);
+  let killer: string | undefined;
   const heartbeat = `stryker-heartbeat-${process.pid}`;
   const channel = new BroadcastChannel(heartbeat);
   let onBeat: ((beat: Beat) => void) | undefined;
@@ -93,6 +157,7 @@ const createRunner: CreateRunnerFunction = (injector) => {
     await init();
     const vitest = vitestOf(runner);
     vitest.provide("heartbeat", heartbeat);
+    putFirst(vitest, () => killer);
     for (const { config } of vitest.projects) {
       config.setupFiles = [join(import.meta.dirname, "heartbeat.ts"), ...config.setupFiles];
     }
@@ -113,6 +178,7 @@ const createRunner: CreateRunnerFunction = (injector) => {
     const timeoutMs = Math.max(
       ...vitest.projects.flatMap(({ config }) => [config.testTimeout, config.hookTimeout]),
     );
+    killer = killerIn(killers, options);
     const watch = watchStall({ now: performance.now(), timeoutMs });
     onBeat = (beat) => watch.beat(beat, performance.now());
     let ending: Promise<void> | undefined;
@@ -127,6 +193,7 @@ const createRunner: CreateRunnerFunction = (injector) => {
     } finally {
       clearInterval(timer);
       onBeat = undefined;
+      killer = undefined;
     }
   };
 
