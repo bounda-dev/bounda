@@ -50,6 +50,7 @@ import {
 import { holdAfter } from "./hold.ts";
 import {
   type ChangeBeforeLift,
+  type CoveredByFunction,
   commitsAfterLifts,
   coveredBy,
   type EndsKeptFunction,
@@ -264,6 +265,13 @@ export const coverageOf: CoverageOfFunction = (
   };
 };
 
+// `coveredBy`, but that a scope that names keys, which is of what an earlier forgetting kept, leaves
+// one still in force here: this database never kept it.
+const coveredAgain: CoveredByFunction = (scope, held, ends) =>
+  coveredBy(scope, held, ends).filter(
+    ({ retainedSince }) => scope.kind !== "keys" || retainedSince !== null,
+  );
+
 export interface NamedKeysOfFunction {
   (
     coverage: EntryCoverage,
@@ -275,7 +283,7 @@ export interface NamedKeysOfFunction {
 // The keys the person holds that the coverage takes and the entry names, any for an entry that
 // names none: one given to the person after the entry was written is not named.
 export const namedKeysOf: NamedKeysOfFunction = ({ scope, ends }, held, fingerprints) =>
-  coveredBy(scope, held, ends).filter(
+  coveredAgain(scope, held, ends).filter(
     ({ key }) => fingerprints === undefined || fingerprints.includes(key.fingerprint),
   );
 
@@ -323,6 +331,11 @@ const tellsMore = async (
 const waits = ({ waitsForLift, committed }: ForgetAgainEntry): boolean =>
   waitsForLift === true && committed === false;
 
+// Whether the entry is of a retention's end of what an earlier forgetting kept that may never have
+// committed.
+const mayHaveEnded = ({ categories, reason, committed }: ForgetAgainEntry): boolean =>
+  categories?.length === 0 && reason === "retention" && committed === false;
+
 const heldFromForgetting = (
   { categories = null, reason = "requested" }: ForgetAgainEntry,
   restrictions: HoldsForgettingArgs["restrictions"],
@@ -340,10 +353,13 @@ export interface RestrictedSinceFunction {
 // the run that asked for it was refused or is still to ask again, and a copy restored from before
 // the restriction reads the entry first. One lifted since counts too, as the run asks again then.
 // A restriction is dated before it commits, by the clock of its own instance, so one dated shortly
-// before the entry may have refused the run too.
+// before the entry may have refused the run too. A retention's end of what was kept is held the same
+// way by a restriction of anything of theirs, as its entry names no category: this database's own
+// retention ends it once they are lifted.
 export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => {
   const { personId, forgottenAt } = entry;
-  if (!waits(entry) || forgottenAt === undefined) return false;
+  const ends = mayHaveEnded(entry);
+  if ((!waits(entry) && !ends) || forgottenAt === undefined) return false;
   const from = Date.parse(forgottenAt) - FORGET_LEDGER_GRACE_MS;
   const since = (await asked(personId)).flatMap(({ forgottenAt: at, restriction }) =>
     restriction.type === PROCESSING_RESTRICTED_EVENT && Date.parse(at) >= from
@@ -353,7 +369,7 @@ export const restrictedSince: RestrictedSinceFunction = async (entry, asked) => 
         }))
       : [],
   );
-  return heldFromForgetting(entry, since);
+  return ends ? since.length > 0 : heldFromForgetting(entry, since);
 };
 
 interface KeptEndedArgs {
@@ -413,9 +429,7 @@ export const dueKeysOf: DueKeysOfFunction =
     }
     const held = await stores.personalKeys.list(personId);
     const { scope, ends } = coverage;
-    const named = namedKeysOf(coverage, held, fingerprints);
-    const covered =
-      scope.kind === "keys" ? named.filter(({ retainedSince }) => retainedSince !== null) : named;
+    const covered = namedKeysOf(coverage, held, fingerprints);
     // What fell due since is for this database's own sweep to end. A clock ahead of this one may
     // have dated it past now, when what falls due in between is not due yet.
     const now = clock.now();
@@ -439,7 +453,7 @@ export const dueKeysOf: DueKeysOfFunction =
       return reason !== "retention" || (await isDue(covered)) ? covered : null;
     }
     if (asked === undefined || reaches === undefined) return null;
-    const takes = (key: HeldPersonalKey): boolean => coveredBy(scope, [key], ends).length > 0;
+    const takes = (key: HeldPersonalKey): boolean => coveredAgain(scope, [key], ends).length > 0;
     const pair = ({ key, category }: HeldPersonalKey): string =>
       JSON.stringify([key.fingerprint, category]);
     // Each key beside the category whose days would have ended what it seals.
@@ -667,8 +681,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
               endedMoves !== undefined &&
               ((await tellsMore(transaction, entry)) ||
                 (await dueWithoutEnded(transaction)) === null),
-            covers: (key) => coveredBy(asScope, [key]).length > 0,
-            reached: (key) => coveredBy(asScope, [key], then.ends(reason)).length > 0,
+            covers: (key) => coveredAgain(asScope, [key]).length > 0,
+            reached: (key) => coveredAgain(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
               asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
@@ -677,7 +691,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             const held = await transaction.personalKeys.list(personId);
             scope = scopeOf([
               ...covered,
-              ...coveredBy(asScope, held).filter(({ key }) => keys.includes(key.fingerprint)),
+              ...coveredAgain(asScope, held).filter(({ key }) => keys.includes(key.fingerprint)),
             ]);
           }
         }

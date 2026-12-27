@@ -63,6 +63,7 @@ import {
   type ForgetAgainEntry,
   forgetAgain,
   NEVER_DUE,
+  restrictedSince,
 } from "./reconciliation.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { type LiftRestrictionPayload, liftAnnounced, restrictAgain } from "./restriction.ts";
@@ -2149,6 +2150,51 @@ describe("dueKeysOf", () => {
       })(storage);
       expect(asked).toEqual([judgedAt]);
     }
+  });
+
+  describe("of a retention's end of what an earlier forgetting kept", () => {
+    const ended = {
+      ...entry("c-1", "e-1", at(1)),
+      categories: [],
+      reason: "retention",
+      fingerprints: [testPersonalKey("kept").fingerprint],
+    } as const;
+    const dueIn = (storage: Awaited<ReturnType<ReturnType<typeof memory>["createStorage"]>>) =>
+      dueKeysOf({
+        entry: ended,
+        categories: NO_CATEGORIES,
+        retentionDue: async () => true,
+        clock: createFixedClock(NOW),
+        batchSize: 10,
+        reaches: async (stores, person, _, covers) =>
+          (await stores.personalKeys.list(person)).some(covers),
+      })(storage);
+
+    it("takes the key it names once kept, and leaves it while the database holds it in force", async () => {
+      const storage = await memory().createStorage();
+      await storage.personalKeys.add("c-1", "default", testPersonalKey("kept"));
+      expect(await dueIn(storage)).toBeNull();
+      await storage.personalKeys.retain("c-1", testPersonalKey("kept").fingerprint, {
+        since: at(0),
+        lastActiveAt: at(0),
+      });
+      expect((await dueIn(storage))?.map(({ key }) => key.fingerprint)).toEqual(ended.fingerprints);
+    });
+
+    it("is held by a restriction made since only when it may never have committed", async () => {
+      const restricted = async () => [
+        {
+          ...entry("c-1", "e-2", at(2)),
+          restriction: {
+            type: "ProcessingRestricted",
+            payload: { ground: "accuracy-contested", categories: null },
+          },
+        } as unknown as ChangeBeforeLift,
+      ];
+      expect(await restrictedSince(ended, restricted)).toBe(false);
+      expect(await restrictedSince({ ...ended, committed: false }, restricted)).toBe(true);
+      expect(await restrictedSince({ ...ended, committed: false }, async () => [])).toBe(false);
+    });
   });
 });
 
