@@ -23,6 +23,7 @@ const CONDITION_ARTICLES: Readonly<Record<LgpdCondition, string>> = {
   "public-policy": "11(II)(b)",
   "research-body": "11(II)(c)",
   "legal-claims": "11(II)(d)",
+  "contract-rights": "11(II)(d)",
   "vital-interests": "11(II)(e)",
   "health-care": "11(II)(f)",
   "authentication-fraud-prevention": "11(II)(g)",
@@ -80,6 +81,9 @@ const WITHHELD: readonly GdprWithholding[] = [{ reason: "rights-of-others", arti
 const onConsent = ({ basis, special }: Category): boolean =>
   basis === "consent" || special?.condition === "explicit-consent";
 
+const onContract = ({ basis, special }: Category): boolean =>
+  basis === "contract" || special?.condition === "contract-rights";
+
 // The default category alone, which may be on anything: a right is told of it rather than left out.
 const saysNothing = ({ basis, special }: Category): boolean => basis === null && special === null;
 
@@ -110,7 +114,7 @@ const rights: RightsFunction = ({ categories: { all }, decisions }) => {
     ...reaching(
       "electronic-copy",
       "19, §3",
-      (category) => onConsent(category) || category.basis === "contract" || saysNothing(category),
+      (category) => onConsent(category) || onContract(category) || saysNothing(category),
     ),
     ...(decided.length === 0
       ? []

@@ -119,16 +119,17 @@ What is sensitive (article 5(II)) follows from what the category
 | `legal-obligation` | II(a) | An obligation of Brazilian law |
 | `public-policy` | II(b) | The public administration alone |
 | `research-body` | II(c) | A study by a research body |
-| `legal-claims` | II(d) | Exercising rights, those of a contract included |
+| `legal-claims` | II(d) | Exercising rights in judicial, administrative or arbitral proceedings |
+| `contract-rights` | II(d) | Exercising rights under a contract with the person |
 | `vital-interests` | II(e) | |
 | `health-care` | II(f) | Health professionals, health services and health authorities alone |
 | `authentication-fraud-prevention` | II(g) | Identifying the person in an electronic system |
 
 - **The condition takes the place of the basis.** `lgpd` reads no `basis` beside it: in an app under it
   alone, or given to `lgpd` by its name, one is refused. One given alone is the other laws'.
-- **No condition names a contract with the person but `legal-claims`**, for exercising the rights it
-  gives. It [keeps the category past a forgetting](#what-a-forgetting-keeps), so give it only to what
-  those rights need, and `explicit-consent` to the rest.
+- **One letter of the law, two words.** `legal-claims` [keeps the category past a
+  forgetting](#what-a-forgetting-keeps) and `contract-rights` does not: what a claim needs after it goes
+  in a category of its own.
 - **It is asked for what this law calls sensitive.** For a category of `biometric-not-identifying`, no
   other law asks for one: `special: { lgpd: { condition: "explicit-consent" } }`.
 - **Criminal data has no rules of its own**, so there is no `criminal`: it has a basis, as ordinary
@@ -280,7 +281,7 @@ bounda personal-data inventory --law lgpd
 | `disclosure-information` | 18(VII) | All | Always |
 | `withdraw-consent` | 18(IX) | Those on consent | When it reaches one |
 | `objection` | 18, §2 | Those not on consent | When it reaches one |
-| `electronic-copy` | 19, §3 | Those on consent or `contract` | When it reaches one |
+| `electronic-copy` | 19, §3 | Those on consent, `contract` or `contract-rights` | When it reaches one |
 | `decision-review` | 20 | Those of a [decision](#automated-decisions) | When it reaches one |
 | `complaint` | 18, §1, to the ANPD | All | Always |
 | `complaint-to-consumer-body` | 18, §8 | All | Always |

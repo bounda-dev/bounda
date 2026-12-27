@@ -108,6 +108,7 @@ describe("what the LGPD says of a category", () => {
       ["public-policy", "11(II)(b)", ["health"]],
       ["research-body", "11(II)(c)", ["health"]],
       ["legal-claims", "11(II)(d)", ["health"]],
+      ["contract-rights", "11(II)(d)", ["health"]],
       ["vital-interests", "11(II)(e)", ["health"]],
       ["health-care", "11(II)(f)", ["health"]],
       ["authentication-fraud-prevention", "11(II)(g)", ["health"]],
@@ -187,7 +188,14 @@ describe("the rights under the LGPD", () => {
 
   it("reach each what the law gives them over", () => {
     expect(
-      rightsOver(["default", "sold", "basis-consent", "special-explicit-consent", "trial"]),
+      rightsOver([
+        "default",
+        "sold",
+        "basis-consent",
+        "special-explicit-consent",
+        "special-legal-claims",
+        "special-contract-rights",
+      ]),
     ).toEqual([
       { right: "confirmation", article: "18(I)", categories: null },
       { right: "access", article: "18(II)", categories: null },
@@ -205,11 +213,21 @@ describe("the rights under the LGPD", () => {
         article: "18(IX)",
         categories: ["basis-consent", "special-explicit-consent"],
       },
-      { right: "objection", article: "18, §2", categories: ["default", "sold", "trial"] },
+      {
+        right: "objection",
+        article: "18, §2",
+        categories: ["default", "sold", "special-legal-claims", "special-contract-rights"],
+      },
       {
         right: "electronic-copy",
         article: "19, §3",
-        categories: ["default", "sold", "basis-consent", "special-explicit-consent"],
+        categories: [
+          "default",
+          "sold",
+          "basis-consent",
+          "special-explicit-consent",
+          "special-contract-rights",
+        ],
       },
       { right: "decision-review", article: "20", categories: ["sold", "face"] },
       { right: "complaint", article: "18, §1", categories: null },
@@ -241,7 +259,7 @@ describe("a declaration under the LGPD", () => {
   });
 
   it("asks sensitive data for a condition, and takes no basis beside it", () => {
-    const refused = `${AT} holds "health", sensitive personal data (article 5(II)), and must name in special: { condition } the condition of article 11 it processes them on, one of "explicit-consent", "legal-obligation", "public-policy", "research-body", "legal-claims", "vital-interests", "health-care", "authentication-fraud-prevention"`;
+    const refused = `${AT} holds "health", sensitive personal data (article 5(II)), and must name in special: { condition } the condition of article 11 it processes them on, one of "explicit-consent", "legal-obligation", "public-policy", "research-body", "legal-claims", "contract-rights", "vital-interests", "health-care", "authentication-fraud-prevention"`;
     for (const special of [undefined, "health-care", { condition: "public-health" }]) {
       expect(refusal({ holds: ["health"], special })).toBe(refused);
     }

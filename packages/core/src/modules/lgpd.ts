@@ -46,7 +46,8 @@ export const LGPD_BASES: readonly LgpdBasis[] = [
  * What allows processing sensitive personal data under the LGPD, as its article 11 names it, in
  * place of a basis of article 7: the person's `explicit-consent`, specific and set apart from the
  * rest (I); or, without it, a `legal-obligation` of Brazilian law (II)(a), a `public-policy` the
- * public administration carries out (b), a study by a `research-body` (c), `legal-claims` (d),
+ * public administration carries out (b), a study by a `research-body` (c), exercising rights in
+ * proceedings, `legal-claims`, or under a contract with the person, `contract-rights` (d),
  * `vital-interests` (e), `health-care`, by health professionals, health services or a health
  * authority alone (f), or `authentication-fraud-prevention`, when identifying the person in an
  * electronic system (g).
@@ -57,6 +58,7 @@ export type LgpdCondition =
   | "public-policy"
   | "research-body"
   | "legal-claims"
+  | "contract-rights"
   | "vital-interests"
   | "health-care"
   | "authentication-fraud-prevention";
@@ -70,6 +72,7 @@ export const LGPD_CONDITIONS: readonly LgpdCondition[] = [
   "public-policy",
   "research-body",
   "legal-claims",
+  "contract-rights",
   "vital-interests",
   "health-care",
   "authentication-fraud-prevention",
