@@ -239,6 +239,38 @@ describe("personal data crypto", () => {
     expect(await unseal({ key, sealed, ...at })).toBe("ana");
   });
 
+  it("authenticates a value with its place, person, category and redaction, and those it was in before if any", async () => {
+    const key = await createDisposableKey();
+    // What a value stored was sealed with: said any other way, it no longer opens.
+    const opensWith = async (
+      { $personal: { iv, data } }: Awaited<ReturnType<typeof seal>>,
+      bound: readonly unknown[],
+    ): Promise<unknown> => {
+      const bytes = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+      const opened = await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: bytes(iv),
+          additionalData: new TextEncoder().encode(JSON.stringify(bound)),
+        },
+        key.cryptoKey,
+        bytes(data),
+      );
+      return JSON.parse(new TextDecoder().decode(opened));
+    };
+    const args = { key, place, person: "c-1", category: "contact", value: "ana" };
+    expect(await opensWith(await seal(args), [place, "c-1", "contact", false])).toBe("ana");
+    expect(
+      await opensWith(await seal({ ...args, redacted: true, sealedIn: ["cards", "contact"] }), [
+        place,
+        "c-1",
+        "contact",
+        true,
+        ["cards"],
+      ]),
+    ).toBe("ana");
+  });
+
   it("opens a value of an id a database cuts at its first NUL, or whose lone surrogate it replaces", async () => {
     const key = await createDisposableKey();
     for (const [written, read] of [
@@ -288,6 +320,7 @@ describe("personal data crypto", () => {
     expect(isSealed({ $personal: { ...envelope, before: ["cards"] } })).toBe(true);
     expect(isSealed({ $personal: { ...envelope, before: "cards" } })).toBe(false);
     expect(isSealed({ $personal: { ...envelope, before: [1] } })).toBe(false);
+    expect(isSealed({ $personal: { ...envelope, before: ["cards", 1] } })).toBe(false);
     expect(isSealed({ $personal: { ...envelope, before: null } })).toBe(false);
     expect(isSealed({ $personal: { ...envelope, category: null } })).toBe(false);
     expect(isSealed({ $personal: envelope, more: 1 })).toBe(false);
