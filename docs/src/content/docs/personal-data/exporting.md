@@ -38,10 +38,21 @@ Only what is marked comes out, and that is the limit to know:
 - **What a port sent out** is at the mailing provider or the search index, which `recipients` names.
 - **An event stored before its type marked its fields** is found once the
   [backfill](/personal-data/marking-later/) has sealed it.
+- **What they did as an actor**, as an employee who edits customers' records: the export finds the events
+  about them, not those whose [`actor`](/concepts/ids-causation-and-correlation/#who-acts) they are.
+- **The access log's records** that name them, which are [in your
+  sink](/personal-data/access-log/#records-that-name-a-person), not in the store.
 - **Text that may quote someone else** is [held back](#someone-elses-data).
 
 An app that owes a person more than their marked fields takes this export and adds what it knows from
 its ports.
+
+For someone who acts in the app, add what they did:
+
+- [`app.events.read`](/guides/reading-the-stream/) hands out every event with its `metadata.actor`. Keep
+  those that are theirs, and of each only its type and its time. The rest is about the people they worked
+  on: their ids are in the clear, and so is every field left unmarked.
+- The access log says what they opened, by its `actor`.
 
 ## The laws it is asked under
 

@@ -40,6 +40,26 @@ export const payload = ({ z, personal, person, notPersonal }: Event.PayloadArgs)
 
 An event names at most one person.
 
+## Whose id it is
+
+A person is an id, and nothing else. Their keys, their export, their restrictions and their forgetting
+all go by it, whichever aggregate or field it came from. Two rules follow.
+
+**One id, one person, across the whole app.** A `customer` whose id is `42` and a `driver` whose id is
+`42` are the same person to Bounda: exporting one hands over the data of both, and forgetting one
+erases both. That is what you want when they are one person, as a customer and their loyalty account
+are. When they are not, their ids must differ:
+
+- give each a random id, such as a UUID;
+- or put the kind in it, `customer-42` and `driver-42`, when the numbers come from a table of their
+  own.
+
+Nothing refuses a shared id, since the runtime cannot tell which of the two you meant.
+
+**The id says nothing about them.** It is not sealed, and it [outlives their
+forgetting](/reference/limitations/#a-persons-id-after-a-forgetting). Never use an email address, a
+phone number, a name or a national id number.
+
 ## Fields that hold no personal data
 
 A field nobody marks may be personal data nobody looked at, so a field that holds none says so

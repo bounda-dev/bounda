@@ -112,9 +112,37 @@ event names nobody, goes once the subscriber got past it, or the app stopped run
 than [`runtime.subscriberFailures.retention`](/reference/configuration/runtime/#subscriberfailuresretention), 30
 days by default.
 
-Nor does it reach the `actor` in the metadata of events, who acted on them (see
+Nor does it reach the person's id itself, which [stays where it
+was](/reference/limitations/#a-persons-id-after-a-forgetting), or the [records of the access
+log](/personal-data/access-log/#records-that-name-a-person) that name them. Nor does it reach the `actor` in the metadata of events, who acted on them (see
 [Who acts](/concepts/ids-causation-and-correlation/#who-acts)): it is an id, as a person's id is,
 so bind clients with the id of a user or a service, never their name or email.
+
+## After a withdrawn consent
+
+Forgetting a category erases what it held. It does not stop you from filling it again. The next event
+that carries a field of that category gives the person a fresh key, and the value reads as any other:
+Bounda cannot tell a new consent from an import of last month's list.
+
+So record the withdrawal as an event of your own, and have the commands that write the category look
+at it:
+
+```ts
+// app/domain/customer/commands/subscribe-to-newsletter.ts
+export const rejections = () => ({
+  ConsentWithdrawn: "The customer withdrew their consent and has not given it again",
+});
+
+export const handler = ({ command, state, events, reject }: Command.HandlerArgs) => {
+  if (state.newsletter === "withdrawn" && !command.payload.consentGiven) {
+    return reject("ConsentWithdrawn");
+  }
+  return [events.newsletterSubscribed({ email: command.payload.email })];
+};
+```
+
+The same goes for an [objection](#after-an-objection), to direct marketing above all. The event that
+records either needs no personal data, so it survives the forgetting.
 
 ## After an objection
 

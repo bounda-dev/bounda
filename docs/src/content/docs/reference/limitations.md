@@ -20,6 +20,13 @@ discovers it the hard way. Each has its reason, and what to do meanwhile when th
 | [A key copy of another lineage](#a-key-copy-of-another-lineage) | It stays until `--despite-lost-keys` |
 | [A store of your own defined anew for each tenant](#a-store-of-your-own-defined-anew-for-each-tenant) | Without `storeId` it counts as many |
 | [A database someone else writes to](#a-database-someone-else-writes-to) | They cannot read what is sealed, but can change what is not and bring back someone forgotten |
+| [Persons who share an id](#persons-who-share-an-id) | They are one person: exported, restricted and forgotten together |
+| [A person's id after a forgetting](#a-persons-id-after-a-forgetting) | It stays, so it must say nothing about them |
+| [A retention of each record](#a-retention-of-each-record) | It counts from the person's last activity, not from each record's date |
+| [A choice of what counts as activity](#a-choice-of-what-counts-as-activity) | Every event that names the person does |
+| [A hold for a claim of your own](#a-hold-for-a-claim-of-your-own) | The retention forgets what you need for it |
+| [What a person did as an actor](#what-a-person-did-as-an-actor) | Their export does not hold it, nor the access log's records |
+| [A withdrawal that is remembered](#a-withdrawal-that-is-remembered) | A forgotten category fills again at the next write |
 | [What the access log does not see](#the-access-log) | Reads that go around the app's client |
 | [What the host log does not see](#the-host-log) | Refusals made before Bounda |
 | [What a restriction does not cover](#restricted-rows) | Fields in the clear read directly, and SQL that skips its check |
@@ -204,6 +211,65 @@ restored, is not detected as such. This is what whoever makes one gets without t
 
 So keep write access to the database to the app and to who operates it. A signature over the whole
 history, which would tell such a change, is not there yet.
+
+## Persons and their data
+
+### Persons who share an id
+
+A person is an id, whichever aggregate or field it came from. A `customer` 42 and a `driver` 42 share
+their keys: exporting one hands over the data of both, and forgetting one erases both. Nothing refuses
+it, since two aggregates of one person are meant to share it. **Give each person an id no other person
+of the app has.** See [whose id it is](/personal-data/marking/#whose-id-it-is).
+
+### A person's id after a forgetting
+
+A forgetting destroys what the id leads to, not the id. It stays in:
+
+- the events that name the person, and their stream `bounda:<personId>`;
+- the rows of `bounda_persons`, and the forget ledger's entries until they are pruned;
+- the read models that keep it in a column of their own;
+- the app's logs, its spans and the [access log's records](/personal-data/access-log/#records-that-name-a-person),
+  for as long as you keep them.
+
+A provider that a port gave only the id [is not recorded as a
+recipient](/personal-data/recipients/#what-was-disclosed), so it is not told of the forgetting either.
+
+**Use an id that says nothing**, such as a UUID. With an email address as the id there is no forgetting.
+When a provider keeps something under the id, tell it from a policy on `PersonalDataForgotten`.
+
+### A retention of each record
+
+A [retention](/personal-data/retention/#each-category-for-its-own-time) counts from the person's last
+activity, and a category has one key per person. So an old invoice lasts as long as its customer keeps
+coming back, past the term the law asked for. **Keep what expires on [a date of its
+own](/personal-data/retention/#data-that-expires-on-a-date-of-its-own) behind a port.**
+
+### A choice of what counts as activity
+
+Every event that names the person starts their retention again, a monthly statement or an edit by your
+staff included, so someone dormant may never expire. An event whose type marks no field does not, even
+their own login. **To choose the events yourself, [forget from a
+process](/personal-data/retention/#what-counts-as-activity).**
+
+### A hold for a claim of your own
+
+The retention forgets someone's data when it ends, though you need it for a legal claim against them.
+Only a restriction holds it, and that is the person's right, not yours. **Choose a retention that covers
+the time to claim, and [copy what an open claim
+needs](/personal-data/retention/#data-you-need-for-a-claim-of-your-own).**
+
+### What a person did as an actor
+
+The [export](/personal-data/exporting/#what-it-leaves-out) holds the events about the person. It leaves
+out those they caused, where they are the `actor`, and the access log's records that name them. **For
+someone who works in the app, add both by hand.**
+
+### A withdrawal that is remembered
+
+`forget(person, { categories })` erases a category, and the next event that carries one of its fields
+seals it under a new key. An old list imported again brings back what the person withdrew. **[Record the
+withdrawal](/personal-data/forgetting/#after-a-withdrawn-consent) as an event, and check it before you
+write.**
 
 ## The access log
 

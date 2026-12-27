@@ -103,7 +103,10 @@ What the runtime keeps of its own work, and of the forgetting itself, goes too:
 
 **What stays yours**
 
-- Choosing each retention.
+- Choosing each retention. It counts from [any event that names the
+  person](/personal-data/retention/#what-counts-as-activity), whoever caused it.
+- Data that must go [on a date of its own](/personal-data/retention/#data-that-expires-on-a-date-of-its-own),
+  as an invoice whose legal term is over while its customer stays. A category does not age each record.
 - Accepting a shorter one promptly. A declaration edited to keep less destroys nothing until you
   [accept it](/personal-data/changing-the-declaration/), so until then the data is kept for the
   longer one.
@@ -195,6 +198,8 @@ Consent can be shown, is asked for clearly, and is withdrawn as easily as it is 
   [actor](/concepts/ids-causation-and-correlation/#who-acts) like any other.
 - The form and its wording, 7(2).
 - Making withdrawal as easy as giving, 7(3).
+- Not filling the category again. A forgetting [does not remember the
+  withdrawal](/personal-data/forgetting/#after-a-withdrawn-consent), so record it as an event of your own.
 
 ## A child's consent (article 8)
 

@@ -148,3 +148,8 @@ Bounda cannot see two things, so read them yourself before you hand an export ov
 It leaves out what Bounda does not know of: a field left unmarked, a read model without a field
 marked `.person()`, and whatever a port sent out. An app that owes the person more adds it from its
 ports.
+
+It also leaves out what they did as an [actor](/concepts/ids-causation-and-correlation/#who-acts), as an
+employee does, and the access log's records that name them. [What it leaves
+out](/personal-data/exporting/#what-it-leaves-out) says where to find both. And two persons who [share an
+id](/personal-data/marking/#whose-id-it-is) come out as one, so no two may.

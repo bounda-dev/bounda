@@ -223,6 +223,8 @@ The person objects to some processing, and you stop it.
   21(6) holds.
 - The derogations a Member State's law makes under 89(2) and (3).
 - Telling the person of these rights, at the first communication at the latest, 21(4).
+- Remembering the objection. After the forgetting, a new write of the category [is taken as any
+  other](/personal-data/forgetting/#after-a-withdrawn-consent).
 - Objecting by automated means in an information society service, 21(5).
 
 ## Automated decisions (article 22)

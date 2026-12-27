@@ -236,6 +236,25 @@ inside the hook and keep the record somewhere else.
 The hook runs once the call has read and before it settles, or as the call is refused. For an export it
 also runs before the header goes out.
 
+## Records that name a person
+
+A record names, in `persons` and `actor`, people by their id. It is in your sink, outside the store, so
+nothing Bounda does to a person reaches it:
+
+| What | What it does not do |
+| --- | --- |
+| [`forget`](/personal-data/forgetting/) | Remove their id from the records already written |
+| [`exportPersonalData`](/personal-data/exporting/) | Hand over the records that name them |
+
+What to do in the sink:
+
+- **Give it a retention of its own**, as long as you need to account for who opened what.
+- **Search it by id** when a person asks who has seen their data, and weigh what to say of the `actor`,
+  who is someone too. A record names `MAX_ACCESS_PERSONS` people at most, so one whose `personCount` is
+  higher, or that is `unattributed`, may be about them without naming them.
+- **Use [ids that say nothing](/personal-data/marking/#whose-id-it-is)**. Once the person is forgotten,
+  the id in a record leads to no value of theirs in the store.
+
 ## What is not recorded
 
 The log sees what Bounda hands out through a client.
