@@ -949,7 +949,7 @@ describe("resealing a value past its days when its field moved", () => {
         ({ ended, own }) => ({ ended, own }),
       );
     const reseal = batchesOver(stopping, testWrapping(), { due: async () => true });
-    return { storage, reseal, noted, told };
+    return { storage, stopping, reseal, noted, told };
   };
 
   const holders = [
@@ -995,6 +995,29 @@ describe("resealing a value past its days when its field moved", () => {
       );
     },
   );
+
+  it("notes nothing on its key of an event the store left as another had written it", async () => {
+    const { storage, stopping, noted } = await overdue(true);
+    const leaving: Storage = {
+      ...stopping,
+      transact: (work) =>
+        stopping.transact((transaction) =>
+          work({
+            ...transaction,
+            eventStore: {
+              ...transaction.eventStore,
+              reseal: async (resealed) => resealed.map(({ position }) => position),
+            },
+          }),
+        ),
+    };
+    const reseal = batchesOver(leaving, testWrapping(), { due: async () => true });
+    expect(await reseal.events(await all(storage), true, NO_STORED_MARKS)).toMatchObject({
+      resealed: 0,
+      left: 1,
+    });
+    expect(await noted()).toBeUndefined();
+  });
 
   it.each(holders)(
     "notes and tells nothing of $holder, which stays as it was, when that transaction fails",
@@ -1955,6 +1978,17 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
             schemaVersion: 2,
             upcasts: [(payload: { mail?: string }) => ({ email: payload.mail })],
           },
+          ContactMerged: {
+            personal: { person: "customerId", fields: ["email", "name"], categories: {} },
+            schemaVersion: 2,
+            upcasts: [
+              ({ customerId, mail }: { customerId: string; mail: unknown }) => ({
+                customerId,
+                email: typeof mail === "object" && mail !== null ? "kept" : null,
+                name: "Ana",
+              }),
+            ],
+          },
           ContactNoted: {
             personal: { person: "customerId", fields: ["note"], categories: {} },
             schemaVersion: 2,
@@ -2025,6 +2059,28 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       });
     }
   };
+
+  it("says which fields it seals for good where the upcasts do not tell what a redaction reached gives", async () => {
+    const storage = await newStorage();
+    const stored = await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    const mail = await seal({
+      key: await openedKey(stored),
+      place: ["event", "contact-c-1-1", "ContactMerged", "contact", "c-1", "mail"],
+      person: "c-1",
+      category: "default",
+      redacted: true,
+      value: "ada@example.com",
+    });
+    await appendAll(storage, {
+      ...event("contact", "c-1", 1, "ContactMerged", { customerId: "c-1", mail }),
+      person: "c-1",
+    });
+    warnings.length = 0;
+    await reseal(storage).events(await all(storage), true, NO_STORED_MARKS);
+    expect(warnings).toEqual([
+      [expect.stringContaining("sealed for good"), { eventId: "contact-c-1-1", fields: ["email"] }],
+    ]);
+  });
 
   it("writes an event of an older shape in its current one only when told to, sealed, or as it is when it names nobody", async () => {
     const storage = await newStorage();
@@ -2825,5 +2881,54 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
       person: "c-1",
       statePerson: "i-1",
     });
+  });
+});
+
+describe("sealing where the database a copy was taken from had the values", () => {
+  it("seals a command and a letter stored in an older shape as they are stored", async () => {
+    const { storage, reseal } = await setup(false);
+    const stored = {
+      aggregateType: "customer",
+      aggregateId: "c-1",
+      attempts: 1,
+      schemaVersion: 1,
+    };
+    await storage.scheduler.schedule({
+      ...stored,
+      dedupeKey: "a",
+      command: { type: "ContactCustomer", aggregateId: "c-1", payload: { email: "ada" } },
+      executeAt: new Date("2026-02-01T00:00:00.000Z"),
+      scheduledAt: new Date("2026-02-01T00:00:00.000Z"),
+      context: { correlationId: "c", causationId: "c", depth: 0 },
+    });
+    await storage.deadLetterStore.add({
+      ...stored,
+      id: "l-1",
+      kind: "scheduled",
+      handler: "ContactCustomer",
+      eventId: "b",
+      eventType: "ContactCustomer",
+      payload: { email: "ada" },
+      person: null,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "boom",
+      firstFailedAt: "2026-02-01T00:00:00.000Z",
+      lastFailedAt: "2026-02-01T00:00:00.000Z",
+    });
+    const marked = () => "default";
+    expect(await reseal.commands(await storage.scheduler.list(), false, marked)).toMatchObject({
+      resealed: 1,
+    });
+    expect(
+      await reseal.letters(await storage.deadLetterStore.list(), 0, NO_STORED_MARKS, false, marked),
+    ).toMatchObject({ resealed: 1 });
+  });
+
+  it("writes down nothing sealed for good when it sealed none so", async () => {
+    const { storage, reseal, append } = await setup(false);
+    await append(event("customer", "c-1", 1, "CustomerRegistered", { email: "ada" }));
+    await reseal.events(await all(storage), true, NO_STORED_MARKS);
+    expect(await storage.checkpointStore.list()).toEqual([]);
   });
 });
