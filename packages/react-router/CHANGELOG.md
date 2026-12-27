@@ -1,5 +1,166 @@
 # @bounda-dev/react-router
 
+## 0.8.0
+
+### Minor Changes
+
+- 154cf60: **An app says which privacy laws it is under, and what each law says of its data is told apart from what the app declares.** `bounda.personal-data.ts` exports `laws`, as `["gdpr"]`. What the exports, the record of processing, `recipientsOf` and `status` tell of a law, a basis, a right, an exemption, a transfer, is now in `laws.gdpr` of the thing it is said of.
+  
+  What to change in an app:
+  
+  1. Add `export const laws = ["gdpr"] satisfies PersonalData.Laws;` to `bounda.personal-data.ts`, then run `bounda generate`. Without it the file does not compile and the app does not start. An app without that file is under the GDPR and changes nothing.
+  2. Where code reads what Bounda tells, read it from its new place:
+  
+  | Of | Before | Now |
+  | --- | --- | --- |
+  | a person's export, and its stream's header | `rights` | `laws.gdpr.rights` |
+  | a category, in the exports and the record | `basis`, `special`, `criminal`, `erasureExemptions` | `laws.gdpr`, under the same names |
+  | an automated decision | `ground` | `laws.gdpr.ground` |
+  | a recipient, in `recipientsOf`, the exports, the record and `status` | `kind`, `transfer` | `laws.gdpr.kind`, `laws.gdpr.transfer` |
+  | a category of a recipient | `basis` | `laws.gdpr.basis` |
+  | a store kept in another jurisdiction, in the exports | `transfers`, each with its safeguard | `stores`, each with its `laws.gdpr.transfer` |
+  | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
+  | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
+  
+  3. A `PersonalDataAccess` written by hand for an export, as a test of `onPersonalDataAccess` may have, takes the laws it was asked under: add `laws: ["gdpr"]` to its `detail`.
+  4. `PersonRecipient`, what `recipientsOf` and the exports list, is now a union told apart by `status`: `DisclosedPersonRecipient` or `UndisclosedPersonRecipient`. Code that reads one goes on as it was. `interface Mine extends PersonRecipient` becomes `type Mine = PersonRecipient & { … }`, and one written by hand as `presumed` or `declared` has `null` dates and says what each law says in `laws`.
+  
+  - `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for the laws they name; each finding says in `askedBy` which laws it matters to.
+  - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
+  - New types: `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws`, `LawStatements` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest), with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.
+- f7cdd5e: **Each tenant under the laws of its own country.** `runtime.personalData.laws` says which of the laws `bounda.personal-data.ts` declares a tenant is under: a list, or a function of the tenant, the same on Node and on Cloudflare. Without it, every tenant is under all of them.
+  
+  ```ts
+  const LAWS: Record<string, TenantLaws> = { "acme-es": ["gdpr"], "acme-br": ["lgpd"] };
+  
+  export default defineConfig({
+    storage,
+    runtime: { personalData: { laws: ({ tenant }) => LAWS[tenant] } },
+  });
+  ```
+  
+  - The laws of a tenant decide what a forgetting keeps of its data, which laws an export can be asked under, what its exports, its record of processing, `recipientsOf` and `app.status()` say, and which places a store needs a safeguard for. A law the app does not declare, an empty list and a law named twice do not compile, nor start.
+  - `await app.getLaws()`, on every client, says which laws the tenant is under: `app.exportPersonalData(id, { laws: await app.getLaws() })`.
+  - The declaration is still checked against every law of the app.
+  - Taking a law from a tenant, or giving it one, waits as any change of the declaration does: nothing is destroyed until you accept it, with `bounda personal-data changes --tenant`.
+  - Every command with `--tenant` or `--all-tenants` acts under each tenant's laws. `bounda personal-data inventory --tenant` prints the tenant's record, and `personalDataInventory` takes a `tenant`; without one, the record is the whole app's.
+  - On Cloudflare every tenant shares one configuration, so its key wrapper and its read models on other adapters are judged under every law of the app.
+  - An erasure exemption that keeps nothing for a tenant, since another of its laws erases the category, is stated neither in its exports nor in its record, which reports it as `void-exemption`.
+  
+  In an app under two laws or more, what each law says is optional in the types where no law was asked for, in `app.status()`, `recipientsOf`, a tenant's export and the record of processing, because a tenant may not be under it: write `laws.gdpr?.basis` there. An export asked under a law has it.
+  
+  See [laws per tenant](https://docs.bounda.dev/personal-data/laws-per-tenant/).
+- 6c934fe: **Editing how you keep personal data destroys nothing until you accept it.** A shorter retention, an erasure exemption dropped or a field moved to a category kept for less applied at once to everyone, so a typo in `bounda.personal-data.ts` destroyed data for good at the next pass of the worker. Now each database keeps the declaration it accepted. While the code declares something else, data goes only when both let it: in the retention, in a `forget`, and in what a restore forgets again.
+  
+  ```bash
+  bounda personal-data changes          # what waits, and how many persons' data accepting it destroys
+  bounda personal-data changes --apply  # accept it
+  ```
+  
+  **If you relied on a shorter retention applying as it was deployed, run the second one after the deploy**, once the new code runs on every instance. What keeps data for as long or longer needs nothing.
+  
+  - `app.personalDataChanges()`, `app.previewPersonalDataChanges()` and `app.acceptPersonalDataChanges()` do the same from code, on every client, a Worker's included. The preview also counts whom each recipient would be told of, and who is restricted, whose data goes once the restriction is lifted. Each database accepts on its own: `--tenant` and `--all-tenants` go through tenants, which `listTenants` lists for code of your own.
+  - `runtime.personalData.retention` waits like the retention of a category. `bounda status` shows what waits, and the access log records who accepted it.
+  - `forgetTenant` refuses while a category that left `legal-obligation` waits, as it does before the change, unless `despiteLegalObligations` says otherwise.
+  - The `keptUntil` and `restrictedUntil` of an export say when the runtime forgets the data, under both declarations.
+  
+  **Moving a field to another category no longer loses what the law keeps.** After such a deploy, a value stays sealed in the old category until the worker gets to it. Forgetting the old category meanwhile destroyed it, though the new one keeps it; and what an earlier forgetting had kept was lost by the move itself. Now:
+  
+  - A value goes by the category its field is in, whether or not the worker got to it, also when an upcast renamed the field in the same deploy, and in scheduled commands and dead letters too.
+  - What a forgetting had kept stays kept, and what was in force stays in force.
+  - A value already past its retention in the old category ends there, instead of starting the new one's.
+  - `redact` refuses, with a `ValidationError` that names the move, a field of an older event that would take along one whose move waits. Accept the move, or redact both.
+  - The worker no longer writes the same dead letter again without end, when it holds a value of a person forgotten before its field was marked and the field has moved since.
+  
+  An adapter of your own gives `Storage` and its transactions an `acceptedDeclaration` store, which `acceptedDeclarationStoreContract` checks, and its `personalKeys` a `keep`, which stores a key as one a forgetting already kept. See [changing the declaration](https://docs.bounda.dev/personal-data/changing-the-declaration/).
+- 7b231e3: **Each implementation of a port says who receives the personal data the port sends.** A port declared its recipient itself, so an app with an in-memory mailer and two providers named the same one whichever it ran: the record of processing and the export said Mailchimp while the data went to Brevo, or nowhere. The port now says what it sends and each implementation who receives it, or `null` when nothing leaves the app through it. Choosing another implementation in `bounda.config.ts` changes the recipient with it.
+  
+  What to change in an app, for each port that exports `recipient`:
+  
+  1. In the port's module, `recipient` becomes `export const sendsPersonalData = { categories: [...] } satisfies Port.SendsPersonalData`, with `formerly` if it had one. The six handlers stay as they are.
+  2. In every file of `infrastructure/<port>/`, add `export const recipient = { name, kind, country, safeguard } satisfies Port.Recipient`, with `import type { Port } from "../../+types/<port>"`, or `export const recipient = null`.
+  3. Run `bounda generate`, which names each file that lacks one.
+  4. In tests, a double is nobody's recipient: `standInFor("mailchimp", double)`, from `@bounda-dev/core/testing`, makes it stand in for an implementation where a test checks what was disclosed.
+  
+  **After a change of provider, the earlier one is still told.** Once an app moved from Mailchimp to Brevo, a forgetting, a restriction or a redaction was told through Brevo alone. Now each event names every implementation the person's data went through, and the port's handler receives that one, built the first time a notice needs it. Keep an implementation's file, and the credentials its `create` reads, until `bounda status` shows no person's data went through it and no failed notice; without the file, what its recipient should be told of waits as a dead letter.
+  
+  - `recipientsOf`, the exports, the forget ledger's entries, the counts of forgotten persons and the `recipients` of the runtime's events gain `implementation`, the name of its file. What went through an earlier one stays listed as its own.
+  - An implementation's file can be renamed: `recipient.formerly: ["mailchimp"]` lists the names it had, as `sendsPersonalData.formerly` lists the port's.
+  - Only the recipient of the implementation chosen when a port is first declared is presumed to hold what the store held before. One chosen later is told of what it is sent.
+  - The record of processing lists the recipient of every implementation, with `implementation` and `chosen`, and `bounda personal-data inventory` prints those the configuration does not choose apart.
+  - `app.status().recipients`, `bounda status`, `bounda recipients` and the preview of `bounda personal-data changes` list one entry per implementation, with who receives what it sends under `declared.recipient`, `null` for nobody, and `declared.chosen`.
+  - The access log's `disclosure` and `recipientNotice`, a dead letter of kind `recipient`, its `--handler` and the `bounda.recipient` span name the implementation too: `customer.mailer.mailchimp`.
+  - A test gives a port doubles for several implementations as a list, the first the one the app sends through: `mailer: [standInFor("brevo", brevo), standInFor("mailchimp", mailchimp)]`. A test app never builds one it was not given: telling it is a dead letter that says which `standInFor` to pass.
+  - The export is in version 4, the tenant's export in version 12, which is the one `readTenantExport` reads, and the record in version 4.
+  
+  In a database you keep, the tables of recipients, of disclosures and of counts of forgotten persons start again empty, since what they held cannot say which implementation it went through, and so go the forget ledger's entries of disclosures written before; a ledger of your own removes them itself. The first start then tells the recipient of the implementation it chooses again, `presumed` and under a new `idempotencyKey`, of every forgetting, restriction, lift and redaction the store holds, those it was told of before included: make that start with the implementation that received the data chosen. A custom `Storage` implements `RecipientStore` by port and implementation, and a tenant key store keeps the new shape of `pendingRecipients`.
+- 8233084: **An app under two privacy laws or more says what differs between them, and Bounda keeps to all of them at once.** Name them in `laws`, as `["gdpr", "lgpd"]`. An app under one law writes each value alone, and needs none of this.
+  
+  ```ts
+  invoices: {
+    basis: { gdpr: "legal-obligation", otherwise: "contract" },
+    retention: "6y",
+    purposes: ["Keep the invoices tax law requires"],
+    holds: ["identifiers", "purchases"],
+    sources: ["data-subject"],
+  },
+  ```
+  
+  - **A value alone, or one per law.** A category's `basis`, `special`, `criminal` and `erasureExemption`, a decision's `ground`, and the `kind` and `safeguard` of a recipient or a store can be given under each law's name, with `otherwise` for those not named. What rests on a rule or a contract of one law, such as `legal-obligation`, an exemption or a safeguard, is always given under its name. The types and the start refuse the rest, and say what to write.
+  - **Forgetting.** What one law requires kept is kept. Anything else outlives a forgetting only when every law lets it. A category one law requires kept while another has it end is refused: declare two.
+  - **Adding a law** can end what the app kept past a forgetting. That waits until you accept it, as any change that destroys data.
+  - **Exports.** `exportPersonalData`, `streamPersonalData`, `personalDataExportResponse` and `expectRestricted` take `laws`, required under two laws or more: `app.exportPersonalData(id, { laws: ["lgpd"] })`. The document says nothing of a law not asked. So does `bounda personal-data export --law lgpd`.
+  - **On the command line,** `bounda personal-data inventory` prints one whole record per law, and `bounda status` and `bounda recipients` say what each law says of a recipient. `--law` picks some.
+  - **Where a store is kept** is judged under every law of the app, and a refusal names the law: `readModels.search, under gdpr, keeps its data in "us" without a safeguard`.
+  
+  See [the laws the app is under](https://docs.bounda.dev/personal-data/categories/#the-laws-the-app-is-under).
+
+### Patch Changes
+
+- 6d1cbc6: **The docs inside `@bounda-dev/core` are small pages under six sections, each about one thing.** `docs/README.md` is their index. The links in new projects, and in the warning of an `app/entry.server.tsx` without `handleError`, point to the new pages.
+  
+  - **New:** a whole host on Node's own `http`, in `docs/guides/serving-requests.md`; every command, configuration key, error code and kind of file, each under its own heading, in `docs/reference/`; and the GDPR, article by article, in `docs/reference/gdpr/`.
+  - **Limits that were not said,** in `docs/reference/limitations.md`, each with what to do about it: persons who share an id are one person, the id outlives a forgetting, a retention does not age each record, any event that names a person starts their retention again, it does not know of a legal claim of yours, an export leaves out what the person did as an actor, a forgotten category does not remember that a consent was withdrawn, and what someone who writes to the database around the app can do.
+  - **Corrected** where they promised what the code does not do, about ports, events, the getting started project and the onboarding example.
+- 27db942: **Whoever writes an adapter, or calls Bounda's functions on a configuration, says which privacy laws judge where its data is kept.** Those laws, and no longer the GDPR alone, say whether keeping a store somewhere is a transfer and what it rests on. An app that only declares its stores changes nothing.
+  
+  - **Breaking:** `checkPlacement`, in `@bounda-dev/core/adapter`, takes `laws`, required: the names of the laws the app is under. Add `laws: ["gdpr"]` to keep what it refused. An empty list is refused.
+  - **Breaking:** an adapter definition's `check` is handed those names as its second argument, `check(config, laws)`: one that calls `checkPlacement` passes them on.
+  - `AppDataLocationOptions`, in `@bounda-dev/core/adapter`, is `DataLocationOptions` for the laws of the project. An adapter of your own takes it to serve an app under several laws; under the GDPR alone, one typed with `DataLocationOptions` compiles as before.
+  - `migrateTables`, `withEncryptedFiles`, `rewrapTenantKeys`, `listTenantsUnderPreviousMaster`, `listTenantsWithKeyCopies`, `listForgetLedgerTenants`, `inspectTenantKeys`, `listTenants` and `removeStaleTenantKeys` take `laws`, optional, and judge under the GDPR alone without it. `withEncryptedFiles` also takes the project's `registry`, as `removeStaleTenantKeys` did, and both read the laws there.
+  - `privacyLawsOf`, in `@bounda-dev/core`, gives those names from a registry; `loadPrivacyLaws`, in `@bounda-dev/core/node`, from the project's `bounda.personal-data.ts`.
+  - On Cloudflare, `boundaNamespace`, `tenantStub` and `createWorker` take `laws`, optional. `createWorker`, and `createBounda` from `@bounda-dev/react-router/cloudflare`, read them from their `registry` when they are given one.
+  - A `bounda.personal-data.ts` without a valid `laws` stops every command that reads it: `bounda migrate`, `bounda rekey`, `bounda restore`, `bounda forgotten`, and those of `bounda tenant-key` and `bounda forget-ledger`.
+- Updated dependencies [925847e]
+- Updated dependencies [ec02d53]
+- Updated dependencies [fe9f5fb]
+- Updated dependencies [8d7f732]
+- Updated dependencies [62eaab0]
+- Updated dependencies [154cf60]
+- Updated dependencies [6d1cbc6]
+- Updated dependencies [1ebe4d4]
+- Updated dependencies [87e59e4]
+- Updated dependencies [8101b5a]
+- Updated dependencies [9e16196]
+- Updated dependencies [d0c103e]
+- Updated dependencies [f7cdd5e]
+- Updated dependencies [e05f01c]
+- Updated dependencies [b26bd92]
+- Updated dependencies [6c934fe]
+- Updated dependencies [27db942]
+- Updated dependencies [7b231e3]
+- Updated dependencies [ee0391c]
+- Updated dependencies [e4a2700]
+- Updated dependencies [7e4157a]
+- Updated dependencies [ea0222b]
+- Updated dependencies [5d4513a]
+- Updated dependencies [d3d557b]
+- Updated dependencies [1f289b5]
+- Updated dependencies [8233084]
+  - @bounda-dev/core@0.8.0
+  - @bounda-dev/cli@0.8.0
+  - @bounda-dev/cloudflare@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes
