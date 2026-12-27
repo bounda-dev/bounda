@@ -1,4 +1,5 @@
 import type { LawVocabularies, PrivacyLaw } from "./law.ts";
+import type { PersonalDataKind } from "./personal-data-kind.ts";
 import type { CountryCode, EeaCountry, NoSafeguard } from "./recipient.ts";
 
 /**
@@ -142,6 +143,41 @@ export type Having<
     ? Having<More, Field>
     : [Law, ...Having<More, Field>]
   : [];
+
+// The kinds of data the laws of `Law` ask a category's `special` for.
+export type SpecialKindTo<Law extends PrivacyLaw> = Law extends unknown
+  ? LawVocabularies[Law] extends {
+      readonly specialKinds: infer Kind extends PersonalDataKind;
+    }
+    ? Kind
+    : never
+  : never;
+
+type SpecialTo<Law extends PrivacyLaw, Kind> = Law extends unknown
+  ? [Extract<Kind, SpecialKindTo<Law>>] extends [never]
+    ? never
+    : Law
+  : never;
+
+// The laws of `Laws` that ask a category that holds `Kind` for its `special`.
+export type AskingSpecial<Laws extends readonly PrivacyLaw[], Kind> = Among<
+  Laws,
+  SpecialTo<Having<Laws, "special">[number], Kind>
+>;
+
+// The laws among `Law` whose condition stands in for a category's basis.
+export type ConditionForBasis<Law extends PrivacyLaw> = Law extends unknown
+  ? LawVocabularies[Law] extends { readonly conditionForBasis: true }
+    ? Law
+    : never
+  : never;
+
+// The laws of `Laws` that ask a category for its `basis` where those of `OnSpecial` ask for its
+// `special`.
+export type AskingBasis<Laws extends readonly PrivacyLaw[], OnSpecial extends PrivacyLaw> = Among<
+  Having<Laws, "basis">,
+  Exclude<Laws[number], ConditionForBasis<OnSpecial>>
+>;
 
 // The laws among `Law` that let a declaration leave the field out.
 type Excusing<Law extends PrivacyLaw, Field extends AskedField> = Law extends unknown
@@ -480,7 +516,7 @@ export type PerLaw<Laws extends readonly PrivacyLaw[], Field extends AskedField>
     : never;
 
 // The same, where the laws of `Has` alone answer for the field.
-type AnsweredBy<
+export type AnsweredBy<
   Laws extends readonly PrivacyLaw[],
   Has extends readonly PrivacyLaw[],
   Field extends AskedField,

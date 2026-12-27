@@ -9,7 +9,9 @@ const REPO = join(import.meta.dirname, "../../../..");
 const module = (file: string) => join(import.meta.dirname, file).replaceAll("\\", "/");
 
 // Laws Bounda does not admit: two that let a declaration leave out a category's basis and a
-// decision's ground, and one that has no notion of either.
+// decision's ground, one that has no notion of either, one that asks for a condition on more
+// kinds of data than the GDPR and for no basis beside it, which it keeps and ends a category by, and
+// one that does so on kinds of its own.
 const LAWS = `
 import type {} from "@bounda-dev/core";
 import type {} from "@bounda-dev/core/law";
@@ -27,6 +29,26 @@ declare module "@bounda-dev/core/law" {
       readonly optional: "basis" | "ground";
     };
     readonly silent: { readonly kind: "processor" };
+    readonly narrow: {
+      readonly basis: "consent" | "contract";
+      readonly special: { readonly condition: "explicit-consent" };
+      readonly specialKinds: "health" | "neural";
+      readonly conditionForBasis: true;
+    };
+    readonly own: {
+      readonly basis: "consent" | "contract" | "legal-obligation";
+      readonly special: {
+        readonly condition: "explicit-consent" | "legal-claims" | "legal-obligation";
+      };
+      readonly specialKinds:
+        | LawVocabularies["gdpr"]["specialKinds"]
+        | "biometric-not-identifying";
+      readonly conditionForBasis: true;
+      readonly norms: {
+        readonly basis: "legal-obligation";
+        readonly special: { readonly condition: "legal-obligation" };
+      };
+    };
   }
 }
 declare module "@bounda-dev/core" {
@@ -40,6 +62,20 @@ declare module "@bounda-dev/core" {
     };
     readonly loose: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
     readonly silent: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+    readonly narrow: { readonly requires: false; readonly ends: never; readonly weighs: false; readonly keeps: false };
+    readonly own: {
+      readonly requires: Category extends
+        | { readonly basis: "legal-obligation" }
+        | { readonly special: { readonly condition: "legal-obligation" } }
+        ? true
+        : false;
+      readonly ends: Category extends { readonly special: { readonly condition: infer Condition } }
+        ? Condition extends "explicit-consent" ? "it is on explicit-consent" : never
+        : Category extends { readonly basis: "consent" } ? "it is on consent" : never;
+      // Of a category that gives the law no basis, so that a test sees what it is given.
+      readonly weighs: Category extends { readonly basis: {} } ? false : true;
+      readonly keeps: false;
+    };
   }
 }
 `;
@@ -59,6 +95,14 @@ const GIVEN = {
   shared: `{ basis: "contract", ${SAID} }`,
   left: `{ ${SAID} }`,
 };
+
+const HOLDING = (kinds: string): string =>
+  SAID.replace('holds: ["identifiers"]', `holds: [${kinds}]`);
+const HEALTH = HOLDING('"health"');
+const AGE = HOLDING('"biometric-not-identifying"');
+const RECORDS = HOLDING('"criminal-records"');
+const EACH_CONDITION =
+  'special: { gdpr: { condition: "made-public" }, own: { condition: "legal-claims" } }';
 
 // A declaration for each list of laws, each category and decision on a line of its own.
 const PROJECTS: Readonly<Record<string, Project>> = {
@@ -109,6 +153,60 @@ const PROJECTS: Readonly<Record<string, Project>> = {
     laws: ["silent"],
     categories: { shared: GIVEN.left },
     decisions: { groundless: `{ ${DECIDED} }` },
+  },
+  conditions: {
+    laws: ["gdpr", "own"],
+    categories: {
+      shared: GIVEN.shared,
+      ordinaryRule: `{ basis: { gdpr: "legal-obligation" }, ${SAID} }`,
+      health: `{ basis: "contract", ${EACH_CONDITION}, ${HEALTH} }`,
+      healthOnRule: `{ basis: { gdpr: "legal-obligation" }, ${EACH_CONDITION}, ${HEALTH} }`,
+      healthOnWordOfOne: `{ basis: "vital-interests", ${EACH_CONDITION}, ${HEALTH} }`,
+      healthBasisNamed: `{ basis: { gdpr: "contract", own: "contract" }, ${EACH_CONDITION}, ${HEALTH} }`,
+      healthBasisRest: `{ basis: { gdpr: "contract", otherwise: "contract" }, ${EACH_CONDITION}, ${HEALTH} }`,
+      healthBaseless: `{ ${EACH_CONDITION}, ${HEALTH} }`,
+      healthUnanswered: `{ basis: "contract", special: { own: { condition: "legal-claims" } }, ${HEALTH} }`,
+      healthOwnUnanswered: `{ basis: "contract", special: { gdpr: { condition: "made-public" } }, ${HEALTH} }`,
+      age: `{ basis: "contract", special: { own: { condition: "legal-claims" } }, ${AGE} }`,
+      ageAlone: `{ basis: "contract", special: { condition: "legal-claims" }, ${AGE} }`,
+      ageOnRule: `{ basis: "contract", special: { own: { condition: "legal-obligation" } }, ${AGE} }`,
+      ageUnconditioned: `{ basis: "contract", ${AGE} }`,
+      ageAndHealth: `{ basis: "contract", ${EACH_CONDITION}, ${HOLDING('"biometric-not-identifying", "health"')} }`,
+      records: `{ basis: "contract", criminal: { gdpr: { authority: "law" } }, ${RECORDS} }`,
+      recordsUnauthorised: `{ basis: "contract", ${RECORDS} }`,
+      recordsAndAge: `{ basis: "contract", criminal: { gdpr: { authority: "law" } }, special: { own: { condition: "legal-claims" } }, ${HOLDING('"criminal-records", "biometric-not-identifying"')} }`,
+    },
+    decisions: {},
+  },
+  conditionAlone: {
+    laws: ["own"],
+    categories: {
+      shared: GIVEN.shared,
+      left: GIVEN.left,
+      health: `{ special: { condition: "legal-obligation" }, ${HEALTH} }`,
+      healthOnBasis: `{ basis: "contract", special: { condition: "legal-claims" }, ${HEALTH} }`,
+      healthUnconditioned: `{ ${HEALTH} }`,
+      records: `{ basis: "contract", ${RECORDS} }`,
+    },
+    decisions: {},
+  },
+  conditionOfThree: {
+    laws: ["gdpr", "lax", "own"],
+    categories: {
+      rest: `{ basis: { gdpr: "legal-obligation", otherwise: "contract" }, ${EACH_CONDITION}, ${HEALTH} }`,
+      unnamed: `{ basis: { gdpr: "legal-obligation" }, ${EACH_CONDITION}, ${HEALTH} }`,
+      ageBaseless: `{ special: { own: { condition: "legal-claims" } }, ${AGE} }`,
+    },
+    decisions: {},
+  },
+  conditionOrNone: {
+    laws: ["lax", "own"],
+    categories: {
+      health: `{ special: { condition: "legal-claims" }, ${HEALTH} }`,
+      healthOnBasis: `{ basis: "contract", special: { condition: "legal-claims" }, ${HEALTH} }`,
+      ordinary: GIVEN.left,
+    },
+    decisions: {},
   },
 };
 
@@ -161,6 +259,84 @@ const CHECKED = {
 
 const WEIGHED = `{ readonly laws: ["gdpr", "lax"]; readonly categories: { unnamed: { basis: { gdpr: "contract" }; ${ORDERS} }; named: { basis: { gdpr: "contract"; lax: "contract" }; ${ORDERS} }; shared: { basis: "contract"; ${ORDERS} } } }`;
 
+// The same of categories that hold what a law asks a condition for.
+const holding = (laws: readonly string[], kinds: string, given: string): string =>
+  `{ readonly laws: ${JSON.stringify(laws)}; readonly categories: { shared: { ${given}; ${HOLDING(kinds).replaceAll(", ", "; ")} } }; readonly automatedDecisions: {} }`;
+const CONDITIONS = ["gdpr", "own"];
+const EACH = EACH_CONDITION.replaceAll(", ", "; ");
+const OWN_CONDITION = 'special: { own: { condition: "legal-claims" } }';
+const NOT_IDENTIFYING = '"biometric-not-identifying"';
+const HELD = {
+  health: holding(CONDITIONS, '"health"', `basis: "contract"; ${EACH}`),
+  age: holding(CONDITIONS, NOT_IDENTIFYING, `basis: "contract"; ${OWN_CONDITION}`),
+  ageAlone: holding(
+    CONDITIONS,
+    NOT_IDENTIFYING,
+    'basis: "contract"; special: { condition: "legal-claims" }',
+  ),
+  underOne: holding(["own"], '"health"', 'special: { condition: "legal-claims" }'),
+  // A basis alone is not read under the law whose condition stands in for it.
+  consentUnread: holding(
+    CONDITIONS,
+    '"health"',
+    'basis: "consent"; special: { gdpr: { condition: "made-public" }; own: { condition: "legal-claims" } }',
+  ),
+  basisNamed: holding(
+    CONDITIONS,
+    '"health"',
+    `basis: { gdpr: "contract"; own: "contract" }; ${EACH}`,
+  ),
+  basisNamedAlone: holding(CONDITIONS, '"health"', `basis: { own: "contract" }; ${EACH}`),
+  basisRest: holding(
+    CONDITIONS,
+    '"health"',
+    `basis: { gdpr: "contract"; otherwise: "contract" }; ${EACH}`,
+  ),
+  basisUnderOne: holding(
+    ["own"],
+    '"health"',
+    'basis: "contract"; special: { condition: "legal-claims" }',
+  ),
+  basisOrdinary: holding(CONDITIONS, '"identifiers"', 'basis: { gdpr: "contract" }'),
+  basisLeft: holding(["own", "narrow"], '"neural"', 'special: { condition: "explicit-consent" }'),
+  basisLeftUnderOne: holding(["own"], '"identifiers"', 'special: { condition: "legal-claims" }'),
+  basisLeftToBoth: holding(
+    ["own", "narrow"],
+    '"health"',
+    'special: { condition: "explicit-consent" }',
+  ),
+  conditionNamed: holding(CONDITIONS, NOT_IDENTIFYING, `basis: "contract"; ${EACH}`),
+  conditionWithout: holding(
+    ["gdpr", "own", "silent"],
+    NOT_IDENTIFYING,
+    'basis: "contract"; special: { own: { condition: "legal-claims" }; silent: { condition: "legal-claims" } }',
+  ),
+  conditionUnanswered: holding(CONDITIONS, '"health"', `basis: "contract"; ${OWN_CONDITION}`),
+  conditionOnRule: holding(
+    CONDITIONS,
+    NOT_IDENTIFYING,
+    'basis: "contract"; special: { condition: "legal-obligation" }',
+  ),
+  requiredByCondition: holding(
+    CONDITIONS,
+    NOT_IDENTIFYING,
+    'basis: "consent"; special: { own: { condition: "legal-obligation" } }',
+  ),
+  endedByCondition: holding(
+    CONDITIONS,
+    NOT_IDENTIFYING,
+    'basis: { gdpr: "legal-obligation" }; special: { own: { condition: "explicit-consent" } }',
+  ),
+} as const;
+const HELD_COMPILING = [
+  "basisLeftToBoth",
+  "health",
+  "age",
+  "ageAlone",
+  "underOne",
+  "consentUnread",
+];
+
 const FILES: Readonly<Record<string, readonly string[]>> = {
   "laws.ts": LAWS.trim().split("\n"),
   ...Object.fromEntries(
@@ -174,6 +350,11 @@ const FILES: Readonly<Record<string, readonly string[]>> = {
       ([name, declaration]) =>
         `export type ${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
     ),
+    ...Object.entries(HELD).map(
+      ([name, declaration]) =>
+        `export type held${name} = Expect<DeclaresPersonalData<${declaration}>>;`,
+    ),
+    `export type heldweighed = Expect<Same<ObjectionPendingCategoriesOf<${HELD.health}>, "shared">>;`,
     `export type weighed = Expect<Same<ObjectionPendingCategoriesOf<${WEIGHED}>, "unnamed">>;`,
   ],
 };
@@ -357,11 +538,150 @@ describe("what .bounda/types.ts says of a field a law lets a declaration leave o
     ]);
     // `weighed` among those that compile: a law left out reads no basis, not another law's.
     const compiling = ["unnamed", "named", "leftUnderOne", "leftUnderTwo", "british"];
-    expect([...refusedIn("checked.ts")].sort()).toEqual(
+    expect(
+      refusedIn("checked.ts")
+        .filter((name) => !name.startsWith("held"))
+        .sort(),
+    ).toEqual(
       Object.keys(CHECKED)
         .filter((name) => !compiling.includes(name))
         .sort(),
     );
     expect(refusedIn("laws.ts")).toEqual([]);
+  });
+});
+
+describe("a category's basis and condition, asked by what it holds, where it is declared", () => {
+  it("asks each law for its condition on its own kinds, and for no basis where that stands in", () => {
+    expect([...refusedIn("conditions.ts")].sort()).toEqual([
+      "ageUnconditioned",
+      "healthBaseless",
+      "healthBasisNamed",
+      "healthBasisRest",
+      "healthOwnUnanswered",
+      "healthUnanswered",
+      "ordinaryRule",
+      "recordsUnauthorised",
+    ]);
+  });
+
+  it("takes no basis where every law reads the condition instead, and one no law needs", () => {
+    expect([...refusedIn("conditionAlone.ts")].sort()).toEqual([
+      "healthOnBasis",
+      "healthUnconditioned",
+      "left",
+    ]);
+    expect(refusedIn("conditionOfThree.ts")).toEqual(["ageBaseless"]);
+    expect(refusedIn("conditionOrNone.ts")).toEqual(["ordinary"]);
+  });
+
+  it("says what is missing, and why there is no basis to give", () => {
+    expect(errors.get("conditions.ts ageUnconditioned")).toEqual([
+      expect.stringMatching(/^Property 'special' is missing in type /),
+    ]);
+    expect(errors.get("conditions.ts recordsUnauthorised")).toEqual([
+      expect.stringMatching(/^Property 'criminal' is missing in type /),
+    ]);
+    expect(errors.get("conditions.ts healthUnanswered")).toEqual([
+      expect.stringMatching(/^Property 'gdpr' is missing in type /),
+    ]);
+    expect(errors.get("conditions.ts healthOwnUnanswered")).toEqual([
+      expect.stringMatching(/^Property 'own' is missing in type /),
+    ]);
+    expect(errors.get("conditions.ts healthBaseless")).toEqual([
+      expect.stringMatching(/^Property 'basis' is missing in type /),
+    ]);
+    expect(errors.get("conditionAlone.ts healthOnBasis")).toEqual([
+      expect.stringContaining("none: the condition in special stands in for it"),
+    ]);
+  });
+});
+
+describe("what .bounda/types.ts says of a basis and a condition asked by what is held", () => {
+  const AT = 'bounda.personal-data.ts: category "shared"';
+
+  it.each([
+    [
+      "a basis under the law that reads its condition instead",
+      "basisNamed",
+      `${AT} gives its basis for own, which reads the condition in special in its place: leave own out`,
+    ],
+    [
+      "such a basis under that law alone",
+      "basisNamedAlone",
+      `${AT} gives its basis for own, which reads the condition in special in its place: leave own out`,
+    ],
+    [
+      "an otherwise that would answer for that law alone",
+      "basisRest",
+      `${AT} gives otherwise for its basis, while it names every law that has one: leave otherwise out`,
+    ],
+    [
+      "a basis in an app under that law alone",
+      "basisUnderOne",
+      `${AT} gives its basis, which no law the app is under reads beside the condition in special: leave basis out`,
+    ],
+    [
+      "a basis that law asks for of ordinary data",
+      "basisOrdinary",
+      `${AT} gives its basis under gdpr and leaves own unanswered: add own, or otherwise for the laws not named`,
+    ],
+    [
+      "a basis left out where only another law's condition stands in for it",
+      "basisLeft",
+      `${AT}, under own, must name its basis`,
+    ],
+    [
+      "a basis left out of ordinary data, under one law",
+      "basisLeftUnderOne",
+      `${AT} must name its basis`,
+    ],
+    [
+      "a condition under a law that asks for none on that kind",
+      "conditionNamed",
+      `${AT} gives its special for gdpr, which asks for none of what it holds: leave gdpr out`,
+    ],
+    [
+      "a condition under a law that has no notion of one",
+      "conditionWithout",
+      `${AT} gives its special for silent, which has no special of its own: leave silent out`,
+    ],
+    [
+      "a law that asks for its condition left unanswered",
+      "conditionUnanswered",
+      `${AT} gives its special under own and leaves gdpr unanswered: add gdpr, or otherwise for the laws not named`,
+    ],
+    [
+      "a condition that rests on a rule of the one law that asks, alone",
+      "conditionOnRule",
+      `${AT} gives its special "legal-obligation" alone, which rests on a rule or a contract of one law and answers for no other: give one per law, { own: { … } }`,
+    ],
+    [
+      "a law that requires by its condition what another ends",
+      "requiredByCondition",
+      `${AT} must be kept under own, while under gdpr it is on consent, which a withdrawal ends: declare two categories`,
+    ],
+    [
+      "a law that ends by its condition what another requires",
+      "endedByCondition",
+      `${AT} must be kept under gdpr, while under own it is on explicit-consent: declare two categories`,
+    ],
+  ])("names %s", (_, name, message) => {
+    expect(errors.get(`checked.ts held${name}`)).toEqual([
+      `Type '${JSON.stringify(message)}' does not satisfy the constraint 'true'.`,
+    ]);
+  });
+
+  it("refuses nothing else, and gives the law no basis it does not read", () => {
+    expect(
+      refusedIn("checked.ts")
+        .filter((name) => name.startsWith("held"))
+        .sort(),
+    ).toEqual(
+      Object.keys(HELD)
+        .filter((name) => !HELD_COMPILING.includes(name))
+        .map((name) => `held${name}`)
+        .sort(),
+    );
   });
 });

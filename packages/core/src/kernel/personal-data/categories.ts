@@ -15,8 +15,9 @@ import {
 } from "../../modules/personal-data.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import type { Registry } from "../../modules/registry.ts";
+import { heldAmong } from "../laws/declaration.ts";
 import { lawsOf } from "../laws/declared.ts";
-import { givenEachLaw } from "../laws/each-law.ts";
+import { type GivenEachLawArgs, givenEachLaw } from "../laws/each-law.ts";
 import type { Law } from "../laws/law.ts";
 import {
   contradiction,
@@ -187,6 +188,33 @@ const processedForOf = (processedFor: unknown, at: string): SpecificPurpose[] =>
 const underLaw = (at: string, law: Law, laws: readonly Law[]): string =>
   laws.length === 1 ? at : `${at}, under ${law.name},`;
 
+interface AskedOfArgs {
+  readonly field: CategoryField;
+  readonly laws: readonly Law[];
+  readonly holds: readonly PersonalDataKind[];
+}
+
+// The laws that ask a category for the field, by what it holds, and what is said of one that does
+// not, as `AskedFault` says it in the types; `undefined` where every law that has the field does.
+// Where none asks for its `special`, each law tells what is wrong with one given.
+const askedOf = ({ field, laws, holds }: AskedOfArgs): GivenEachLawArgs["asked"] => {
+  const having = laws.filter((law) => law.fields.includes(field));
+  const onSpecial = (law: Law): boolean => heldAmong(holds, law.specialKinds).length > 0;
+  if (field === "basis") {
+    const asking = having.filter((law) => !(law.conditionForBasis && onSpecial(law)));
+    return asking.length === having.length
+      ? undefined
+      : { laws: asking, unasked: "reads the condition in special in its place" };
+  }
+  if (field === "special") {
+    const asking = having.filter(onSpecial);
+    return asking.length === 0 || asking.length === having.length
+      ? undefined
+      : { laws: asking, unasked: "asks for none of what it holds" };
+  }
+  return undefined;
+};
+
 const declaredIn = (
   module: PersonalDataModule | undefined,
   laws: readonly Law[],
@@ -243,7 +271,19 @@ const declaredIn = (
           `${at} gives its ${field}, which no law the app is under has: leave ${field} out`,
         );
       }
-      return givenEachLaw({ given: category[field], field, laws, at });
+      const asked = askedOf({ field, laws, holds });
+      if (category[field] !== undefined && asked?.laws.length === 0) {
+        throw new ConfigurationError(
+          `${at} gives its ${field}, which no law the app is under reads beside the condition in special: leave ${field} out`,
+        );
+      }
+      return givenEachLaw({
+        given: category[field],
+        field,
+        laws,
+        at,
+        ...(asked === undefined ? {} : { asked }),
+      });
     };
     const [basis, special, criminal, erasureExemption] = [
       given("basis"),

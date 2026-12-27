@@ -110,6 +110,11 @@ export interface LawReading<Name extends PrivacyLaw, Values, Ground> {
   readonly fields: readonly LawField[];
   // Those of `fields` it lets a declaration leave out.
   readonly optional: readonly OptionalField[];
+  // Of what a category may hold, the kinds it asks the category's `special` for: none where it has
+  // no notion of it.
+  readonly specialKinds: readonly PersonalDataKind[];
+  // Whether that condition stands in for the category's `basis`, which it then asks for none of.
+  readonly conditionForBasis: boolean;
   // Of the words it admits, those that rest on a rule of its own, by the field: under two laws or
   // more, none is another law's too. Every value of `NORM_FIELDS` is one, and is not listed.
   readonly norms: LawNorms;
@@ -182,6 +187,8 @@ export interface Law<Name extends PrivacyLaw = PrivacyLaw> {
   readonly name: Name;
   readonly fields: readonly LawField[];
   readonly optional: readonly OptionalField[];
+  readonly specialKinds: readonly PersonalDataKind[];
+  readonly conditionForBasis: boolean;
   readonly norms: LawNorms;
   readonly claims: readonly string[];
   readonly undeclared: unknown;

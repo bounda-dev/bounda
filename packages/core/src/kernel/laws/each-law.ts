@@ -139,8 +139,12 @@ export const givenEachLaw: GivenEachLawFunction = ({ given, field, laws, at, ask
   const answering = new Map(having.map((law) => [law.name as string, law]));
   const without = names.find((name) => !answering.has(name));
   if (without !== undefined) {
+    // `safeguard` is among no law's `fields`: each has a notion of it by its transfers.
+    const known =
+      field === "safeguard" ||
+      laws.some(({ name, fields }) => name === without && fields.includes(field));
     throw new ConfigurationError(
-      `${at} gives its ${field} for ${without}, which ${asked?.unasked ?? `has no ${field} of its own`}: leave ${without} out`,
+      `${at} gives its ${field} for ${without}, which ${known && asked !== undefined ? asked.unasked : `has no ${field} of its own`}: leave ${without} out`,
     );
   }
   const said = new Map(Object.entries(given));
