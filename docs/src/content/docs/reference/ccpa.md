@@ -119,17 +119,21 @@ two deploys:
    what each category holds.
 2. Then add `ccpa`, and split the category.
 
-A field that only changes category has its old values held back. What the app declares rules, though,
-and these come out in an export under `ccpa`:
+A field that only changes category has its old values held back, and so has a copy of one that the export
+finds in another field. What the app declares rules, though, and these come out in an export under
+`ccpa`:
 
-- The old values of a field you removed, or of an event you retired, in the same deploy that brought this
-  version, since the database had not recorded what its category held.
+- What was in a field you removed, or in an event, a process or a command you retired, in the same deploy
+  that brought this version, since the database had not recorded what its category held.
+- What was in the `default` category, in a field removed or an event, process or command retired: nobody
+  declares what `default` holds, so the database never records it. Move the field to a category that says
+  what it holds, and keep it declared, before you add `ccpa`.
 - A value in a category whose `holds` you edited to say it holds no such number, with the field left
   there.
-- A copy that changes the value, such as a column with the last four digits, in a category that does not
-  say what it is. Mark it in one that does.
-- A copy a command takes from the state into a new event after the category changed, once the original is
-  gone.
+- A copy in a category that does not say what it is, such as an event that repeats the number, or a column
+  with its last four digits. The export looks only for exact copies of a value whose field changed
+  category, and finds none when the original is gone, when its old category was retired, or when the copy
+  was stored first. So mark every copy in a category that says what it holds.
 
 Once the database has recorded it, everything left from a removed field or a retired event of a category
 that ever held such data is held back whole. A tenant's export carries all of these values: it is for

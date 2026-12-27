@@ -22,6 +22,21 @@ describe("createHeldValues", () => {
     expect(["4", 4].map(quoted)).toEqual([false, false]);
   });
 
+  it("finds a document held as JSON text, whole and by its parts, and one inside another", () => {
+    const text = JSON.stringify({ number: "J7654321", issued: { in: "Spain" } });
+    for (const quoted of [holding(text), holding({ scan: text })]) {
+      for (const copy of [text, `Label: ${text}`, "Passport J7654321", { number: "J7654321" }]) {
+        expect(quoted(copy)).toBe(true);
+      }
+      expect(quoted({ copies: [text] })).toBe(true);
+      expect(quoted(JSON.stringify({ number: "K1" }))).toBe(false);
+    }
+    // Its parts say too little to be looked for, and the whole does not.
+    const short = JSON.stringify({ pin: "12" });
+    expect(holding(short)(short)).toBe(true);
+    expect(holding("J7654321")(text)).toBe(true);
+  });
+
   it("finds a short one only where it is all the other says, and never one of a letter or two", () => {
     const quoted = holding("1234", "x7");
     expect(["1234", "x7"].map(quoted)).toEqual([true, false]);
