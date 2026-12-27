@@ -44,6 +44,7 @@ import { createWorker } from "../src/worker.ts";
 import { inWorkerRuntime, LEDGER_IN_OBJECT, ROTATE_IN_WORKER } from "../src/worker-runtime.ts";
 import { quietRegistry } from "./app.ts";
 import { clock } from "./clock.ts";
+import { holdAlarm } from "./hold-alarm.ts";
 import { logs, recordingLogger } from "./logs.ts";
 import { KEPT_FOR_MS, keptConfig, keptWorker } from "./test-worker.ts";
 
@@ -1957,6 +1958,8 @@ describe("a Durable Object whose keys and ledger the keeper holds", () => {
   it("is woken on the Worker's schedule while its tenant's key is under a previous master key", async () => {
     const tenant = `${fresh()}rewrap`;
     const stub = env.KEPT_STORE.get(env.KEPT_STORE.idFromName(tenant));
+    // The schedule arms its alarm for now: held, it is still there to read.
+    await runInDurableObject(stub, (_object, state) => holdAlarm(state.storage));
     await connect<typeof quietRegistry>(stub).commands.placeOrder({
       orderId: "o-1",
       total: 1,

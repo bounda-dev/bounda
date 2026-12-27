@@ -28,6 +28,7 @@ import {
   type slicedRegistry,
 } from "./app.ts";
 import { clock } from "./clock.ts";
+import { holdAlarm } from "./hold-alarm.ts";
 import { logs, recordingLogger } from "./logs.ts";
 import { QuietStore, type WrappedStore } from "./test-worker.ts";
 
@@ -450,10 +451,11 @@ describe("a Bounda Durable Object", () => {
 
   it("forgets with the caller's consistency, and leaves its alarm clear once the read models caught up", async () => {
     const stub = sliced();
+    // Held, so only the alarms the test runs take the object forward.
+    await runInDurableObject(stub, (_object, state) => holdAlarm(state.storage));
     const store = connect<typeof slicedRegistry>(stub);
     await store.commands.placeOrder({ orderId: "o-1", total: 5, customer: "ada" });
     await store.commands.placeOrder({ orderId: "o-2", total: 5, customer: "bo" });
-    // In one event of the object, its alarm cannot run between the forget and the query.
     const seen = await runInDurableObject(stub, async (instance, state) => ({
       forgotten: await instance.forget("ada", "eventual"),
       found: await instance.query("getCustomer", { customer: "ada" }),
@@ -486,9 +488,8 @@ describe("a Bounda Durable Object", () => {
     });
     expect(forgotten.alarm).toBeLessThanOrEqual(Date.now());
     // `customers` marks `.person()`, so it also keeps which of its rows are restricted, through a
-    // subscriber no read-your-writes waits for: three events behind here, at most one event a
-    // subscriber an alarm in this object, each alarm arming the next at once while it lags. The
-    // runtime may run a due alarm on its own as well, so each one leaves it at most that far behind.
+    // subscriber no read-your-writes waits for: three events behind here, and one event an
+    // alarm in this object, each alarm arming the next at once while it lags.
     const restrictions = async () => {
       const found = (await store.getLag()).subscribers.find(
         ({ subscriber }) => subscriber === "restrictions:customers",
@@ -496,14 +497,18 @@ describe("a Bounda Durable Object", () => {
       if (found !== undefined && "unreadable" in found) throw new Error("its checkpoint is unread");
       return found?.lag ?? 0;
     };
-    expect(await restrictions()).toBeLessThanOrEqual(3);
+    expect(await restrictions()).toBe(3);
     for (const behind of [2, 1, 0]) {
-      if ((await restrictions()) > 0) expect(await alarmOf(stub)).toBeLessThanOrEqual(Date.now());
+      const armed = await alarmOf(stub);
+      expect(armed).not.toBeNull();
+      expect(armed).toBeLessThanOrEqual(Date.now());
       await runAlarm(stub);
-      expect(await restrictions()).toBeLessThanOrEqual(behind);
+      expect(await restrictions()).toBe(behind);
     }
     expect((await store.getLag()).maxLag).toBe(0);
-    expect(await settledAlarm(stub)).toBeNull();
+    // The last pass did work, so it arms one more, which finds none.
+    await runAlarm(stub);
+    expect(await alarmOf(stub)).toBeNull();
   });
 
   it("checks a command's signal before calling the object, which cannot receive it", async () => {

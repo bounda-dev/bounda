@@ -17,6 +17,7 @@ import {
   slicedRegistry,
 } from "./app.ts";
 import { clock } from "./clock.ts";
+import { holdAlarm } from "./hold-alarm.ts";
 import { recordingLogger } from "./logs.ts";
 
 // Every object's keys: the master key in the Worker's `BOUNDA_MASTER_KEY`, each tenant's key in
@@ -26,22 +27,12 @@ const keys = {
   tenantKeys: kvTenantKeys({ binding: "TENANT_KEYS" }),
 };
 
-// A keeper whose alarm is armed and read as ever, but fires only when a test calls it. Its tests
-// append entries already due on the wall clock, whose alarm workerd fires as soon as the event loop
-// turns: it would prune them, or wake their tenant's object, beside what the test does.
+// A keeper whose alarm fires only when a test calls it: its tests append entries already due on the
+// wall clock, which it would prune, or wake their tenant's object for, beside what the test does.
 const alarmHeld = (Keeper: BoundaKeeperClass): BoundaKeeperClass =>
   class extends Keeper {
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-      let at: number | null = null;
-      Object.assign(ctx.storage, {
-        setAlarm: async (time: number | Date) => {
-          at = Number(time);
-        },
-        getAlarm: async () => at,
-        deleteAlarm: async () => {
-          at = null;
-        },
-      } satisfies Partial<DurableObjectStorage>);
+      holdAlarm(ctx.storage);
       super(ctx, env);
     }
   };

@@ -7,6 +7,7 @@ import { cloudflare } from "../src/definition.ts";
 import { createKvTenantKeyStore, KV_TENANT_KEYS_ROOT } from "../src/tenant-keys.ts";
 import { createWorker } from "../src/worker.ts";
 import type { quietRegistry } from "./app.ts";
+import { holdAlarm } from "./hold-alarm.ts";
 import worker from "./test-worker.ts";
 
 interface Stored {
@@ -27,10 +28,17 @@ const wrappedUnder = async (tenant: string, wrappedBy: string): Promise<void> =>
   );
 };
 
+// The schedule arms the object's alarm for now: held, it is still there for the test to read.
+const alarmHeld = (stub: ReturnType<typeof env.STORE.get>): Promise<void> =>
+  runInDurableObject(stub as unknown as DurableObjectStub, (_object, state) =>
+    holdAlarm(state.storage),
+  );
+
 describe("a rotation of the master key on Cloudflare", () => {
   it("wakes, on the Worker's schedule, every object whose tenant's key is still under a previous master key", async () => {
     const tenant = "rewrap-asleep";
     const stub = env.STORE.get(env.STORE.idFromName(tenant));
+    await alarmHeld(stub);
     await connect<typeof quietRegistry>(stub).commands.placeOrder({
       orderId: "o-1",
       total: 1,
@@ -59,6 +67,7 @@ describe("a rotation of the master key on Cloudflare", () => {
   it("reaches an object reached through an id without a name, its tenant the id", async () => {
     const id = env.STORE.newUniqueId();
     const stub = env.STORE.get(id);
+    await alarmHeld(stub);
     await connect<typeof quietRegistry>(stub).commands.placeOrder({
       orderId: "o-1",
       total: 1,
@@ -79,6 +88,7 @@ describe("a rotation of the master key on Cloudflare", () => {
   it("wakes the rest when one object fails to, and an object named like an id by its name", async () => {
     const named = "a".repeat(64);
     const stub = env.STORE.get(env.STORE.idFromName(named));
+    await alarmHeld(stub);
     await connect<typeof quietRegistry>(stub).commands.placeOrder({
       orderId: "o-1",
       total: 1,
