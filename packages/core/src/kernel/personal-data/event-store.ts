@@ -24,6 +24,7 @@ import {
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
 import { opensRequested } from "./refusal.ts";
@@ -178,6 +179,22 @@ export const sealedCategoriesIn: SealedCategoriesInFunction = (event) => {
       ),
     ];
   };
+};
+
+export interface MovedInFunction {
+  (event: StoredEvent): readonly MovedValue[];
+}
+
+/**
+ * What `event`, as handed out, reads of fields that moved.
+ */
+export const movedIn: MovedInFunction = (event) => {
+  const sealedIn = sealedCategoriesIn(event);
+  const marks = marked.get(event);
+  return movedAmong(holderOf(event), (field) => [
+    ...sealedIn(field),
+    ...(marks?.fields.includes(field) ? [fieldCategory(marks, field)] : []),
+  ]);
 };
 
 export interface KeysHoldingArgs {
@@ -422,6 +439,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     key: SealingKey,
     touched: Set<string>,
     onKept: (held: KeyedPerson) => void,
+    moved: readonly MovedValue[],
   ): Promise<PendingEvent> => {
     const process = processOfStream(event.aggregateType);
     if (process !== null) return sealedState(event, process, key, touched, onKept);
@@ -447,6 +465,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
         place: places(field).place,
         person,
         category,
+        sealedIn: sealedInOf(moved, person, value),
         value,
       });
     }
@@ -601,7 +620,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     // The store checks, as it writes, that each person still holds the key their data was read or
     // is sealed under and is not restricted: either may have changed since this read the key. The
     // result carries the events as given, since the store holds them sealed.
-    append: async ({ basis, ...args }) => {
+    append: async ({ basis, moved = [], ...args }) => {
       const cache = keyCache<PersonalKey>();
       const persons = new Map<string, KeyedPerson>();
       for (const held of args.persons ?? []) persons.set(keyedPersonId(held), held);
@@ -621,7 +640,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
         persons.set(keyedPersonId(held), held);
       };
       const events = await Promise.all(
-        args.events.map((event) => sealed(event, key, touched, onKept)),
+        args.events.map((event) => sealed(event, key, touched, onKept, moved)),
       );
       // A basis of article 18(2) opens every restriction, so the store has none to check.
       const opens = opensRequested(basis);

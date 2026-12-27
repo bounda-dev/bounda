@@ -52,6 +52,7 @@ import type { AtRestSealer } from "../personal-data/at-rest.ts";
 import { type SealedPayload, sealCommandPayload } from "../personal-data/commands.ts";
 import { createEarlierAnswers, type EarlierAnswers } from "../personal-data/earlier-answers.ts";
 import { hidingRetained } from "../personal-data/event-store.ts";
+import type { MovedValue } from "../personal-data/moved-values.ts";
 import { personOfCommand } from "../personal-data/persons.ts";
 import { refuseRestricted, refuseRestrictedRead } from "../personal-data/refusal.ts";
 import { readReturned } from "../personal-data/returned.ts";
@@ -104,6 +105,11 @@ export interface DispatchArgs {
    * restriction covers them as it covers what the command loads.
    */
   readonly opened?: readonly KeyedPerson[] | undefined;
+  /**
+   * What of that payload sat in fields that moved to another category, which the events the command
+   * writes it into are sealed with.
+   */
+  readonly moved?: readonly MovedValue[] | undefined;
 }
 
 /**
@@ -470,6 +476,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     touches: readonly string[],
     letThrough: Set<string>,
     carried: readonly KeyedPerson[],
+    moved: readonly MovedValue[],
   ): Promise<StoredDispatch | DomainError> => {
     const basis = command.metadata.restrictionBasis;
     const attempts = config.runtime.commands.concurrencyRetries + 1;
@@ -579,6 +586,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
           events,
           persons: [...persons, ...returned],
           touches,
+          moved,
           ...(basis === undefined ? {} : { basis }),
         });
         return storedDispatch(aggregate, command.aggregateId, appended);
@@ -623,6 +631,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       commandId: scheduledId,
       signal: reactionSignal,
       opened = [],
+      moved = [],
     }: DispatchArgs,
     within: UnitStores | undefined,
     rejected: (error: DomainError, rejection: CommandRejection) => Rejected,
@@ -780,6 +789,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         touches,
         letThrough,
         opened,
+        moved,
       );
     const perform = async (): Promise<DispatchResult | DomainError> => {
       await refuseRestricted({ persons: stores.persons, person, basis });

@@ -13,6 +13,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { letterCommandOf, type StoredCommands, upcastCommand } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { movedInCommand } from "../personal-data/command-shapes.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { commandPlaces } from "../personal-data/places.ts";
 import type { PoliciesRuntime } from "../policy/build-policies.ts";
@@ -230,7 +231,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
         ),
       );
     }
-    const { payload, forgotten, opened } = await openCommandPayload({
+    const { payload, forgotten, opened, envelopes } = await openCommandPayload({
       payload: letter.payload,
       places: commandPlaces(stored),
       keys: storage.personalKeys,
@@ -249,6 +250,7 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
         type: of.command.type,
         payload: upcastCommand({ of, stored, payload }),
         opened,
+        moved: movedInCommand({ of, stored, payload, envelopes }),
         context,
         within: unit,
       });

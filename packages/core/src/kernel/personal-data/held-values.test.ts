@@ -22,10 +22,10 @@ describe("createHeldValues", () => {
     expect(["4", 4].map(quoted)).toEqual([false, false]);
   });
 
-  it("finds a short one only where it is all the other says", () => {
+  it("finds a short one only where it is all the other says, and never one of a letter or two", () => {
     const quoted = holding("1234", "x7");
-    expect(["1234", "x7"].map(quoted)).toEqual([true, true]);
-    expect(["1234 Main Street", "x7 turbo"].map(quoted)).toEqual([false, false]);
+    expect(["1234", "x7"].map(quoted)).toEqual([true, false]);
+    expect(quoted("1234 Main Street")).toBe(false);
   });
 
   it("finds a number wherever it is kept as text, and nothing in the person's id or while it holds none", () => {

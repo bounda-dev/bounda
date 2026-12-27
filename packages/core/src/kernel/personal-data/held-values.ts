@@ -1,7 +1,7 @@
 import { leavesIn, MIN_SUBSTRING_LENGTH, needlesOf } from "../shared/value-search.ts";
 
-// Under this length a part of a value says too little to tell whose it is: a month, or a letter.
-const MIN_PART_LENGTH = 3;
+// Under this length a value says too little to tell whose it is: a month, or a country's code.
+const MIN_LENGTH = 3;
 
 export interface HeldValues {
   // Those of a person's values an export holds back.
@@ -21,12 +21,9 @@ export const createHeldValues: CreateHeldValuesFunction = (personId) => {
   const whole = new Set<string>();
   return {
     add: (values) => {
-      for (const value of values) {
-        const single = typeof value !== "object";
-        for (const { lower } of needlesOf({ values: [value], personId })) {
-          if (lower.length >= MIN_SUBSTRING_LENGTH) within.add(lower);
-          else if (single || lower.length >= MIN_PART_LENGTH) whole.add(lower);
-        }
+      for (const { lower } of needlesOf({ values, personId })) {
+        if (lower.length >= MIN_SUBSTRING_LENGTH) within.add(lower);
+        else if (lower.length >= MIN_LENGTH) whole.add(lower);
       }
     },
     quotedBy: (value) =>

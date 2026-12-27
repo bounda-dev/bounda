@@ -34,8 +34,16 @@ const NEVER = "never-disclosed";
 type Category = "cards" | "contact" | "both" | undefined;
 
 // What a deploy makes of the card: its field as it was, under another name by an upcast, read into
-// a text with the name or into the name itself, or its event, its command and its process retired, or the whole aggregate.
-type Shape = "same" | "renamed" | "joined" | "folded" | "unread" | "retired" | "aggregateRetired";
+// a text with the name or into the name itself, dropped with nothing said, or its event, its command and its process retired, or the whole aggregate.
+type Shape =
+  | "same"
+  | "renamed"
+  | "joined"
+  | "folded"
+  | "dropped"
+  | "unread"
+  | "retired"
+  | "aggregateRetired";
 
 interface Deploy {
   readonly card?: Category;
@@ -43,9 +51,15 @@ interface Deploy {
   // The kinds a category `both` holds, retired once nothing is marked in it; it is not declared
   // without them.
   readonly both?: readonly PersonalDataKind[];
+  // Whether `both` stays in use once the card leaves it.
+  readonly live?: boolean;
+  // Whether `cards` is kept for less than the rest, so that a move to it waits for an operator.
+  readonly shorter?: boolean;
   // Whether the app no longer declares `cards`.
   readonly dropped?: boolean;
   readonly laws?: readonly Law[];
+  // Whether charging a card adds it instead of failing.
+  readonly charges?: boolean;
   // How a read model keeps the card.
   readonly column?: "sealed" | "clear" | "key";
   // The category the read model marks it in, that of the event when left out.
@@ -59,14 +73,22 @@ const said = {
   sources: ["data-subject"],
 };
 
-const declared = ({ card, both, dropped = false }: Deploy) => ({
+const declared = ({ card, both, live, shorter, dropped = false }: Deploy) => ({
   automatedDecisions: {},
   categories: {
     contact: { ...said, holds: ["identifiers"] },
-    ...(dropped ? {} : { cards: { ...said, holds: ["bank-or-card-numbers"] } }),
+    ...(dropped
+      ? {}
+      : {
+          cards: {
+            ...said,
+            ...(shorter ? { retention: "1y" } : {}),
+            holds: ["bank-or-card-numbers"],
+          },
+        }),
     ...(both === undefined
       ? {}
-      : { both: { ...said, holds: both, ...(card === "both" ? {} : { retired: true }) } }),
+      : { both: { ...said, holds: both, ...(card === "both" || live ? {} : { retired: true }) } }),
   },
 });
 
@@ -104,8 +126,14 @@ const registryOf = (deploy: Deploy): Registry => {
   const reshaped = field !== "card";
   const marks = ({ z, personal }: EventPayloadArgs) => ({
     name: personal(z.string(), { category: "contact" as never }),
-    [field]:
-      card === undefined ? personal(z.string()) : personal(z.string(), { category: card as never }),
+    ...(shape === "dropped"
+      ? {}
+      : {
+          [field]:
+            card === undefined
+              ? personal(z.string())
+              : personal(z.string(), { category: card as never }),
+        }),
   });
   const command = (handler: Handler, over: object = {}) => ({
     module: {
@@ -143,7 +171,11 @@ const registryOf = (deploy: Deploy): Registry => {
               }),
               // Fails for good, quoting what it was given.
               chargeCard: command(
-                ({ command: { payload } }) => {
+                ({ command: { payload }, events }) => {
+                  if (deploy.charges) {
+                    const { customerId: _, ...given } = payload;
+                    return [events.cardAdded?.(given)];
+                  }
                   throw new Error(`cannot charge ${payload[field]}`);
                 },
                 reshaped || shape === "unread" ? { upcasts } : {},
@@ -222,7 +254,7 @@ const registryOf = (deploy: Deploy): Registry => {
                   }) => {
                     await table.upsert({
                       customerId: event.aggregateId,
-                      number: event.payload[field],
+                      number: event.payload[field] ?? "none",
                       name: event.payload.name,
                     });
                   },
@@ -554,6 +586,51 @@ describe.each(adapters)(
       }
     });
 
+    it("holds back what a command scheduled before its field moved out writes once it runs", async () => {
+      const database = adapter();
+      const first = await start(database, card);
+      await first.send("addCard", given({}), { delay: "3d" });
+      await first.stop();
+      const { app } = await start(database, { card: "contact" }, 4);
+      await app.runUntilIdle();
+      const exported = await app.exportPersonalData("ada");
+      expect(exported.scheduledCommands).toEqual([]);
+      expect(cardAdded(exported)).toMatchObject({
+        data: { name: NAME, card: null },
+        withheld: [{ field: "card", reason: NEVER }],
+      });
+      expect(JSON.stringify(exported)).not.toContain(CARD);
+    });
+
+    it("holds back what a command given up on before its field moved out writes once retried", async () => {
+      const database = adapter();
+      const first = await start(database, card);
+      await giveUp(first, {});
+      await first.stop();
+      const { app } = await start(database, { card: "contact", charges: true }, 1);
+      for (const { id } of await app.deadLetters.list()) await app.deadLetters.retry(id);
+      await app.runUntilIdle();
+      expect(cardAdded(await app.exportPersonalData("ada"))).toMatchObject({
+        data: { card: null },
+        withheld: [{ field: "card", reason: NEVER }],
+      });
+    });
+
+    it("holds back in a row what its event gave it before an upcast folded the moved field in", async () => {
+      const database = adapter();
+      const first = await start(database, card);
+      await fill(first, {});
+      await first.stop();
+      const moved = await start(database, { card: "contact" }, 1);
+      await moved.app.runUntilIdle();
+      await moved.stop();
+      const { app } = await start(database, { card: "contact", shape: "folded" }, 2);
+      await app.runUntilIdle();
+      const { readModels } = await app.exportPersonalData("ada");
+      expect(readModels.cards).toHaveLength(1);
+      expect(JSON.stringify(readModels)).not.toContain(CARD);
+    });
+
     it("hands out what the app says is in a category that is disclosed, whatever it is alike", async () => {
       const deploy = { ...card, copied: "contact" } as const;
       const exported = await exportedAfter(adapter(), deploy, deploy);
@@ -595,6 +672,72 @@ describe.each(adapters)(
       );
       expect(cardAdded(exported)).toMatchObject({ data: { card: null, name: NAME } });
       expect(JSON.stringify(exported)).not.toContain(CARD);
+    });
+
+    describe("that an app takes on as it splits a category that mixes the kind with another", () => {
+      const mixing = {
+        card: "both",
+        both: ["identifiers", "bank-or-card-numbers"],
+        laws: [gdpr],
+      } as const;
+      const split = { card: "cards", both: ["identifiers"], live: true, shorter: true } as const;
+      const filled = async () => {
+        const database = adapter();
+        const first = await start(database, mixing);
+        await fill(first, mixing);
+        await giveUp(first, mixing);
+        await first.stop();
+        return database;
+      };
+
+      it("holds back what was in it, before the move is accepted and after, a read model rebuilt or not", async () => {
+        const database = await filled();
+        const none = async ({ app }: Started) => {
+          const exported = await app.exportPersonalData("ada");
+          expect(cardAdded(exported)).toMatchObject({ data: { card: null, name: NAME } });
+          expect(lifecycle(exported)).not.toHaveLength(0);
+          expect(exported.scheduledCommands).toHaveLength(1);
+          expect(exported.deadLetters).toHaveLength(1);
+          expect(exported.readModels.cards).toHaveLength(1);
+          expect(JSON.stringify(exported)).not.toContain(CARD);
+        };
+        const rebuild = () =>
+          rebuildReadModel({
+            registry: registryOf(split),
+            config: { storage: database, runtime: runtimeOf(database) },
+            name: "cards",
+          });
+        const waiting = await start(database, split, 0.2);
+        await none(waiting);
+        await waiting.app.runUntilIdle();
+        await none(waiting);
+        expect(await waiting.app.personalDataChanges()).not.toEqual([]);
+        await waiting.stop();
+        await rebuild();
+        const rebuilt = await start(database, split, 0.3);
+        await none(rebuilt);
+        await rebuilt.app.acceptPersonalDataChanges();
+        await none(rebuilt);
+        await rebuilt.app.runUntilIdle();
+        await none(rebuilt);
+        await rebuilt.stop();
+        await rebuild();
+        await none(await start(database, split, 0.4));
+      });
+
+      it.each(["retired", "dropped"] as const)(
+        "holds back what was in it of a field %s, which nothing says the kind of any more",
+        async (shape) => {
+          const database = await filled();
+          const { app } = await start(database, { ...split, shape }, 0.2);
+          await app.runUntilIdle();
+          const exported = await app.exportPersonalData("ada");
+          expect(cardAdded(exported)).toMatchObject({ data: { name: NAME } });
+          expect(JSON.stringify(exported)).not.toContain(CARD);
+          const opened = await app.exportPersonalData("ada", { includeWithheld: true });
+          expect(JSON.stringify(opened)).toContain(CARD);
+        },
+      );
     });
 
     it.each(["clear", "key"] as const)("holds back a column a row keeps %s", async (column) => {

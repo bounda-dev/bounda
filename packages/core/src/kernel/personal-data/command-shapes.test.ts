@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
-import { commandAsHeld, commandCategoriesOf } from "./command-shapes.ts";
+import { commandAsHeld, commandCategoriesOf, movedInCommand } from "./command-shapes.ts";
 
 const marks = { person: null, fields: ["email"], categories: {} };
 
@@ -261,6 +261,16 @@ describe("commandCategoriesOf", () => {
     expect([of("email"), of("card"), of("other")]).toEqual([["contact", "news"], ["cards"], []]);
   });
 
+  it("counts it in those its value was sealed in before too", () => {
+    const of = counted(
+      commandOf([], named),
+      1,
+      { email: "a" },
+      { email: { ...contact, before: ["cards"] } as typeof contact },
+    );
+    expect(of("email")).toEqual(["contact", "cards", "news"]);
+  });
+
   it("counts a field several stored ones feed in the category of each", () => {
     const joining = commandOf(
       [({ mail, number }: { mail: string; number: string }) => ({ email: `${mail} ${number}` })],
@@ -294,5 +304,35 @@ describe("commandCategoriesOf", () => {
   it("counts a field of a command the code removed in the category it was sealed in alone", () => {
     const of = counted(undefined, 1, { email: "a" }, { email: contact });
     expect([of("email"), of("card")]).toEqual([["contact"], []]);
+  });
+});
+
+describe("movedInCommand", () => {
+  const of = commandOf([], {
+    person: null,
+    fields: ["email", "card"],
+    categories: { email: "contact", card: "contact" },
+  });
+
+  it("tells what a command holds of a field that moved, and nothing of one that did not", () => {
+    expect(
+      movedInCommand({
+        of,
+        stored: stored(1),
+        payload: { email: "ada@example.com", card: "4111", note: "x" },
+        envelopes: { email: contact, card: { ...contact, category: "cards" } },
+      }),
+    ).toEqual([{ value: "4111", sealedIn: ["cards", "contact"] }]);
+  });
+
+  it("reads nothing where nothing came sealed", () => {
+    const unread = commandOf([
+      () => {
+        throw new Error("not to be asked");
+      },
+    ]);
+    expect(
+      movedInCommand({ of: unread, stored: stored(1), payload: { email: "a" }, envelopes: {} }),
+    ).toEqual([]);
   });
 });

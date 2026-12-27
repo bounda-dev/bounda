@@ -41,6 +41,11 @@ export interface AppendArgs {
    * checks no restriction it opens; a store ignores it.
    */
   readonly basis?: RestrictionBasis;
+  /**
+   * What the command read of fields that moved to another category, each with those it was sealed
+   * in, for the runtime's own event store, which seals the events; a store ignores it.
+   */
+  readonly moved?: readonly { readonly value: unknown; readonly sealedIn: readonly string[] }[];
 }
 
 export interface AppendResult {

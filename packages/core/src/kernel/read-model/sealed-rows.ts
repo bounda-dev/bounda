@@ -19,6 +19,8 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
+import { movedIn } from "../personal-data/event-store.ts";
+import { sealedInOf } from "../personal-data/moved-values.ts";
 import { rowPlaces } from "../personal-data/places.ts";
 import { type FieldPlaces, unlessElsewhere } from "../personal-data/sealed-place.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
@@ -251,6 +253,7 @@ export const sealedValues: SealedValuesFunction = async ({
       place: places(field.field).place,
       person: person ?? "",
       category: field.category,
+      sealedIn: person === null || event === null ? [] : sealedInOf(movedIn(event), person, value),
       value: isBlank(value) ? null : value,
     });
     stored[field.field] = JSON.stringify(envelope);

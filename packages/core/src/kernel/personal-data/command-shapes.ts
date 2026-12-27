@@ -4,6 +4,7 @@ import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts
 import { isRecord } from "../shared/merge-fields.ts";
 import { type EnvelopedField, type Envelopes, everSealedIn } from "./event-store.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type MovedValue, movedAmong } from "./moved-values.ts";
 import { fedFrom, type OlderShape, olderShapeThrough } from "./older-shapes.ts";
 
 export interface OlderCommandShapeOfArgs {
@@ -173,4 +174,15 @@ export const commandCategoriesOf: CommandCategoriesOfFunction = ({ of, envelopes
       ]),
     ];
   };
+};
+
+export interface MovedInCommandFunction {
+  (args: Omit<CommandAsHeldArgs, "person">): readonly MovedValue[];
+}
+
+// What a stored command about to run holds of fields that moved, in the shape its handler reads.
+export const movedInCommand: MovedInCommandFunction = (args) => {
+  if (Object.keys(args.envelopes).length === 0) return [];
+  const held = commandAsHeld(args);
+  return movedAmong(held.payload, commandCategoriesOf({ ...args, held }));
 };

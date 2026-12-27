@@ -2,8 +2,9 @@ import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { heldFingerprint, type PersonalKey } from "../personal-data/crypto.ts";
-import { openedFieldsOf, sealedCategoriesIn } from "../personal-data/event-store.ts";
+import { movedIn, openedFieldsOf, sealedCategoriesIn } from "../personal-data/event-store.ts";
 import { coverOf } from "../personal-data/forgettings.ts";
+import { sealedInOf } from "../personal-data/moved-values.ts";
 import { lifecycleStateOf, type SealedUnder } from "../personal-data/process-state.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { sealingKeySource } from "../read-model/sealing.ts";
@@ -44,10 +45,15 @@ const readsIn = (event: StoredEvent | null, person: string): readonly FieldRead[
 
 // What a field was ever sealed in, left as the step found it: writing it again would seal it in the
 // field's category alone.
-const leftSealedIn = (carrier: StoredEvent | null, field: string, text: string) =>
-  carrier !== null && sameValueText(lifecycleStateOf(carrier.payload)?.[field]) === text
-    ? { sealedIn: sealedCategoriesIn(carrier)(field) }
-    : {};
+const leftSealedIn = (
+  carrier: StoredEvent | null,
+  field: string,
+  value: unknown,
+): readonly string[] =>
+  carrier !== null &&
+  sameValueText(lifecycleStateOf(carrier.payload)?.[field]) === sameValueText(value)
+    ? sealedCategoriesIn(carrier)(field)
+    : [];
 
 export interface StateKeysArgs {
   readonly state: object;
@@ -132,7 +138,12 @@ export const stateKeys: StateKeysFunction = ({ state, keys, eventStore, inForce,
   };
   return async (person, category, field) => {
     const under = await underKey(person, category, field);
-    const text = sameValueText((state as Readonly<Record<string, unknown>>)[field]);
-    return under === null ? null : { ...under, ...leftSealedIn(carrier, field, text) };
+    if (under === null) return null;
+    const value = (state as Readonly<Record<string, unknown>>)[field];
+    const moved = [carrier, event].flatMap((read) => (read === null ? [] : movedIn(read)));
+    return {
+      ...under,
+      sealedIn: [...leftSealedIn(carrier, field, value), ...sealedInOf(moved, person, value)],
+    };
   };
 };

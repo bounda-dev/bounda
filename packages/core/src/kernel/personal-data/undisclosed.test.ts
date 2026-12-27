@@ -41,7 +41,15 @@ describe("undisclosedUnder", () => {
   it("holds back a category with any such kind, and one only newer code declares", () => {
     const undisclosed = undisclosedUnder({ categories, laws: [gdpr, silent] });
     expect(
-      ["default", "contact", "cards", "both", "unknown"].map((name) => undisclosed?.(name)),
+      ["default", "contact", "cards", "both", "unknown"].map((name) => undisclosed?.now(name)),
     ).toEqual([false, false, true, true, true]);
+  });
+
+  it("tells a category that ever held such a kind, whatever it holds now", () => {
+    const recorded = { contact: ["credentials", "identifiers"], default: ["identifiers"] };
+    const undisclosed = undisclosedUnder({ categories, laws: [silent], recorded });
+    const names = ["default", "contact", "cards", "unknown"];
+    expect(names.map((name) => undisclosed?.ever(name))).toEqual([false, true, true, true]);
+    expect(undisclosed?.now("contact")).toBe(false);
   });
 });

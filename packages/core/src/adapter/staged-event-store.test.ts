@@ -303,17 +303,26 @@ describe("createStagedEventStore", () => {
     expect(await staged.readOne({ ...order, eventId: "order-1-2" })).toBeNull();
   });
 
-  it("carries the keys sealed under and the basis of a stream's appends to its batch, no basis once two named different ones", async () => {
+  it("carries the keys sealed under, what moved and the basis of a stream's appends to its batch, no basis once two named different ones", async () => {
     const { staged } = await setUp();
     const event = (version: number) => pendingEvent({ aggregateId: "1", version });
+    const card = { value: "4111", sealedIn: ["cards", "contact"] };
+    const phone = { value: "600", sealedIn: ["offers", "contact"] };
     await staged.append({
       ...order,
       expectedVersion: 1,
       events: [event(2)],
       seals: [held("c-1", "f-1"), held("c-1", "f-1")],
+      moved: [card],
       basis: "consent",
     });
-    await staged.append({ ...order, expectedVersion: 2, events: [event(3)], basis: "consent" });
+    await staged.append({
+      ...order,
+      expectedVersion: 2,
+      events: [event(3)],
+      moved: [phone],
+      basis: "consent",
+    });
     await staged.append({
       ...customer,
       expectedVersion: 1,
@@ -326,9 +335,14 @@ describe("createStagedEventStore", () => {
       events: [pendingEvent({ aggregateType: "customer", aggregateId: "1", version: 3 })],
     });
     const [orders, customers] = staged.batches();
-    expect(orders).toMatchObject({ seals: [held("c-1", "f-1")], basis: "consent" });
+    expect(orders).toMatchObject({
+      seals: [held("c-1", "f-1")],
+      moved: [card, phone],
+      basis: "consent",
+    });
     expect(customers).toMatchObject({ seals: [] });
     expect(customers).not.toHaveProperty("basis");
+    expect(customers).not.toHaveProperty("moved");
   });
 
   it("adds to the base store's sets of marks each one staged it holds none of, once, as first staged, of the aggregate type and type asked alone", async () => {

@@ -1,7 +1,9 @@
+import type { AcceptedDeclaration } from "../../adapter/storage/accepted-declaration-store.ts";
 import { describeNames } from "../../config/ports.ts";
 import type { PersonalDataKind } from "../../modules/personal-data-kind.ts";
 import { heldAmong } from "../laws/declaration.ts";
 import type { Law } from "../laws/law.ts";
+import { kindsEverIn } from "./accepted-declaration.ts";
 import type { CategoryNames } from "./categories.ts";
 
 export interface MixedFunction {
@@ -30,20 +32,35 @@ export interface UndisclosedUnderArgs {
   readonly categories: CategoryNames;
   // The laws an export is asked under.
   readonly laws: readonly Law[];
+  // The kinds the database recorded each category ever held.
+  readonly recorded?: AcceptedDeclaration["kinds"];
+}
+
+export interface Undisclosed {
+  // By what the category holds as the app declares it.
+  now(category: string): boolean;
+  // By what it ever held: for a field the app declares no more, whose value may be of a kind the
+  // category dropped since.
+  ever(category: string): boolean;
 }
 
 export interface UndisclosedUnderFunction {
-  (args: UndisclosedUnderArgs): ((category: string) => boolean) | null;
+  (args: UndisclosedUnderArgs): Undisclosed | null;
 }
 
 // Whether an export under `laws` holds back what is in a category: one that holds any kind some of
 // them never discloses, and one only newer code declares, as nobody here can say what it holds.
 // `null` where none of them has such a rule.
-export const undisclosedUnder: UndisclosedUnderFunction = ({ categories, laws }) => {
+export const undisclosedUnder: UndisclosedUnderFunction = ({ categories, laws, recorded }) => {
   const kinds = laws.flatMap((law) => law.undisclosedKinds);
   if (kinds.length === 0) return null;
-  return (name) => {
+  const now = (name: string): boolean => {
     const category = categories.of(name);
     return category === undefined || heldAmong(category.holds, kinds).length > 0;
+  };
+  const never = new Set<string>(kinds);
+  return {
+    now,
+    ever: (name) => now(name) || kindsEverIn(recorded, name).some((kind) => never.has(kind)),
   };
 };
