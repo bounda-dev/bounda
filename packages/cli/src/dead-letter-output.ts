@@ -21,8 +21,9 @@ export const formatLetter: FormatLetterFunction = (letter) =>
     `    ${errorLine(letter)}`,
     ...((letter.parked ?? 0) > 0
       ? [
-          // How core names the letter of a process's timeout, pinned by core's own tests.
-          letter.eventId === "deadline:timeout"
+          // How core names the letter of a process's timeout, pinned by core's own tests. One a
+          // restriction held lets what is parked run first.
+          letter.eventId === "deadline:timeout" && letter.errorCode !== "PROCESSING_RESTRICTED"
             ? `    ${parkedEvents(letter.parked ?? 0)} behind it; retrying it times the process out and drops them`
             : `    ${parkedEvents(letter.parked ?? 0)} behind it; retrying it handles them in order`,
         ]
