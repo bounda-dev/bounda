@@ -39,7 +39,7 @@ import {
 } from "./forget.ts";
 import { createPause, holdAfter } from "./hold.ts";
 import type { ForgetIntentions } from "./intention.ts";
-import { NEVER_DUE, type RetentionDueFunction } from "./reconciliation.ts";
+import type { RetentionDueFunction } from "./reconciliation.ts";
 import { covers } from "./refusal.ts";
 import { transactRetrying } from "./transact.ts";
 
@@ -142,8 +142,8 @@ const isPast = (
  */
 export const retentionDueOf: RetentionDueOfFunction =
   ({ categories, batchSize }) =>
-  async (stores, personId, now, keys, asked) => {
-    const keeping = await keepingOf(stores, categories, asked);
+  async (stores, personId, now, keys, asked, done) => {
+    const keeping = await keepingOf(stores, categories, asked, done);
     const isDue = async (): Promise<boolean> => {
       if (keys === null) {
         const row = await stores.persons.get(personId);
@@ -156,6 +156,8 @@ export const retentionDueOf: RetentionDueOfFunction =
       );
     };
     if (!(await isDue())) return false;
+    // One a forgetting kept follows no activity since.
+    if (keys?.every(({ retainedSince }) => retainedSince !== null)) return true;
     // How far the retention subscriber's records reach, read on the stores given as the rest is: in
     // a transaction, a read of its database made outside it would wait for the transaction.
     const through = await stores.checkpointStore.get(RETENTION_SUBSCRIBER);
@@ -167,15 +169,6 @@ export const retentionDueOf: RetentionDueOfFunction =
       keys === null ? undefined : isActivity,
     );
   };
-
-export interface AppRetentionDueFunction {
-  (args: RetentionDueArgs): RetentionDueFunction;
-}
-
-// What a forgetting the retention made is committed again under: never due for an app that forgets
-// nobody for inactivity.
-export const appRetentionDue: AppRetentionDueFunction = (args) =>
-  retains(args.categories) ? retentionDueOf(args) : NEVER_DUE;
 
 export interface CreateRetentionSubscriberArgs {
   readonly persons: PersonStore;

@@ -116,16 +116,9 @@ export interface PersonOfCommandFunction {
  * command's payload or any event of the aggregate marks fields with no `person`. `null` for a
  * command that touches nobody, or whose `person` field holds nothing a person's id can be.
  */
-// Whether some event of the aggregate marks fields with no `person`: fixed once it is built.
-const isPersonByAggregate = new WeakMap<AggregateRuntime, boolean>();
-
-const aggregateIsPerson = (aggregate: AggregateRuntime): boolean => {
-  const known = isPersonByAggregate.get(aggregate);
-  if (known !== undefined) return known;
-  const isPerson = Object.values(aggregate.events).some((event) => event.personal?.person === null);
-  isPersonByAggregate.set(aggregate, isPerson);
-  return isPerson;
-};
+// Whether some event of the aggregate marks fields with no `person`.
+const aggregateIsPerson = (aggregate: AggregateRuntime): boolean =>
+  Object.values(aggregate.events).some((event) => event.personal?.person === null);
 
 export const personOfCommand: PersonOfCommandFunction = ({
   aggregate,

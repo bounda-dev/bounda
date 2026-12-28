@@ -8,6 +8,7 @@ import {
   forgottenReasonOf,
   LANDED_PER_MS,
   type LandedForgetLedgerEntry,
+  type LedgerOutcome,
   type LedgerReached,
   type LedgerRedaction,
   type LedgerRestriction,
@@ -38,6 +39,7 @@ const COLUMNS = [
   "applied_again",
   "ended_moves",
   "waits_for_lift",
+  "outcome",
   "landed",
 ] as const;
 // Within the hundred parameters a Durable Object's SQLite binds to one statement.
@@ -142,6 +144,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "actor" TEXT,
     "ended_moves" TEXT,
     "waits_for_lift" INTEGER,
+    "outcome" TEXT,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -530,6 +533,21 @@ export const forgetLedgerWaitsForLiftStatement: ForgetLedgerWaitsForLiftStatemen
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"waits_for_lift" INTEGER`;
 
+export interface ForgetLedgerOutcomeStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The twenty-third version: what a forgetting forgot and kept, as JSON, `NULL` on an intention, on
+ * any other entry and on every entry written before. SQLite has no `IF NOT EXISTS` there, so its
+ * caller runs it only on a table without the column.
+ */
+export const forgetLedgerOutcomeStatement: ForgetLedgerOutcomeStatementFunction = (
+  table,
+  { name },
+) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"outcome" TEXT`;
+
 // One entry per event, committed when any of its appends is, with the change of restrictions the
 // first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {
@@ -542,6 +560,7 @@ const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedg
       byEvent.set(entry.eventId, {
         ...committed,
         ...(entry.restriction === undefined ? {} : { restriction: entry.restriction }),
+        ...(entry.outcome === undefined ? {} : { outcome: entry.outcome }),
       });
     }
   }
@@ -575,6 +594,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
       `The forget ledger's entry ${String(row.event_id)} records an application it cannot read`,
     );
   }
+  const outcome = JSON.parse(String(row.outcome ?? null)) as LedgerOutcome | null;
   const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves ?? null)));
   return {
     ...entry,
@@ -588,10 +608,11 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(appliedAgain === null ? {} : { appliedAgain }),
     ...(endedMoves === null ? {} : { endedMoves }),
     ...(Number(row.waits_for_lift ?? 0) === 1 ? { waitsForLift: true as const } : {}),
+    ...(outcome === null ? {} : { outcome }),
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves", "waits_for_lift"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves", "waits_for_lift", "outcome"`;
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
@@ -661,7 +682,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
               `(${COLUMNS.map((_, column) => p(row * COLUMNS.length + column + 1)).join(", ")})`,
           );
           await tx.run(
-            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed", "restriction" = COALESCE(EXCLUDED."restriction", ${table}."restriction") WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
+            `INSERT INTO ${table} (${COLUMNS.map((column) => `"${column}"`).join(", ")}) VALUES ${rows.join(", ")} ON CONFLICT ("tenant", "event_id") DO UPDATE SET "committed" = 1, "landed" = EXCLUDED."landed", "restriction" = COALESCE(EXCLUDED."restriction", ${table}."restriction"), "outcome" = COALESCE(EXCLUDED."outcome", ${table}."outcome") WHERE ${table}."committed" = 0 AND EXCLUDED."committed" = 1`,
             chunk.flatMap(
               (
                 {
@@ -680,6 +701,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   appliedAgain,
                   endedMoves,
                   waitsForLift,
+                  outcome,
                 },
                 row,
               ) => [
@@ -705,6 +727,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                     }),
                 endedMoves === undefined ? null : JSON.stringify(endedMoves),
                 waitsForLift === true ? 1 : null,
+                outcome === undefined ? null : JSON.stringify(outcome),
                 first + start + row,
               ],
             ),

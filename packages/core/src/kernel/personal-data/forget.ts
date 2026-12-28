@@ -22,7 +22,7 @@ import { forgottenFrom } from "../recipients/forgotten.ts";
 import { recipientsOf } from "../recipients/listing.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { appendSystemEvent } from "../system-events.ts";
-import { type Keeping, keepingOf } from "./accepted-declaration.ts";
+import { type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
 import type { ChangeReport } from "./access.ts";
 import { lastActivity } from "./activity.ts";
 import {
@@ -139,11 +139,9 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   }
   const now = clock.now();
   const current = await keepingOf(transaction, categories);
-  // One checked already is applied again: what it keeps goes by the moves that waited when it was
-  // asked for, and how long, as ever since, by those that wait now.
-  const keeping = checked
-    ? await keepingOf(transaction, categories, intention.forgottenAt)
-    : current;
+  // One checked already is applied again: what it keeps goes by the rules and the moves that waited
+  // when it was asked for, and how long, as ever since, by those of now.
+  const keeping = checked ? await keepingAgain(transaction, categories, intention) : current;
   // A key the scope covers that the intention does not name was given to the person after it: a
   // caller that checked the intention already keeps it.
   const covered = coveredBy(
@@ -202,7 +200,12 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   const keptAs = async (category: string): Promise<RetainKeyArgs | null> => {
     if (scope.kind === "keys" || !keeping.keeps(category, intention.reason)) return null;
     const { until, lastActiveAt } = await keptUntil(args, current, category, lastActive);
-    return until > now.getTime() ? { since: now.toISOString(), lastActiveAt } : null;
+    // Its days may have been over by then under a rule that has been made longer since.
+    const over =
+      checked &&
+      intention.outcome === undefined &&
+      keeping.endOf(category, Date.parse(lastActiveAt)) <= Date.parse(intention.forgottenAt);
+    return until > now.getTime() && !over ? { since: now.toISOString(), lastActiveAt } : null;
   };
   for (const { category, key, retainedSince } of asked) {
     const kept = await keptAs(category);

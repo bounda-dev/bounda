@@ -1278,6 +1278,19 @@ describe("a declaration under a law that asks by what a category holds", () => {
     );
   });
 
+  it("asks for an exemption every law that has it, whatever each calls special", () => {
+    const claimed = "archiving-research-or-statistics";
+    const given = {
+      basis: "contract",
+      processedFor: ["statistics"],
+      special: CONSENT,
+      erasureExemption: { gdpr: claimed, own: claimed },
+    };
+    expect(built([gdpr, own], ["biometric-not-identifying"], given)?.under).toMatchObject({
+      gdpr: { erasureExemption: claimed },
+    });
+  });
+
   it("leaves each law to refuse a condition where none asks for one", () => {
     expect(
       refused([gdpr, own], ["identifiers"], { basis: "contract", special: CONSENT }),

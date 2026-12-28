@@ -195,11 +195,6 @@ export interface StoredLineageOfFunction {
   (args: StoredLineageOfArgs): StoredLineage;
 }
 
-const byKindScopeName = (a: LineageName, b: LineageName): number =>
-  codePointOrder(a.kind, b.kind) ||
-  codePointOrder(a.scope, b.scope) ||
-  codePointOrder(a.name, b.name);
-
 /**
  * The lineages of the aggregates, of their processes, of their events and of their commands against
  * those the store recorded: the identity each keeps across renames, retirements and merges, what of
@@ -308,7 +303,7 @@ export const storedLineageOf: StoredLineageOfFunction = ({
     .filter(({ kind }) => kind === COMMAND_LINEAGE)
     .map(commandProblemOf)
     .sort(codePointOrder);
-  const changes = [...ofUnscoped.changes, ...ofScoped.changes].sort(byKindScopeName);
+  const changes = [...ofUnscoped.changes, ...ofScoped.changes];
   const all = every.map((aggregate) => {
     const identity = scope(aggregate.name);
     const lineage = [...aggregate.lineage].map(([name, of]) => {

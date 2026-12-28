@@ -96,6 +96,16 @@ describe("streamNamesOf", () => {
     ]).toEqual([processAggregateType("order.lost"), processAggregateType("purchase.lost")]);
   });
 
+  it("passes by a process of an aggregate the app no longer lists", () => {
+    const local = streamNamesOf({
+      aggregates: { byName: { customer } as never, retiredAggregates: [] },
+      processes: { all: [process(purchase, "charge")], retired: [] },
+    });
+    const orphan = processAggregateType("purchase.charge");
+    expect(local.stored(orphan)).toBe(orphan);
+    expect(local.ownerOf(orphan)).toBeNull();
+  });
+
   it("is not identical for a lineage renamed back, which keeps its name and reads its former ones", () => {
     const back = streamNamesOf({
       aggregates: {

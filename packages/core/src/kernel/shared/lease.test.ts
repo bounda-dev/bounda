@@ -85,4 +85,31 @@ describe("createLease", () => {
     await lease.release();
     expect(entries).toHaveLength(1);
   });
+
+  it("says nothing was continued before its first take", async () => {
+    const { lease } = await setUp();
+    expect(lease.continued()).toBe(false);
+  });
+
+  it("knows as its own only the last leases it wrote, four of them", async () => {
+    const { lease, checkpointStore } = await setUp();
+    for (let renewal = 0; renewal < 5; renewal += 1) {
+      expect(await lease.take(start + renewal)).toBe(true);
+      lease.reset();
+    }
+    // A copy brings back the oldest of them, which by now may be another instance's.
+    await checkpointStore.set("job:lease", start + LEASE_MS);
+    expect(await lease.take(start + 5)).toBe(false);
+    await checkpointStore.set("job:lease", start + LEASE_MS + 1);
+    expect(await lease.take(start + 5)).toBe(true);
+  });
+
+  it("forgets as its own the lease it gave back, and none of those before it", async () => {
+    const { lease, checkpointStore } = await setUp();
+    expect(await lease.take(start)).toBe(true);
+    expect(await lease.take(start + LEASE_MS / 2)).toBe(true);
+    await lease.release();
+    await checkpointStore.set("job:lease", start + LEASE_MS);
+    expect(await lease.take(start + LEASE_MS / 2)).toBe(true);
+  });
 });

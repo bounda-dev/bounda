@@ -81,6 +81,11 @@ ledger gets reconciled is still refused once, since it read before. The read aft
 - **Forgotten before the copy: stays forgotten**, once, since the copy holds their forgetting.
 - **Forgotten in some categories alone: those go again, and no other.** What an [erasure
   exemption](/personal-data/categories/) keeps after a person is forgotten stays readable.
+- **Destroyed after the copy: destroyed again, and what was kept, kept.** Each forgetting does again
+  what it did: the ledger holds [which categories it forgot and which it
+  kept](/personal-data/ledger-entries/#the-fields-of-an-entry). What a
+  [retention](/personal-data/retention/) destroyed is judged by the one accepted then. A category you
+  made last longer since brings nothing back.
 - **Restricted or lifted after the copy: [restricted](/personal-data/restricting/) or lifted
   again.** Each change is committed once more with its id and time, whatever the clocks of the
   instances that made them. Their rows leave the queries, their commands are refused, and a lift

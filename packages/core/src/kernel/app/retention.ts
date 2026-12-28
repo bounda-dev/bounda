@@ -10,10 +10,10 @@ import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
 import type { RetentionDueFunction } from "../personal-data/reconciliation.ts";
 import {
-  appRetentionDue,
   createRetentionSweep,
   type RetentionSweep,
   retains,
+  retentionDueOf,
 } from "../personal-data/retention.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
@@ -81,7 +81,7 @@ export const createRetention: CreateRetentionFunction = ({
           declarationCurrent,
         })
       : undefined;
-  const retentionDue = appRetentionDue({
+  const retentionDue = retentionDueOf({
     categories: personalCategories,
     batchSize: config.runtime.dispatcher.batchSize,
   });

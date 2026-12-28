@@ -238,6 +238,16 @@ const memoed: Registry = {
   },
 } as Registry;
 
+// What a test asks an export with beyond the person: the laws, and what else it says otherwise.
+type Asked = Pick<StreamPersonalDataArgs, "categories" | "laws"> &
+  Partial<Pick<StreamPersonalDataArgs, "onPage" | "processes">>;
+
+// The GDPR, but for never disclosing in an export the identifiers the invoices hold.
+const neverIdentifiers: Asked = {
+  categories,
+  laws: [lawSaying("gdpr", { undisclosedKinds: ["identifiers"] })],
+};
+
 const setup = async (from: Registry = registry) => {
   const aggregates = buildAggregates({ registry: from, ports: {} });
   // A read model of its own adapter, as `readModels` in the configuration may give it.
@@ -280,7 +290,7 @@ const setup = async (from: Registry = registry) => {
     personId: string,
     batchSize = 2,
     includeWithheld = false,
-    asked: Pick<StreamPersonalDataArgs, "categories" | "laws"> = { categories },
+    asked: Asked = { categories },
   ) =>
     exportPersonalData({
       failureUnderCurrentName: async (failure) => failure,
@@ -303,11 +313,7 @@ const setup = async (from: Registry = registry) => {
       onPage: unchecked,
       ...asked,
     });
-  const streamOf = (
-    personId: string,
-    includeWithheld: boolean,
-    asked: Pick<StreamPersonalDataArgs, "categories" | "laws"> = { categories },
-  ) =>
+  const streamOf = (personId: string, includeWithheld: boolean, asked: Asked = { categories }) =>
     streamPersonalData({
       storage,
       aggregates,
@@ -601,6 +607,193 @@ describe("exportPersonalData", () => {
     expect([placed?.data, placed?.categories]).toEqual([
       { contact: "ana@example.com" },
       { contact: "invoices" },
+    ]);
+  });
+
+  it("holds no data of a lifecycle event that carries no state", async () => {
+    const { exportOf, written } = await setup();
+    await written.eventStore.append({
+      aggregateType: "process:customer.gone",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "process:customer.gone",
+          aggregateId: "c-1",
+          version: 1,
+          type: "ProcessHandled",
+          payload: {},
+          person: "c-1",
+        }),
+      ],
+    });
+    expect((await exportOf("c-1")).events.map((event) => event.data)).toEqual([{}]);
+  });
+
+  it("hands the person what the state marks of a process's lifecycle event held in the clear", async () => {
+    const { exportOf, written } = await setup();
+    await written.eventStore.append({
+      aggregateType: "process:customer.onboarding",
+      aggregateId: "c-1",
+      expectedVersion: 0,
+      events: [
+        pendingEvent({
+          aggregateType: "process:customer.onboarding",
+          aggregateId: "c-1",
+          version: 1,
+          type: "ProcessHandled",
+          payload: { state: { customerId: "c-1", email: "ana@example.com" } },
+          person: "c-1",
+        }),
+      ],
+    });
+    const personal = { person: "customerId", fields: ["email"], categories: { email: "default" } };
+    const [handled] = (
+      await exportOf("c-1", 2, false, {
+        categories,
+        processes: { byName: { "customer.onboarding": { personal } as never } },
+      })
+    ).events;
+    expect([handled?.data, handled?.categories]).toEqual([
+      { email: "ana@example.com" },
+      { email: "default" },
+    ]);
+  });
+
+  it("hands a person nothing of what their record holds sealed for someone else", async () => {
+    const { exportOf, storage, written } = await setup();
+    const key = await storage.personalKeys.create("c-2", "invoices");
+    const sealedFor = (field: string) =>
+      seal({ place: inOrder(field), key, person: "c-2", category: "invoices", value: "ring" });
+    const payload = {
+      customerId: "c-1",
+      note: await sealedFor("note"),
+      contact: await sealedFor("contact"),
+      total: 10,
+    };
+    // The other person forgotten: the values read `null`, and are still theirs.
+    await storage.personalKeys.remove("c-2", key.fingerprint);
+    await written.eventStore.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [pendingEvent({ aggregateId: "o-1", version: 1, person: "c-1", payload })],
+    });
+    const [placed] = (await exportOf("c-1")).events;
+    expect([placed?.data, placed?.categories]).toEqual([{}, {}]);
+  });
+
+  it("holds back a row's value once sealed in a category never disclosed, though its field is in one that is", async () => {
+    const { exportOf, storage, readModels, register } = await setup();
+    await register("c-1", "ana@example.com");
+    await storage.personalKeys.create("c-1", "invoices");
+    const { layout, storage: rows } = readModels.byName.customerDirectory as NonNullable<
+      (typeof readModels.byName)[string]
+    >;
+    // Written while the field was marked in the invoices.
+    await sealedTable({
+      context: {
+        layout: {
+          ...layout,
+          personal: layout.personal.map((field) => ({ ...field, category: "invoices" })),
+        },
+        keys: createSealingKeyRing({ keys: sealingKeysOf(storage), fetching: true }),
+        indexer: null,
+        event: () => null,
+      },
+      table: rows.table,
+    }).insert({ customerId: "c-1", email: "ana@example.com", plan: "pro" });
+    const [row] = (await exportOf("c-1", 2, false, neverIdentifiers)).readModels
+      .customerDirectory as readonly { readonly data: object; readonly withheld: unknown }[];
+    expect(row).toMatchObject({
+      data: { email: null },
+      withheld: [{ field: "email", reason: "never-disclosed" }],
+    });
+  });
+
+  it("goes by what a category holds now for a field it is declared in, whatever it held before", async () => {
+    const { exportOf, register, storage } = await setup();
+    await storage.acceptedDeclaration.put({
+      categories: {},
+      kinds: { default: ["identifiers"] },
+    });
+    await register("c-1", "ana@example.com");
+    const [registered] = (await exportOf("c-1", 2, false, neverIdentifiers)).events;
+    expect(registered?.data).toEqual({ email: "ana@example.com" });
+  });
+
+  it("holds back text that may quote a first value never disclosed, sealed since the export began", async () => {
+    const { exportOf, storage, failure, register } = await setup();
+    await register("c-1", "ana@example.com");
+    await storage.deadLetterStore.add({
+      ...testDeadLetter("dl-1"),
+      ...(await failure(textIn("dl-1"), "c-1", "card 4242 declined")),
+      person: "c-1",
+    });
+    let pages = 0;
+    const [letter] = (
+      await exportOf("c-1", 2, false, {
+        ...neverIdentifiers,
+        onPage: async () => {
+          pages += 1;
+          if (pages === 1) await storage.personalKeys.create("c-1", "invoices");
+        },
+      })
+    ).deadLetters;
+    expect(letter).toMatchObject({
+      errorMessage: null,
+      withheld: [
+        { field: "errorMessage", reason: "never-disclosed" },
+        { field: "errorStack", reason: "never-disclosed" },
+      ],
+    });
+  });
+
+  it("holds back an answer kept under other marks only under a law that never discloses something", async () => {
+    const { exportOf, storage } = await setup();
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    await storage.personalKeys.create("c-1", "default");
+    const sealed = await sealAnswer({
+      filed: "h-1",
+      keys: storage.personalKeys,
+      atRest: createAtRestSealer(
+        await crypto.subtle.importKey("raw", new Uint8Array(32), "HKDF", false, ["deriveKey"]),
+      ),
+      answer: {
+        key: "confirm-1",
+        fingerprint: "fp",
+        outcome: {
+          rejected: "Taken",
+          message: "taken",
+          aggregateType: "customer",
+          aggregateId: "c-1",
+        },
+        marks: "marks of other code",
+      },
+      person: "c-1",
+      marks: null,
+      payload: {},
+      read: [],
+    });
+    await storage.idempotencyStore.put({
+      key: "h-1",
+      answer: sealed.answer,
+      persons: sealed.persons,
+      expiresAt: "2026-01-02T00:00:00.000Z",
+      now,
+    });
+    expect((await exportOf("c-1")).answers).toMatchObject([
+      { idempotencyKey: "confirm-1", withheld: [] },
+    ]);
+    expect((await exportOf("c-1", 2, false, neverIdentifiers)).answers).toMatchObject([
+      {
+        idempotencyKey: null,
+        outcome: null,
+        withheld: [
+          { field: "idempotencyKey", reason: "never-disclosed" },
+          { field: "outcome", reason: "never-disclosed" },
+        ],
+      },
     ]);
   });
 

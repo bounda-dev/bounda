@@ -67,6 +67,36 @@ describe("personOfEventNow", () => {
 });
 
 describe("withFreshMarks", () => {
+  const unread = {
+    marksOf: () => Promise.reject(new Error("read")),
+    types: () => Promise.reject(new Error("read")),
+    lineageNames: () => Promise.reject(new Error("read")),
+  };
+  const order = {
+    events: { orderPlaced: { evolve: () => ({}) } },
+    commands: {},
+    policies: {},
+    processes: {},
+  };
+  const built = (registry: object) =>
+    buildAggregates({
+      registry: { aggregates: { order }, readModels: {}, ...registry } as unknown as Registry,
+      ports: {},
+    });
+
+  it("reads the store for a registry that retires an aggregate or a process alone, and not for one that retires nothing", async () => {
+    for (const registry of [
+      { retiredAggregates: { basket: { state: { retired: true } } } },
+      { aggregates: { order: { ...order, retiredProcesses: { reminder: { retired: true } } } } },
+    ]) {
+      await expect(
+        withFreshMarks({ eventStore: unread, aggregates: built(registry) }),
+      ).rejects.toThrow("read");
+    }
+    const none = built({});
+    expect(await withFreshMarks({ eventStore: unread, aggregates: none })).toBe(none);
+  });
+
   it("refuses an upcast that cannot read null in a field a set the store recorded since marks", async () => {
     const storage = await memory().createStorage();
     const order = retiredNoteRegistry.aggregates.order as object;

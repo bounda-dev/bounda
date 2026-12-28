@@ -134,6 +134,39 @@ const ruledSince = (known: Accepted | null, rules: Rules, now: number): Accepted
     ]),
   ) as Record<Category, number>;
 
+// Every rule of each category that is not in force any more, a copy's own and the ledger's.
+const ruledBefore = (
+  known: readonly (Accepted | null)[],
+  ruled: Accepted["ruled"],
+): Accepted["ruledBefore"] =>
+  Object.fromEntries(
+    CATEGORIES.map((name) => {
+      const rules = new Map(
+        known.flatMap((accepted) =>
+          accepted === null
+            ? []
+            : [
+                ...accepted.ruledBefore[name],
+                { rule: accepted.rules[name], since: accepted.ruled[name] },
+              ].map((each) => [each.since, each] as const),
+        ),
+      );
+      return [
+        name,
+        [...rules.values()]
+          .filter(({ since }) => since < ruled[name])
+          .sort((one, other) => one.since - other.since),
+      ];
+    }),
+  ) as unknown as Accepted["ruledBefore"];
+
+// The rule the database held the category to at `at`, the first known for any time before.
+const ruleAt = ({ rules, ruled, ruledBefore }: Accepted, name: Category, at: number): Rule => {
+  if (ruled[name] <= at) return rules[name];
+  const before = ruledBefore[name];
+  return (before.findLast(({ since }) => since <= at) ?? before[0])?.rule ?? rules[name];
+};
+
 const placeIn = (accepted: Accepted | null): Place | null =>
   accepted === null || accepted.address === null
     ? null
@@ -252,9 +285,11 @@ const settle = (
     behind.before.length > 0 &&
     behind.address?.at(-1) === own &&
     behind.address?.join() !== next?.join();
+  const since = ruledSince(behind ?? db.accepted, rules, draft.now);
   db.accepted = {
     rules,
-    ruled: ruledSince(behind ?? db.accepted, rules, draft.now),
+    ruled: since,
+    ruledBefore: ruledBefore([db.accepted, behind], since),
     ...(undone
       ? { address: next, since: draft.now, before: behind?.before ?? [] }
       : movedTo(placeIn(behind) === null ? db.accepted : behind, next, draft.now)),
@@ -263,18 +298,18 @@ const settle = (
 };
 
 // The rules that keep a category, each alone enough: what the code declares, what the database
-// accepted, and those of the category the address waits to move to, or waited to at `at`.
+// accepted, and those of the category the address waits to move to. At `at`, what the database had
+// accepted by then alone, and where the address waited to move to then.
 const keptUnder = (draft: Draft, category: Category, at?: number): readonly Rule[] => {
   const declared = rulesOf(draft.declared);
-  const { rules } = draft.db.accepted as Accepted;
-  const place = placeAt(draft.db.accepted, at);
+  const accepted = draft.db.accepted as Accepted;
+  const place = placeAt(accepted, at);
   const own = at === undefined ? draft.declared.address : (place?.address.at(-1) ?? null);
   const into =
     own !== null && own !== category && place?.address.includes(category) === true ? own : null;
-  return [category, ...(into === null ? [] : [into])].flatMap((name) => [
-    declared[name],
-    rules[name],
-  ]);
+  return [category, ...(into === null ? [] : [into])].flatMap((name) =>
+    at === undefined ? [declared[name], accepted.rules[name]] : [ruleAt(accepted, name, at)],
+  );
 };
 
 const outlives = (draft: Draft, category: Category, reason: Reason, at?: number): boolean =>
@@ -309,7 +344,8 @@ const coversKey = (draft: Draft, { person, only, keys, reason, at }: Forget, key
   const ended =
     reason === "objection" &&
     key.category === "records" &&
-    draft.declared.records.exempt &&
+    (draft.declared.records.exempt ||
+      (at !== undefined && outlives(draft, key.category, "requested", at))) &&
     !outlives(draft, key.category, reason, at);
   return key.keptBy === null || ended;
 };
@@ -346,7 +382,8 @@ const forget = (draft: Draft, asked: Forget): void => {
   for (const key of covered) {
     const from = db.activity[person].last ?? now;
     if (keys === undefined && outlives(draft, key.category, reason, asked.at)) {
-      if (kept(draft, key.category, from) > now) {
+      const over = asked.at !== undefined && kept(draft, key.category, from, at) <= at;
+      if (kept(draft, key.category, from) > now && !over) {
         key.keptBy = order;
         key.lastActive = from;
         for (const value of db.values) if (value.under === key.id) value.kept = true;
@@ -547,6 +584,26 @@ const leftWaiting = (draft: Draft, from: Category, at: number): boolean => {
   return place.address.slice(0, -1).includes(category);
 };
 
+// Whether an address in `into` at `at` was past its days in the category it was in at one of the moves
+// since: the database had ended it by then, so nobody was asked about it.
+const endedOnItsWay = (draft: Draft, { value, from, into }: Placed, at: number): boolean => {
+  const accepted = draft.db.accepted as Accepted;
+  const { last } = draft.db.activity[value.person];
+  const active = from.keptBy === null ? last : from.lastActive;
+  if (active === null) return false;
+  let category = into;
+  for (const { address, since } of everyPlace(accepted)) {
+    if (since <= at || address.includes(category)) continue;
+    const days = Math.max(
+      endOf(active, ruleAt(accepted, category, since)),
+      kept(draft, category, active, since - 1),
+    );
+    if (!restricted(draft, value.person, category) && days <= since) return true;
+    category = address.at(-1) as Category;
+  }
+  return false;
+};
+
 // Where a move that waits had taken an address in `from` at `since`, `null` when it waits nowhere else.
 const broughtTo = (draft: Draft, from: Category, since: number): Category | null => {
   const { accepted } = draft.db;
@@ -558,7 +615,8 @@ const broughtTo = (draft: Draft, from: Category, since: number): Category | null
 // `at`, which an entry reached whatever keys it names.
 const place = (draft: Draft, person: Person, at?: number): readonly number[] => {
   const placed = placesOf(draft, person, at);
-  for (const { value, from, into } of placed) {
+  for (const one of placed) {
+    const { value, from, into } = one;
     const { accepted } = draft.db;
     if (
       at !== undefined &&
@@ -566,7 +624,8 @@ const place = (draft: Draft, person: Person, at?: number): readonly number[] => 
       into !== draft.declared.address &&
       accepted?.address?.includes(into) === false &&
       broughtTo(draft, into, at) === null &&
-      leftWaiting(draft, into, at)
+      leftWaiting(draft, into, at) &&
+      !endedOnItsWay(draft, one, at)
     ) {
       draft.db.accepted = { ...accepted, address: [into, ...accepted.address] };
     }
@@ -649,7 +708,6 @@ const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): voi
 
 const reconcile = (draft: Draft): void => {
   const { db, ledger } = draft;
-  const expired = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
@@ -668,13 +726,11 @@ const reconcile = (draft: Draft): void => {
         } else if (only === null) {
           if (idle(draft, person, at)) {
             forgetAgain(draft, asked);
-            expired.add(person);
           }
         } else {
           const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
           if (due.length > 0 || reached((key) => ended(draft, key, at))) {
             forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) });
-            expired.add(person);
           }
         }
         break;
@@ -695,9 +751,6 @@ const reconcile = (draft: Draft): void => {
     }
   }
   db.applied = ledger.length;
-  if (db.restrictions.some(({ person }) => expired.has(person))) {
-    draft.defects.add("PD24");
-  }
 };
 
 // A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is
@@ -706,8 +759,8 @@ const replaced = (draft: Draft, address: Category): Held => {
   const was = draft.db.accepted as Accepted;
   draft.declared = { ...draft.declared, address };
   settle(draft);
-  const { rules, ruled, address: next } = draft.db.accepted as Accepted;
-  draft.db.accepted = { ...was, rules, ruled };
+  const { address: next, rules, ruled, ruledBefore: before } = draft.db.accepted as Accepted;
+  draft.db.accepted = { ...was, rules, ruled, ruledBefore: before };
   draft.ledgerAccepted = draft.db.accepted;
   const places = next ?? [];
   return new Map([...heldIn(was.address ?? [], places), ...heldIn(places)]);
@@ -999,9 +1052,11 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         const own = draft.declared.address;
         const accepted = db.accepted as Accepted;
         const rules = rulesOf(draft.declared);
+        const since = ruledSince(accepted, rules, draft.now);
         db.accepted = {
           rules,
-          ruled: ruledSince(accepted, rules, draft.now),
+          ruled: since,
+          ruledBefore: ruledBefore([accepted], since),
           ...movedTo(accepted, own === null ? accepted.address : [own], draft.now),
         };
         draft.ledgerAccepted = db.accepted;

@@ -1,5 +1,64 @@
 # create-bounda
 
+## 0.8.0
+
+### Minor Changes
+
+- fe9f5fb: **Every category of personal data says what it holds, whatever the law.** `holds`, required on each category of `bounda.personal-data.ts`, lists the kinds of data it contains, such as `identifiers`, `purchases`, `health` or `government-ids`, and each law deduces from them what it asks. It takes the place of `special.kinds`.
+  
+  What to change in an app:
+  
+  1. Add `holds` to every category, a retired one too: `holds: ["identifiers"]`, or `[]` for one that contains none of the kinds Bounda names.
+  2. Move `special.kinds` there, under its new name, and leave the condition: `special: { kinds: ["health"], condition: "explicit-consent" }` is now `holds: ["health"], special: { condition: "explicit-consent" }`. A category with `criminal` holds `criminal-records`.
+  
+  | In `special.kinds` | In `holds` |
+  | --- | --- |
+  | `racial-or-ethnic-origin` | `ethnicity` |
+  | `political-opinions` | `political-views` |
+  | `religious-or-philosophical-beliefs` | `beliefs` |
+  | `trade-union-membership` | `union-membership` |
+  | `sex-life-or-sexual-orientation` | `sexuality` |
+  | `genetic`, `biometric`, `health` | the same, with `health-ids` for a patient's or a health insurance's number |
+  
+  - A category that holds special categories of data without `special`, or `criminal-records` without `criminal`, does not compile, and the error says which is missing. One that gives either without holding such data fails in `.bounda/types.ts`. The app refuses to start on both.
+  - A person's export, a tenant's and the record of processing tell each category's `holds`, `null` for the default one. `laws.gdpr.special` keeps its `kinds`, those of `holds` that article 9(1) lists.
+  - `bounda personal-data inventory` reports a personal field whose name says a kind of data its category does not say it holds, `looks-undeclared` in place of `looks-special`, now with identity documents, bank and card numbers, coordinates and nationality too.
+  - `isNot` on a field's mark answers a name that misleads, `personal(z.string(), { category: "profile", isNot: ["government-ids"] })`, and `.personal({ isNot })` in a read model: the finding goes, and the record lists what was ruled out. A kind Bounda does not know is refused, as in `holds`.
+  - `PersonalDataKind`, `PERSONAL_DATA_KINDS` and `GdprSpecialCategories` are new; `SpecialCategoryData` is the condition alone.
+- 154cf60: **An app says which privacy laws it is under, and what each law says of its data is told apart from what the app declares.** `bounda.personal-data.ts` exports `laws`, as `["gdpr"]`. What the exports, the record of processing, `recipientsOf` and `status` tell of a law, a basis, a right, an exemption, a transfer, is now in `laws.gdpr` of the thing it is said of.
+  
+  What to change in an app:
+  
+  1. Add `export const laws = ["gdpr"] satisfies PersonalData.Laws;` to `bounda.personal-data.ts`, then run `bounda generate`. Without it the file does not compile and the app does not start. An app without that file is under the GDPR and changes nothing.
+  2. Where code reads what Bounda tells, read it from its new place:
+  
+  | Of | Before | Now |
+  | --- | --- | --- |
+  | a person's export, and its stream's header | `rights` | `laws.gdpr.rights` |
+  | a category, in the exports and the record | `basis`, `special`, `criminal`, `erasureExemptions` | `laws.gdpr`, under the same names |
+  | an automated decision | `ground` | `laws.gdpr.ground` |
+  | a recipient, in `recipientsOf`, the exports, the record and `status` | `kind`, `transfer` | `laws.gdpr.kind`, `laws.gdpr.transfer` |
+  | a category of a recipient | `basis` | `laws.gdpr.basis` |
+  | a store kept in another jurisdiction, in the exports | `transfers`, each with its safeguard | `stores`, each with its `laws.gdpr.transfer` |
+  | a holder or a record of the inventory | `transfer` | `laws.gdpr.transfer` |
+  | what an export held back | each `withheld`'s `article` | `laws.gdpr.withheld` of the export or the record, by `reason` |
+  
+  3. A `PersonalDataAccess` written by hand for an export, as a test of `onPersonalDataAccess` may have, takes the laws it was asked under: add `laws: ["gdpr"]` to its `detail`.
+  4. `PersonRecipient`, what `recipientsOf` and the exports list, is now a union told apart by `status`: `DisclosedPersonRecipient` or `UndisclosedPersonRecipient`. Code that reads one goes on as it was. `interface Mine extends PersonRecipient` becomes `type Mine = PersonRecipient & { … }`, and one written by hand as `presumed` or `declared` has `null` dates and says what each law says in `laws`.
+  
+  - `bounda personal-data inventory --law gdpr`, and `personalDataInventory`'s `laws`, draw the record for the laws they name; each finding says in `askedBy` which laws it matters to.
+  - A disclosure is stored with what each law said of its recipient then, so one recorded before the app declared a law is told without that law. A custom `RecipientStore` and a forget ledger of your own keep `laws` where they kept `kind` and `transfer`.
+  - New types: `PrivacyLaw`, `PersonalDataLaws`, `RecipientLaws`, `LawStatements` and those of what the GDPR says (`GdprCategory`, `GdprRecipient`, `GdprStore`, `GdprExport`, `GdprRecord` and the rest), with `PRIVACY_LAWS`. `ExportedStore` takes the place of `ExportedTransfer`, and `StoreTransfer` that of `InventoryTransfer`.
+
+### Patch Changes
+
+- 6d1cbc6: **The docs inside `@bounda-dev/core` are small pages under six sections, each about one thing.** `docs/README.md` is their index. The links in new projects, and in the warning of an `app/entry.server.tsx` without `handleError`, point to the new pages.
+  
+  - **New:** a whole host on Node's own `http`, in `docs/guides/serving-requests.md`; every command, configuration key, error code and kind of file, each under its own heading, in `docs/reference/`; and the GDPR, article by article, in `docs/reference/gdpr/`.
+  - **Limits that were not said,** in `docs/reference/limitations.md`, each with what to do about it: persons who share an id are one person, the id outlives a forgetting, a retention does not age each record, any event that names a person starts their retention again, it does not know of a legal claim of yours, an export leaves out what the person did as an actor, a forgotten category does not remember that a consent was withdrawn, and what someone who writes to the database around the app can do.
+  - **Corrected** where they promised what the code does not do, about ports, events, the getting started project and the onboarding example.
+- 9ef9f89: A new project keeps TypeScript on the minor `bounda generate` works with. It asked for `^7.0.2`, which installs TypeScript 7.1: there the generator says TypeScript 7 is not installed and leaves an inferred state untyped. In a project that already has 7.1, set `"typescript": "~7.0.2"` and install again.
+
 ## 0.7.0
 
 ### Patch Changes

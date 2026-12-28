@@ -4,6 +4,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerPosition,
   LedgerDisclosure,
+  LedgerOutcome,
   LedgerReached,
   LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
@@ -57,6 +58,12 @@ export interface ForgetIntention {
    * What moves had ended under those keys, as the entry names it.
    */
   readonly endedMoves?: readonly EndedMove[] | undefined;
+  /**
+   * What the entry it is applied again from says was asked for, and was done.
+   */
+  readonly categories?: readonly string[] | null | undefined;
+  readonly committed?: false | undefined;
+  readonly outcome?: LedgerOutcome | undefined;
 }
 
 // A restriction as it was asked, under the id and time its event has once it commits.
@@ -248,7 +255,7 @@ export const askedIn: AskedInFunction = async (store, personId) => {
 
 // What the ledger keeps a forgetting asked for: the categories of the keys in force it names by
 // fingerprint, so a retention's comes back as the categories it ended, and none for the keys an
-// earlier forgetting retained, which the retention ends again on its own.
+// earlier forgetting retained, which is applied again to the keys it names.
 const askedFor = (
   scope: ForgetScope,
   covered: readonly HeldPersonalKey[],

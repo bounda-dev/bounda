@@ -63,7 +63,7 @@ const partsOf = (def: Def): readonly z.ZodType[] => {
 
 // Keys an object does not declare are text of their own, as a record's are, whatever they hold.
 const keepsUndeclaredKeys = (def: Def): boolean => {
-  const catchall = def.type === "object" ? asSchema(def.catchall) : undefined;
+  const catchall = asSchema(def.catchall);
   return catchall !== undefined && defOf(catchall).type !== "never";
 };
 

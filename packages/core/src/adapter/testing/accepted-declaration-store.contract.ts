@@ -21,6 +21,15 @@ const ACCEPTED: AcceptedDeclaration = {
       survivesObjection: true,
       survivesTenant: true,
       acceptedAt: "2026-01-01T00:00:00.000Z",
+      before: [
+        {
+          retention: { months: 0, ms: 86_400_000 },
+          survivesRequest: false,
+          survivesObjection: false,
+          survivesTenant: false,
+          acceptedAt: "2025-01-01T00:00:00.000Z",
+        },
+      ],
     },
     default: {
       retention: null,

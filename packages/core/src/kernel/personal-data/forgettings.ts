@@ -34,7 +34,7 @@ export interface CoverOfFunction {
 }
 
 // What a forgetting did to a category: forgot it, kept it, or nothing. An end of what an earlier
-// one kept forgets only what that one kept, which the retention ends again on its own.
+// one kept forgets only what that one kept.
 export const coverOf: CoverOfFunction = (forgetting, category) => {
   const { payload } = forgetting;
   if (payload === null || !Array.isArray(payload.categories)) return "forgot";

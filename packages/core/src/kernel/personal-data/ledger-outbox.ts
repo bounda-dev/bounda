@@ -42,7 +42,7 @@ export interface ForgettingEntryFunction {
  * forgettings named their keys leaves `fingerprints` out, one whose reason is no longer known
  * reads as `requested`, and one that does not say it forgot only some categories forgot the person
  * as a whole. One that did asked for the categories it names, those retained included: one of
- * what an earlier forgetting retained asked for none, as the retention ends that again on its own.
+ * what an earlier forgetting retained asked for none, and is told by the keys it names.
  */
 export const forgettingEntry: ForgettingEntryFunction = (event) => {
   const field = (name: string): unknown =>
@@ -50,6 +50,7 @@ export const forgettingEntry: ForgettingEntryFunction = (event) => {
       ? Reflect.get(event.payload, name)
       : undefined;
   const fingerprints = field("fingerprints");
+  const [forgotten, retained] = [field("categories"), field("retained")];
   const entry: ForgetLedgerEntry = {
     personId: event.aggregateId,
     categories:
@@ -60,6 +61,7 @@ export const forgettingEntry: ForgettingEntryFunction = (event) => {
     forgottenAt: event.timestamp,
     reason: field("reason") === "retention" ? "retention" : "requested",
     ...actedBy(event.metadata.actor),
+    ...(isTextList(forgotten) && isTextList(retained) ? { outcome: { forgotten, retained } } : {}),
   };
   return isTextList(fingerprints) ? { ...entry, fingerprints } : entry;
 };

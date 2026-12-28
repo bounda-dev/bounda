@@ -25,7 +25,7 @@ import { choosePorts, defaultPorts, orderAggregateEntry } from "../test-support.
 import { contextOf, storedTypeOf } from "./as-stored.ts";
 import { buildAggregates } from "./build-aggregates.ts";
 import { storedTypesOf } from "./stored-types.ts";
-import { keepingUnread, unreadOf } from "./unread.ts";
+import { keepingUnread, markUnread, unreadOf } from "./unread.ts";
 import { upcastPayload, withReadGuard, withUpcasting } from "./upcasting.ts";
 
 interface PlacedV1 {
@@ -633,6 +633,32 @@ describe("withUpcasting", () => {
     expect(
       (await store.load({ aggregateType: "order", aggregateId: "o-1" })).events[0]?.payload,
     ).toEqual(["tea"]);
+  });
+});
+
+describe("an event a store below could not open", () => {
+  it("is not upcast: a load fails with what kept it from being read", async () => {
+    const raw = (await memory().createStorage()).eventStore;
+    await raw.append({
+      aggregateType: "order",
+      aggregateId: "o-1",
+      expectedVersion: 0,
+      events: [stored({})],
+    });
+    const error = new Error("does not open");
+    const store = withUpcasting({
+      eventStore: {
+        ...raw,
+        load: async (args) => {
+          const loaded = await raw.load(args);
+          for (const event of loaded.events) markUnread(event, { error });
+          return loaded;
+        },
+      },
+      aggregates,
+      stored: storedTypesOf([]),
+    });
+    await expect(store.load({ aggregateType: "order", aggregateId: "o-1" })).rejects.toBe(error);
   });
 });
 

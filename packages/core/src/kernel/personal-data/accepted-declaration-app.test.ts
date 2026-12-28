@@ -640,3 +640,41 @@ describe.each(adapters)("a personal data declaration that changes, on %s", (_nam
     expect(await frozen.app.personalDataChanges()).toHaveLength(1);
   });
 });
+
+describe("a start and the declaration the database accepted", () => {
+  const acceptedBy = async (adapter: Adapter): Promise<AcceptedDeclaration | null> =>
+    (await adapter.createStorage()).acceptedDeclaration.get();
+
+  it("takes in what it declares before anything is asked of it", async () => {
+    const adapter = memory();
+    await started(adapter, BY_LAW);
+    expect(Object.keys((await acceptedBy(adapter))?.categories ?? {})).toContain("orders");
+  });
+
+  it("holds a copy restored from before it to what a former forget ledger was told", async () => {
+    // Taken while the orders were kept by contract, before the law made the app keep them.
+    const copy = memory();
+    const taken = await started(copy, BY_CONTRACT, createFixedClock(START), memory());
+    await taken.order("c-1");
+    await taken.app.stop();
+    const former = memory();
+    const later = createFixedClock(new Date(START.getTime() + DAY));
+    const since = await started(memory(), BY_LAW, later, former);
+    await since.order("c-1");
+    await since.app.forget("c-1");
+    await since.app.stop();
+
+    const app = await createApp({
+      registry: registryOf(BY_CONTRACT),
+      config: {
+        storage: copy,
+        runtime: {
+          personalData: { forgetLedger: { store: memory() }, formerForgetLedgers: [former] },
+        },
+      },
+      clock: later,
+    });
+    stops.push(() => app.stop());
+    expect(await app.personalDataChanges()).toMatchObject([{ category: "orders" }]);
+  });
+});

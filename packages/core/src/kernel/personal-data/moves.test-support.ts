@@ -6,6 +6,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
+import type { RetentionInput } from "../../contracts/duration.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
@@ -40,8 +41,8 @@ export type Upcast = (payload: Held) => Held;
 // What a deploy declares of the event `Ordered`: its fields, each in a category, and how upcasts
 // make them of those it had before; and a category declared as another.
 export interface Shape {
-  // `null` for one not personal.
-  readonly fields: Readonly<Record<string, Category | null>>;
+  // `default` for one marked in no category, `null` for one not personal.
+  readonly fields: Readonly<Record<string, Category | "default" | null>>;
   readonly upcast?: Upcast | readonly Upcast[];
   readonly as?: Readonly<Partial<Record<Category, Category>>>;
   // The one no field is marked in any more, deleted from the file or retired there.
@@ -55,6 +56,8 @@ export interface Shape {
   readonly noting?: Category | null;
   // The one an obligation of law keeps through a forgetting the person asks for.
   readonly exempt?: Category;
+  // How long the app keeps a person idle, without end when it is left out.
+  readonly appRetention?: RetentionInput;
 }
 
 export interface Copy {
@@ -91,11 +94,13 @@ const copies = {
 
 const markedIn = (
   { z, personal, notPersonal }: Pick<EventPayloadArgs, "z" | "personal" | "notPersonal">,
-  category: Category | null,
+  category: Category | "default" | null,
 ) =>
   category === null
     ? notPersonal(z.string())
-    : personal(z.string(), { category: category as never });
+    : category === "default"
+      ? personal(z.string())
+      : personal(z.string(), { category: category as never });
 
 export const registryOf = ({
   fields,
@@ -234,7 +239,11 @@ export const deployment = (
         storage: adapter,
         runtime: {
           dispatcher: { batchSize: 1 },
-          personalData: { ...keys, forgetLedger: { store: ledger } },
+          personalData: {
+            ...keys,
+            forgetLedger: { store: ledger },
+            ...(shape.appRetention === undefined ? {} : { retention: shape.appRetention }),
+          },
         },
       },
       ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),

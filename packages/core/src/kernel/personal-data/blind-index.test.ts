@@ -29,6 +29,7 @@ describe("indexedText", () => {
       indexedText("json", { a: null, b: [{ c: 2, d: 1 }] }),
     );
     expect(indexedText("json", { b: 1, a: 2 })).toBe('{"a":2,"b":1}');
+    expect(indexedText("string", new URL("https://example.com/"))).toBe('"https://example.com/"');
   });
 });
 
@@ -58,6 +59,16 @@ describe("openDatabaseKey", () => {
     const sealed = await one.atRest.seal("state", place);
     expect(await other.atRest.open(sealed, place)).toBe("state");
     await expect(elsewhere.atRest.open(sealed, place)).rejects.toThrow();
+  });
+
+  it("writes nothing over a key already wrapped under the version in force", async () => {
+    const store = createMemoryIndexKeyStore();
+    const clock = createFixedClock();
+    const tenantKeys = await openTestTenantKeys();
+    await openDatabaseKey({ store, wrapping: wrappingUnder(tenantKeys), clock });
+    const rewrap = vi.spyOn(store, "rewrap");
+    await openDatabaseKey({ store, wrapping: wrappingUnder(tenantKeys), clock });
+    expect(rewrap).not.toHaveBeenCalled();
   });
 
   it("rewraps a key wrapped under an older version of the tenant's key under the one in force", async () => {
@@ -394,5 +405,11 @@ describe("openDatabaseKey across a reseal", () => {
 
   it("numbers an epoch by the first 31 bits of its SHA-256", async () => {
     expect(await epochNumber("a")).toBe(1251442962);
+  });
+
+  it("never numbers an epoch 0, which a checkpoint never set reads", async () => {
+    vi.spyOn(crypto.subtle, "digest").mockResolvedValueOnce(new ArrayBuffer(32));
+    expect(await epochNumber("a")).toBe(1);
+    vi.restoreAllMocks();
   });
 });

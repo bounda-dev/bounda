@@ -132,6 +132,25 @@ const setup = async (ports: ModulePorts = {}, vouch?: QueryVouch) => {
 };
 
 describe("query runner", () => {
+  it("refuses a query whose read model the app does not have", async () => {
+    const config = resolveConfig({ storage: memory() }, [gdpr], null);
+    const readModels = await buildReadModels({ registry, config, logger: silentLogger });
+    const runner = createQueryRunner({
+      tracer,
+      queries: buildQueries({ readModels }),
+      readModels: { ...readModels, byName: {} },
+      sealing: keylessSealing,
+      ports: {},
+      recordAccess: unrecordedAccess,
+      errorText: "omit",
+      persons: unrestricted,
+      standing: () => Promise.reject(new Error("no recipient is told of these rows")),
+    });
+    await expect(runner.run({ type: "GetOrder", payload: { orderId: "o-1" } })).rejects.toThrow(
+      new NotFoundError('Unknown read model "orderSummary"'),
+    );
+  });
+
   it("vouches for what a query reads before it reads, once its handler returns, and before a handler with ports runs", async () => {
     const vouched: string[] = [];
     const vouch: QueryVouch = {

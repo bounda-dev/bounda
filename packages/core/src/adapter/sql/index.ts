@@ -108,6 +108,7 @@ export {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,

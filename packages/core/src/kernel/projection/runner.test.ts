@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Table } from "../../adapter/storage/table.ts";
+import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import { silentLogger } from "../../contracts/logger.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
+import { markUnread } from "../aggregate/unread.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
+import { tracer } from "../telemetry.ts";
 import { createRecordingLogger, orderRegistry } from "../test-support.ts";
+import { projectBatch } from "./runner.ts";
 
 interface Row {
   readonly orderId: string;
@@ -335,5 +341,47 @@ describe("projections and the aggregate whose events they project", () => {
     await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
     await harness.dispatcher.runUntilIdle();
     expect(seen).toEqual(["order.OrderPlaced"]);
+  });
+});
+
+describe("a batch with an event this code could not read", () => {
+  const unreadable = new Error("its upcast threw");
+  const projected = { key: "anyChange", project: async () => undefined };
+  const apply = (aggregateType: string, type: string, projections: readonly (typeof projected)[]) =>
+    projectBatch({
+      readModel: {
+        name: "orderSummary",
+        projectionsByEvent: { [`${aggregateType}.${type}`]: projections },
+      } as unknown as Parameters<typeof projectBatch>[0]["readModel"],
+      events: [
+        markUnread(
+          { ...pendingEvent({ aggregateId: "o-1", version: 1 }), aggregateType, type, position: 1 },
+          { error: unreadable },
+        ),
+      ],
+      transaction: {} as Parameters<typeof projectBatch>[0]["transaction"],
+      sealing: { layout: { personal: [] }, indexer: null } as unknown as Parameters<
+        typeof projectBatch
+      >[0]["sealing"],
+      logger: silentLogger,
+      errorText: "omit",
+      tracer,
+      budget: { clock: createFixedClock(), maxMs: 1_000 },
+    });
+
+  it("passes by it where no projection takes it", async () => {
+    await expect(apply("order", "OrderPlaced", [])).resolves.toBe(1);
+  });
+
+  it.each([
+    ["a projection takes it", "order", "OrderPlaced", [projected]],
+    ["it records a forgetting", "bounda", "PersonalDataForgotten", []],
+    ["it records a redaction", "bounda", "PersonalDataRedacted", []],
+  ])("fails on it where %s", async (_, aggregateType, type, projections) => {
+    await expect(apply(aggregateType, type, projections)).rejects.toMatchObject({
+      name: "PartialBatchError",
+      done: 0,
+      cause: unreadable,
+    });
   });
 });

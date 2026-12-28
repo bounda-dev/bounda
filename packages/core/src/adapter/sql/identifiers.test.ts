@@ -42,7 +42,9 @@ describe("assertIdentifier / quoteIdentifier", () => {
 
   it.each(['"; DROP TABLE x; --', "Order", "1st", "with space", "", "ñ"])("rejects %j", (name) => {
     expect(() => assertIdentifier({ name, subject: "Column" })).toThrow(ConfigurationError);
-    expect(() => quoteIdentifier(name)).toThrow(/not a valid SQL identifier/);
+    expect(() => quoteIdentifier(name)).toThrow(
+      `Identifier "${name}" is not a valid SQL identifier`,
+    );
   });
 
   it("rejects a name PostgreSQL would cut, and takes one as long as it allows", () => {
@@ -69,7 +71,9 @@ describe("tableNameFor", () => {
   });
 
   it("rejects prefixes that do not form an identifier", () => {
-    expect(() => tableNameFor({ prefix: "1-", readModel: "orders" })).toThrow(ConfigurationError);
+    const named = () => tableNameFor({ prefix: "1-", readModel: "orders" });
+    expect(named).toThrow(ConfigurationError);
+    expect(named).toThrow('Table name "1-rm_orders" is not a valid SQL identifier');
   });
 });
 
@@ -82,8 +86,8 @@ describe("storageTableNameFor", () => {
   });
 
   it("rejects prefixes that do not form an identifier", () => {
-    expect(() => storageTableNameFor({ prefix: "1-", table: "events" })).toThrow(
-      ConfigurationError,
-    );
+    const named = () => storageTableNameFor({ prefix: "1-", table: "events" });
+    expect(named).toThrow(ConfigurationError);
+    expect(named).toThrow('Table name "1-events" is not a valid SQL identifier');
   });
 });

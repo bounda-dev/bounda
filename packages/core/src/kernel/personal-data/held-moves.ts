@@ -10,6 +10,7 @@ import {
   acceptedFieldOf,
   acceptedOf,
   fieldAcceptedAt,
+  rulesOver,
   waitingMovesOf,
   walkedPast,
 } from "./accepted-declaration.ts";
@@ -235,7 +236,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     return {
       record: record.id,
-      ...(of === null || split !== undefined || field === undefined
+      ...(of === null || split !== undefined
         ? {}
         : {
             field: `${of}:${field}`,
@@ -253,7 +254,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
-      ruleOf: (name) => acceptedOf(declaration, name),
+      ruleOf: rulesOver(declaration),
       ...(was === undefined ? {} : { was }),
     };
   };

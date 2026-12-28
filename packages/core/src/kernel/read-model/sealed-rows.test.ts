@@ -6,7 +6,13 @@ import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import { carryOpening } from "../personal-data/event-store.ts";
-import { openRow, parseEnvelope, sealedLayoutOf, sealedValues } from "./sealed-rows.ts";
+import {
+  openRow,
+  parseEnvelope,
+  placesOfRow,
+  sealedLayoutOf,
+  sealedValues,
+} from "./sealed-rows.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
 import type { Handling, ReadValue } from "./written-key.ts";
 
@@ -62,6 +68,30 @@ describe("sealedLayoutOf", () => {
       fields: { id: f.string().primaryKey(), note: f.string().personal().index() },
     });
     expect(sealedOnly).toMatchObject({ person: null, clear: false, indexed: true });
+  });
+});
+
+describe("placesOfRow", () => {
+  // What a value was sealed with: said any other way, it no longer opens.
+  const rowKey = (type: typeof fields, key: unknown) =>
+    placesOfRow({
+      layout: sealedLayoutOf({ readModel: "customers", fields: type }),
+      key,
+      person: "ana",
+    })("email");
+
+  it("names a row by its text key as it is, and by a key of another type as that type is indexed", () => {
+    expect(rowKey(fields, "r-1")).toEqual({
+      place: ["readModel", "customers", "r-1", "email"],
+      named: ["ana"],
+    });
+    const dated = { ...fields, id: f.date().primaryKey() };
+    expect(rowKey(dated, "2026-01-01T00:00:00Z").place).toEqual([
+      "readModel",
+      "customers",
+      '"2026-01-01T00:00:00.000Z"',
+      "email",
+    ]);
   });
 });
 

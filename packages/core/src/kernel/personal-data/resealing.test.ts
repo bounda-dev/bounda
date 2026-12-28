@@ -484,6 +484,10 @@ describe("marksFingerprint", () => {
     expect(lead("lead")).not.toBeNull();
     expect(new Set([onboarding, lead("lead")]).size).toBe(2);
     expect(lead("lead")).toEqual(lead("contact"));
+    // Its process's state alone is named too.
+    expect(
+      marksFingerprint(retiring("lead", [set("process:lead.nurture", "ProcessStarted")])),
+    ).not.toBeNull();
     expect(
       marksFingerprint(retiring("lead", [set("process:lead.nurture", "ProcessCompleted")])),
     ).toBeNull();
@@ -708,6 +712,50 @@ describe("planEventReseal", () => {
     const { state } = (await opened.seal(() => key)) as { state: Record<string, unknown> };
     expect(state.email).toMatchObject({ $personal: { category: "profile", before: ["default"] } });
     expect(await unseal({ key, sealed: state.email as never, ...at })).toBe("a@b.c");
+  });
+});
+
+describe("planEventReseal in a copy restored", () => {
+  const marks: PersonalMarks = {
+    person: "customerId",
+    fields: ["email", "name"],
+    categories: { email: "profile", name: "profile" },
+  };
+  // A domain event's payload, and the state a process's lifecycle event carries.
+  const kinds = [
+    ["event", {}, (fields: object) => fields, runtimes({ events: { CustomerRegistered: marks } })],
+    [
+      "process's state",
+      { aggregateType: "process:signup.onboarding", aggregateId: "s-1", type: "ProcessHandled" },
+      (fields: object) => ({ state: fields }),
+      runtimes({ process: marks }),
+    ],
+  ] as const;
+
+  describe.each(kinds)("of a %s", (_kind, stored, holding, runtime) => {
+    const planOf = (fields: object, person: string | null) =>
+      planEventReseal({
+        event: event({ ...stored, payload: holding(fields), person }),
+        ...runtime,
+        clearIn: () => "profile",
+      });
+
+    it("plans nothing when it holds nothing in the clear, whomever it names", () => {
+      expect(planOf({ customerId: "c-1" }, null)).toBeNull();
+    });
+
+    it("seals what it holds in the clear and moves no value sealed already", async () => {
+      const key = await openedKey(await newStoredKey());
+      const { place } = inEvent("email", stored);
+      const email = await seal({ place, key, person: "c-1", category: "default", value: "a@b.c" });
+      const planned = planOf({ customerId: "c-1", email, name: "Ada" }, "c-1");
+      if (planned === null || planned === "unsealable") throw new Error("no plan");
+      const opened = await planned.opened(async (sealed, where) => ({
+        value: await unseal({ key, sealed, ...where }),
+        key,
+      }));
+      expect(opened?.sealing.map(({ field }) => field)).toEqual(["name"]);
+    });
   });
 });
 
@@ -1586,6 +1634,25 @@ describe("planEventReseal of a retired type", () => {
       processes,
     };
   };
+
+  it("leaves what it holds sealed as it is, in another category than the set recorded for it", async () => {
+    const at = inEvent("email");
+    const email = await seal({
+      place: at.place,
+      key: await openedKey(await newStoredKey()),
+      person: "c-1",
+      category: "default",
+      value: "a@b.c",
+    });
+    expect(
+      planEventReseal({
+        event: event({ payload: { customerId: "c-1", email }, person: "c-1" }),
+        ...retiredWith([
+          { person: "customerId", fields: ["email"], categories: { email: "profile" } },
+        ]),
+      }),
+    ).toBeNull();
+  });
 
   it("seals what it holds in the clear under every set recorded for it, each field in the category of the set a walk last sealed under", async () => {
     const { aggregates, processes } = retiredWith(

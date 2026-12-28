@@ -45,6 +45,7 @@ export type {
   AcceptedDeclarationStore,
   AcceptedField,
   AcceptedFieldPlace,
+  AcceptedRule,
 } from "./storage/accepted-declaration-store.ts";
 export type {
   CheckAppendArgs,
@@ -126,6 +127,7 @@ export type {
   LedgerAppliedAgainOfFunction,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
+  LedgerOutcome,
   LedgerReached,
   LedgerRedaction,
   LedgerRestriction,

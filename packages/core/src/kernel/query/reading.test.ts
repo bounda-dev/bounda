@@ -255,6 +255,29 @@ describe("reading", () => {
     expect(await stores.client.all("all")).toEqual(found);
   });
 
+  it("reads a read model that names no person as it is, whatever the view leaves out", async () => {
+    const { layout, keys, storage } = await setUp({
+      orderId: f.string().primaryKey(),
+      total: f.number(),
+    });
+    const found = [{ orderId: "o-1", total: 3 }];
+    await storage.table.insert({ orderId: "o-1", total: 3 });
+    const stores = reading({
+      storage: {
+        table: storage.table,
+        client: { get: async () => null, all: async () => found, raw: null },
+        restricted: {} as never,
+      },
+      layout,
+      keys,
+      indexer: null,
+      view: "unrestricted",
+    });
+    expect(await stores.table.findMany()).toEqual(found);
+    // No statement needs a condition of the view.
+    expect(await stores.client.all("all")).toEqual(found);
+  });
+
   const clearFields: FieldsRecord = {
     orderId: f.string().primaryKey(),
     customerId: f.string().optional().person(),

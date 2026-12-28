@@ -602,6 +602,47 @@ describe("createSettledScrubs", () => {
     expect(lists()).toBe(2);
   });
 
+  it("judges again a table found to have started, stopped or changed its seals since it passed, though no settling came", async () => {
+    const stream = await checkpoints();
+    const store = await checkpoints();
+    const lengths = readModel("lengths", store, ["customer.AddressSet"]);
+    const { settled, rebuilt } = gate({ stream, readModels: [lengths] });
+    const mark = "read-model:sealed-from:lengths:customer.AddressSet";
+    await settled.step();
+    await settled.step();
+
+    // Each time holding the mark of a seal the stream does not.
+    await set(store, { "projection:lengths": 5, [mark]: 12 });
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths"]);
+    await settled.step();
+    await set(store, { [mark]: 12 });
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths", "lengths"]);
+
+    await settled.step();
+    await store.remove("projection:lengths");
+    await settled.step();
+    expect(rebuilt).toHaveLength(2);
+  });
+
+  it("judges again a table that holds another mark of a seal than the one it passed with", async () => {
+    const stream = await checkpoints();
+    const store = await checkpoints();
+    await recordSealedForGood({ checkpoints: stream, types: ["customer.AddressSet"] });
+    const sealed = await stream.get("read-models:sealed-for-good:customer.AddressSet");
+    const mark = "read-model:sealed-from:lengths:customer.AddressSet";
+    await set(store, { "projection:lengths": 5, [mark]: sealed });
+    const lengths = readModel("lengths", store, ["customer.AddressSet"]);
+    const { settled, rebuilt } = gate({ stream, readModels: [lengths] });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+
+    await store.set(mark, sealed + 1);
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths"]);
+  });
+
   // Neither the seal nor the rebuild after it appends an event: another instance's rebuild of a
   // copy from before a seal puts in place a table that stands at the marks it is judged by as the
   // one before the copy did.

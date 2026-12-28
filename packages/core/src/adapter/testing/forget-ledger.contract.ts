@@ -772,6 +772,36 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       ]);
     });
 
+    it("takes what a forgetting did from the entry that turns it committed, and keeps it from then on", async () => {
+      const outcome = { forgotten: ["contact"], retained: ["orders"] };
+      const intention: ForgetLedgerEntry = { ...entry("c-1", "e-1", 1), committed: false };
+      const both: ForgetLedgerEntry = { ...entry("c-1", "e-2", 2), committed: false };
+      await ledger.append([intention, both, { ...entry("c-1", "e-2", 2), outcome }]);
+      expect(await ledger.read({ limit: 10 })).toEqual([
+        intention,
+        { ...entry("c-1", "e-2", 2), outcome },
+      ]);
+      await ledger.append([{ ...entry("c-1", "e-1", 1), outcome }]);
+      const other = { forgotten: ["orders"], retained: [] };
+      await ledger.append([
+        { ...entry("c-1", "e-1", 1), outcome: other },
+        { ...entry("c-1", "e-2", 2), committed: false },
+        entry("c-1", "e-3", 3),
+      ]);
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([
+        { ...entry("c-1", "e-1", 1), outcome },
+        { ...entry("c-1", "e-2", 2), outcome },
+        entry("c-1", "e-3", 3),
+      ]);
+      expect(
+        (await ledger.readLanded({ limit: 10 })).map(({ eventId, outcome: did }) => [eventId, did]),
+      ).toEqual([
+        ["e-2", outcome],
+        ["e-1", outcome],
+        ["e-3", undefined],
+      ]);
+    });
+
     it("keeps each tenant's entries apart", async () => {
       const other = await ledgerFor("tenant-b");
       const third = await ledgerFor("tenant-c");

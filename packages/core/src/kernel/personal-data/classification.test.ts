@@ -154,6 +154,15 @@ describe("classifySchema", () => {
     expect(classifySchema(born).unreadMarks).toBe(false);
   });
 
+  it("ends on a schema that contains itself, with a mark it never reads or without one", () => {
+    const tree: z.ZodType = z.lazy(() => z.object({ children: z.array(tree) }));
+    expect(classifySchema(tree).unreadMarks).toBe(false);
+    const born: z.ZodType = z.lazy(() =>
+      z.object({ children: z.array(born), at: personal(z.number()) }),
+    );
+    expect(classifySchema(born).unreadMarks).toBe(true);
+  });
+
   it("tells a mark the runtime never reads: in a field, any but the first its wrappers reach", () => {
     const [read, hidden, nested, twice] = classifySchema(
       z.object({

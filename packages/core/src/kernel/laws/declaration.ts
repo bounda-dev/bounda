@@ -192,10 +192,8 @@ export const erasureExemptionsOf: ErasureExemptionsOfFunction = ({
   if (basis === "consent") return [];
   const held = new Set<ErasureExemption>();
   if (basis === "legal-obligation" || basis === "public-task") held.add(basis);
-  if (special?.condition === "public-health" || erasureExemption === "public-health") {
-    held.add("public-health");
-  }
-  if (erasureExemption === "archiving-research-or-statistics") held.add(erasureExemption);
+  if (special?.condition === "public-health") held.add("public-health");
+  if (erasureExemption !== null) held.add(erasureExemption);
   if (special?.condition === "legal-claims" || criminal?.authority === "legal-claims") {
     held.add("legal-claims");
   }

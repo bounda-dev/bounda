@@ -278,7 +278,8 @@ describe("createApp", () => {
     });
     await app.commands.placeOrder({ orderId: "o-1", total: 42 });
 
-    expect(await app.runUntilIdle()).toEqual({
+    const first = await app.runUntilIdle();
+    expect(first).toEqual({
       idle: true,
       rejections: [
         {
@@ -291,6 +292,10 @@ describe("createApp", () => {
       ],
     });
     expect((await app.deadLetters.list()).length).toBe(0);
+    // What a later run rejects is its own, and reaches no earlier result.
+    await app.commands.placeOrder({ orderId: "o-2", total: 1 });
+    expect((await app.runUntilIdle()).rejections).toHaveLength(1);
+    expect(first.rejections).toHaveLength(1);
     await app.stop();
   });
 
@@ -519,6 +524,47 @@ describe("createApp", () => {
     const closedWhenTheSecondReturned = await app.stop().then(() => closes());
     await first;
     expect(closedWhenTheSecondReturned).toEqual({ storage: 1, readModels: 1 });
+  });
+
+  it("closes nothing before the background pass under way has ended", async () => {
+    const { adapter, closes } = countingAdapter();
+    const held = Promise.withResolvers<void>();
+    let waiting = false;
+    const clock = createFixedClock();
+    const app = await createApp({
+      registry: stamped({
+        aggregates: {
+          order: {
+            ...orderAggregateEntry(),
+            policies: {
+              holdOnOrderPlaced: {
+                module: {
+                  handler: async () => {
+                    waiting = true;
+                    await held.promise;
+                  },
+                },
+              },
+            },
+          },
+        },
+        readModels: {},
+      }),
+      config: { storage: adapter, ports: { order: { notifier: "memory" } } },
+      clock,
+    });
+    await app.commands.placeOrder({ orderId: "o-1", total: 42 });
+    app.start();
+    await eventually(() => {
+      clock.advance(1_000);
+      expect(waiting).toBe(true);
+    });
+    const stopping = app.stop();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closes()).toEqual({ storage: 0, readModels: 0 });
+    held.resolve();
+    await stopping;
+    expect(closes().storage).toBe(1);
   });
 
   it("validates the registry and requires a real adapter", async () => {

@@ -98,6 +98,29 @@ beforeEach(async () => {
   storage = await memory().createStorage();
 });
 
+describe("addressed, the order of the ports told", () => {
+  it("is that of their addresses, whether recorded or presumed", async () => {
+    await append("customer", "CustomerRegistered");
+    await storage.recipients.declare(
+      [{ port: "customer.ads", implementation: "mailchimp", categories: ["contact"] }],
+      1,
+      AT,
+    );
+    await storage.recipients.disclose([disclosure("customer.mailer", "contact")], AT);
+    const payload = await storage.transact((transaction) =>
+      addressed(
+        transaction,
+        { type: "PersonalDataRedacted", payload: redacted(["contact"]) },
+        same,
+      ),
+    );
+    expect(payload.recipients?.map(({ port }) => port)).toEqual([
+      "customer.ads",
+      "customer.mailer",
+    ]);
+  });
+});
+
 describe("addressed", () => {
   it("leaves the payload as it is when no one is to be told", async () => {
     const payload = redacted(["contact"]);

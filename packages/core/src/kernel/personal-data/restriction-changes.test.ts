@@ -25,7 +25,7 @@ import type {
 import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { withCommittedEvents } from "../shared/committed-events.ts";
-import { unrecordedCategories } from "../test-support.ts";
+import { NEVER_DUE, unrecordedCategories } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { boundForgetLedger } from "./forget-ledger.ts";
 import {
@@ -34,7 +34,7 @@ import {
   type ForgetIntentions,
 } from "./intention.ts";
 import { ledgerEntries, restrictionEntry } from "./ledger-outbox.ts";
-import { createForgetLedgerReconciliation, NEVER_DUE, standOf } from "./reconciliation.ts";
+import { createForgetLedgerReconciliation, standOf } from "./reconciliation.ts";
 import {
   LIFT_RESTRICTION_COMMAND,
   type LiftRestrictionPayload,

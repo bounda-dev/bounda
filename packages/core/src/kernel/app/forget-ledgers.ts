@@ -216,19 +216,20 @@ export interface RestoreMarksOfFunction {
 
 // A forgotten tenant's start settles its database whatever copy it is, so its ledger keeps no
 // mark: one raised after the ledger was cleared would outlive it.
-export const restoreMarksOf: RestoreMarksOfFunction = ({ ledgerStore, tenantForgotten }) =>
-  ledgerStore === undefined
-    ? null
-    : {
-        readMark: async (name) => (tenantForgotten() ? [] : ledgerStore.readMark(name)),
-        raiseMark: async (name, mark) => {
-          if (!tenantForgotten()) await ledgerStore.raiseMark(name, mark);
-        },
-        ...(ledgerStore.pruneMarks === undefined
-          ? {}
-          : {
-              pruneMarks: async (name: string, before: string) => {
-                if (!tenantForgotten()) await ledgerStore.pruneMarks?.(name, before);
-              },
-            }),
-      };
+export const restoreMarksOf: RestoreMarksOfFunction = ({ ledgerStore, tenantForgotten }) => {
+  if (ledgerStore === undefined) return null;
+  const { pruneMarks } = ledgerStore;
+  return {
+    readMark: async (name) => (tenantForgotten() ? [] : ledgerStore.readMark(name)),
+    raiseMark: async (name, mark) => {
+      if (!tenantForgotten()) await ledgerStore.raiseMark(name, mark);
+    },
+    ...(pruneMarks === undefined
+      ? {}
+      : {
+          pruneMarks: async (name: string, before: string) => {
+            if (!tenantForgotten()) await pruneMarks.call(ledgerStore, name, before);
+          },
+        }),
+  };
+};

@@ -44,7 +44,7 @@ import {
   FORGET_LEDGER_LAST_RUN,
   landedReadFrom,
 } from "../personal-data/reconciliation.ts";
-import { appRetentionDue } from "../personal-data/retention.ts";
+import { retentionDueOf } from "../personal-data/retention.ts";
 import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
 import {
   GENERATION_INTERVAL_MS,
@@ -1156,7 +1156,7 @@ const createWorld = (
   const dueNow = async (personId: string): Promise<boolean> => {
     const storage = await adapter.createStorage();
     try {
-      const due = appRetentionDue({
+      const due = retentionDueOf({
         categories: rules.categories,
         batchSize: rules.batchSize,
       });

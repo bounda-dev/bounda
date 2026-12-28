@@ -88,6 +88,8 @@ describe("resolveLineages", () => {
       { kind: "event", scope: "order", head: "C", names: ["A", "C"] },
     ]);
     expect(forked.conflicts).toEqual([]);
+    // Neither of the two is taken over the other: the identity stays its oldest former name.
+    expect(forked.identities).toEqual(["A"]);
     expect(resolve([renamed], [], holding("C")).forked).toEqual([]);
     expect(resolve([renamed], [row("B", "B", "former")], holding("C", "A")).forked).toEqual([]);
   });

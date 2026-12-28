@@ -105,7 +105,7 @@ const lines = (...entries: readonly unknown[]): string =>
 const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, and "waitsForLift" only as true';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -162,6 +162,7 @@ describe("parseLedgerEntries", () => {
         endedMoves: [{ acceptedAt: AT, category: "contact", records: ["e-0"] }],
       },
       { ...base, eventId: "e-11", committed: false, waitsForLift: true },
+      { ...base, eventId: "e-12", outcome: { forgotten: ["contact"], retained: ["orders"] } },
     ];
     expect(parseLedgerEntries(`\n${lines(...entries)}\n\n`)).toStrictEqual(
       entries.map((entry, index) => ({ line: index + 2, tenant: "acme", entry })),
@@ -276,6 +277,7 @@ describe("parseLedgerEntries", () => {
       { ...base, appliedAgain: { eventId: "e-0", forgottenAt: AT, committed: "true" } },
       { ...base, endedMoves: AT },
       { ...base, waitsForLift: false },
+      { ...base, outcome: { forgotten: ["contact"] } },
       { ...base, endedMoves: [AT] },
       { ...base, endedMoves: [{ acceptedAt: "yesterday", category: "contact", records: ["e-0"] }] },
       { ...base, endedMoves: [{ acceptedAt: AT, category: "", records: ["e-0"] }] },

@@ -133,6 +133,8 @@ describe("what the entries of the ledger tell of what a move taken in from it en
     const { whole: ___, ...walking } = place();
     await told.read(null, true);
     for (const field of [accepted, none, walking]) await told.read(declaring(field), true);
+    // None ended any of its field and ended whole: one walks, and one ended none.
+    await told.read(declaring(walking, none), true);
     expect(reads()).toBe(0);
     const ended = sumOf(["c-1", "contact", "e-1"], ["c-1", "contact", "e-2"]);
     const declaration = declaring(place({ ended }));

@@ -83,6 +83,7 @@ import {
   type DatabaseStand,
   dueKeysOf,
   FORGET_LEDGER_PAGE,
+  heldSince,
   landedReadFrom,
   restrictedSince,
   standOf,
@@ -92,7 +93,7 @@ import { redactionSeals } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { restrictionDue } from "./restriction.ts";
-import { appRetentionDue } from "./retention.ts";
+import { retentionDueOf } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 import { openTenantKeyStore } from "./tenant-key-source.ts";
 
@@ -289,14 +290,14 @@ export interface AppliesNowFunction {
   ): Promise<boolean>;
 }
 
-// The changes of the person's restrictions the ledger holds, read only for an entry that waits for a
-// lift; `null` when the person has an entry only newer code knows.
+// The changes of the person's restrictions the ledger holds, read only for an entry one of them
+// may hold; `null` when the person has an entry only newer code knows.
 const askedOnce = async (
   ledger: Pick<ForgetLedger, "read">,
-  { personId, waitsForLift }: ForgetLedgerEntry,
+  entry: ForgetLedgerEntry,
 ): Promise<readonly ChangeBeforeLift[] | null> => {
-  if (waitsForLift !== true) return [];
-  const asked = await askedIn(ledger, personId);
+  if (!heldSince(entry)) return [];
+  const asked = await askedIn(ledger, entry.personId);
   return asked instanceof ForgetLedgerEntryAheadError ? null : asked;
 };
 
@@ -329,7 +330,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
   if (restriction !== undefined) return restrictionDue(storage, { ...entry, restriction });
   // Only the newer code that declares the category can tell whether it holds the forgetting.
   if (entry.categories?.some((category) => rules.categories.ahead(category))) return true;
-  const retentionDue = appRetentionDue({
+  const retentionDue = retentionDueOf({
     categories: rules.categories,
     batchSize: rules.batchSize,
   });
@@ -338,12 +339,14 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     categories: rules.categories,
     retentionDue,
     clock: { now: () => now },
+    batchSize: rules.batchSize,
     reaches: createReaches({ ...rules, retentionDue }),
   });
-  if ((await due(storage)) === null) return false;
+  const keys = await due(storage);
+  if (keys === null) return false;
   const asked = await askedOnce(ledger, entry);
   // Only newer code can tell what an entry of the person it wrote keeps restricted.
-  return asked === null || !(await restrictedSince(entry, async () => asked));
+  return asked === null || !(await restrictedSince(entry, keys, async () => asked));
 };
 
 // Whether the next reconciliation of the database leaves the entry as it is, as `appliedEntryOf`

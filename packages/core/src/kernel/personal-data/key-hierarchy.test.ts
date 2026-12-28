@@ -135,6 +135,22 @@ describe("openKeyHierarchy", () => {
     await storage.close();
   });
 
+  it("drops the keys it kept once closed, and the timer that would expire them", async () => {
+    const clock = createFixedClock();
+    const { args, storage } = await opening({ clock });
+    const hierarchy = await openKeyHierarchy(args);
+    if (hierarchy === null) throw new Error("no hierarchy");
+    await hierarchy.wrapping.over(storage.personalKeys).create("c-1", "default");
+    expect(clock.pending()).toBe(1);
+    const kept = (await hierarchy.tenantKeys.current()).key;
+    expect((await hierarchy.tenantKeys.current()).key).toBe(kept);
+    await hierarchy.close();
+    expect(clock.pending()).toBe(0);
+    // Unwrapped anew.
+    expect((await hierarchy.tenantKeys.current()).key).not.toBe(kept);
+    await storage.close();
+  });
+
   it("lets a database in memory take over its record only when told the store is its own", async () => {
     const records = createMemoryTenantKeyStore();
     const source = defineTenantKeyStore(() => records);

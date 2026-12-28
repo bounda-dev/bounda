@@ -141,6 +141,7 @@ describe("the forget ledger's outbox", () => {
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
           actor: "user-1",
+          outcome: { forgotten: ["profile"], retained: ["invoices"] },
         },
         {
           personId: "c-3",
@@ -149,6 +150,7 @@ describe("the forget ledger's outbox", () => {
           forgottenAt: "2026-01-01T00:00:00.000Z",
           reason: "requested",
           actor: "user-1",
+          outcome: { forgotten: [], retained: [] },
         },
         {
           personId: "c-4",

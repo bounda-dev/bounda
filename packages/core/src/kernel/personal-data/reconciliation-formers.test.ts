@@ -11,7 +11,7 @@ import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { RESTORE_GENERATION } from "../shared/restores.ts";
-import { called, withoutLedger } from "../test-support.ts";
+import { called, NEVER_DUE, withoutLedger } from "../test-support.ts";
 import type { RecordAccess } from "./access.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { type Landing, landedRowIn, landedRowOf, landingLedger } from "./landing.ts";
@@ -22,7 +22,6 @@ import {
   FORGET_LEDGER_LANDED,
   type FormerLedger,
   type FormerLedgersOpened,
-  NEVER_DUE,
 } from "./reconciliation.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
