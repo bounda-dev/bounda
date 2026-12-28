@@ -338,6 +338,7 @@ one:
 | --- | --- |
 | `<column>` | The value, [sealed](/personal-data/read-models/#sealed-at-rest) as text, unless the field keeps it [in the clear](/personal-data/read-models/#in-the-clear) |
 | `<column>__key` | Beside every personal column: the fingerprint of the key the value was written under |
+| `<column>__from` | Beside every personal column: whom else the value was [copied from](/personal-data/read-models/#copied-from-another-person), and the fingerprint of their key. Empty for a value of the row's person alone |
 | `<column>__index` | Beside a sealed one with a blind index: that index |
 
 [Evolving a read model](/adapters/#evolving-a-read-model) says which changes to a view change its table in

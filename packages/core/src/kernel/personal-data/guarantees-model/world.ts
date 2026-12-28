@@ -91,6 +91,9 @@ export interface World {
    * Since when the app says that work is due that running it never does; `null` for none.
    */
   stuck(): string | null;
+  /**
+   * Without the rows of `mirrors`, where the person's hold what is someone else's.
+   */
   exported(person: string): Promise<unknown>;
   rows(readModel: ReadModel, basis: Basis): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /**
@@ -336,7 +339,10 @@ export const createWorld = async (
       await settle(step);
       return taken;
     },
-    exported: (person) => app.exportPersonalData(person, askedUnder(...lawsLeft(declared))),
+    exported: async (person) => {
+      const exported = await app.exportPersonalData(person, askedUnder(...lawsLeft(declared)));
+      return { ...exported, readModels: { ...exported.readModels, mirrors: [] } };
+    },
     rows: (readModel, basis) => query(readModel, undefined, basis),
     search: (by, text, basis) =>
       query(by === "email" ? "entriesByEmail" : "entriesByTaxId", { [by]: text }, basis),

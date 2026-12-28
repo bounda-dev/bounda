@@ -38,6 +38,14 @@ const leavesOf = (value: unknown, into: string[]): void => {
   } else if (value instanceof Date) into.push(value.toISOString());
 };
 
+export interface WordPatternFunction {
+  (text: string, flags: string): RegExp;
+}
+
+// The text as a word of its own, never inside another.
+export const wordPattern: WordPatternFunction = (text, flags) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${literal(text)}(?![\\p{L}\\p{N}])`, flags);
+
 /**
  * The texts to look for: every string and number in `values`, however deep, once each whatever
  * its case. Object keys are a schema's, not a person's, so only values count. A JSON document held
@@ -56,10 +64,7 @@ export const needlesOf: NeedlesOfFunction = ({ values, personId }) => {
     byLower.set(lower, {
       value,
       lower,
-      word:
-        value.length < MIN_SUBSTRING_LENGTH
-          ? new RegExp(`(?<![\\p{L}\\p{N}])${literal(value)}(?![\\p{L}\\p{N}])`, "iu")
-          : null,
+      word: value.length < MIN_SUBSTRING_LENGTH ? wordPattern(value, "iu") : null,
       document: isDocument(value),
     });
   }

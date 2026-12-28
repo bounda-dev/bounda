@@ -20,6 +20,7 @@ import {
   accessLogContract,
   checkpointStoreContract,
   contractFields,
+  copiedValuesContract,
   deadLetterRetentionContract,
   deadLetterStoreContract,
   eventStoreContract,
@@ -113,6 +114,7 @@ describe("sqlite adapter in memory, under concurrent use", () => {
     locking: "single-writer",
   });
   restrictedReadsContract({ create: async () => sqlite({ memory: true }) });
+  copiedValuesContract({ create: async () => sqlite({ memory: true }) });
   keptProcessStateContract({ create: async () => sqlite({ memory: true }) });
   keptValuesContract({
     create: async () => ({

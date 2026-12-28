@@ -23,6 +23,7 @@ import {
   accessLogContract,
   checkpointStoreContract,
   contractFields,
+  copiedValuesContract,
   deadLetterRetentionContract,
   deadLetterStoreContract,
   eventStoreContract,
@@ -353,6 +354,7 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       return fresh();
     },
   });
+  copiedValuesContract({ create: async () => fresh() });
   keptProcessStateContract({ create: async () => fresh() });
   keptValuesContract({
     create: async () => {

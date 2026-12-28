@@ -267,7 +267,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
       await model.close();
     });
 
-    it("treats the key and blind index fields beside a read model's personal fields as opaque", async () => {
+    it("treats the hidden fields beside a read model's personal fields as opaque", async () => {
       const adapter = await create();
       const model = await adapter.createReadModel<Record<string, unknown>>({
         name: "customers",
@@ -286,11 +286,18 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         email: '{"$personal":{}}',
         email__key: "a2V5",
         email__index: "aW5kZXg=",
+        email__from: 'a2V5 "c-2"',
         phone: "555",
         phone__key: "a2V5",
       });
       const customers = tableOf(await adapter.inspect(), "bounda_rm_customers");
-      expect([...customers.opaque].sort()).toEqual(["email__index", "email__key", "phone__key"]);
+      expect([...customers.opaque].sort()).toEqual([
+        "email__from",
+        "email__index",
+        "email__key",
+        "phone__from",
+        "phone__key",
+      ]);
       await model.close();
     });
 

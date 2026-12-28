@@ -10,6 +10,7 @@ import {
   type SealingContext,
   sealedValues,
 } from "./sealed-rows.ts";
+import { KeysMissingError } from "./sealing-keys.ts";
 
 type Row = Record<string, unknown>;
 
@@ -127,10 +128,23 @@ export interface OpenRowsFunction {
   ): Promise<readonly OpenedRow[]>;
 }
 
+// Names every person whose keys any of the rows lacks at once, so the batch runs again once for them
+// all and not once for each.
+const allOpened = async (opening: readonly Promise<OpenedRow>[]): Promise<readonly OpenedRow[]> => {
+  const failures = (await Promise.allSettled(opening)).flatMap((one) =>
+    one.status === "rejected" ? [one.reason as unknown] : [],
+  );
+  const missing = failures.flatMap((error) =>
+    error instanceof KeysMissingError ? error.persons : [],
+  );
+  if (missing.length > 0) throw new KeysMissingError([...new Set(missing)]);
+  return Promise.all(opening);
+};
+
 // Every row opened, none left unopened or out: what a projection reads of its own read model,
 // `selected` when a statement of its own answered them.
 export const openAll: OpenRowsFunction = (context, rows, selected = false) =>
-  Promise.all(rows.map((stored) => openRow({ context, stored, hideRetained: false, selected })));
+  allOpened(rows.map((stored) => openRow({ context, stored, hideRetained: false, selected })));
 
 // The read model's table as projections and queries use it, over the adapter's: what is written
 // goes in sealed, what is read comes out opened. A patch of personal fields reads the rows it changes

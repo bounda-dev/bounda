@@ -56,7 +56,7 @@ So a view that keeps, say, an email in the clear marks it `.personal({ clear: tr
 with the person's id `.person()`, and comes with `projections/bounda/personal-data-forgotten.ts`.
 
 The start alone refuses a view that seals its primary key, and one with a field named like the
-columns the runtime keeps beside personal ones, ending in `__key` or `__index`.
+columns the runtime keeps beside personal ones, ending in `__key`, `__index` or `__from`.
 
 ## Projection
 

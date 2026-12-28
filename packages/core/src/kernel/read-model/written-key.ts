@@ -2,6 +2,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
 import { openedFieldsOf } from "../personal-data/event-store.ts";
 import { sameValueText } from "../shared/value-search.ts";
+import type { HeldSource } from "./copied-from.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 
 // A personal value a projection read of a row, with the key it was under.
@@ -12,6 +13,14 @@ export interface ReadValue {
   readonly key: ReadKey;
   // What it was ever sealed in, where that is more than its field's category.
   readonly sealedIn?: readonly string[];
+  // Whom else it comes from, where a projection copied it to the row.
+  readonly from?: readonly HeldSource[];
+  // Says whose the value is, for a copy to follow, and no key to write it under: the row names none
+  // yet, or one that is gone.
+  readonly whoseOnly?: true;
+  // Of a row the driver wrote and nothing has settled yet, or of a value the projection's SQL made:
+  // that its row names the person does not say it is no copy.
+  readonly unsure?: true;
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a
@@ -75,6 +84,37 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
     value,
   );
 
+interface OneOfSeveral {
+  readonly person: string;
+  readonly category: string;
+  readonly key: Pick<ReadKey, "retained"> | null;
+}
+
+export interface IsKeptAsOneFunction {
+  (one: OneOfSeveral, index: number, all: readonly OneOfSeveral[]): boolean;
+}
+
+// One value under several keys of a person in a category is kept as soon as one of them is: those
+// in force beside it say nothing of where it may be written.
+export const isKeptAsOne: IsKeptAsOneFunction = (one, _, all) =>
+  one.key?.retained === true ||
+  !all.some(
+    ({ person, category, key }) =>
+      person === one.person && category === one.category && key?.retained === true,
+  );
+
+// What the read says of a value of the person: the one read, or theirs copied to the row it was
+// read in.
+const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
+  if (read.person === person) return read.whoseOnly === true ? [] : [read];
+  const theirs = (read.from ?? []).flatMap(({ key, ...source }) =>
+    source.person === person && key !== null
+      ? [{ person, category: source.category, value: read.value, key }]
+      : [],
+  );
+  return theirs.filter(isKeptAsOne);
+};
+
 export interface WrittenKeyArgs {
   readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "forOpen" | "inPlaceOf">;
   // The handlings the value may come from: the one that writes it, or, for one written through
@@ -113,7 +153,7 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
-  const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
+  const reads = handlings.flatMap((one) => one.reads.flatMap((read) => readsOf(read, person)));
   // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
   // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
   const here = reads.filter((read) => read.category === category);

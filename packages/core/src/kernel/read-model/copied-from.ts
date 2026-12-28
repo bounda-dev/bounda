@@ -1,0 +1,214 @@
+import { SEVERAL_SOURCES } from "../../adapter/storage/sealed-fields.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
+import { heldFingerprint, type PersonalKey } from "../personal-data/crypto.ts";
+import { type OpenedField, openedFieldsOf } from "../personal-data/event-store.ts";
+import {
+  type Leaf,
+  leavesIn,
+  matches,
+  type Needle,
+  needlesOf,
+  sameValueText,
+  wordPattern,
+} from "../shared/value-search.ts";
+import type { SealingKeys } from "./sealing-keys.ts";
+import type { Handling, ReadValue } from "./written-key.ts";
+
+// Someone other than the row's person whom a value of the row comes from, by the key of theirs it
+// was read under.
+export interface Source {
+  readonly person: string;
+  readonly category: string;
+  readonly fingerprint: string;
+}
+
+// A source whose key is looked up: `null` once no store holds it.
+export interface HeldSource extends Source {
+  readonly key: PersonalKey | null;
+}
+
+const { gt: SEVERAL } = SEVERAL_SOURCES;
+
+type Named = Pick<Source, "person" | "fingerprint">;
+
+export interface FromTextFunction {
+  (sources: readonly Named[]): string | null;
+}
+
+// What a field's `fromField` holds. One source is a text of its own, so a forgetting finds what it
+// reaches by equality; a fingerprint has no space in it. The person is told as JSON, which every
+// database gives back as it took it, a NUL or half a surrogate pair included.
+export const fromText: FromTextFunction = (sources) => {
+  const [only] = sources;
+  if (only === undefined) return null;
+  if (sources.length === 1) return `${only.fingerprint} ${JSON.stringify(only.person)}`;
+  return `${SEVERAL}${JSON.stringify(sources.map(({ person, fingerprint }) => ({ person, fingerprint })))}`;
+};
+
+export interface SourcesInFunction {
+  (text: unknown): readonly Named[];
+}
+
+export const sourcesIn: SourcesInFunction = (text) => {
+  if (typeof text !== "string") return [];
+  if (text.startsWith(SEVERAL)) return JSON.parse(text.slice(SEVERAL.length)) as readonly Named[];
+  const space = text.indexOf(" ");
+  return [
+    { fingerprint: text.slice(0, space), person: JSON.parse(text.slice(space + 1)) as string },
+  ];
+};
+
+export interface HeldSourcesFunction {
+  (args: {
+    readonly keys: Pick<SealingKeys, "forOpen" | "categoryOf">;
+    // What the `fromField` holds.
+    readonly text: unknown;
+    // Named for a source whose key is gone, which no longer says its own.
+    readonly category: string;
+  }): Promise<readonly HeldSource[]>;
+}
+
+export const heldSources: HeldSourcesFunction = ({ keys, text, category }) =>
+  Promise.all(
+    sourcesIn(text).map(async ({ person, fingerprint }) => ({
+      person,
+      fingerprint,
+      category: (await keys.categoryOf(person, fingerprint)) ?? category,
+      key: await keys.forOpen(person, fingerprint),
+    })),
+  );
+
+// Kept by the value itself: a projection may read many rows and write many.
+const searched = new WeakMap<object, readonly Needle[]>();
+
+// The texts of the values, and each without the space around it, which a copy often loses.
+const textsOf = (values: readonly unknown[], personId: string | readonly string[]) =>
+  needlesOf({
+    values: [...values, ...needlesOf({ values, personId }).map(({ value }) => value.trim())],
+    personId,
+  });
+
+const needlesIn = (of: ReadValue | OpenedField): readonly Needle[] => {
+  const known = searched.get(of);
+  if (known !== undefined) return known;
+  const needles = textsOf([of.value], of.person);
+  searched.set(of, needles);
+  return needles;
+};
+
+export interface CopiedFromArgs {
+  readonly keys: Pick<SealingKeys, "forOpen">;
+  readonly handlings: readonly Handling[];
+  readonly event: StoredEvent | null;
+  // Whom the row names.
+  readonly person: string;
+  readonly value: unknown;
+}
+
+export interface CopiedFromFunction {
+  (args: CopiedFromArgs): Promise<readonly HeldSource[]>;
+}
+
+// Whether the value is the person's, in a row of theirs, unless it was copied there or may have
+// been, or in a field of theirs of the event.
+const isOwn =
+  (person: string) =>
+  (of: ReadValue | OpenedField): boolean =>
+    of.person === person &&
+    !("from" in of && of.from !== undefined) &&
+    !("unsure" in of && of.unsure === true);
+
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+// Where the leaf holds the text looked for.
+const spansIn = (needle: Needle, leaf: Leaf): readonly Span[] => {
+  if (!matches(needle, leaf)) return [];
+  const { lower, opaque, document } = leaf;
+  if (document || opaque) return [{ start: 0, end: lower.length }];
+  if (needle.word !== null) {
+    // Lower case may be longer, as that of a dotted capital I is.
+    return [...lower.matchAll(wordPattern(needle.lower, "giu"))].map(
+      ({ index, 0: { length } }) => ({
+        start: index,
+        end: index + length,
+      }),
+    );
+  }
+  const spans: Span[] = [];
+  for (let start = lower.indexOf(needle.lower); start !== -1; ) {
+    spans.push({ start, end: start + needle.lower.length });
+    start = lower.indexOf(needle.lower, start + 1);
+  }
+  return spans;
+};
+
+const sourcesOf = (of: ReadValue | OpenedField): readonly Source[] => [
+  { person: of.person, category: of.category, fingerprint: heldFingerprint(of.key) },
+  ...("from" in of ? (of.from ?? []) : []).map(({ key, fingerprint, ...source }) => ({
+    ...source,
+    fingerprint: key === null ? fingerprint : heldFingerprint(key),
+  })),
+];
+
+// Everyone but the row's person whose value the one written is, or holds in it as a redaction finds
+// a copy: read of a row of theirs, or given by a field of theirs of the event. What the row's person
+// gives too is no copy: nothing tells the two apart, and binding it to someone else would destroy
+// with them what is the person's own. A field of the event that is nobody's gives nothing: it may
+// say the same of something else.
+export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, person, value }) => {
+  const events = new Set([event, ...handlings.map((one) => one.event)]);
+  const met = [
+    ...handlings.flatMap((one) => one.reads),
+    ...[...events].flatMap((of) => (of === null ? [] : openedFieldsOf(of))),
+  ];
+  const others = met.filter(
+    (of) => of.person !== person || ("from" in of && of.from !== undefined),
+  );
+  if (others.length === 0) return [];
+  // One read or given whole is that one, whatever else it quotes.
+  const text = sameValueText(value);
+  const whole = others.filter((of) => sameValueText(of.value) === text);
+  const written = leavesIn(value);
+  const held = (whole.length > 0 ? whole : others).flatMap((of) => {
+    const needles = needlesIn(of).filter((needle) => written.some((leaf) => matches(needle, leaf)));
+    return needles.length === 0 ? [] : [{ of, needles }];
+  });
+  if (held.length === 0) return [];
+  // Ids stay by design, so the person's own in someone else's value is no copy of it.
+  const own = textsOf(
+    [
+      ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ text }) => text)),
+      person,
+    ],
+    [],
+  );
+  const leaves = written.map((leaf) => ({
+    leaf,
+    theirs: own.flatMap((needle) => spansIn(needle, leaf)),
+  }));
+  const sources = new Map<string, Source>();
+  for (const { of, needles } of held) {
+    // Found only within what the person said themselves, it is a word they share.
+    const isCopy = needles.some((needle) =>
+      leaves.some(({ leaf, theirs }) =>
+        spansIn(needle, leaf).some(
+          ({ start, end }) => !theirs.some((own) => own.start <= start && end <= own.end),
+        ),
+      ),
+    );
+    if (!isCopy) continue;
+    for (const source of sourcesOf(of)) {
+      if (source.person === person) continue;
+      sources.set(JSON.stringify([source.person, source.fingerprint]), source);
+    }
+  }
+  return Promise.all(
+    [...sources.values()].map(async (source) => ({
+      ...source,
+      key: await keys.forOpen(source.person, source.fingerprint),
+    })),
+  );
+};

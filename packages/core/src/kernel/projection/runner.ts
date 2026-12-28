@@ -29,13 +29,14 @@ import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.t
 import { applyRedaction, isRedaction } from "../read-model/sealed-redaction.ts";
 import type { SealedLayout, SealingContext } from "../read-model/sealed-rows.ts";
 import { settleUnsettled } from "../read-model/sealed-settle.ts";
-import { sealedTable } from "../read-model/sealed-table.ts";
+import { openAll, sealedTable } from "../read-model/sealed-table.ts";
 import {
   createSealingKeyRing,
   KeysMissingError,
   type SealingKeySource,
   type SealingKeys,
 } from "../read-model/sealing-keys.ts";
+import { withStoredMarks } from "../read-model/stored-marks.ts";
 import { markedCompareAndSet } from "../read-model/stream-marks.ts";
 import { tableIndexer } from "../read-model/table-indexer.ts";
 import type { Handling, ReadValue } from "../read-model/written-key.ts";
@@ -169,6 +170,7 @@ export const projectBatch: ProjectBatchFunction = async ({
       if (sealingRaw) return raw;
       return handling === null ? [] : [handling];
     },
+    unsettled: () => raw,
     onRead: (read) => {
       handling?.reads.push(read);
     },
@@ -180,6 +182,12 @@ export const projectBatch: ProjectBatchFunction = async ({
   const client = sealedClient({
     context,
     client: transaction.client,
+    read: async (rows) =>
+      openAll(
+        context,
+        await withStoredMarks({ layout: context.layout, table: transaction.table, rows }),
+        true,
+      ),
     onRaw: () => {
       if (handling !== null && !raw.includes(handling)) raw.push(handling);
     },
@@ -198,11 +206,14 @@ export const projectBatch: ProjectBatchFunction = async ({
       }
     },
   });
+  const settleRaw = async (): Promise<void> => {
+    if (raw.length === 0 || sealing.layout.personal.length === 0) return;
+    sealingRaw = true;
+    await settleUnsettled({ context, transaction });
+    sealingRaw = false;
+  };
   const settled = async (count: number): Promise<number> => {
-    if (raw.length > 0 && sealing.layout.personal.length > 0) {
-      sealingRaw = true;
-      await settleUnsettled({ context, transaction });
-    }
+    await settleRaw();
     return count;
   };
   let done = 0;
@@ -217,6 +228,9 @@ export const projectBatch: ProjectBatchFunction = async ({
       // One nothing here takes passes by, whatever kept it from being read.
       if (projections.length > 0 || isForgetting(event) || isRedaction(event)) readOrThrow(event);
       if (isForgetting(event) && sealing.layout.personal.length > 0) {
+        // It finds a copy by whom the row says it is of, which one written around the runtime
+        // does not say until it is settled.
+        await settleRaw();
         await applyForgetting({
           layout: sealing.layout,
           table: transaction.table,

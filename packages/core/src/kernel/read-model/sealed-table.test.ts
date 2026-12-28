@@ -7,12 +7,13 @@ import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
+import { fromText } from "./copied-from.ts";
 import { sealedClient } from "./sealed-client.ts";
 import { applyForgetting, isForgetting } from "./sealed-forgetting.ts";
-import { parseEnvelope, sealedLayoutOf } from "./sealed-rows.ts";
+import { parseEnvelope, type SealedLayout, sealedLayoutOf } from "./sealed-rows.ts";
 import { settledPatch } from "./sealed-settle.ts";
-import { sealedTable, storedWhere } from "./sealed-table.ts";
-import type { SealingKeys } from "./sealing-keys.ts";
+import { openAll, sealedTable, storedWhere } from "./sealed-table.ts";
+import { KeysMissingError, type SealingKeys } from "./sealing-keys.ts";
 
 const fields: FieldsRecord = {
   customerId: f.string().primaryKey().person(),
@@ -655,7 +656,8 @@ describe("applyForgetting statements", () => {
       table: {
         ...table,
         update: (where: Parameters<typeof table.update>[0], patch: Record<string, unknown>) => {
-          wheres.push(where);
+          // What was copied of the person to others' rows is found apart.
+          if ("customerId" in where) wheres.push(where);
           return table.update(where, patch);
         },
       },
@@ -705,9 +707,200 @@ describe("applyForgetting statements", () => {
     await applyForgetting({
       layout,
       table: none.table,
-      keys: { categoryOf: () => Promise.reject(new Error("not asked")) },
+      keys: { categoryOf: async () => "default" },
       event: event({ categories: ["default"], retained: [], fingerprints: ["f-1"] }),
     });
     expect(none.wheres).toHaveLength(layout.personal.length);
+  });
+});
+
+describe("applyForgetting of what was copied to someone else's row", () => {
+  const cards = sealedLayoutOf({
+    readModel: "cards",
+    fields: {
+      id: f.string().primaryKey(),
+      customerId: f.string().person(),
+      note: f.string().optional().personal().index(),
+      plain: f.string().optional().personal({ clear: true }),
+      name: f.string().optional().personal({ clear: true }),
+    },
+  });
+  const setUpCards = async (layout: SealedLayout = cards) => {
+    const storage = await memory().createReadModel<Record<string, unknown>>({
+      name: "cards",
+      fields: layout.stored,
+      logger: silentLogger,
+    });
+    const forget = (payload: object, categories: Readonly<Record<string, string>> = {}) =>
+      applyForgetting({
+        layout,
+        table: storage.table,
+        keys: { categoryOf: async (_, fingerprint) => categories[fingerprint] ?? null },
+        event: {
+          id: "e",
+          aggregateType: "bounda",
+          aggregateId: "ana",
+          version: 1,
+          position: 1,
+          type: "PersonalDataForgotten",
+          payload: { personId: "ana", categories: [], retained: [], expired: [], ...payload },
+          person: "ana",
+          timestamp: "2026-01-01T00:00:00.000Z",
+          metadata: {
+            correlationId: "c",
+            causationId: "c",
+            depth: 0,
+            schemaVersion: 1,
+            system: true,
+          },
+        },
+      });
+    const rows = () => storage.table.findMany({ orderBy: { field: "id", direction: "asc" } });
+    return { storage, forget, rows };
+  };
+  const copy = (id: string, from: string) => ({
+    id,
+    customerId: "bo",
+    note: "sealed",
+    note__key: "bo-key",
+    note__index: "i",
+    note__from: from,
+    plain: "x",
+    plain__key: "bo-key",
+    plain__from: from,
+  });
+  const several = fromText([
+    { person: "cy", fingerprint: "c-1" },
+    { person: "ana", fingerprint: "a-1" },
+  ]) as string;
+
+  it("destroys what each key gone opened, a page at a time, and leaves alone what is of others", async () => {
+    const { storage, forget, rows } = await setUpCards();
+    const ids = Array.from({ length: 230 }, (_, index) => String(index).padStart(3, "0"));
+    for (const [index, id] of ids.entries()) {
+      await storage.table.insert(copy(id, index % 2 === 0 ? several : 'a-1 "ana"'));
+    }
+    const others = ["a-2 ana", "a-1 cy", 'c-1 "cy"'].map((from, index) => copy(`x-${index}`, from));
+    for (const other of others) await storage.table.insert(other);
+    await forget({ categories: ["default"], fingerprints: ["a-0", "a-1"] });
+    const [gone, left] = [(await rows()).slice(0, 230), (await rows()).slice(230)];
+    expect(left).toEqual(others.map((row) => expect.objectContaining(row)));
+    for (const row of gone) {
+      expect(row).toMatchObject({
+        note: "sealed",
+        note__key: "forgotten",
+        plain__key: "forgotten",
+      });
+      expect([row.note__from, row.note__index, row.plain, row.plain__from]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  it("marks what a kept key opened under the key of the row it is in, once, and destroys it when that key's time ends", async () => {
+    const { storage, forget, rows } = await setUpCards();
+    await storage.table.insert(copy("one", 'a-1 "ana"'));
+    await storage.table.insert({ ...copy("two", several), note__key: "forgotten" });
+    for (let round = 0; round < 2; round += 1) {
+      await forget({ retained: ["default"], fingerprints: ["a-1"] }, { "a-1": "default" });
+    }
+    expect(await rows()).toEqual([
+      expect.objectContaining({
+        note__key: "retained:bo-key",
+        note__from: 'a-1 "ana"',
+        plain: "x",
+      }),
+      expect.objectContaining({ note__key: "forgotten", plain__key: "retained:bo-key" }),
+    ]);
+    await forget({ expired: ["default"], fingerprints: ["a-1"] });
+    expect((await rows()).map((row) => [row.note__key, row.plain])).toEqual([
+      ["forgotten", undefined],
+      ["forgotten", undefined],
+    ]);
+  });
+
+  it("destroys a value of two keys, one kept and one gone", async () => {
+    const { storage, forget, rows } = await setUpCards();
+    const both = fromText(
+      ["a-1", "a-2"].map((fingerprint) => ({ person: "ana", fingerprint })),
+    ) as string;
+    await storage.table.insert(copy("one", both));
+    await forget(
+      { categories: ["contact"], retained: ["default"], fingerprints: ["a-1", "a-2"] },
+      { "a-1": "default" },
+    );
+    expect((await rows())[0]).toMatchObject({ note__key: "forgotten", plain__key: "forgotten" });
+  });
+
+  it("leaves what is under a key given since, which the forgetting names and left in force", async () => {
+    const { storage, forget, rows } = await setUpCards();
+    await storage.table.insert(copy("one", 'a-1 "ana"'));
+    await forget({ categories: ["contact"], fingerprints: ["a-1"] }, { "a-1": "default" });
+    expect((await rows())[0]).toMatchObject({ note__key: "bo-key", plain: "x" });
+  });
+
+  it("takes the row where a value in the clear cannot be left out of it", async () => {
+    const required = sealedLayoutOf({
+      readModel: "cards",
+      fields: {
+        id: f.string().primaryKey(),
+        customerId: f.string().person(),
+        plain: f.string().personal({ clear: true }),
+      },
+    });
+    const keyed = sealedLayoutOf({
+      readModel: "cards",
+      fields: {
+        plain: f.string().primaryKey().optional().personal({ clear: true }),
+        customerId: f.string().person(),
+      },
+    });
+    for (const layout of [required, keyed]) {
+      const { storage, forget } = await setUpCards(layout);
+      for (const [index, plain__from] of ['a-1 "ana"', 'c-1 "cy"'].entries()) {
+        await storage.table.insert({
+          ...(layout === required ? { id: `${index}` } : {}),
+          customerId: "bo",
+          plain: `x-${index}`,
+          plain__key: "bo-key",
+          plain__from,
+        });
+      }
+      await forget({ categories: ["default"], fingerprints: ["a-1"] });
+      expect((await storage.table.findMany()).map((row) => row.plain)).toEqual(["x-1"]);
+    }
+  });
+});
+
+describe("openAll", () => {
+  it("names at once every person whose keys the rows lack, and rejects with what else went wrong only when none is", async () => {
+    const layout = sealedLayoutOf({ readModel: "customers", fields });
+    const row = (customerId: string) => ({
+      customerId,
+      email: JSON.stringify({ $personal: { person: customerId, key: "k", iv: "", data: "" } }),
+      email__key: "k",
+    });
+    const context = (missing: readonly string[]) => ({
+      layout,
+      indexer: null,
+      event: () => null,
+      keys: {
+        ...keysOf(),
+        forOpen: async (person: string) => {
+          if (missing.includes(person)) throw new KeysMissingError([person]);
+          if (person === "down") throw new Error("down");
+          return null;
+        },
+      },
+    });
+    const rows = ["down", "ana", "bo", "ana", "cy"].map(row);
+    expect(
+      await openAll(context(["ana", "bo"]), rows).catch((error: KeysMissingError) => error.persons),
+    ).toEqual(["ana", "bo"]);
+    await expect(openAll(context([]), rows)).rejects.toThrow("down");
+    expect(await openAll(context([]), rows.slice(1))).toHaveLength(4);
   });
 });

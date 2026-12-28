@@ -4,6 +4,7 @@ import { DEFAULT_PERSONAL_CATEGORY } from "../adapter/storage/personal-key-store
 import { TenantForgottenError } from "../contracts/errors.ts";
 import { categoryOf } from "../kernel/personal-data/crypto.ts";
 import type { PersonalDataExport } from "../kernel/personal-data/export.ts";
+import { isOfOthers } from "../kernel/read-model/source-seal.ts";
 import { RESTORE_MARK } from "../kernel/shared/restores.ts";
 import { needlesOf } from "../kernel/shared/value-search.ts";
 import { isUnreadable } from "../kernel/status.ts";
@@ -185,7 +186,9 @@ const opened = async (
         `expectForgotten saw a value of "${personId}" sealed under a key the test app never held; report this as a bug in Bounda`,
       );
     }
-    values.push(await openAnywhere(key, { $personal: envelope }));
+    const value = await openAnywhere(key, { $personal: envelope });
+    // What a row of theirs copied from others is not theirs: it stays where those have it.
+    if (!isOfOthers(value)) values.push(value);
   }
   return values;
 };

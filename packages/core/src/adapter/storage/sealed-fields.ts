@@ -15,6 +15,18 @@ export const KEY_FIELD_SUFFIX = "__key";
 export const INDEX_FIELD_SUFFIX = "__index";
 
 /**
+ * After a personal field's name, the hidden field that says whom else its value comes from: a
+ * projection copied it, or part of it, from someone who is not the row's person.
+ */
+export const FROM_FIELD_SUFFIX = "__from";
+
+// The texts of that field between these name several persons.
+export const SEVERAL_SOURCES: { readonly gt: string; readonly lt: string } = {
+  gt: "several:",
+  lt: "several;",
+};
+
+/**
  * Before a fingerprint in a key field, once a forgetting kept the key under an erasure exemption:
  * the value is restricted from then on, until the key's retention ends.
  */
@@ -50,6 +62,8 @@ export const keyFieldOf: HiddenFieldFunction = (field) => `${field}${KEY_FIELD_S
 
 export const indexFieldOf: HiddenFieldFunction = (field) => `${field}${INDEX_FIELD_SUFFIX}`;
 
+export const fromFieldOf: HiddenFieldFunction = (field) => `${field}${FROM_FIELD_SUFFIX}`;
+
 export interface IsHiddenFieldFunction {
   (name: string): boolean;
 }
@@ -59,17 +73,18 @@ export interface IsHiddenFieldFunction {
  * personal fields: what an inspection treats as opaque.
  */
 export const isHiddenField: IsHiddenFieldFunction = (name) =>
-  name.endsWith(KEY_FIELD_SUFFIX) || name.endsWith(INDEX_FIELD_SUFFIX);
+  [KEY_FIELD_SUFFIX, INDEX_FIELD_SUFFIX, FROM_FIELD_SUFFIX].some((suffix) => name.endsWith(suffix));
 
 /**
- * One field marked `.personal()` as the runtime stores it: the hidden field of its key, and of its
- * blind index for a sealed field that has one.
+ * One field marked `.personal()` as the runtime stores it: the hidden fields of its key and of
+ * whom else it comes from, and of its blind index for a sealed field that has one.
  */
 export interface StoredPersonalField {
   readonly field: string;
   readonly category: string;
   readonly sealed: boolean;
   readonly keyField: string;
+  readonly fromField: string;
   readonly indexField: string | null;
   readonly definition: FieldDefinition;
 }
@@ -91,6 +106,7 @@ export const storedPersonalFields: StoredPersonalFieldsFunction = (fields) =>
         category: definition.category ?? "",
         sealed,
         keyField: keyFieldOf(field),
+        fromField: fromFieldOf(field),
         indexField:
           sealed && (definition.isIndexed || definition.isUnique) ? indexFieldOf(field) : null,
         definition,
@@ -130,7 +146,7 @@ export const storedFields: StoredFieldsFunction = ({ readModel, fields }) => {
   for (const [field, definition] of Object.entries(fields)) {
     if (isHiddenField(field)) {
       throw new ConfigurationError(
-        `Read model "${readModel}": field "${field}" ends with "${KEY_FIELD_SUFFIX}" or "${INDEX_FIELD_SUFFIX}", which the runtime keeps beside personal fields; rename it`,
+        `Read model "${readModel}": field "${field}" ends with "${KEY_FIELD_SUFFIX}", "${INDEX_FIELD_SUFFIX}" or "${FROM_FIELD_SUFFIX}", which the runtime keeps beside personal fields; rename it`,
       );
     }
     if (!isSealedField(definition)) {
@@ -146,6 +162,7 @@ export const storedFields: StoredFieldsFunction = ({ readModel, fields }) => {
   }
   for (const personal of storedPersonalFields(fields)) {
     stored[personal.keyField] = HIDDEN;
+    stored[personal.fromField] = { ...HIDDEN, isIndexed: true };
     if (personal.indexField !== null) {
       stored[personal.indexField] = {
         ...HIDDEN,

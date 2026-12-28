@@ -4,16 +4,19 @@ import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
 import { unlessElsewhere } from "../personal-data/sealed-place.ts";
+import { copiedFrom, fromText, heldSources } from "./copied-from.ts";
 import { digest } from "./fingerprint.ts";
 import {
   fingerprintIn,
   indexOf,
   keyTextOf,
+  keyTextUnder,
   parseEnvelope,
   placesOfRow,
   type SealingContext,
   sealedValues,
 } from "./sealed-rows.ts";
+import { openedForSources, openInPlace } from "./source-seal.ts";
 
 type Row = Record<string, unknown>;
 
@@ -103,6 +106,15 @@ export const settledPatch: SettledPatchFunction = async ({
                 noted: stored[field.keyField],
               })
             : undefined;
+        // A projection wrote it over what the row says that is of.
+        const from =
+          context.handlings === undefined
+            ? await heldSources({
+                keys,
+                text: stored[field.fromField],
+                category: field.category,
+              })
+            : [];
         Object.assign(
           patch,
           await sealedValues({
@@ -112,6 +124,7 @@ export const settledPatch: SettledPatchFunction = async ({
             person: owner,
             whole: false,
             ...(under === undefined ? {} : { under }),
+            ...(from.length === 0 ? {} : { from }),
           }),
         );
         continue;
@@ -134,9 +147,22 @@ export const settledPatch: SettledPatchFunction = async ({
     if (envelope === null) {
       if (stored[field.keyField] === undefined || stored[field.keyField] === null) {
         const key = await keys.forWrite(owner, field.category, null);
-        patch[field.keyField] = keyTextOf(
+        const sources =
+          owner === null
+            ? []
+            : await copiedFrom({
+                keys,
+                handlings: context.handlings?.() ?? [],
+                event: context.event(),
+                person: owner,
+                value,
+              });
+        patch[field.keyField] = keyTextUnder(
           owner === null ? null : await keys.forOpen(owner, key.fingerprint),
+          sources,
         );
+        const from = fromText(sources);
+        if (from !== (stored[field.fromField] ?? null)) patch[field.fromField] = from;
       }
       continue;
     }
@@ -158,7 +184,15 @@ export const settledPatch: SettledPatchFunction = async ({
       if (key === null && field.indexField !== null) patch[field.indexField] = null;
     }
     if (read === null) continue;
-    const opened = read.value;
+    const { value: opened, sources } = await openedForSources({
+      keys,
+      open: openInPlace(places(field.field).place),
+      opened: read.value,
+    });
+    if (missingKey && key !== null && sources.length > 0) {
+      patch[field.keyField] = keyTextUnder(key, sources);
+      patch[field.fromField] = fromText(sources);
+    }
     if (field.sealed) {
       if (missingIndex && field.indexField !== null && opened !== null) {
         const index = await indexOf({ context, field, value: opened });

@@ -7,6 +7,7 @@ import {
   type ContractRow,
   checkpointStoreContract,
   contractFields,
+  copiedValuesContract,
   deadLetterRetentionContract,
   deadLetterStoreContract,
   eventStoreContract,
@@ -566,6 +567,7 @@ describe("memory adapter", () => {
   readModelTransactionContract({ create: async () => memory(), locking: "per-subscriber" });
   restrictedReadsContract({ create: async () => memory() });
   keptProcessStateContract({ create: async () => memory() });
+  copiedValuesContract({ create: async () => memory() });
   keptValuesContract({ create: async () => ({ storage: memory() }), sql: false });
 
   it("runs no SQL, so renders no condition for it", async () => {

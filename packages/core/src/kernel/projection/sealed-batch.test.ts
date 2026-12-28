@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -213,6 +214,235 @@ describe("projectBatch with sealed fields", () => {
       });
       expect(asked).toEqual(expected);
     }
+  });
+});
+
+describe("projectBatch with a raw write", () => {
+  it("follows a copy of what the driver wrote in the clear earlier in the same batch", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const [ana, bo] = [await createDisposableKey(), await createDisposableKey()];
+    const keyOf = async (person: string | null) => (person === "bo" ? bo : ana);
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+    let first = true;
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            const { raw } = client as unknown as { readonly raw: Rows };
+            const rows = table as unknown as Rows;
+            if (first) await raw.upsert({ customerId: "ana", phone: "555-0101" });
+            else {
+              const row = await rows.findOne({ customerId: "ana" });
+              await rows.upsert({ customerId: "bo", phone: row?.phone });
+            }
+            first = false;
+          }),
+          events: [event("CustomerRegistered"), event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    expect(await storage.table.findOne({ customerId: "bo" })).toMatchObject({
+      phone__key: bo.fingerprint,
+      phone__from: `${ana.fingerprint} "ana"`,
+    });
+  });
+
+  it("follows a copy the driver wrote and the projection read back, and from there to the row of a third", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const held = new Map<string, Promise<PersonalKey>>();
+    const keyOf = (person: string | null) => {
+      const known = held.get(person ?? "") ?? createDisposableKey();
+      held.set(person ?? "", known);
+      return known;
+    };
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    const ana = (await keyOf("ana")).fingerprint;
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: ana });
+    type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+    let first = true;
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            const { raw } = client as unknown as { readonly raw: Rows };
+            const rows = table as unknown as Rows;
+            if (first) {
+              const row = await rows.findOne({ customerId: "ana" });
+              await raw.upsert({ customerId: "bo", phone: row?.phone });
+              await rows.findOne({ customerId: "bo" });
+            } else {
+              const row = await rows.findOne({ customerId: "bo" });
+              await rows.upsert({ customerId: "cy", phone: row?.phone });
+            }
+            first = false;
+          }),
+          events: [event("CustomerRegistered"), event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    const fromOf = async (customerId: string) =>
+      (await storage.table.findOne({ customerId }))?.phone__from;
+    expect(await fromOf("bo")).toBe(`${ana} "ana"`);
+    expect(await fromOf("cy")).toContain(`"person":"ana","fingerprint":"${ana}"`);
+    expect(await fromOf("cy")).toContain('"person":"bo"');
+  });
+
+  it.each([
+    [
+      "with its primary key",
+      "SELECT id, customer_id, city, tags FROM bounda_rm_cards WHERE id = ?",
+    ],
+    ["without it", "SELECT customer_id, city, tags FROM bounda_rm_cards WHERE id = ?"],
+    ["with every column", "SELECT * FROM bounda_rm_cards WHERE id = ?"],
+  ])("follows a copy of a copy that the projection's own SQL read %s", async (_, sql) => {
+    const layout = sealedLayoutOf({
+      readModel: "cards",
+      fields: {
+        id: f.string().primaryKey(),
+        customerId: f.string().person(),
+        city: f.string().optional().personal({ clear: true }),
+        tags: f.json().optional().personal({ clear: true }),
+      },
+    });
+    const storage = await createNodeSqliteAdapter().adapter.createReadModel<
+      Record<string, unknown>
+    >({ name: "cards", fields: layout.stored, logger: silentLogger });
+    const [ana, bo, cy] = [
+      await createDisposableKey(),
+      await createDisposableKey(),
+      await createDisposableKey(),
+    ];
+    const keyOf = async (person: string | null) =>
+      person === "bo" ? bo : person === "cy" ? cy : ana;
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    const from = `${ana.fingerprint} "ana"`;
+    await storage.table.insert({
+      id: "copy",
+      customerId: "bo",
+      city: "Lima",
+      city__key: bo.fingerprint,
+      city__from: from,
+      tags: { b: 1, a: ["x"] },
+      tags__key: bo.fingerprint,
+    });
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: {
+            ...projecting(async ({ table, client }) => {
+              const row = await (
+                client as { get(sql: string, params: unknown[]): Promise<Record<string, unknown>> }
+              ).get(sql, ["copy"]);
+              await (table as unknown as typeof storage.table).insert({
+                id: "next",
+                customerId: "cy",
+                city: row.city,
+                tags: row.tags,
+              });
+            }),
+            name: "cards",
+          },
+          events: [event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    const next = await storage.table.findOne({ id: "next" });
+    expect(next?.city__from).toContain(`"person":"ana","fingerprint":"${ana.fingerprint}"`);
+    expect(next?.city__from).toContain(`"person":"bo","fingerprint":"${bo.fingerprint}"`);
+    expect(next?.tags__from).toBe(`${bo.fingerprint} "bo"`);
+  });
+
+  it("clears what the driver copied of a person to someone else's row before their forgetting in the same batch", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const bo = await createDisposableKey();
+    const keys = {
+      forWrite: async () => bo,
+      forCopy: async () => bo,
+      inPlaceOf: async () => bo,
+      forOpen: async (person: string) => (person === "bo" ? bo : null),
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: "f-1" });
+    const outcome = await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+            const row = await (table as unknown as Rows).findOne({ customerId: "ana" });
+            const { raw } = client as unknown as { readonly raw: Rows };
+            await raw.upsert({ customerId: "bo", phone: row?.phone });
+          }),
+          events: [
+            event("CustomerRegistered"),
+            event("PersonalDataForgotten", "bounda", { fingerprints: ["f-1"] }),
+          ],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    expect(outcome).toMatchObject({ acquired: true, value: 2 });
+    const row = await storage.table.findOne({ customerId: "bo" });
+    expect(row).toMatchObject({ phone__key: "forgotten" });
+    expect(row?.phone ?? null).toBeNull();
   });
 });
 

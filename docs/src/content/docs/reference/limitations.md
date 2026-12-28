@@ -21,6 +21,7 @@ discovers it the hard way. Each has its reason, and what to do meanwhile when th
 | [A store of your own defined anew for each tenant](#a-store-of-your-own-defined-anew-for-each-tenant) | Without `storeId` it counts as many |
 | [A database someone else writes to](#a-database-someone-else-writes-to) | They cannot read what is sealed, but can change what is not and bring back someone forgotten |
 | [Persons who share an id](#persons-who-share-an-id) | They are one person: exported, restricted and forgotten together |
+| [A copy in someone else's row](#a-copy-in-someone-elses-row) | Told only while it reads as it was, and followed by a forgetting alone |
 | [A person's id after a forgetting](#a-persons-id-after-a-forgetting) | It stays, so it must say nothing about them |
 | [A retention of each record](#a-retention-of-each-record) | It counts from the person's last activity, not from each record's date |
 | [A choice of what counts as activity](#a-choice-of-what-counts-as-activity) | Every event that names the person does |
@@ -220,6 +221,32 @@ A person is an id, whichever aggregate or field it came from. A `customer` 42 an
 their keys: exporting one hands over the data of both, and forgetting one erases both. Nothing refuses
 it, since two aggregates of one person are meant to share it. **Give each person an id no other person
 of the app has.** See [whose id it is](/personal-data/marking/#whose-id-it-is).
+
+### A copy in someone else's row
+
+What a projection writes into one person's row of another's
+[goes with either](/personal-data/read-models/#copied-from-another-person). The runtime tells it by the
+text, so it does not follow:
+
+- **A value transformed**: the initials of a name, a hash, a date written another way. It is the row's
+  person's alone.
+- **A boolean.** A yes says nothing of whose it is.
+- **What your own SQL copies or changes**: an `UPDATE … SELECT` through `client.raw`, or a column in
+  the clear that a statement answers under another name, without the field marked `.person()`, or
+  beside columns of another row, as a join or an aggregate may. Nor what your SQL reads while the read
+  model is [rebuilt](/guides/rebuilding/), as it then reads the table in use. In a projection, read it
+  through `table`.
+- **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
+  from somewhere other than its `table`, wrote it from nowhere the runtime saw.
+
+It also takes for a copy what only reads the same: a projection that reads Ana's row, whose city is
+`Lima`, and writes in Bob's a text of its own that says `Lima` binds that text to Ana too, unless Bob's
+row or his field of the event says it as well.
+
+And only a forgetting follows it. A [restriction](/personal-data/restricting/) of the other person leaves
+the copy to be read in the row it is in, and their [export](/personal-data/exporting/) does not hold
+it: the export of the row's person does. **Store the other person's id and read their row in the
+query** where that matters.
 
 ### A person's id after a forgetting
 

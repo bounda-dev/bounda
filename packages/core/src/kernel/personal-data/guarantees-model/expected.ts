@@ -51,6 +51,7 @@ const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
   entries: ["default", "invoices", "records", "contact"],
   accounts: ["invoices"],
   histories: ["invoices"],
+  mirrors: ["invoices", "contact"],
 };
 
 // The key of what is made of an event's values in the category: the kept one, once an address moved
@@ -188,6 +189,12 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
   );
   const rows: Expected["rows"] = (readModel, basis) => {
     if (readModel === "histories") return histories(basis);
+    // What is copied to someone else's row also goes with them, so no copy has to be read: only
+    // never one of what is not to be. A restriction of one person hides no row of another's.
+    if (readModel === "mirrors") {
+      const read = opened.filter(({ field, kept }) => field === "taxId" && (basis || !kept));
+      return { must: [], may: [...texts(read)] };
+    }
     const copied = read.filter(
       (value) =>
         copyKey(value) !== undefined && (readModel === "entries" || inAccounts.has(value.text)),

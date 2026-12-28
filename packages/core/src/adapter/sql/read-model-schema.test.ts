@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
-import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
+import { storedFields } from "../storage/sealed-fields.ts";
+import { postgresqlDialect, type SqlDialect, sqliteDialect } from "./dialect.ts";
 import {
   columnsOf,
   createTableStatements,
@@ -93,6 +94,55 @@ describe("createTableStatements", () => {
       'CREATE TABLE IF NOT EXISTS "bounda_rm_order_summary" ("order_id" TEXT PRIMARY KEY, "customer_id" TEXT NOT NULL, "email" TEXT NOT NULL UNIQUE, "total" REAL NOT NULL, "paid" INTEGER NOT NULL, "paid_at" TEXT, "lines" TEXT)',
       'CREATE INDEX IF NOT EXISTS "bounda_rm_order_summary_customer_id_idx" ON "bounda_rm_order_summary" ("customer_id")',
       'CREATE INDEX IF NOT EXISTS "bounda_rm_order_summary_lines_idx" ON "bounda_rm_order_summary" ("lines")',
+    ]);
+  });
+
+  it("indexes whom else a personal value comes from only where a row says so, by a hash in PostgreSQL, whose B-tree refuses a long entry", () => {
+    const personal = storedFields({
+      readModel: "cards",
+      fields: { id: f.string().primaryKey(), note: f.string().personal() },
+    });
+    const indexIn = (dialect: SqlDialect) =>
+      createTableStatements({
+        table: "t",
+        columns: columnsOf({ readModel: "cards", fields: personal, dialect }),
+      }).slice(1);
+    expect(indexIn(sqliteDialect)).toEqual([
+      'CREATE INDEX IF NOT EXISTS "t_note__from_idx" ON "t" ("note__from") WHERE "note__from" IS NOT NULL',
+    ]);
+    expect(indexIn(postgresqlDialect)).toEqual([
+      'CREATE INDEX IF NOT EXISTS "t_note__from_idx" ON "t" USING hash ("note__from") WHERE "note__from" IS NOT NULL',
+      `CREATE INDEX IF NOT EXISTS "t_note__from_several_idx" ON "t" ("id") WHERE "note__from" > 'several:' AND "note__from" < 'several;'`,
+    ]);
+  });
+
+  it("cuts short the name of an index too long for PostgreSQL, one of its own for each table and column, under a rebuild too", () => {
+    const personal = storedFields({
+      readModel: "customerDirectory",
+      fields: {
+        id: f.string().primaryKey(),
+        emergencyContactAddress: f.string().personal(),
+        emergencyContactAddressBefore: f.string().personal(),
+      },
+    });
+    const table = "bounda_rm_customer_directory";
+    const columns = columnsOf({
+      readModel: "customerDirectory",
+      fields: personal,
+      dialect: postgresqlDialect,
+    });
+    const namesIn = (statements: readonly string[]) =>
+      statements.flatMap((sql) => /INDEX IF (?:NOT )?EXISTS "([^"]+)"/.exec(sql)?.[1] ?? []);
+    const live = namesIn(createTableStatements({ table, columns }));
+    const shadow = namesIn(shadowTableStatements({ table, columns }));
+    const names = [...live, ...shadow];
+    expect(names).toHaveLength(8);
+    expect(new Set(names).size).toBe(8);
+    expect(names.filter((name) => name.length > 63)).toEqual([]);
+    expect(live.every((name) => name.startsWith(`${table}_emergency`))).toBe(true);
+    expect(namesIn(swapTableStatements({ table, columns, live: true }))).toEqual([
+      ...shadow,
+      ...live,
     ]);
   });
 

@@ -221,7 +221,7 @@ without the key or the person. One of another read model's table does not open: 
 Your SQL sees what is stored, so it would match a row by the value that was kept. `client.unrestricted()`
 therefore leaves out every row that holds one, whatever else is in it, and a page, a count or a total
 of the statement lacks rows that `table` reads. To read them, name in `matching` every sealed field the
-statement mentions, its `__index` and `__key` columns included. Only selecting the field itself, under
+statement mentions, its `__index`, `__key` and `__from` columns included. Only selecting the field itself, under
 its own name or through `*`, needs no name; a column under another name or inside an expression does.
 Through `client.raw` every sealed field it selects does, by `*` too, since nothing filters what the
 driver answers. `[]` is for a statement that mentions none otherwise:
@@ -289,11 +289,53 @@ copied from them, are read on no basis until the read model is [rebuilt](/guides
 also marked as in force what was written in a category already forgotten: until then too, a count on
 no basis includes a row that holds such a value beside a kept one, though no query reads it.
 
+## Copied from another person
+
+A projection may write into one person's row what it read of another: a referral's row with the name
+of whoever made it, a shared basket's with everyone in it. That value is of both, and goes with
+whichever is forgotten first:
+
+```ts
+// app/read/customer-directory/projections/customer/referred.ts
+import type { Projection } from "./+types/referred";
+
+export const project = async ({ event, table }: Projection.Args) => {
+  const { referredBy } = event.payload;
+  const referrer = await table.findOne({ customerId: referredBy });
+  await table.update({ customerId: event.aggregateId }, { referrerName: referrer?.name ?? null });
+};
+```
+
+The value is sealed under the key of the person it was read of, then under that of the row's person,
+so without either key it reads as `null`, in every copy of the table. Beside it the table keeps
+`<column>__from`, which names the other person and their key. When that person is forgotten, a
+[column in the clear](#in-the-clear) that holds such a copy is emptied, or its row deleted when the
+column is not optional, before your own projection of `PersonalDataForgotten` runs. What the
+forgetting [kept](#what-a-forgetting-kept) of them is kept in the copy too, and ends with its
+retention.
+
+The runtime tells a copy by what the projection read through `table` or was given by a field of the
+event marked personal of someone else, while it handles one event: a value equal to one of those, or
+a text or a list that holds it. So:
+
+- **What the row's person gives too is theirs.** Two people who live in the same city each keep their
+  own, alone or in an address that names it.
+- **A value made of several persons' goes whole**, a list of everyone in a basket, with the first of
+  them forgotten. A rebuild makes it again of those left. Keep one row per person to lose one alone.
+- **A value transformed is not told**: the initials of a name, or a hash of it
+  ([a limit](/reference/limitations/#a-copy-in-someone-elses-row)).
+
+To show the value while it exists without keeping a copy, store the other person's id and read their
+row in the query. Rows written by 0.8.0 and earlier do not say whom they were copied from until the
+read model is [rebuilt](/guides/rebuilding/).
+
 ## Written around the runtime
 
 A projection that takes `client.raw` writes through the driver, around the runtime. Whatever it
 leaves in a sealed column in the clear, or in a personal column without its key field, is sealed
-before the batch commits, so nothing it wrote in the clear is ever stored. It never copies an
+before the batch commits, so nothing it wrote in the clear is ever stored. Over a value already in a
+column [in the clear](#in-the-clear), set its `<column>__key` to `NULL` in the same statement, so the
+runtime says anew whose the value is. It never copies an
 envelope from one row or column to another, where it [would not open](/personal-data/keys/#a-value-opens-only-where-it-was-sealed):
 read the value through `table` and write it there. A projection that writes
 a value of another person through the driver still names the row's person in the `person` column.
@@ -307,5 +349,5 @@ in the clear is opened, a missing key field or blind index is filled. A value a 
 under the key it kept. A column whose stored type
 changes needs a rebuild, as any such change does: on SQLite a `number` or `boolean` column newly
 sealed, which becomes text, and on PostgreSQL any but a `string` one. A primary key is never
-sealed, and a field whose name ends in `__key` or `__index` is refused, since the runtime keeps
+sealed, and a field whose name ends in `__key`, `__index` or `__from` is refused, since the runtime keeps
 those columns.

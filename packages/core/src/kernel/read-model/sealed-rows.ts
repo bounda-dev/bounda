@@ -20,12 +20,15 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
-import { movedIn } from "../personal-data/event-store.ts";
+import { movedIn, openedFieldsOf } from "../personal-data/event-store.ts";
 import { type MovedValue, sealedInOf } from "../personal-data/moved-values.ts";
 import { rowPlaces } from "../personal-data/places.ts";
 import { type FieldPlaces, unlessElsewhere } from "../personal-data/sealed-place.ts";
+import { sameValueText } from "../shared/value-search.ts";
+import { copiedFrom, fromText, type HeldSource, heldSources } from "./copied-from.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
-import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
+import { openedForSources, openInPlace, sealedForSources } from "./source-seal.ts";
+import { type Handling, isKeptAsOne, type ReadValue, writtenKey } from "./written-key.ts";
 
 type Row = Record<string, unknown>;
 
@@ -84,6 +87,9 @@ export interface SealingContext {
   readonly onOpen?: (read: KeyedPerson) => void;
   // Told of each with the value itself, what a projection may write back.
   readonly onRead?: (read: ReadValue) => void;
+  // The projections so far whose writes through the driver are not settled yet: a value in the clear
+  // of a row they left without a key comes from what they read.
+  readonly unsettled?: () => readonly Handling[];
 }
 
 export interface KeyTextOfFunction {
@@ -95,6 +101,19 @@ export const keyTextOf: KeyTextOfFunction = (key) => {
   if (key === null) return FORGOTTEN_KEY;
   return key.retained ? `${RETAINED_KEY_PREFIX}${key.fingerprint}` : key.fingerprint;
 };
+
+export interface KeyTextUnderFunction {
+  (key: ReadKey | null, sources: readonly HeldSource[]): string;
+}
+
+// The same for a value that comes from others too: `null` for the key of one no longer read, and
+// kept as soon as the key of one of them is.
+export const keyTextUnder: KeyTextUnderFunction = (key, sources) =>
+  keyTextOf(
+    key !== null && sources.some((source) => source.key?.retained === true)
+      ? { ...key, retained: true }
+      : key,
+  );
 
 export interface FingerprintInFunction {
   (keyText: string): string;
@@ -190,6 +209,8 @@ export interface SealedValuesArgs {
   readonly whole: boolean;
   // The key every value goes under, for those whose row says it already.
   readonly under?: PersonalKey;
+  // Whom every value comes from besides, for those whose row says it already.
+  readonly from?: readonly HeldSource[];
 }
 
 export interface SealedValuesFunction {
@@ -213,7 +234,8 @@ const movedOf = (context: SealingContext, person: string): readonly MovedValue[]
 
 // `values` as the adapter stores them: each sealed field as the JSON of its envelope, under the key
 // `writtenKey` gives, with its blind index when the person holds that key; each personal
-// field's key field. A blank sealed field that may be left out stays blank; one that may not is
+// field's key field, and the one that says whom else it was copied from, under whose keys it is
+// sealed first. A blank sealed field that may be left out stays blank; one that may not is
 // sealed as `null`, so it reads as `null` and the column keeps a value. Throws `ConfigurationError` for a personal value of a
 // row that names no person.
 export const sealedValues: SealedValuesFunction = async ({
@@ -223,6 +245,7 @@ export const sealedValues: SealedValuesFunction = async ({
   person,
   whole,
   under,
+  from,
 }) => {
   const stored: Row = { ...values };
   const places = placesOfRow({ layout: context.layout, key: rowKey, person });
@@ -234,6 +257,7 @@ export const sealedValues: SealedValuesFunction = async ({
     if (isBlank(value) && (optional || !field.sealed)) {
       if (field.sealed) stored[field.field] = null;
       stored[field.keyField] = null;
+      stored[field.fromField] = null;
       if (field.indexField !== null) stored[field.indexField] = null;
       continue;
     }
@@ -258,19 +282,37 @@ export const sealedValues: SealedValuesFunction = async ({
           }));
     // Under a key no one keeps the value is never read again, nor is a blank one: neither is in
     // force, so a row of those alone is no one's to list beside what a forgetting kept.
-    const read =
+    const sources =
+      person === null || isBlank(value)
+        ? []
+        : (from ??
+          (await copiedFrom({
+            keys: context.keys,
+            handlings: context.handlings?.() ?? [],
+            event,
+            person,
+            value,
+          })));
+    const own =
       person === null || isBlank(value)
         ? null
         : await context.keys.forOpen(person, key.fingerprint);
-    stored[field.keyField] = keyTextOf(read);
+    // A clear value whose source's key is gone waits for the forgetting that took it, which finds it
+    // by what is noted here.
+    const lost = field.sealed && sources.some((source) => source.key === null);
+    const read = lost ? null : own;
+    stored[field.keyField] = keyTextUnder(read, sources);
+    // In the clear it stays readable whoever's key is gone.
+    stored[field.fromField] = read === null && field.sealed ? null : fromText(sources);
     if (!field.sealed) continue;
+    const { place } = places(field.field);
     const envelope = await seal({
       key,
-      place: places(field.field).place,
+      place,
       person: person ?? "",
       category: field.category,
       sealedIn: person === null ? [] : sealedInOf(movedOf(context, person), person, value),
-      value: isBlank(value) ? null : value,
+      value: isBlank(value) ? null : await sealedForSources({ sources, place, value }),
     });
     stored[field.field] = JSON.stringify(envelope);
     if (field.indexField !== null) {
@@ -319,12 +361,14 @@ export interface OpenedRow {
   readonly retained: boolean;
   // The fields whose value is under such a key.
   readonly retainedFields: readonly string[];
+  // The persons those keys are of: the row's own, or whoever a value was copied from.
+  readonly retainedOf: readonly string[];
   // Whether a value of the row is under a key in force.
   readonly inForce: boolean;
 }
 
 export interface OpenRowArgs {
-  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead">;
+  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead" | "unsettled">;
   // As the adapter decoded it: any of the stored fields, others a statement selected.
   readonly stored: Row;
   // Leaves the values under a key a forgetting kept unopened, as `null`, and asks of the key of each
@@ -386,6 +430,77 @@ const checkRenamed = async ({
   }
 };
 
+// The value as read of each of those it was copied from, beside the others.
+const ofSources = (sources: readonly HeldSource[], value: unknown): readonly ReadValue[] =>
+  sources.filter(isKeptAsOne).map((source) => {
+    const others = sources.filter((other) => other !== source);
+    return {
+      person: source.person,
+      category: source.category,
+      value,
+      ...(source.key === null
+        ? { key: { fingerprint: source.fingerprint, retained: false }, whoseOnly: true as const }
+        : { key: source.key }),
+      ...(others.length > 0 ? { from: others } : {}),
+    };
+  });
+
+// Whether the person gave the value in an event a raw write may come from.
+const isGivenBy = (person: string, value: unknown, handlings: readonly Handling[]): boolean =>
+  handlings.some(
+    ({ event }) =>
+      event !== null &&
+      openedFieldsOf(event).some(
+        (field) => field.person === person && sameValueText(field.value) === sameValueText(value),
+      ),
+  );
+
+interface ClearReadsArgs {
+  readonly keys: SealingKeys;
+  readonly field: SealedLayout["personal"][number];
+  readonly own: string;
+  readonly keyText: unknown;
+  readonly value: unknown;
+  readonly from: readonly HeldSource[];
+  readonly handlings: readonly Handling[];
+}
+
+// What reading a value in the clear tells a projection, which may copy it to someone else's row:
+// whose it is, whatever became of the key its row names. One the driver wrote names none until it
+// is settled, as it will be: under the key its person holds, and of whom the projection read it.
+const clearReads = async ({
+  keys,
+  field: { category },
+  own,
+  keyText,
+  value,
+  from,
+  handlings,
+}: ClearReadsArgs): Promise<readonly ReadValue[]> => {
+  const ofOwn = { person: own, category, value, ...(from.length > 0 ? { from } : {}) };
+  if (typeof keyText !== "string") {
+    const { fingerprint } = await keys.forWrite(own, category, null);
+    const key = await keys.forOpen(own, fingerprint);
+    const copied =
+      from.length > 0
+        ? from
+        : await copiedFrom({ keys, handlings, event: null, person: own, value });
+    if (key === null) return ofSources(copied, value);
+    return [{ ...ofOwn, key, whoseOnly: true, ...(copied.length > 0 ? { from: copied } : {}) }];
+  }
+  if (isInForceKey(keyText)) {
+    return [{ ...ofOwn, key: { fingerprint: keyText, retained: false } }];
+  }
+  // Only one kept is looked up, to tell whether it still is: a key not fetched yet undoes the batch.
+  const fingerprint = fingerprintIn(keyText);
+  const key = isRetainedKey(keyText) ? await keys.forOpen(own, fingerprint) : null;
+  if (key !== null) return [{ ...ofOwn, key }];
+  if (from.length > 0) return ofSources(from, value);
+  return isRetainedKey(keyText)
+    ? [{ ...ofOwn, key: { fingerprint, retained: false }, whoseOnly: true }]
+    : [];
+};
+
 // Opens each sealed field of `stored` under the key its envelope names, `null` once that key is
 // gone, and leaves out the hidden fields. A value that is no envelope, which only a write that
 // went around the runtime leaves, reads as `null`: nothing in the clear comes out of a sealed
@@ -393,7 +508,7 @@ const checkRenamed = async ({
 // statement selected without the row's key or person, which say where it is, or under another
 // field's name, `ConfigurationError`.
 export const openRow: OpenRowFunction = async ({
-  context: { layout, keys, onOpen, onRead },
+  context: { layout, keys, onOpen, onRead, unsettled },
   stored,
   hideRetained,
   selected = false,
@@ -407,22 +522,54 @@ export const openRow: OpenRowFunction = async ({
     person: typeof own === "string" ? own : null,
   });
   const retainedFields = new Set<string>();
+  const retainedOf = new Set<string>();
   let inForce = false;
+  const noteSources = (sources: readonly HeldSource[]): void => {
+    for (const { person, fingerprint, key } of sources) {
+      if (key === null) continue;
+      onOpen?.({ person, fingerprint, ...(key.retained ? { retained: true as const } : {}) });
+    }
+  };
+  // Its key field is told and empty, which a statement that did not select it leaves untold.
+  const isUnsettled = ({ keyField }: SealedLayout["personal"][number]): boolean =>
+    (stored[keyField] ?? null) === null && (!selected || keyField in stored);
+  const keptAmong = (sources: readonly HeldSource[]): boolean => {
+    const kept = sources.filter((source) => source.key?.retained === true);
+    for (const { person } of kept) retainedOf.add(person);
+    return kept.length > 0;
+  };
   for (const field of layout.personal) {
     delete row[field.keyField];
+    delete row[field.fromField];
     if (field.indexField !== null) delete row[field.indexField];
     const keyText = stored[field.keyField];
     if (isRetainedKey(keyText)) retainedFields.add(field.field);
     const value = stored[field.field];
     if (value === undefined || value === null) continue;
     if (!field.sealed) {
+      const from = await heldSources({
+        keys,
+        // What the driver wrote over a copy leaves behind whom that was of.
+        text: isUnsettled(field) ? null : stored[field.fromField],
+        category: field.category,
+      });
+      const restricted = keptAmong(from);
+      if (restricted) retainedFields.add(field.field);
+      noteSources(from);
+      if (typeof own === "string" && isRetainedKey(keyText)) {
+        // Marked for a source alone, it is under a key of the row's person in force.
+        const key = restricted ? await keys.forOpen(own, fingerprintIn(String(keyText))) : null;
+        if (!restricted || key?.retained === true) retainedOf.add(own);
+      }
       if (isInForceKey(keyText)) {
         const key =
           hideRetained && typeof own === "string"
             ? await keys.forOpen(own, keyText as string)
             : undefined;
-        if (key?.retained === true) retainedFields.add(field.field);
-        else if (key !== null) inForce = true;
+        if (key?.retained === true) {
+          retainedFields.add(field.field);
+          if (typeof own === "string") retainedOf.add(own);
+        } else if (key !== null && !restricted) inForce = true;
       }
       // A value in the clear is the row's person's, under the key its key field names.
       if (typeof own === "string" && typeof keyText === "string") {
@@ -435,13 +582,23 @@ export const openRow: OpenRowFunction = async ({
               }
             : { person: own, fingerprint: keyText },
         );
-        if (onRead !== undefined && keyText !== FORGOTTEN_KEY) {
-          // Only one kept is looked up, to tell whether it still is: a key not fetched yet undoes
-          // the batch.
-          const key = isRetainedKey(keyText)
-            ? await keys.forOpen(own, fingerprintIn(keyText))
-            : { fingerprint: keyText, retained: false };
-          if (key !== null) onRead({ person: own, category: field.category, value, key });
+      }
+      if (onRead !== undefined && typeof own === "string") {
+        const handlings = unsettled?.() ?? [];
+        const unsure =
+          typeof keyText === "string"
+            ? selected && stored[field.fromField] === undefined
+            : !isGivenBy(own, value, handlings);
+        for (const read of await clearReads({
+          keys,
+          field,
+          own,
+          keyText,
+          value,
+          from,
+          handlings,
+        })) {
+          onRead(unsure ? { ...read, unsure: true } : read);
         }
       }
       continue;
@@ -454,7 +611,10 @@ export const openRow: OpenRowFunction = async ({
     // A blank value of a row that names no one is sealed for no one, and reads `null` anywhere.
     if (selected && envelope.$personal.person !== "") checkSelected(layout, stored, field.field);
     const key = await keys.forOpen(envelope.$personal.person, envelope.$personal.key);
-    if (key?.retained === true) retainedFields.add(field.field);
+    if (key?.retained === true) {
+      retainedFields.add(field.field);
+      retainedOf.add(envelope.$personal.person);
+    }
     if (key === null || (key.retained && hideRetained)) {
       row[field.field] = null;
       continue;
@@ -465,20 +625,31 @@ export const openRow: OpenRowFunction = async ({
       ...(key.retained ? { retained: true as const } : {}),
     });
     const opening = unseal({ key, sealed: envelope, ...places(field.field) });
-    const opened = typed(
-      field.definition.type,
-      await (selected
-        ? opening.catch(async (error: unknown) => {
-            await checkRenamed({ layout, places, field: field.field, key, envelope, error });
-            throw error;
-          })
-        : onElsewhere === undefined
-          ? opening
-          : unlessElsewhere(opening, onElsewhere)),
-    );
+    const unsealed = await (selected
+      ? opening.catch(async (error: unknown) => {
+          await checkRenamed({ layout, places, field: field.field, key, envelope, error });
+          throw error;
+        })
+      : onElsewhere === undefined
+        ? opening
+        : unlessElsewhere(opening, onElsewhere));
+    const { value: held, sources } = await openedForSources({
+      keys,
+      open: openInPlace(places(field.field).place),
+      opened: unsealed,
+    });
+    // With another of its keys gone there is nothing left to restrict.
+    const restricted = sources.every(({ key: of }) => of !== null) && keptAmong(sources);
+    if (restricted) retainedFields.add(field.field);
+    if (restricted && hideRetained) {
+      row[field.field] = null;
+      continue;
+    }
+    noteSources(sources);
+    const opened = typed(field.definition.type, held);
     row[field.field] = opened;
     if (opened !== null) {
-      if (!key.retained) inForce = true;
+      if (!key.retained && !restricted) inForce = true;
       if (onRead !== undefined) {
         const { person, before = [] } = envelope.$personal;
         const sealedIn = [...new Set([field.category, categoryOf(envelope), ...before])];
@@ -488,6 +659,7 @@ export const openRow: OpenRowFunction = async ({
           value: opened,
           key,
           ...(sealedIn.length > 1 ? { sealedIn } : {}),
+          ...(sources.length > 0 ? { from: sources } : {}),
         });
       }
     }
@@ -496,6 +668,7 @@ export const openRow: OpenRowFunction = async ({
     row,
     retained: retainedFields.size > 0,
     retainedFields: [...retainedFields],
+    retainedOf: [...retainedOf],
     inForce,
   };
 };
