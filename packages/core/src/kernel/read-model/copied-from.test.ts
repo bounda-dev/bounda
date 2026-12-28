@@ -258,6 +258,22 @@ describe("copiedFrom, of the row's person in another category", () => {
     ]);
   });
 
+  it("names a source whose key is gone, whose category nothing says any more", async () => {
+    const gone: HeldSource = { ...books, category: null, key: null };
+    const ofGone = inBooks("Lima", { category: null, whoseOnly: true });
+    for (const one of [read("bo", "Lima", { from: [gone] }), ofGone]) {
+      const sources = await copiedFrom({
+        keys: { forOpen: async () => null },
+        handlings: [{ event: null, reads: [one] }],
+        event: null,
+        person: "bo",
+        category: "contact",
+        value: "Lima",
+      });
+      expect(sources).toEqual([gone]);
+    }
+  });
+
   it("keeps the row's person's what they give in any category, when someone else gives it", async () => {
     const ana = read("ana", "Lima");
     expect(await from("Lima", [ana, inBooks("Lima")])).toEqual(["bo bo-books"]);

@@ -8,7 +8,8 @@ import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 // A personal value a projection read of a row, with the key it was under.
 export interface ReadValue {
   readonly person: string;
-  readonly category: string;
+  // `null` for one copied under a key that is gone, which alone said it.
+  readonly category: string | null;
   readonly value: unknown;
   readonly key: ReadKey;
   // What it was ever sealed in, where that is more than its field's category.
@@ -86,7 +87,7 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
 
 interface OneOfSeveral {
   readonly person: string;
-  readonly category: string;
+  readonly category: string | null;
   readonly key: Pick<ReadKey, "retained"> | null;
 }
 
@@ -103,16 +104,16 @@ export const isKeptAsOne: IsKeptAsOneFunction = (one, _, all) =>
       person === one.person && category === one.category && key?.retained === true,
   );
 
-// What the read says of a value of the person: the one read, or theirs copied to the row it was
-// read in.
+// What the read says of a value of the person: the one read, and theirs copied to the row it was
+// read in, of another category when the row is their own.
 const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
-  if (read.person === person) return read.whoseOnly === true ? [] : [read];
+  const own = read.person === person && read.whoseOnly !== true ? [read] : [];
   const theirs = (read.from ?? []).flatMap(({ key, ...source }) =>
     source.person === person && key !== null
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
-  return theirs.filter(isKeptAsOne);
+  return [...own, ...theirs.filter(isKeptAsOne)];
 };
 
 export interface WrittenKeyArgs {

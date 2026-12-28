@@ -53,7 +53,13 @@ type How =
   // The note of every one of them, in one value.
   | "gathered"
   // Their note, in columns of the category of their address.
-  | "filed";
+  | "filed"
+  // What was filed, where it was.
+  | "refiled"
+  // Their address, in the column of the note.
+  | "lent"
+  // The address a note is, in its own column.
+  | "returned";
 
 interface Wrote {
   readonly event: {
@@ -96,6 +102,11 @@ const copied = async ({ event, table }: Copied): Promise<void> => {
     ...(how === "quoted" ? { note: `From them: ${note}` } : {}),
     ...(how === "gathered" ? { gathered: read.map((row) => row?.note ?? null) } : {}),
     ...(how === "filed" ? { filed: note, filedPlain: note } : {}),
+    ...(how === "refiled"
+      ? { filed: read[0]?.filed ?? null, filedPlain: read[0]?.filedPlain ?? null }
+      : {}),
+    ...(how === "lent" ? { note: read[0]?.address ?? null } : {}),
+    ...(how === "returned" ? { address: note } : {}),
   });
 };
 
@@ -290,6 +301,10 @@ const worldOf = async (adapter: Adapter) => {
       await commands.copy?.({ customerId, cardId, from: from.join(","), how });
       await settle();
     },
+    // Projected only once something else settles.
+    copyLater: async (customerId: string, cardId: string, from: readonly string[], how: How) => {
+      await commands.copy?.({ customerId, cardId, from: from.join(","), how });
+    },
     forget: async (person: string, categories?: readonly string[]) => {
       await app.forget(person, categories === undefined ? {} : { categories: categories as never });
       await settle();
@@ -471,6 +486,31 @@ export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) =
       await world.forget("ana", ["contact"]);
       expect(await world.card("again")).toEqual({});
       expect(await world.card("b")).toMatchObject({ note: "Bo Larsen" });
+    });
+
+    it("loses a copy of another category that a projection writes again once its key is gone", async () => {
+      const world = await open();
+      await world.copy("ana", "copy", ["a"], "filed");
+      await world.copyLater("ana", "copy", ["copy"], "refiled");
+      await world.copyLater("ana", "again", ["copy"], "refiled");
+      await world.forget("ana", ["contact"]);
+      expect(await world.card("copy")).toEqual({});
+      expect(await world.card("again")).toEqual({});
+      await expectForgotten(world.app, "ana", { categories: ["contact"] as never });
+    });
+
+    it("keeps restricted, and ends with its retention, a kept value copied to another category and back", async () => {
+      const world = await open();
+      const address = "Ana Ruiz's address";
+      await world.copy("ana", "lent", ["a"], "lent");
+      await world.forget("ana", ["invoices"]);
+      await world.write("ana", "since", "Ana Ruiz, back");
+      await world.copy("ana", "back", ["lent"], "returned");
+      expect((await world.find()).back?.address).toBeUndefined();
+      expect(await world.card("back", "erasure-exemption")).toEqual({ address });
+      expect((await world.find()).since?.address).toBe("Ana Ruiz, back's address");
+      await world.pass(6 * 366);
+      expect((await world.find({}, "erasure-exemption")).back?.address).toBeUndefined();
     });
 
     it("follows a copy of a copy to whoever it is of", async () => {

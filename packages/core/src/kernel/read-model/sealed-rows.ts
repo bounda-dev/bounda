@@ -552,7 +552,6 @@ export const openRow: OpenRowFunction = async ({
         keys,
         // What the driver wrote over a copy leaves behind whom that was of.
         text: isUnsettled(field) ? null : stored[field.fromField],
-        category: field.category,
       });
       const restricted = keptAmong(from);
       if (restricted) retainedFields.add(field.field);

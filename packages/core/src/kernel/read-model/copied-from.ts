@@ -18,14 +18,15 @@ import type { Handling, ReadValue } from "./written-key.ts";
 // was read under.
 export interface Source {
   readonly person: string;
-  readonly category: string;
+  // `null` once its key is gone, which alone says it, for a value in the clear.
+  readonly category: string | null;
   readonly fingerprint: string;
 }
 
 // A source whose key is looked up: `null` once no store holds it.
-export interface HeldSource extends Source {
-  readonly key: PersonalKey | null;
-}
+export type HeldSource =
+  | (Source & { readonly category: string; readonly key: PersonalKey })
+  | (Source & { readonly key: null });
 
 const { gt: SEVERAL } = SEVERAL_SOURCES;
 
@@ -63,19 +64,24 @@ export interface HeldSourcesFunction {
     readonly keys: Pick<SealingKeys, "forOpen" | "categoryOf">;
     // What the `fromField` holds.
     readonly text: unknown;
-    // Named for a source whose key is gone, which no longer says its own.
-    readonly category: string;
   }): Promise<readonly HeldSource[]>;
 }
 
-export const heldSources: HeldSourcesFunction = ({ keys, text, category }) =>
+const heldAs = (source: Source, key: PersonalKey | null): HeldSource => {
+  const { category } = source;
+  return key === null || category === null
+    ? { ...source, key: null }
+    : { ...source, category, key };
+};
+
+export const heldSources: HeldSourcesFunction = ({ keys, text }) =>
   Promise.all(
-    sourcesIn(text).map(async ({ person, fingerprint }) => ({
-      person,
-      fingerprint,
-      category: (await keys.categoryOf(person, fingerprint)) ?? category,
-      key: await keys.forOpen(person, fingerprint),
-    })),
+    sourcesIn(text).map(async ({ person, fingerprint }) =>
+      heldAs(
+        { person, fingerprint, category: await keys.categoryOf(person, fingerprint) },
+        await keys.forOpen(person, fingerprint),
+      ),
+    ),
   );
 
 type Met = ReadValue | OpenedField;
@@ -252,9 +258,8 @@ export const copiedFrom: CopiedFromFunction = async ({
     ]),
   );
   return Promise.all(
-    [...sources.values()].map(async (source) => ({
-      ...source,
-      key: await keys.forOpen(source.person, source.fingerprint),
-    })),
+    [...sources.values()].map(async (source) =>
+      heldAs(source, await keys.forOpen(source.person, source.fingerprint)),
+    ),
   );
 };
