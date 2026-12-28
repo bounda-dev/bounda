@@ -107,9 +107,10 @@ export interface ScheduledCommandWorker {
    * Starts every background job over from what the database holds, as after a restore, between
    * passes; `first` also clears the holds the copy brought back, and `reconciled` leaves alone
    * the reconciliation that found it. Resolves whether it started them over: a restore this
-   * worker's own pass handled already is left. Never rejects.
+   * worker's own pass handled already is left, and `null` only waits for the pass or the restart
+   * under way. Never rejects.
    */
-  restored(found: Restored, options?: { readonly reconciled?: boolean }): Promise<boolean>;
+  restored(found: Restored | null, options?: { readonly reconciled?: boolean }): Promise<boolean>;
 }
 
 export interface CreateScheduledCommandWorkerArgs {
@@ -1069,7 +1070,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     waitingDeadlines: () => waits.size,
     restored: (found, { reconciled } = {}) =>
       mutex.run(async () => {
-        if (found === handled) return false;
+        if (found === null || found === handled) return false;
         handled = found;
         await restart(found, reconciled);
         return true;
