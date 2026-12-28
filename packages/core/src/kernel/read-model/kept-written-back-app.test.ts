@@ -857,35 +857,30 @@ it.each(adapters)(
   },
 );
 
-// Known, and not changed here: the copy was written from the event, before the forgetting, in a
-// column of another category, so it goes by what forgettings did to that one.
+// Written from the event before the forgetting, in a column of another category: it goes by what
+// forgettings do to either.
 describe.each(adapters)(
   "a copy of a kept value in a column of another category, %s",
   (_, adapterOf) => {
-    const copied = async (...forgotten: readonly string[]) => {
-      const world = await setUp(
-        adapterOf(),
-        async ({ event: { aggregateId: customerId, payload }, table }) =>
-          table.upsert({ rowId: payload.rowId, customerId, address: payload.contract }),
-      );
-      await world.move("r-1", OLD);
-      await world.forget(...forgotten);
-      return world;
-    };
-    const copy = { rowId: "r-1", address: `Contract at ${OLD}` };
-
-    it.each<[string, readonly string[], readonly Fields[]]>([
-      ["restricted, the column's category forgotten too", [], []],
-      ["on no basis, the column's category not forgotten", ["contracts"], [copy]],
+    it.each<[string, readonly string[]]>([
+      ["too", []],
+      ["or not", ["contracts"]],
     ])(
-      "is read %s, also once the event's own value is gone, until a rebuild",
-      async (_how, forgotten, open) => {
-        const { app, pass, read, settled } = await copied(...forgotten);
-        expect(await settled()).toEqual({ open, kept: [copy] });
+      "is restricted, the column's category forgotten %s, and ends with the event's own value",
+      async (_how, forgotten) => {
+        const { app, move, forget, pass, read, settled } = await setUp(
+          adapterOf(),
+          async ({ event: { aggregateId: customerId, payload }, table }) =>
+            table.upsert({ rowId: payload.rowId, customerId, address: payload.contract }),
+        );
+        await move("r-1", OLD);
+        await forget(...forgotten);
+        const copy = { rowId: "r-1", address: `Contract at ${OLD}` };
+        expect(await settled()).toEqual({ open: [], kept: [copy] });
         await pass(400);
         const { events } = await app.exportPersonalData("ana");
         expect(JSON.stringify(events)).not.toContain("Contract at");
-        expect(await read()).toEqual({ open, kept: [copy] });
+        expect((await read()).kept).toEqual([{ rowId: "r-1" }]);
         await app.rebuildReadModel("homes");
         expect((await read()).kept).toEqual([{ rowId: "r-1" }]);
       },

@@ -77,7 +77,8 @@ recorded after the event comes before the last two: once one has forgotten the c
 the value is written under a key no one keeps, and once one has kept it, under the key it kept,
 whatever key the person has been given since. So a column in another category than the field it
 copies stays forgotten, or restricted, through a rebuild after the person is back, though the
-event still opens. A projection that reads a kept value may write it back, so there [where the
+event still opens. One that copies a field of another category goes with that one [as
+well](#copied-from-another-category). A projection that reads a kept value may write it back, so there [where the
 value comes from](#written-back-by-a-projection) decides. A row with a personal value and no person in its `person` column is refused
 with `ConfigurationError`. A value of a person who holds no key in its category, because the event
 carried no personal data of theirs in it, is written under a key no one keeps and reads as `null`:
@@ -249,7 +250,7 @@ writes, by the first of these that holds:
 | --- | --- |
 | The event's: equal to a field of its payload or to a whole element of one, such as `address.city`, or the same text trimmed or in another case | Under the key the event gives, so what a person who is back gives reads as any other. A kept value read in the column's category is an exception: only the same person's field of that category gives it again |
 | Equal to one read in the column's category | Under the key that one was read under, the one in force when it was read under both |
-| Equal to one read in another category | Under the key the event gives, if it was in force there; if it was kept, as the forgetting left the column's category: restricted when it kept that one too, forgotten when it did not |
+| Equal to one read in another category | Under the key the event gives, if it was in force there; if it was kept, as the forgetting left the column's category: restricted when it kept that one too, forgotten when it did not. Either way it [goes with the category it was read in](#copied-from-another-category) too |
 | Anything else, a kept value of the column's category having been read | Under that kept key, as it may derive from it; of several, the one whose retention ends first |
 | Anything else | Under the key the event gives; of an event that [holds both](#what-a-forgetting-kept) in the category, the kept one ([a limit](/reference/limitations/#restricted-rows)) |
 
@@ -288,6 +289,32 @@ Version 0.7.0 and earlier wrote a kept value back under the key in force: those 
 copied from them, are read on no basis until the read model is [rebuilt](/guides/rebuilding/). They
 also marked as in force what was written in a category already forgotten: until then too, a count on
 no basis includes a row that holds such a value beside a kept one, though no query reads it.
+
+## Copied from another category
+
+A column may be in another category than the value a projection writes in it: an invoice, kept by law
+for six years, with the email the customer gave on consent. That value is of both categories, and goes
+with whichever is forgotten first:
+
+| When the category it comes from is | The copy |
+| --- | --- |
+| Forgotten, alone or with the person | Reads as `null`, though the column's category is kept |
+| [Kept](#what-a-forgetting-kept) by a forgetting | Is restricted, and ends with that retention |
+
+It is what a rebuild leaves, since the event no longer gives the value. **To keep a value for as long as
+the column's category, mark the event's field in that category**: the address an invoice must keep is
+`invoices` in the event, and the one the customer can take back is a field of its own.
+
+The value is sealed under the keys of both, and told as a copy [between
+persons](#copied-from-another-person) is: by what the projection read through `table`, or the event
+gives in a field marked personal, while it handles one event. One the person also gives in the column's
+category is no copy. A column [in the clear](#in-the-clear) is emptied, or its row deleted when the
+column is not optional, before your own projection of `PersonalDataForgotten` runs.
+
+After a deploy [moves a field to another category](/personal-data/changing-the-declaration/#changing-a-category),
+[rebuild](/guides/rebuilding/) the read models that copy it into a column of a third one: until then
+their rows go with the category it left, not with the one it is in. Rows written by 0.9.0 and earlier
+do not say which category they were copied from until the read model is rebuilt.
 
 ## Copied from another person
 

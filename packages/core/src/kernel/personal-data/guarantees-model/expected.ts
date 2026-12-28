@@ -20,31 +20,50 @@ import {
 export const opens = (state: Pick<State, "db">, value: Value): boolean =>
   value.under === "clear" || state.db.keys.some(({ id }) => id === value.under);
 
-// Whether a rebuild projects the value where the read model holds no copy of it any more: a column
-// takes what an event holds in its own category under the event's key. The address goes to one of
-// `contact`.
-export const regains = ({ keys }: Pick<State["db"], "keys">, value: Value): boolean =>
-  value.copiedUnder !== null &&
-  !keys.some(({ id }) => id === value.copiedUnder) &&
-  keys.some(({ id, category }) => id === value.under && category === "contact");
-
 export const coverOf = (one: Forgetting, category: Category): "forgot" | "retained" | null => {
   if (one.categories.includes(category)) return "forgot";
   if (one.retained.includes(category)) return "retained";
   return one.whole ? "forgot" : null;
 };
 
-// Whether a rebuild leaves out the value the read model holds a copy of: its event holds it in
-// another category again, and the column's was forgotten since the event.
-export const loses = ({ keys, forgettings }: Database, value: Value): boolean =>
-  keys.some(({ id }) => id === value.copiedUnder) &&
-  !keys.some(({ id, category }) => id === value.under && category === "contact") &&
-  forgettings.some(
+// The keys a read model's copy of a value takes to read: the column's, and that of the category it
+// was copied from, where that is another.
+export interface CopyKeys {
+  readonly column: Key;
+  readonly source: Key | null;
+}
+
+const isKept = ({ column, source }: CopyKeys): boolean =>
+  column.keptBy !== null || (source !== null && source.keptBy !== null);
+
+// Those of the copy in the table, `null` once either is gone.
+export const liveCopy = ({ keys }: Pick<Database, "keys">, value: Value): CopyKeys | null => {
+  const held = (id: unknown): Key | undefined => keys.find((key) => key.id === id);
+  const column = held(value.copiedUnder ?? value.under);
+  const source = value.copiedFrom === null ? null : held(value.copiedFrom);
+  return column === undefined || source === undefined ? null : { column, source };
+};
+
+// Those of the copy a rebuild makes of what the event gives, `null` for none. The address goes to a
+// column of `contact`: under the event's key where that is of `contact`, or else under the column's,
+// which one forgotten since the event left none of.
+export const rebuiltCopy = (
+  db: Pick<Database, "keys" | "forgettings">,
+  value: Value,
+): CopyKeys | null => {
+  if (value.copiedUnder === null) return liveCopy(db, value);
+  const event = db.keys.find(({ id }) => id === value.under);
+  if (event === undefined) return value.under === "clear" ? liveCopy(db, value) : null;
+  if (event.category === "contact") return { column: event, source: null };
+  const column = db.keys.find(({ id }) => id === value.copiedUnder);
+  const forgotten = db.forgettings.some(
     (one) =>
       one.person === value.person &&
       one.order > value.order &&
       coverOf(one, "contact") === "forgot",
   );
+  return column === undefined || forgotten ? null : { column, source: event };
+};
 
 // The categories of a read model's columns: a restriction of any hides its person's every row.
 const COLUMNS: Readonly<Record<ReadModel, readonly Category[]>> = {
@@ -117,8 +136,8 @@ export interface Expected {
   // until the next rebuild, which projects what the event gives, and what a history short of what
   // one would give holds.
   readonly stale: ReadonlySet<string>;
-  // What the next rebuild projects again: the read model's copy went with the category of the
-  // column, and the event's value moved there since.
+  // What the next rebuild projects again, or under other keys: the read model's copy went with the
+  // category of the column, or with the one it was copied from, and the event's value moved since.
   readonly regained: ReadonlySet<string>;
   // What it leaves out, though the event still opens: the event's value left the column's category.
   readonly lost: ReadonlySet<string>;
@@ -144,8 +163,17 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
   const read = db.values.filter((value) => !value.redacted);
   const opened = read.filter((value) => opens({ db }, value));
   const texts = (values: readonly Value[]) => new Set(values.map(({ text }) => text));
-  const copyKey = ({ under, copiedUnder }: Value): Key | undefined =>
-    db.keys.find(({ id }) => id === (copiedUnder ?? under));
+  // Each with its copy in the table, and the one a rebuild would leave.
+  const copies = new Map(
+    read.map((value) => [value, { live: liveCopy(db, value), rebuilt: rebuiltCopy(db, value) }]),
+  );
+  const live = (value: Value): CopyKeys | null => copies.get(value)?.live ?? null;
+  const rebuilt = (value: Value): CopyKeys | null => copies.get(value)?.rebuilt ?? null;
+  // Made again, or no longer read as it was, on no basis or on one.
+  const regains = (value: Value): boolean => {
+    const [now, then] = [live(value), rebuilt(value)];
+    return then !== null && (now === null || isKept(now) !== isKept(then));
+  };
   const restricted = new Map<Person, Set<Category | "whole">>();
   for (const { person, category } of db.restrictions) {
     restricted.set(person, (restricted.get(person) ?? new Set()).add(category ?? "whole"));
@@ -155,12 +183,12 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
     return held !== undefined && ["whole" as const, ...categories].some((name) => held.has(name));
   };
   // A history whose key is gone reads as none.
-  const live = (history: History | undefined): History | undefined =>
+  const heldHistory = (history: History | undefined): History | undefined =>
     db.keys.some(({ id }) => id === history?.under) ? history : undefined;
   const short = new Set(
     (Object.keys(db.histories) as Person[]).filter(
       (person) =>
-        JSON.stringify(live(db.histories[person])) !==
+        JSON.stringify(heldHistory(db.histories[person])) !==
         JSON.stringify(historyRebuilt({ db }, person)),
     ),
   );
@@ -175,11 +203,11 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
     const must: string[] = [];
     const may: string[] = [];
     for (const person of Object.keys(db.histories) as Person[]) {
-      const rebuilt = shown(person, historyRebuilt({ db }, person));
+      const again = shown(person, historyRebuilt({ db }, person));
       if (short.has(person) && !into.includes("PD19")) {
-        may.push(...shown(person, db.histories[person]), ...rebuilt);
+        may.push(...shown(person, db.histories[person]), ...again);
       } else {
-        must.push(...rebuilt);
+        must.push(...again);
       }
     }
     return { must, may };
@@ -196,8 +224,7 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
       return { must: [], may: [...texts(read)] };
     }
     const copied = read.filter(
-      (value) =>
-        copyKey(value) !== undefined && (readModel === "entries" || inAccounts.has(value.text)),
+      (value) => live(value) !== null && (readModel === "entries" || inAccounts.has(value.text)),
     );
     const rowOf = (value: Value) => (readModel === "entries" ? value.event : value.person);
     // A restriction the person asked for hides every value of their rows.
@@ -210,16 +237,16 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
     );
     // What a forgetting kept hides itself alone, whatever else its row holds.
     const shown = copied.filter(
-      (value) => !hidden.has(rowOf(value)) && (basis !== null || copyKey(value)?.keptBy === null),
+      (value) => !hidden.has(rowOf(value)) && (basis !== null || !isKept(live(value) as CopyKeys)),
     );
     // A redaction rebuilds the read model on its own.
     const again = read.filter(
       (value) =>
         readModel === "entries" &&
-        regains(db, value) &&
+        regains(value) &&
         !hidden.has(rowOf(value)) &&
         (basis === "legal-claims" || !covered(value.person, COLUMNS[readModel])) &&
-        (basis !== null || !value.kept),
+        (basis !== null || !isKept(rebuilt(value) as CopyKeys)),
     );
     return {
       must: [...texts(shown.filter((value) => opened.includes(value)))],
@@ -236,13 +263,13 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
     handed,
     inForce: texts(opened.filter((value) => !value.kept)),
     stale: new Set([
-      ...texts(read.filter((value) => !opened.includes(value) && copyKey(value) !== undefined)),
+      ...texts(read.filter((value) => !opened.includes(value) && live(value) !== null)),
       ...[...short]
-        .flatMap((person) => live(db.histories[person])?.texts ?? [])
+        .flatMap((person) => heldHistory(db.histories[person])?.texts ?? [])
         .filter((text) => !opened.some((value) => value.text === text)),
     ]),
-    regained: texts(read.filter((value) => regains(db, value))),
-    lost: texts(read.filter((value) => loses(db, value))),
+    regained: texts(read.filter(regains)),
+    lost: texts(opened.filter((value) => live(value) !== null && rebuilt(value) === null)),
     clear: texts(read.filter(({ under }) => under === "clear")),
     searched: db.values.flatMap(({ field, text }) =>
       field === "email" || field === "taxId" ? [{ by: field, text }] : [],

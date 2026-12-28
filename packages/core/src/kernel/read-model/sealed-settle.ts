@@ -155,6 +155,7 @@ export const settledPatch: SettledPatchFunction = async ({
                 handlings: context.handlings?.() ?? [],
                 event: context.event(),
                 person: owner,
+                category: field.category,
                 value,
               });
         patch[field.keyField] = keyTextUnder(

@@ -3,11 +3,10 @@ import {
   expectedOf,
   historyRebuilt,
   historyWith,
-  loses,
   opens,
+  rebuiltCopy,
   redactable,
   refuses,
-  regains,
   writtenIn,
 } from "./expected.ts";
 import type { Category, Declaration } from "./registry.ts";
@@ -654,8 +653,10 @@ const converge = (draft: Draft): void => {
 // A rebuild projects what the event gives the column now, whatever its copy held.
 const project = ({ db }: Draft): void => {
   for (const value of db.values) {
-    if (loses(db, value)) value.copiedUnder = "none";
-    else if (regains(db, value)) value.copiedUnder = value.under as number;
+    if (value.copiedUnder === null || !opens({ db }, value)) continue;
+    const copy = rebuiltCopy(db, value);
+    value.copiedUnder = copy?.column.id ?? "none";
+    value.copiedFrom = copy?.source?.id ?? null;
   }
 };
 
@@ -860,6 +861,10 @@ const write = (draft: Draft, step: Write, written: Written): void => {
         at: now,
         under: category === null ? "clear" : given(draft, who, category).id,
         copiedUnder: field === "address" ? copied : null,
+        copiedFrom:
+          marked === "address" && category !== null && category !== "contact"
+            ? given(draft, who, category).id
+            : null,
         redacted: false,
         kept: false,
       });

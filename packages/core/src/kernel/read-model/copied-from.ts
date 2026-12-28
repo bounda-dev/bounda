@@ -78,6 +78,8 @@ export const heldSources: HeldSourcesFunction = ({ keys, text, category }) =>
     })),
   );
 
+type Met = ReadValue | OpenedField;
+
 // Kept by the value itself: a projection may read many rows and write many.
 const searched = new WeakMap<object, readonly Needle[]>();
 
@@ -88,7 +90,7 @@ const textsOf = (values: readonly unknown[], personId: string | readonly string[
     personId,
   });
 
-const needlesIn = (of: ReadValue | OpenedField): readonly Needle[] => {
+const needlesIn = (of: Met): readonly Needle[] => {
   const known = searched.get(of);
   if (known !== undefined) return known;
   const needles = textsOf([of.value], of.person);
@@ -102,6 +104,8 @@ export interface CopiedFromArgs {
   readonly event: StoredEvent | null;
   // Whom the row names.
   readonly person: string;
+  // The column's.
+  readonly category: string;
   readonly value: unknown;
 }
 
@@ -109,14 +113,9 @@ export interface CopiedFromFunction {
   (args: CopiedFromArgs): Promise<readonly HeldSource[]>;
 }
 
-// Whether the value is the person's, in a row of theirs, unless it was copied there or may have
-// been, or in a field of theirs of the event.
-const isOwn =
-  (person: string) =>
-  (of: ReadValue | OpenedField): boolean =>
-    of.person === person &&
-    !("from" in of && of.from !== undefined) &&
-    !("unsure" in of && of.unsure === true);
+const fromOf = (of: Met): readonly HeldSource[] => ("from" in of ? (of.from ?? []) : []);
+
+const isUnsure = (of: Met): boolean => "unsure" in of && of.unsure === true;
 
 interface Span {
   readonly start: number;
@@ -145,66 +144,113 @@ const spansIn = (needle: Needle, leaf: Leaf): readonly Span[] => {
   return spans;
 };
 
-const sourcesOf = (of: ReadValue | OpenedField): readonly Source[] => [
+const sourcesOf = (of: Met): readonly Source[] => [
   { person: of.person, category: of.category, fingerprint: heldFingerprint(of.key) },
-  ...("from" in of ? (of.from ?? []) : []).map(({ key, fingerprint, ...source }) => ({
+  ...fromOf(of).map(({ key, fingerprint, ...source }) => ({
     ...source,
     fingerprint: key === null ? fingerprint : heldFingerprint(key),
   })),
 ];
+
+interface HeldInArgs {
+  readonly value: unknown;
+  readonly leaves: readonly Leaf[];
+  // Whose value the one written may be.
+  readonly others: readonly Met[];
+  // What makes of the same text no copy.
+  readonly own: () => readonly unknown[];
+}
+
+// Those of the others whose value the one written is, or holds.
+const heldIn = ({ value, leaves, others, own }: HeldInArgs): readonly Met[] => {
+  if (others.length === 0) return [];
+  // One read or given whole is that one, whatever else it quotes.
+  const text = sameValueText(value);
+  const whole = others.filter((of) => sameValueText(of.value) === text);
+  const held = (whole.length > 0 ? whole : others).flatMap((of) => {
+    const needles = needlesIn(of).filter((needle) => leaves.some((leaf) => matches(needle, leaf)));
+    return needles.length === 0 ? [] : [{ of, needles }];
+  });
+  if (held.length === 0) return [];
+  const ownTexts = textsOf(own(), []);
+  const written = leaves.map((leaf) => ({
+    leaf,
+    theirs: ownTexts.flatMap((needle) => spansIn(needle, leaf)),
+  }));
+  // Found only within what is the row's own, it is a word they share.
+  return held.flatMap(({ of, needles }) =>
+    needles.some((needle) =>
+      written.some(({ leaf, theirs }) =>
+        spansIn(needle, leaf).some(
+          ({ start, end }) => !theirs.some((one) => one.start <= start && end <= one.end),
+        ),
+      ),
+    )
+      ? [of]
+      : [],
+  );
+};
+
+const textsIn = (all: readonly Met[]): readonly string[] =>
+  all.flatMap((of) => leavesIn(of.value).map(({ text }) => text));
 
 // Everyone but the row's person whose value the one written is, or holds in it as a redaction finds
 // a copy: read of a row of theirs, or given by a field of theirs of the event. What the row's person
 // gives too is no copy: nothing tells the two apart, and binding it to someone else would destroy
 // with them what is the person's own. A field of the event that is nobody's gives nothing: it may
 // say the same of something else.
-export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, person, value }) => {
+//
+// And the row's person, for each other category of theirs the value is of: the column's keeps it
+// no longer than that one does, as the event that gave it would not. What they give in the column's
+// category too is of that one, a field on its way there included; and what the event gives in
+// another is of that one, whatever a row read held alike.
+export const copiedFrom: CopiedFromFunction = async ({
+  keys,
+  handlings,
+  event,
+  person,
+  category,
+  value,
+}) => {
   const events = new Set([event, ...handlings.map((one) => one.event)]);
-  const met = [
-    ...handlings.flatMap((one) => one.reads),
-    ...[...events].flatMap((of) => (of === null ? [] : openedFieldsOf(of))),
-  ];
-  const others = met.filter(
-    (of) => of.person !== person || ("from" in of && of.from !== undefined),
+  const reads = handlings.flatMap((one) => one.reads);
+  const given = [...events].flatMap((of) => (of === null ? [] : openedFieldsOf(of)));
+  const met: readonly Met[] = [...reads, ...given];
+  const leaves = leavesIn(value);
+
+  const isTheirs = (source: Source): boolean => source.person !== person;
+  const isMoved = (source: Source): boolean =>
+    source.person === person && source.category !== category;
+  const isOfOthers = (of: Met): boolean => of.person !== person || fromOf(of).some(isTheirs);
+  const isGivenHere = (of: Met): boolean =>
+    of.person === person &&
+    fromOf(of).length === 0 &&
+    (of.category === category || ("declared" in of && of.declared === category));
+
+  const theirs = heldIn({
+    value,
+    leaves,
+    others: met.filter(isOfOthers),
+    // Ids stay by design, so the person's own in someone else's value is no copy of it.
+    own: () => [...textsIn(met.filter((of) => !isOfOthers(of) && !isUnsure(of))), person],
+  }).flatMap((of) => sourcesOf(of).filter(isTheirs));
+
+  const moved = (of: Met): boolean => !isGivenHere(of) && sourcesOf(of).some(isMoved);
+  const byEvent = given.filter(moved);
+  const again = new Set(byEvent.map((of) => sameValueText(of.value)));
+  const ofPerson = heldIn({
+    value,
+    leaves,
+    others: [...byEvent, ...reads.filter((of) => moved(of) && !again.has(sameValueText(of.value)))],
+    own: () => textsIn(met.filter((of) => isGivenHere(of) && !isUnsure(of))),
+  }).flatMap((of) => sourcesOf(of).filter(isMoved));
+
+  const sources = new Map(
+    [...theirs, ...ofPerson].map((source) => [
+      JSON.stringify([source.person, source.fingerprint]),
+      source,
+    ]),
   );
-  if (others.length === 0) return [];
-  // One read or given whole is that one, whatever else it quotes.
-  const text = sameValueText(value);
-  const whole = others.filter((of) => sameValueText(of.value) === text);
-  const written = leavesIn(value);
-  const held = (whole.length > 0 ? whole : others).flatMap((of) => {
-    const needles = needlesIn(of).filter((needle) => written.some((leaf) => matches(needle, leaf)));
-    return needles.length === 0 ? [] : [{ of, needles }];
-  });
-  if (held.length === 0) return [];
-  // Ids stay by design, so the person's own in someone else's value is no copy of it.
-  const own = textsOf(
-    [
-      ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ text }) => text)),
-      person,
-    ],
-    [],
-  );
-  const leaves = written.map((leaf) => ({
-    leaf,
-    theirs: own.flatMap((needle) => spansIn(needle, leaf)),
-  }));
-  const sources = new Map<string, Source>();
-  for (const { of, needles } of held) {
-    // Found only within what the person said themselves, it is a word they share.
-    const isCopy = needles.some((needle) =>
-      leaves.some(({ leaf, theirs }) =>
-        spansIn(needle, leaf).some(
-          ({ start, end }) => !theirs.some((own) => own.start <= start && end <= own.end),
-        ),
-      ),
-    );
-    if (!isCopy) continue;
-    for (const source of sourcesOf(of)) {
-      if (source.person === person) continue;
-      sources.set(JSON.stringify([source.person, source.fingerprint]), source);
-    }
-  }
   return Promise.all(
     [...sources.values()].map(async (source) => ({
       ...source,

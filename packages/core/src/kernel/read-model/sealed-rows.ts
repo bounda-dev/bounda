@@ -291,6 +291,7 @@ export const sealedValues: SealedValuesFunction = async ({
             handlings: context.handlings?.() ?? [],
             event,
             person,
+            category,
             value,
           })));
     const own =
@@ -484,7 +485,7 @@ const clearReads = async ({
     const copied =
       from.length > 0
         ? from
-        : await copiedFrom({ keys, handlings, event: null, person: own, value });
+        : await copiedFrom({ keys, handlings, event: null, person: own, category, value });
     if (key === null) return ofSources(copied, value);
     return [{ ...ofOwn, key, whoseOnly: true, ...(copied.length > 0 ? { from: copied } : {}) }];
   }
