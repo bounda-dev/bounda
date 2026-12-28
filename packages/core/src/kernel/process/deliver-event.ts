@@ -7,7 +7,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { readOrThrow } from "../aggregate/unread.ts";
+import { readOrThrow, unreadOf } from "../aggregate/unread.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
@@ -209,12 +209,21 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return letter;
   };
 
+  const readAgain = ({ id, type, aggregateType, aggregateId }: StoredEvent): Promise<StoredEvent> =>
+    units.live.parkedEvent({
+      eventId: id,
+      eventType: type,
+      aggregateType: storedAggregateType(aggregates, aggregateType),
+      aggregateId,
+    });
+
   const handle = async (
     process: ProcessRuntime,
     event: StoredEvent,
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
+    let ran = false;
     let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,
@@ -226,7 +235,11 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        parked = (await step(unit, process, event, instanceId, attempt)) === "parked";
+        // A run again may follow one refused because a key the event opened under is gone: it would
+        // be refused each time, were the event not read anew.
+        const read = ran && unreadOf(event) === undefined ? await readAgain(event) : event;
+        ran = true;
+        parked = (await step(unit, process, read, instanceId, attempt)) === "parked";
       },
       giveUp: async (unit, error, attempts, errorType) => {
         // A give-up commits no park, whatever a run that rolled back staged.

@@ -14,7 +14,7 @@ import { sealedInOf } from "../personal-data/moved-values.ts";
 import { lifecycleStateOf, type SealedUnder } from "../personal-data/process-state.ts";
 import type { CopySource } from "../personal-data/sealed-copy.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
-import { copiedFrom, type HeldSource } from "../read-model/copied-from.ts";
+import { copiedFrom, type HeldSource, type Source } from "../read-model/copied-from.ts";
 import { sealingKeySource } from "../read-model/sealing.ts";
 import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
 import { givenAgain, writtenKey } from "../read-model/written-key.ts";
@@ -95,8 +95,9 @@ export interface StateKeysFunction {
 // does (`writtenKey`), with the state and the event the step read in place of rows. Whatever comes
 // of nothing kept goes under the key in force. One copied from another category of the person goes
 // under the key it had there too, told as a copy in a row is (`copiedFrom`), and so for as long as
-// the state holds it. `null` for a copy of a kept value in a category the forgetting destroyed, or
-// from one whose key is gone, which no one may read.
+// the state holds it: a field left as the step found it keeps what it came from, whatever else reads
+// the same. `null` for a copy of a kept value in a category the forgetting destroyed, which no one
+// may read.
 export const stateKeys: StateKeysFunction = ({
   state,
   marks,
@@ -123,37 +124,69 @@ export const stateKeys: StateKeysFunction = ({
       fingerprint: heldFingerprint(key),
       ...(key.retained ? { retained: true } : {}),
     });
-  // The person's among them, each under the key they hold for it now, `null` once one is gone. A
-  // state names one person, so those of someone else are left out.
+  // The person's among them, each under the key they hold for it now. One gone since it was read,
+  // forgotten or replaced by a reseal, is told as it was, so the append is refused and the step
+  // decided again on what is left. A state names one person, so those of someone else are left out.
   const heldNow = async (
     person: string,
-    sources: readonly HeldSource[],
+    sources: readonly Source[],
   ): Promise<readonly CopySource[] | null> => {
     const now: CopySource[] = [];
-    for (const { person: of, category, key } of sources) {
+    for (const { person: of, category, fingerprint } of sources) {
       if (of !== person) continue;
-      const own = key === null ? null : await ring.forOpen(person, heldFingerprint(key));
-      if (own === null || category === null) return null;
+      const read = await ring.forOpen(person, fingerprint);
+      const own = read && (await ring.forOpen(person, heldFingerprint(read)));
+      if (own === null || category === null) {
+        onHeld({ person, fingerprint });
+        return null;
+      }
       now.push({ category, key: own });
     }
     return now;
+  };
+  // Where a value left as it was came from, but for a category the person gives it again in: there
+  // it is what they give now.
+  const leftFrom = (
+    person: string,
+    { from = [] }: OpenedField,
+    value: unknown,
+  ): readonly Source[] => {
+    const text = sameValueText(value);
+    const again = (event === null ? [] : openedFieldsOf(event)).filter(
+      (one) => one.person === person && sameValueText(one.value) === text,
+    );
+    return from.map((source) => {
+      const now = again.find(({ category }) => category === source.category);
+      return now === undefined ? source : { ...source, fingerprint: now.key.fingerprint };
+    });
   };
   const sourcesFor = async (
     person: string,
     category: string,
     field: string,
-  ): Promise<readonly CopySource[] | null> =>
-    heldNow(
+  ): Promise<readonly CopySource[] | null> => {
+    const value = (state as Readonly<Record<string, unknown>>)[field];
+    const text = sameValueText(value);
+    const carried = carriedFor(person, category);
+    const left = carried.find(
+      (one) =>
+        one.field === field && one.category === category && sameValueText(one.value) === text,
+    );
+    const givenHere =
+      event !== null && givenAgain({ event, person, categories: [category], value }).length > 0;
+    if (left !== undefined && !givenHere) return heldNow(person, leftFrom(person, left, value));
+    return heldNow(
       person,
       await copiedFrom({
         keys: ring,
-        handlings: [{ event, reads: carriedFor(person, category) }],
+        handlings: [{ event, reads: carried }],
         event,
         person,
         category,
-        value: (state as Readonly<Record<string, unknown>>)[field],
+        value,
       }),
     );
+  };
   const underKey = async (
     person: string,
     category: string,
@@ -182,7 +215,7 @@ export const stateKeys: StateKeysFunction = ({
       const categories = [left.category, category];
       const again = event === null ? [] : givenAgain({ event, person, categories, value });
       if (again.length === 0) {
-        const sources = await heldNow(person, left.from ?? []);
+        const sources = await heldNow(person, leftFrom(person, left, value));
         const key = await ring.inPlaceOf(person, [left]);
         return sources === null ? null : { ...under(key, left.category), sources };
       }

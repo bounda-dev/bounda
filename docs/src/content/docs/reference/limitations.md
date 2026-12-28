@@ -258,7 +258,10 @@ runtime tells both by the text, so it does not follow:
 
 The state of a [process](/personal-data/marking/#in-a-processs-state) follows what a step copies from
 another category of the person it names, with the same limits, and never what it copies of someone else:
-that is the state's person's alone.
+that is the state's person's alone. A field a step leaves holding the same text goes on being of the
+category it came from, also when its event gives that text in a third one, since nothing tells whether
+the step took it from there. And what an upcast of the state copies from one field to another is of the
+second one's category alone.
 
 It also takes for a copy what only reads the same: a projection that reads Ana's row, whose city is
 `Lima`, and writes in Bob's a text of its own that says `Lima` binds that text to Ana too, unless Bob's

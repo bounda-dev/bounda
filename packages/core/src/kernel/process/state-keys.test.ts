@@ -29,6 +29,7 @@ const gives = {
       taxId: personal(z.string(), { category: "invoices" as never }).optional(),
       other: personal(z.string(), { category: "invoices" as never }).optional(),
       mail: personal(z.string(), { category: "contact" as never }).optional(),
+      offer: personal(z.string(), { category: "offers" as never }).optional(),
       note: z.string().optional(),
     }),
   evolve: () => ({}),
@@ -43,8 +44,8 @@ const registry = {
 
 const marks = {
   person: null,
-  fields: ["first", "last", "mail"],
-  categories: { first: "invoices", last: "invoices", mail: "contact" },
+  fields: ["first", "last", "mail", "other"],
+  categories: { first: "invoices", last: "invoices", mail: "contact", other: "offers" },
 } as unknown as PersonalMarks;
 
 const processes = {
@@ -435,6 +436,43 @@ describe("stateKeys", () => {
       const carrier = await world.read(world.held);
       world.endRetentionBeforeNextWrite();
       await expect(world.hold({ first: "a@x" }, { carrier, event: null })).rejects.toThrow(
+        ForgottenSinceLoadError,
+      );
+    });
+
+    it("goes on being of where it came from while a step leaves it, whatever reads the same", async () => {
+      const world = await copiedState();
+      const carrier = await world.read(world.held);
+      // A copy beside it in another field, then the same text in a category of its own.
+      const both = await world.hold(
+        { first: "a@x", other: "a@x" },
+        { carrier, event: world.event },
+      );
+      const event = await given(world, { offer: "a@x" });
+      const later = await world.hold(
+        { first: "a@x", other: "a@x" },
+        { carrier: await world.read(both), event },
+      );
+      await world.forget({ forgot: ["offers"] });
+      expect(await stateOf(world, later)).toEqual({ first: "a@x", other: null });
+      await world.forget({ forgot: ["contact"] });
+      expect(await stateOf(world, later)).toEqual({ first: null, other: null });
+    });
+
+    it("is in force again once the person gives it again in the category it came from", async () => {
+      const world = await copiedState();
+      await world.forget({ kept: ["contact"] });
+      const carrier = await world.read(world.held);
+      const event = await given(world, { mail: "a@x" });
+      const later = await world.read(await world.hold({ first: "a@x" }, { carrier, event }));
+      expect(retainedHidden(later)).toBeNull();
+    });
+
+    it("has the append refused once a key of the event it is copied from is gone", async () => {
+      const world = await setUp();
+      const event = await given(world, { mail: "a@x" });
+      await world.forget({ forgot: ["contact"] });
+      await expect(world.hold({ first: "a@x" }, { carrier: null, event })).rejects.toThrow(
         ForgottenSinceLoadError,
       );
     });

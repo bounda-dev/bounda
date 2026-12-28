@@ -24,9 +24,17 @@ interface Deploy {
   // Whether the law keeps `contact` past a forgetting too.
   readonly contactKept: boolean;
   readonly exempt: boolean;
+  // What happens while the step that takes the copy runs.
+  readonly meanwhile: () => Promise<void>;
 }
 
-const FIRST: Deploy = { copy: "invoices", renamed: false, contactKept: false, exempt: true };
+const FIRST: Deploy = {
+  copy: "invoices",
+  renamed: false,
+  contactKept: false,
+  exempt: true,
+  meanwhile: async () => undefined,
+};
 
 const kept = {
   basis: "legal-obligation",
@@ -126,7 +134,12 @@ const registryFor = (deploy: Deploy, handed: (state: Step["state"]) => void): Re
               : {}),
             handlers: {
               customer: {
-                mailed: { handler: ({ event }: Step) => ({ [to]: event.payload.mail }) },
+                mailed: {
+                  handler: async ({ event }: Step) => {
+                    await deploy.meanwhile();
+                    return { [to]: event.payload.mail };
+                  },
+                },
                 billed: { handler: ({ state }: Step) => ({ steps: Number(state.steps) + 1 }) },
                 visited: {
                   handler: ({ state, event }: Step) => {
@@ -205,7 +218,7 @@ const worldOf = () => {
         JSON.stringify(await app.exportPersonalData("ana")).includes(text),
     };
   };
-  return { adapter, copy, deploy };
+  return { adapter, clock, copy, deploy };
 };
 
 const ADDRESS = "ana@example.com";
@@ -346,6 +359,46 @@ describe("a value a process copies into a field of another category", () => {
     expect(await world.visit()).toEqual([ADDRESS]);
     await world.forget(["contact"]);
     expect(await world.visit()).toEqual([]);
+  });
+
+  it("is taken though a reseal destroys the keys of its event while the step runs", async () => {
+    const { adapter, clock, deploy } = worldOf();
+    const other = await deploy();
+    await other.bill("1 High Street");
+    let ran = 0;
+    const world = await deploy({
+      meanwhile: async () => {
+        ran += 1;
+        if (ran > 1) return;
+        await other.app.rotateTenantKey({ reseal: true });
+        for (let pass = 0; pass < 30; pass += 1) {
+          clock.advance(60_000);
+          await other.app.runUntilIdle();
+        }
+        const { personalKeys } = await adapter.createStorage();
+        expect(await personalKeys.countSuperseded()).toBe(0);
+      },
+    });
+    await world.mail(ADDRESS);
+    expect(ran).toBeGreaterThan(1);
+    expect(await world.visit()).toEqual([ADDRESS]);
+    await world.forget(["contact"]);
+    expect(await world.visit()).toEqual([]);
+  });
+
+  it("is not taken once its own category is forgotten while the step runs", async () => {
+    const { deploy } = worldOf();
+    const other = await deploy();
+    let ran = 0;
+    const world = await deploy({
+      meanwhile: async () => {
+        ran += 1;
+        if (ran === 1) await other.app.forget("ana", { categories: ["contact"] } as never);
+      },
+    });
+    await world.mail(ADDRESS);
+    expect(await world.visit()).toEqual([]);
+    expect(await world.exports(ADDRESS)).toBe(false);
   });
 
   it("is corrected as any other value", async () => {
