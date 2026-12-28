@@ -1,8 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { createStandIns } from "./stand-ins.ts";
+import type { ValueShape } from "./value-shape.ts";
 
-const anyField = () => true;
+const now = new Date("2026-05-04T10:00:00.000Z");
+const anyField: ValueShape = { isField: () => true, listOf: () => null };
 
 describe("createStandIns", () => {
   it.each([
@@ -20,13 +22,13 @@ describe("createStandIns", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/,
     ],
   ])("puts another of the same form in place of %s", (value, form) => {
-    const standIn = createStandIns().value(value, anyField);
+    const standIn = createStandIns({ now }).value(value, anyField);
     expect(standIn).toMatch(form);
     expect(standIn).not.toBe(value);
   });
 
   it("gives a date that is one", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     for (let day = 10; day < 29; day += 1) {
       const standIn = String(standIns.value(`1987-03-${day}T23:59:59Z`, anyField));
       expect(Number.isNaN(Date.parse(standIn))).toBe(false);
@@ -39,31 +41,103 @@ describe("createStandIns", () => {
     [-12.5, /^-\d\d\.[1-9]$/],
     [1234567890, /^[1-9]\d{9}$/],
   ])("keeps the sign and the digits of %d", (value, form) => {
-    const standIn = createStandIns().value(value, anyField);
+    const standIn = createStandIns({ now }).value(value, anyField);
     expect(standIn).toBeTypeOf("number");
     expect(standIn).not.toBe(value);
     expect(String(standIn)).toMatch(form);
   });
 
   it("gives null for what no other value of its form can stand in for", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     for (const value of [true, null, 1e300, "🙂", "---"]) {
       expect(standIns.value(value, anyField)).toBeNull();
     }
     expect(standIns.value("", anyField)).toBe("");
   });
 
+  it.each([
+    ["2005-03-21", 2000, 2025],
+    ["2031-01-01", 2027, 2099],
+  ])("keeps %s before or after the failure", (value, from, to) => {
+    const standIns = createStandIns({ now });
+    for (let day = 10; day < 29; day += 1) {
+      const year = Number(
+        String(standIns.value(`${value.slice(0, 8)}${day}`, anyField)).slice(0, 4),
+      );
+      expect(year).toBeGreaterThanOrEqual(from);
+      expect(year).toBeLessThanOrEqual(to);
+    }
+  });
+
+  it("draws one of a closed list by the order alone, a different one for each value", () => {
+    const list = ["male", "female", "other"];
+    const shape: ValueShape = {
+      ...anyField,
+      listOf: (text) => (list.includes(text) ? list : null),
+    };
+    const drawn = list.map((value) => createStandIns({ now }).value(value, shape));
+    expect(new Set(drawn).size).toBe(1);
+    expect(list).toContain(drawn[0]);
+    const standIns = createStandIns({ now });
+    const given = list.map((value) => standIns.value(value, shape));
+    expect([...given].sort()).toEqual([...list].sort());
+    expect(list.map((value) => standIns.value(value, shape))).toEqual(given);
+    expect(standIns.clean("she is female")).toBe(`she is ${given[1]}`);
+  });
+
+  it("takes a few digits for a person's id only where an id is named", () => {
+    const standIns = createStandIns({ now });
+    const person = standIns.person("10");
+    expect(
+      standIns.clean({
+        qty: 10,
+        paid: 10,
+        due: "2026-10-10",
+        customerId: 10,
+        order_id: "order-10",
+        IDs: ["10"],
+      }),
+    ).toEqual({
+      qty: 10,
+      paid: 10,
+      due: "2026-10-10",
+      customerId: Number(person),
+      order_id: `order-${person}`,
+      IDs: [person],
+    });
+    expect(standIns.original(`order-${person}`)).toBe("order-10");
+  });
+
+  it("finds a long number behind letters or a prefix, and a copy written in another way", () => {
+    const standIns = createStandIns({ now });
+    const id = standIns.person("40721133");
+    const phone = standIns.value("612345679", anyField);
+    const name = standIns.value(' Íñigo "Iñi" Ruiz', anyField);
+    expect(standIns.text("ACC40721133")).toBe(`ACC${id}`);
+    expect(standIns.text("tel:0034612345679")).toBe(`tel:0034${phone}`);
+    const trimmed = String(name).trim();
+    expect(standIns.text('Íñigo "Iñi" Ruiz'.normalize("NFD"))).not.toMatch(/n\u0303igo|Ruiz/);
+    expect(standIns.text('for Íñigo "Iñi" Ruiz.')).toBe(`for ${trimmed}.`);
+    expect(standIns.text(JSON.stringify({ to: ' Íñigo "Iñi" Ruiz' }))).toBe(
+      JSON.stringify({ to: name }),
+    );
+    const email = standIns.value("ana@example.com", anyField);
+    expect(standIns.text("/u?to=ana%40example.com")).toBe(
+      `/u?to=${encodeURIComponent(String(email))}`,
+    );
+  });
+
   it("keeps the tag of an id, and not what looks like one at the head of a value", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const text = "garcia_JuanPabloLopez";
     expect(standIns.person("cus_NffrFeUfNV2Hib")).toMatch(/^cus_[A-Za-z0-9]{14}$/);
     expect(standIns.value(text, anyField)).not.toContain("garcia");
   });
 
   it("replaces a key that is no field's name", () => {
-    const standIn = createStandIns().value(
+    const standIn = createStandIns({ now }).value(
       { city: "Oslo", "ana@example.com": "x" },
-      (key) => key === "city",
+      { ...anyField, isField: (key) => key === "city" },
     );
     expect(Object.keys(standIn as object)).toEqual([
       "city",
@@ -72,7 +146,7 @@ describe("createStandIns", () => {
   });
 
   it("never gives two persons the same one, however short their ids", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const ids = Array.from({ length: 200 }, (_, index) => String(index));
     const given = ids.map((id) => standIns.person(id));
     expect(new Set(given).size).toBe(ids.length);
@@ -85,7 +159,7 @@ describe("createStandIns", () => {
   });
 
   it("finds a person's id and a personal value inside other text, whatever its case, and brings an id back", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const person = standIns.person("user-ana-1");
     const email = standIns.value("ana@example.com", anyField);
     const short = standIns.value("Ana", anyField);
@@ -97,14 +171,14 @@ describe("createStandIns", () => {
   });
 
   it("leaves another field that holds a country or a size alone, and replaces it in a message", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const country = standIns.value("ES", anyField);
     expect(standIns.clean({ to: "ES", vat: 21 })).toEqual({ to: "ES", vat: 21 });
     expect(standIns.message("no VAT for ES")).toBe(`no VAT for ${country}`);
   });
 
   it("replaces a copy of a long number, and takes out one of what nothing can stand in for", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const phone = standIns.value(600123456, anyField);
     standIns.value("🙂🙂🙂", anyField);
     expect(standIns.clean({ call: 600123456, or: "600123456", mood: "so 🙂🙂🙂" })).toEqual({
@@ -115,7 +189,7 @@ describe("createStandIns", () => {
   });
 
   it("does not take a number inside a longer one for a person's id", () => {
-    const standIns = createStandIns();
+    const standIns = createStandIns({ now });
     const person = standIns.person("1234567");
     expect(standIns.text("order 91234567 of 1234567")).toBe(`order 91234567 of ${person}`);
   });
@@ -123,7 +197,7 @@ describe("createStandIns", () => {
   it("says the same for the same value, and never the value", () => {
     fc.assert(
       fc.property(fc.array(fc.string({ unit: "grapheme", minLength: 1 })), (values) => {
-        const standIns = createStandIns();
+        const standIns = createStandIns({ now });
         const given = values.map((value) => standIns.value(value, anyField));
         expect(values.map((value) => standIns.value(value, anyField))).toEqual(given);
         given.forEach((standIn, index) => {

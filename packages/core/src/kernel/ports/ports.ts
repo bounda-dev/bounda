@@ -11,6 +11,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv, TestPortsChoice } from "../../register/index.ts";
 import { asError } from "../shared/retry.ts";
 import { type PortChoice, selectTestImplementations } from "./test-ports.ts";
+import { onReadOf } from "./watched-double.ts";
 
 /**
  * What the handlers of a module receive as its ports, by module (an aggregate or a read model) and
@@ -179,7 +180,15 @@ export const createPorts: CreatePortsFunction = async (args) => {
           chosen[`${owner.name}.${port}`] = choice.implementation;
         }
         if ("double" in choice) {
-          ports[port] = choice.double;
+          const { double } = choice;
+          const onRead = onReadOf(double);
+          Object.defineProperty(ports, port, {
+            enumerable: true,
+            get: () => {
+              onRead?.();
+              return double;
+            },
+          });
           doubles.set(`${owner.name}.${port}`, choice.others);
           continue;
         }

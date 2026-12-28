@@ -1,6 +1,8 @@
+import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import { NotFoundError } from "../../contracts/errors.ts";
 import type { CallOutcome } from "../../modules/audit.ts";
+import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -23,6 +25,10 @@ export interface CreateReproductionsArgs {
   readonly opened: Pick<EventStore, "load">;
   readonly aggregates: AggregatesRuntime;
   readonly storage: Pick<AppStorage, "personalKeys" | "persons">;
+  /**
+   * The basis the letter's handler declares it processes restricted data on.
+   */
+  readonly basisOf: (letter: StoredDeadLetter) => RestrictionBasis | undefined;
   readonly vouch: RestoreVouch;
   readonly recordAccess: RecordAccess;
 }
@@ -32,7 +38,7 @@ export interface CreateReproductionsFunction {
 }
 
 export const createReproductions: CreateReproductionsFunction =
-  ({ registry, env, tenant, written, opened, aggregates, storage, vouch, recordAccess }) =>
+  ({ registry, env, tenant, written, opened, aggregates, storage, basisOf, vouch, recordAccess }) =>
   async (id) => {
     const persons = new Set<string>();
     const record = (outcome: CallOutcome, error: unknown): Promise<void> =>
@@ -62,9 +68,8 @@ export const createReproductions: CreateReproductionsFunction =
         aggregates,
         keys: storage.personalKeys,
         persons: storage.persons,
-        onRead: (read) => {
-          for (const person of read) persons.add(person);
-        },
+        basis: basisOf(letter),
+        read: persons,
       });
       await vouched();
       return captured;

@@ -2,6 +2,8 @@ import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.t
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { PersonStore } from "../../adapter/storage/person-store.ts";
 import { DeadLetterNotRetriableError } from "../../contracts/errors.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
+import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -24,14 +26,19 @@ import { type Replayed, replay } from "./replay.ts";
  * How the failure of a reproduction compares with the one it was captured from:
  *
  * - `repeats`: the retry fails with the same error, class, code and message.
- * - `ports`: the handler called the ports in `ports`, and Bounda does not store what they did. `when`
- *   says what of them makes it fail the same: `resolve`, answering nothing, or `reject`, with the
- *   error the letter keeps; `null` when neither does, so it depends on an answer only you can write.
+ * - `unconfirmed`: it fails with an error of the same class and code, but the letter's message can no
+ *   longer be read, so it may be another failure: one of the values that are now `null` for the same
+ *   reason.
+ * - `ports`: the handler used the ports in `ports`, and Bounda does not store what they did. `when`
+ *   says what of them makes it fail the same: `resolve`, with a promise of nothing, or `reject`, with
+ *   the error the letter keeps; `null` when neither is known to, so it depends on an answer only you
+ *   can write, or on one that never came.
  * - `differs`: it fails with `error` instead, or goes through when that is `null`. It may depend on
  *   the exact value of a field in `personal`, or on what no event holds.
  */
 export type ReproductionOutcome =
   | { readonly status: "repeats" }
+  | { readonly status: "unconfirmed" }
   | {
       readonly status: "ports";
       readonly ports: readonly string[];
@@ -44,7 +51,7 @@ export type ReproductionOutcome =
  */
 export interface CapturedFailure {
   /**
-   * What `createTestApp` takes as `reproduction`: JSON to write to a file, with no personal value.
+   * What `createTestApp` takes as `reproduction`: JSON to write to a file, with the personal values replaced.
    */
   readonly reproduction: Reproduction;
   readonly outcome: ReproductionOutcome;
@@ -63,11 +70,15 @@ export interface ReproduceArgs {
   readonly eventStore: Pick<EventStore, "load">;
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
-  readonly persons: Pick<PersonStore, "restrictions">;
+  readonly persons: Pick<PersonStore, "get" | "restrictions">;
   /**
-   * Told of each person whose data was read, before anything of it is returned.
+   * The basis the failed handler processes restricted data on.
    */
-  readonly onRead: (persons: Iterable<string>) => void;
+  readonly basis: RestrictionBasis | undefined;
+  /**
+   * Given each person whose data is read, as it is read.
+   */
+  readonly read: Set<string>;
 }
 
 export interface ReproduceFunction {
@@ -76,17 +87,19 @@ export interface ReproduceFunction {
 
 const reproducible = (letter: StoredDeadLetter): ReproducibleLetter => {
   const { kind } = letter;
-  if (kind !== "recipient") return { ...letter, kind };
+  if (kind !== "recipient" && letter.aggregateType !== BOUNDA_AGGREGATE) return { ...letter, kind };
+  const what = kind === "recipient" ? "a recipient's notice" : "of an event of Bounda's own";
   throw runtimeText(
     new DeadLetterNotRetriableError(
-      `Dead letter "${letter.id}" is a recipient's notice, which cannot be reproduced`,
+      `Dead letter "${letter.id}" is ${what}, which cannot be reproduced`,
     ),
   );
 };
 
-// What two runs of one handler never word alike: the ids each makes, and the moment it runs at.
+// What two runs of one handler never word alike: the ids each makes, the moment it runs at, and
+// the time-out it met, which a test app does not take from the app's configuration.
 const RUN_SPECIFIC =
-  /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b(?:id|seed)-\d+\b|\d{4}-\d{2}-\d{2}T[\d:.]+Z/gi;
+  /\bwithin \d+ms$|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b(?:id|seed)-\d+\b|\d{4}-\d{2}-\d{2}T[\d:.]+Z/gi;
 
 const worded = (message: string): string => message.replace(RUN_SPECIFIC, "#");
 
@@ -95,19 +108,31 @@ interface Failure extends ErrorIdentity {
   readonly message: string | null;
 }
 
-const sameAs = (
+type Likeness = "same" | "unconfirmed" | "other";
+
+const likenessOf = (
   { errorName, errorCode, message }: Failure,
   { failure }: Replayed,
   capture: ReproductionCapture,
-): boolean => {
-  if (failure === null) return false;
+): Likeness => {
+  if (failure === null) return "other";
   const identity = errorIdentity(failure.error);
-  if (identity.errorName !== errorName || identity.errorCode !== errorCode) return false;
-  if (message === null) return true;
-  // A short value replaced in the message may be a word of its own: either reading will do.
+  if (identity.errorName !== errorName || identity.errorCode !== errorCode) return "other";
+  if (message === null) return "unconfirmed";
   const replayed = worded(errorDetails(failure.error).message);
-  return [capture.message(message), capture.text(message)].map(worded).includes(replayed);
+  return capture.messages(message).map(worded).includes(replayed) ? "same" : "other";
 };
+
+// `listMany` takes them all at once; a person without a key has a row of their own at most.
+const knownPersons =
+  (keys: Pick<PersonalKeys, "listMany">, persons: Pick<PersonStore, "get">) =>
+  async (texts: readonly string[]): Promise<ReadonlySet<string>> => {
+    const keyed = await keys.listMany(texts);
+    const rows = await Promise.all(
+      texts.map(async (text) => (keyed.has(text) ? null : (await persons.get(text)) && text)),
+    );
+    return new Set([...keyed.keys(), ...rows.filter((text) => text !== null)]);
+  };
 
 /**
  * Captures what a failed handler read and replays it, taking in each stream the replay asks for
@@ -122,7 +147,8 @@ export const reproduce: ReproduceFunction = async ({
   aggregates,
   keys,
   persons,
-  onRead,
+  basis,
+  read,
 }) => {
   const letter = reproducible(stored);
   const restricted = restrictedAmong(persons);
@@ -132,8 +158,10 @@ export const reproduce: ReproduceFunction = async ({
     aggregates,
     keys,
     restricted,
+    basis,
+    known: knownPersons(keys, persons),
+    persons: read,
   });
-  onRead(capture.persons);
 
   const isWithheld = (await Promise.all(textPersons(letter).map(restricted))).includes(true);
   const text = isWithheld
@@ -157,22 +185,23 @@ export const reproduce: ReproduceFunction = async ({
         asked.add(key);
         if (await capture.add(stream)) added = true;
       }
-      onRead(capture.persons);
       if (!added) return result;
     }
   };
 
   // As its port threw it.
   const thrown = (): Error =>
-    Object.assign(new Error(failed.message === null ? "" : capture.message(failed.message)), {
+    Object.assign(new Error(failed.message === null ? "" : capture.messages(failed.message)[0]), {
       name: failed.errorName,
     });
 
   const outcomeOf = async (): Promise<ReproductionOutcome> => {
     const answered = await replayed(async () => undefined);
-    const same = sameAs(failed, answered, capture);
+    const likeness = likenessOf(failed, answered, capture);
     if (answered.ports.length > 0) {
-      if (same) return { status: "ports", ports: answered.ports, when: "resolve" };
+      if (likeness === "same") {
+        return { status: "ports", ports: answered.ports, when: "resolve" };
+      }
       // An error of Bounda's own is no provider's: it came of what the port answered.
       if (failed.errorCode !== undefined) {
         return { status: "ports", ports: answered.ports, when: null };
@@ -183,10 +212,11 @@ export const reproduce: ReproduceFunction = async ({
       return {
         status: "ports",
         ports: [...new Set([...answered.ports, ...rejected.ports])],
-        when: sameAs(failed, rejected, capture) ? "reject" : null,
+        when: likenessOf(failed, rejected, capture) === "same" ? "reject" : null,
       };
     }
-    if (same) return { status: "repeats" };
+    if (likeness === "same") return { status: "repeats" };
+    if (likeness === "unconfirmed") return { status: "unconfirmed" };
     return {
       status: "differs",
       error: answered.failure === null ? null : errorIdentity(answered.failure.error),

@@ -27,12 +27,7 @@ export interface NeedlesOfFunction {
   (args: NeedlesOfArgs): readonly Needle[];
 }
 
-export interface LiteralFunction {
-  (text: string): string;
-}
-
-// `text` as a pattern that matches it alone.
-export const literal: LiteralFunction = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const leavesOf = (value: unknown, into: string[]): void => {
   if (typeof value === "string") into.push(value);

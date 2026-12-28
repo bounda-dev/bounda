@@ -49,7 +49,9 @@ describe("createTestApp reproduction", () => {
     expectTypeOf<{ readonly format: string; readonly version: number }>().toExtend<
       Args["reproduction"]
     >();
-    expectTypeOf<Captured["outcome"]["status"]>().toEqualTypeOf<"repeats" | "ports" | "differs">();
+    expectTypeOf<Captured["outcome"]["status"]>().toEqualTypeOf<
+      "repeats" | "unconfirmed" | "ports" | "differs"
+    >();
   });
 });
 

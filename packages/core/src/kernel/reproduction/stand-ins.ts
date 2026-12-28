@@ -1,6 +1,7 @@
 import { hashOf, randomFrom, standInOf } from "../samples/redaction.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { literal, MIN_SUBSTRING_LENGTH } from "../shared/value-search.ts";
+import { MIN_SUBSTRING_LENGTH } from "../shared/value-search.ts";
+import type { ValueShape } from "./value-shape.ts";
 
 const TRIES = 64;
 const SPARE_NUMBERS = 1_000_000_000;
@@ -14,16 +15,27 @@ const DATE =
 const isNumeric = (text: string): boolean =>
   text.trim() !== "" && Number.isFinite(Number(text)) && String(Number(text)) === text;
 
+// A year of the same century, and as past or as future: a check of a birth date or of an expiry
+// turns on both.
+const yearsOf = (text: string, now: Date): readonly [from: number, count: number] => {
+  const current = now.getUTCFullYear();
+  if (text.slice(0, 2) !== String(current).slice(0, 2)) return [0, 100];
+  const year = current % 100;
+  const [from, count] = Date.parse(text) <= now.getTime() ? [0, year] : [year + 1, 99 - year];
+  return count > 0 ? [from, count] : [0, 100];
+};
+
 const dateStandIn = (
-  [, century, separator, seconds, fraction, zone = ""]: RegExpExecArray,
+  [text, century, separator, seconds, fraction, zone = ""]: RegExpExecArray,
   ordinal: number,
   salt: number,
+  now: Date,
 ): string => {
   const random = randomFrom(hashOf(String(ordinal), salt));
   const part = (from: number, count: number): string =>
     String(from + Math.floor(random() * count)).padStart(2, "0");
-  // The century stays, since a check of a birth date turns on it; every month has 28 days.
-  const day = `${century}${part(0, 100)}-${part(1, 12)}-${part(1, 28)}`;
+  // Every month has 28 days.
+  const day = `${century}${part(...yearsOf(text, now))}-${part(1, 12)}-${part(1, 28)}`;
   if (separator === undefined) return day;
   return [
     `${day}${separator}${part(0, 24)}:${part(0, 60)}`,
@@ -33,15 +45,26 @@ const dateStandIn = (
   ].join("");
 };
 
-const candidateOf = (text: string, ordinal: number, salt: number, isId: boolean): string => {
+interface CandidateArgs {
+  readonly text: string;
+  readonly ordinal: number;
+  readonly salt: number;
+  readonly isId: boolean;
+  readonly now: Date;
+}
+
+const candidateOf = ({ text, ordinal, salt, isId, now }: CandidateArgs): string => {
   const date = DATE.exec(text);
   return date !== null && !Number.isNaN(Date.parse(text))
-    ? dateStandIn(date, ordinal, salt)
+    ? dateStandIn(date, ordinal, salt, now)
     : standInOf(text, ordinal, salt, isId);
 };
 
-export interface FieldNames {
-  (key: string): boolean;
+export interface CreateStandInsArgs {
+  /**
+   * When the failure was: a date before it stands for one before it.
+   */
+  readonly now: Date;
 }
 
 export interface StandIns {
@@ -51,10 +74,10 @@ export interface StandIns {
   person(id: string): string;
   /**
    * What stands in for a personal value: of the same form where it has one, `null` where none can
-   * be made up without telling it, as for a boolean. A key of an object that `isField` does not
-   * take for a field's name is a value too.
+   * be made up without telling it, as for a boolean. One of a closed list gets any of the list,
+   * drawn without looking at it, so it may get itself. A key that is no field's name is a value too.
    */
-  value(personal: unknown, isField: FieldNames): unknown;
+  value(personal: unknown, shape: ValueShape): unknown;
   /**
    * Text no mark tells is personal, with every person's id and personal value given so far, the
    * copies it quotes included, replaced by what stands in for it.
@@ -70,50 +93,118 @@ export interface StandIns {
   original(standIn: string): string;
   /**
    * A value no mark tells is personal, with `text` in every string and key of it, and every number
-   * that is a person's id, or a personal one too long to be there by chance, replaced.
+   * that is a person's id, or a personal one too long to be there by chance, replaced. A person's
+   * id of a few digits is one only under a `key` that names an id: elsewhere it is a quantity.
    */
-  clean(clear: unknown): unknown;
+  clean(clear: unknown, key?: string): unknown;
 }
 
 export interface CreateStandInsFunction {
-  (): StandIns;
+  (args: CreateStandInsArgs): StandIns;
 }
 
 type Pair = readonly [from: string, to: string];
 
+const FEW_DIGITS = /^\d{1,5}$/;
+const DIGITS = /^\d+$/;
+// From here on, digits inside longer ones are a copy with a prefix, and not another number.
+const MIN_DIGITS_ANYWHERE = 9;
+
+const ID_KEY = /(?:^|[_-])ids?$|I[dD]s?$/;
+
+type Form = (text: string) => string;
+
+const same: Form = (text) => text;
+
+// A copy is not always written as the value is: without the spaces around it, its accents composed
+// or apart, inside JSON or a URL, or several of these.
+const FORMS: readonly Form[] = [same, (text: string) => text.trim()].flatMap((trimmed) =>
+  [same, (text: string) => text.normalize("NFC"), (text: string) => text.normalize("NFD")].flatMap(
+    (composed) =>
+      [
+        same,
+        (text: string) => JSON.stringify(text).slice(1, -1),
+        (text: string) => encodeURIComponent(text.toWellFormed()),
+      ].map(
+        (written): Form =>
+          (text) =>
+            written(composed(trimmed(text))),
+      ),
+  ),
+);
+
+const inEveryForm = (pairs: readonly Pair[]): readonly Pair[] => {
+  const all = new Map(pairs);
+  for (const [from, to] of pairs) {
+    for (const form of FORMS) {
+      const copy = form(from);
+      if (copy.length >= MIN_COPY_LENGTH && !all.has(copy)) all.set(copy, form(to));
+    }
+  }
+  return [...all];
+};
+
+const WORD_BEFORE = /[\p{L}\p{N}]$/u;
+const WORD_AFTER = /^[\p{L}\p{N}]/u;
+const NUMBER_BEFORE = /\p{N}$/u;
+const NUMBER_AFTER = /^\p{N}/u;
+
+// Whether what is found from `from` to `to` is a copy, and no part of another word or number.
+const isApart = (text: string, from: number, to: number): boolean => {
+  const found = text.slice(from, to);
+  // Two units hold any character.
+  const before = text.slice(Math.max(0, from - 2), from);
+  const after = text.slice(to, to + 2);
+  if (found.length < MIN_SUBSTRING_LENGTH) {
+    return !WORD_BEFORE.test(before) && !WORD_AFTER.test(after);
+  }
+  if (!DIGITS.test(found) || found.length >= MIN_DIGITS_ANYWHERE) return true;
+  return !NUMBER_BEFORE.test(before) && !NUMBER_AFTER.test(after);
+};
+
+// Looks each stretch of the text up by its length, so its cost does not grow with the pairs: a long
+// history has thousands of them.
 const replacing = (pairs: readonly Pair[]): ((text: string) => string) => {
   if (pairs.length === 0) return (text) => text;
   const whole = new Map(pairs);
   const lower = new Map(pairs.map(([from, to]) => [from.toLowerCase(), to]));
-  const longestFirst = pairs.map(([from]) => from).sort((a, b) => b.length - a.length);
-  // Digits inside longer ones are another number.
-  const anywhere = (text: string): boolean =>
-    text.length >= MIN_SUBSTRING_LENGTH && !/^\d+$/.test(text);
-  const inside = longestFirst.filter(anywhere).map(literal);
-  const words = longestFirst.filter((text) => !anywhere(text)).map(literal);
-  const pattern = new RegExp(
-    [
-      ...(inside.length === 0 ? [] : [`(?:${inside.join("|")})`]),
-      ...(words.length === 0
-        ? []
-        : [`(?<![\\p{L}\\p{N}])(?:${words.join("|")})(?![\\p{L}\\p{N}])`]),
-    ].join("|"),
-    "giu",
-  );
-  return (text) =>
-    whole.get(text) ??
-    text.replace(pattern, (found) => whole.get(found) ?? lower.get(found.toLowerCase()) ?? "");
+  const longestFirst = [...new Set(pairs.map(([from]) => from.length))].sort((a, b) => b - a);
+  return (text) => {
+    const known = whole.get(text);
+    if (known !== undefined) return known;
+    const copyAt = (at: number): readonly [length: number, standIn: string] | null => {
+      for (const length of longestFirst) {
+        if (at + length > text.length) continue;
+        const found = text.slice(at, at + length);
+        const standIn = whole.get(found) ?? lower.get(found.toLowerCase());
+        if (standIn !== undefined && isApart(text, at, at + length)) return [length, standIn];
+      }
+      return null;
+    };
+    let replaced = "";
+    let at = 0;
+    while (at < text.length) {
+      const copy = copyAt(at);
+      replaced += copy === null ? text[at] : copy[1];
+      at += copy === null ? 1 : copy[0];
+    }
+    return replaced;
+  };
 };
 
 /**
  * What stands in for the persons and the personal values of one file: the same for the same value
  * wherever it is, made from the order in which each was given and never from the value.
  */
-export const createStandIns: CreateStandInsFunction = () => {
+export const createStandIns: CreateStandInsFunction = ({ now }) => {
   const persons = new Map<string, string>();
   const values = new Map<string, string | null>();
+  // What stands in for each value of a closed list, by the list.
+  const listed = new Map<string, Map<string, string>>();
   const taken = new Set<string>();
-  let replacers: Record<"text" | "message" | "original", (text: string) => string> | undefined;
+  let replacers:
+    | Record<"text" | "beside" | "message" | "original", (text: string) => string>
+    | undefined;
 
   // `null` when no other text of its form is left: for a value, one that already stands in for
   // another will do.
@@ -122,7 +213,7 @@ export const createStandIns: CreateStandInsFunction = () => {
     const ordinal = persons.size + values.size + 1;
     let repeated: string | null = null;
     for (let salt = 0; salt < TRIES; salt += 1) {
-      const candidate = candidateOf(text, ordinal, salt, isId);
+      const candidate = candidateOf({ text, ordinal, salt, isId, now });
       // Zero is often a case of its own.
       if (candidate === text || (isNumeric(text) && (!isNumeric(candidate) || +candidate === 0)))
         continue;
@@ -138,10 +229,15 @@ export const createStandIns: CreateStandInsFunction = () => {
   const person = (id: string): string => {
     const known = persons.get(id);
     if (known !== undefined) return known;
-    // Two persons never share one: an id with no other of its form left takes a longer one.
+    // Two persons never share one: an id with no other of its form left takes a longer one, and so
+    // does one of a few digits, whose every other may be the id of something else in the file.
     const ordinal = persons.size + 1;
-    const standIn =
-      made(id, true) ?? (isNumeric(id) ? String(SPARE_NUMBERS + ordinal) : `person-${ordinal}`);
+    const spare = String(SPARE_NUMBERS + ordinal);
+    const isShort = FEW_DIGITS.test(id);
+    if (isShort) replacers = undefined;
+    const standIn = isShort
+      ? spare
+      : (made(id, true) ?? (isNumeric(id) ? spare : `person-${ordinal}`));
     persons.set(id, standIn);
     return standIn;
   };
@@ -155,18 +251,37 @@ export const createStandIns: CreateStandInsFunction = () => {
     return standIn;
   };
 
-  const value = (personal: unknown, isField: FieldNames): unknown => {
-    if (typeof personal === "string") return ofText(personal);
+  const ofList = (text: string, list: readonly string[]): string => {
+    const key = JSON.stringify(list);
+    const given = listed.get(key) ?? new Map<string, string>();
+    listed.set(key, given);
+    const known = given.get(text);
+    if (known !== undefined) return known;
+    const used = new Set(given.values());
+    const left = list.filter((member) => !used.has(member));
+    // By the order alone: one that is never the value would tell the value of a list of two.
+    const random = randomFrom(hashOf(key, given.size));
+    const standIn = left[Math.floor(random() * left.length)] ?? text;
+    given.set(text, standIn);
+    replacers = undefined;
+    return standIn;
+  };
+
+  const value = (personal: unknown, shape: ValueShape): unknown => {
+    if (typeof personal === "string") {
+      const list = shape.listOf(personal);
+      return list === null ? ofText(personal) : ofList(personal, list);
+    }
     if (typeof personal === "number") {
       const standIn = ofText(String(personal));
       return standIn === null || !isNumeric(standIn) ? null : Number(standIn);
     }
-    if (Array.isArray(personal)) return personal.map((item) => value(item, isField));
+    if (Array.isArray(personal)) return personal.map((item) => value(item, shape));
     if (!isRecord(personal)) return null;
     return Object.fromEntries(
       Object.entries(personal).map(([key, item], index) => [
-        isField(key) ? key : (ofText(key) ?? `key-${index + 1}`),
-        value(item, isField),
+        shape.isField(key) ? key : (ofText(key) ?? `key-${index + 1}`),
+        value(item, shape),
       ]),
     );
   };
@@ -174,34 +289,42 @@ export const createStandIns: CreateStandInsFunction = () => {
   const replacer = (): NonNullable<typeof replacers> => {
     if (replacers !== undefined) return replacers;
     // Nothing stands in for a copy of what has no other form to take: it goes.
-    const everyValue = [...values].map(([from, to]): Pair => [from, to ?? ""]);
-    const all: readonly Pair[] = [...everyValue, ...persons];
-    const copied: readonly Pair[] = [
-      ...everyValue.filter(([from]) => from.length >= MIN_COPY_LENGTH),
-      ...persons,
+    const everyValue = [
+      ...[...listed.values()].flatMap((given) => [...given]),
+      ...[...values].map(([from, to]): Pair => [from, to ?? ""]),
     ];
+    const copied = inEveryForm(everyValue.filter(([from]) => from.length >= MIN_COPY_LENGTH));
+    const ids: readonly Pair[] = [...persons];
     replacers = {
-      text: replacing(copied),
-      message: replacing(all),
-      original: replacing(copied.flatMap(([from, to]) => (to === "" ? [] : [[to, from]]))),
+      text: replacing([...copied, ...ids]),
+      beside: replacing([...copied, ...ids.filter(([id]) => !FEW_DIGITS.test(id))]),
+      message: replacing([...everyValue, ...ids]),
+      original: replacing(
+        [...values, ...ids].flatMap(([from, to]) =>
+          to === null || (from.length < MIN_COPY_LENGTH && !persons.has(from)) ? [] : [[to, from]],
+        ),
+      ),
     };
     return replacers;
   };
 
   const text = (clear: string): string => replacer().text(clear);
 
-  const clean = (clear: unknown): unknown => {
-    if (typeof clear === "string") return text(clear);
+  const clean = (clear: unknown, key = ""): unknown => {
+    const isId = ID_KEY.test(key);
+    if (typeof clear === "string") return isId ? text(clear) : replacer().beside(clear);
     if (typeof clear === "number") {
       const digits = String(clear);
       const standIn =
-        persons.get(digits) ??
+        (isId || !FEW_DIGITS.test(digits) ? persons.get(digits) : undefined) ??
         (digits.length >= MIN_SUBSTRING_LENGTH ? values.get(digits) : undefined);
       return typeof standIn === "string" && isNumeric(standIn) ? Number(standIn) : clear;
     }
-    if (Array.isArray(clear)) return clear.map(clean);
+    if (Array.isArray(clear)) return clear.map((item) => clean(item, key));
     if (!isRecord(clear)) return clear;
-    return Object.fromEntries(Object.entries(clear).map(([key, item]) => [text(key), clean(item)]));
+    return Object.fromEntries(
+      Object.entries(clear).map(([name, item]) => [replacer().beside(name), clean(item, name)]),
+    );
   };
 
   return {

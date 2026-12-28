@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ConfigurationError,
   DeadLetterNotRetriableError,
@@ -36,6 +36,7 @@ interface Handling {
 
 // What each handler does, set by each test: the bug, and then its fix.
 let onRegistered: (args: Reaction) => unknown = () => undefined;
+let onRenamed: (args: Reaction) => unknown = () => undefined;
 let onStep: (args: Reaction & { readonly state: Payload }) => unknown = () => undefined;
 let onDeadline: () => unknown = () => ({ reminder: null });
 let onRemind: (args: Handling) => unknown = () => [];
@@ -111,6 +112,9 @@ const registry = stamped({
       policies: {
         welcomeOnCustomerRegistered: {
           module: { handler: (args: Reaction) => onRegistered(args) },
+        },
+        defendOnCustomerRenamed: {
+          module: { restricted: "legal-claims", handler: (args: Reaction) => onRenamed(args) },
         },
       },
       processes: {
@@ -192,9 +196,11 @@ const stops: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const stop of stops.splice(0)) await stop();
   onRegistered = () => undefined;
+  onRenamed = () => undefined;
   onStep = () => undefined;
   onDeadline = () => ({ reminder: null });
   onRemind = () => [];
+  vi.useRealTimers();
 });
 
 // The mailer production has: up, unless a test says what it does.
@@ -530,6 +536,169 @@ describe("captureReproduction", () => {
     });
   });
 
+  it("says a port the handler read is needed, though it called nothing of it", async () => {
+    const { run, captured } = await production();
+    onRegistered = ({ mailer: { send } }) => {
+      throw new Refused(`before ${typeof send}`);
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    expect((await captured()).outcome).toEqual({
+      status: "ports",
+      ports: ["customer.mailer"],
+      when: "resolve",
+    });
+  });
+
+  it("outlives what a handler does with an answer and never awaits", async () => {
+    const { run, captured } = await production({ send: async () => ({ id: "sent-1" }) });
+    onRegistered = ({ mailer }) => {
+      void mailer.send("x").then((sent) => Reflect.get(Object(sent), "id").length);
+      throw new Refused("stop");
+    };
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    stops.push(async () => {
+      process.off("unhandledRejection", unhandled);
+    });
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    expect((await captured()).outcome).toMatchObject({ status: "ports", when: "resolve" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["waits for what never comes", () => new Promise(() => undefined), "repeats"],
+    [
+      "asks a port until it hears what no double says",
+      async ({ mailer }: Reaction) => {
+        while ((await mailer.quote.price())?.amount !== 1);
+      },
+      "ports",
+    ],
+  ])("ends the capture of a handler that %s", async (_, handler, status) => {
+    const { run, app, clock, letter } = await production({
+      quote: { price: () => new Promise(() => undefined) },
+    });
+    onRegistered = handler;
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    const idle = app.runUntilIdle();
+    for (let turn = 0; turn < 20; turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      clock.advance(10_000);
+    }
+    await idle;
+    const id = await letter();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const capturing = app.captureReproduction(id);
+    const done = vi.fn();
+    void capturing.finally(done);
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(done).toHaveBeenCalled();
+    });
+
+    const { outcome, reproduction } = await capturing;
+    expect(reproduction.letter.errorCode).toBe("HANDLER_TIMEOUT");
+    expect(outcome.status).toBe(status);
+  });
+
+  it("replaces the id of a person the store knows wherever it is, though nothing captured names them", async () => {
+    const { run, captured } = await production();
+    await run("registerCustomer", { customerId: "customer-bo-2", email: "bo@example.com" });
+    onRegistered = ({ event }) => {
+      if (event.payload.referrerId !== undefined) throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      referrerId: "customer-bo-2",
+      note: "sent by customer-bo-2",
+    });
+
+    const failure = await captured();
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toContain("customer-bo-2");
+  });
+
+  it("gives a handler that reads restricted data on a basis what stands in for it", async () => {
+    const { run, app } = await production();
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    await app.runUntilIdle();
+    await app.restrict(PERSON, { ground: "objection-pending" });
+    onRenamed = ({ event }) => {
+      if (String(event.payload.email).includes("@")) throw new Refused("stop");
+    };
+    await run(
+      "renameCustomer",
+      { customerId: PERSON, email: "new@example.com" },
+      { processRestricted: "legal-claims" },
+    );
+
+    await app.runUntilIdle();
+    const defended = (await app.deadLetters.list()).find(({ kind }) => kind === "policy");
+    const { reproduction } = await app.captureReproduction(defended?.id ?? "");
+
+    expect(reproduction.letter.handler).toBe("customer.defendOnCustomerRenamed");
+    expect(reproduction.events.at(-1)?.payload).toEqual({
+      email: expect.stringMatching(/^[a-z]{3}@[a-z]{7}\.[a-z]{3}$/),
+    });
+  });
+
+  it("captures what a process read when it failed again, on something else", async () => {
+    const { run, letter, app, clock } = await production();
+    onStep = ({ commands, event }) =>
+      commands
+        .debitAccount?.({ accountId: `account-of-${event.aggregateId}`, amount: 50 })
+        .catch((error: Error) => {
+          throw new ValidationError(error.message, []);
+        });
+    await run("openAccount", { accountId: `account-of-${PERSON}`, limit: 100 });
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    await app.runUntilIdle();
+    await app.restrict(PERSON, { ground: "objection-pending" });
+    await run(
+      "renameCustomer",
+      { customerId: PERSON, email: "new@example.com" },
+      { processRestricted: "legal-claims" },
+    );
+    const id = await letter();
+    clock.advance(HOUR_MS);
+    await run("openAccount", { accountId: `account-of-${PERSON}`, limit: 10 });
+    await app.unrestrict(PERSON, { notice: "given" });
+    await app.runUntilIdle();
+    expect((await app.deadLetters.get(id))?.errorMessage).toMatch(/has a limit of 10$/);
+
+    const { outcome } = await app.captureReproduction(id);
+
+    expect(outcome).toEqual({ status: "repeats" });
+  });
+
+  it("records whose data it had read when it fails", async () => {
+    const { run, letter, app, adapter, accesses } = await production();
+    onRegistered = ({ commands, event }) =>
+      commands.debitAccount?.({ accountId: `account-of-${event.aggregateId}`, amount: 50 });
+    await run("openAccount", { accountId: `account-of-${PERSON}`, limit: 10 });
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    const id = await letter();
+    const { persons } = await adapter.createStorage();
+    vi.spyOn(persons, "restrictions").mockRejectedValue(new Error("the store is down"));
+    accesses.length = 0;
+
+    await expect(app.captureReproduction(id)).rejects.toThrow("the store is down");
+
+    expect(accesses).toEqual([
+      expect.objectContaining({
+        operation: "captureReproduction",
+        persons: [PERSON],
+        outcome: "failed",
+      }),
+    ]);
+  });
+
   it("writes nothing to the store, and is recorded in the access log with whose data it read", async () => {
     const { run, letter, app, accesses, logDown } = await production();
     onRegistered = () => {
@@ -574,7 +743,8 @@ describe("captureReproduction", () => {
     await app.forget(PERSON);
     const forgotten = await app.captureReproduction(id);
     expect(forgotten.reproduction.events[0]?.payload).toMatchObject({ email: null });
-    expect(forgotten.outcome).toEqual({ status: "repeats" });
+    // The message is unreadable, so another error of its class would look the same.
+    expect(forgotten.outcome).toEqual({ status: "unconfirmed" });
   });
 
   it("replaces what is still in the clear under a former name and shape, and keeps the shape for the upcasts", async () => {
@@ -665,7 +835,7 @@ describe("captureReproduction", () => {
     expect(JSON.stringify(reproduction)).not.toContain(EMAIL);
   });
 
-  it("refuses a letter there is not, recorded as refused, and a recipient's", async () => {
+  it("refuses a letter there is not, recorded as refused, a recipient's and one of Bounda's own events", async () => {
     const { app, adapter, accesses } = await production();
     await expect(app.captureReproduction("nothing")).rejects.toThrow(NotFoundError);
     expect(accesses).toEqual([
@@ -689,6 +859,23 @@ describe("captureReproduction", () => {
       lastFailedAt: "2026-05-04T10:00:00.000Z",
     });
     await expect(app.captureReproduction("notice")).rejects.toThrow(DeadLetterNotRetriableError);
+    await storage.deadLetterStore.add({
+      id: "own-event",
+      kind: "policy",
+      handler: "customer.welcomeOnCustomerRegistered",
+      eventId: "event-1",
+      eventType: "PersonalDataForgotten",
+      aggregateType: "bounda",
+      aggregateId: PERSON,
+      person: null,
+      errorType: "terminal",
+      errorName: "Error",
+      errorMessage: "",
+      attempts: 1,
+      firstFailedAt: "2026-05-04T10:00:00.000Z",
+      lastFailedAt: "2026-05-04T10:00:00.000Z",
+    });
+    await expect(app.captureReproduction("own-event")).rejects.toThrow("an event of Bounda's own");
   });
 });
 

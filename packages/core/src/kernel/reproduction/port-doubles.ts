@@ -1,12 +1,14 @@
 import type { Registry } from "../../modules/registry.ts";
 import type { TestPortsChoice } from "../../register/index.ts";
+import { watchedDouble } from "../ports/watched-double.ts";
 
 export interface PortDoubles {
   readonly ports: TestPortsChoice;
   /**
-   * What the handlers called, in order, once each: `order.notifier`, `payment.gateway.refund`.
+   * What the handlers called, `payment.gateway.refund`, and each port they read and called nothing
+   * of, `order.notifier`, which a test has to give all the same.
    */
-  readonly called: ReadonlySet<string>;
+  used(): readonly string[];
 }
 
 export interface CreatePortDoublesFunction {
@@ -19,38 +21,69 @@ export interface CreatePortDoublesFunction {
   }): PortDoubles;
 }
 
-// Whatever the port is, a function or an object of them however deep.
-const doubleOf = (path: string, called: Set<string>, answer: () => Promise<unknown>): unknown =>
-  new Proxy(() => undefined, {
-    // A `then` would make a promise of it, for whoever awaits it.
-    get: (_, key) =>
-      typeof key === "symbol" || key === "then"
-        ? undefined
-        : doubleOf(`${path}.${key}`, called, answer),
-    apply: () => {
-      called.add(path);
-      const answered = answer();
-      // A rejection no handler waits for would end the process the capture runs in.
-      answered.catch(() => undefined);
-      return answered;
-    },
+// A handler that asks again until it hears what no double says would never end.
+const CALLS_ANSWERED = 1_000;
+
+const ignored = (): void => undefined;
+
+const CHAIN = "then";
+
+// A handler may leave what it makes of an answer unawaited, and a rejection nobody waits for would
+// end the process the capture runs in.
+const unwatched = (answer: Promise<unknown>): Promise<unknown> => {
+  const heard = Promise.prototype.then.bind(answer);
+  heard(undefined, ignored);
+  return Object.defineProperties(answer, {
+    [CHAIN]: { value: (...on: Parameters<typeof heard>) => unwatched(heard(...on)) },
   });
+};
 
 /**
  * A double of every port of the registry, so no replay reaches a provider.
  */
 export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer }) => {
+  const read = new Set<string>();
   const called = new Set<string>();
+  let calls = 0;
+
+  const answered = (): Promise<unknown> => {
+    calls += 1;
+    if (calls <= CALLS_ANSWERED) return unwatched(answer());
+    // Never, so whoever awaits it meets the handler's time-out; one that does not await is thrown at.
+    if (calls <= CALLS_ANSWERED * 2) return new Promise(ignored);
+    throw new Error("The handler calls its ports without end");
+  };
+
+  // Whatever the port is, a function or an object of them however deep.
+  const doubleOf = (path: string): object =>
+    new Proxy(ignored, {
+      // A `then` would make a promise of it, for whoever awaits it.
+      get: (_, key) =>
+        typeof key === "symbol" || key === "then" ? undefined : doubleOf(`${path}.${key}`),
+      apply: () => {
+        called.add(path);
+        return answered();
+      },
+    });
+
   const ports = Object.fromEntries(
     Object.entries({ ...registry.aggregates, ...registry.readModels }).map(([owner, entry]) => [
       owner,
       Object.fromEntries(
-        Object.keys(entry.ports ?? {}).map((port) => [
-          port,
-          doubleOf(`${owner}.${port}`, called, answer),
-        ]),
+        Object.keys(entry.ports ?? {}).map((port) => {
+          const path = `${owner}.${port}`;
+          return [port, watchedDouble(doubleOf(path), () => read.add(path))];
+        }),
       ),
     ]),
   );
-  return { ports, called };
+  return {
+    ports,
+    used: () => [
+      ...called,
+      ...[...read].filter(
+        (port) => ![...called].some((path) => path === port || path.startsWith(`${port}.`)),
+      ),
+    ],
+  };
 };

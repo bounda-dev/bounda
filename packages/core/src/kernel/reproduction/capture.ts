@@ -1,7 +1,8 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { StoredEvent, StreamIdentity } from "../../contracts/event.ts";
+import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf, shapeRuntimeOf, withHolder } from "../aggregate/stored-types.ts";
@@ -13,6 +14,7 @@ import type { PersonalMarks } from "../personal-data/marks.ts";
 import { type OlderShape, olderShapeOf } from "../personal-data/older-shapes.ts";
 import { commandPlaces } from "../personal-data/places.ts";
 import { statePersonOf } from "../personal-data/process-state.ts";
+import { opensRequested } from "../personal-data/refusal.ts";
 import { eventMarksOf } from "../personal-data/stored-marks.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { PROCESS_EVENTS, processAggregateType, processOfStream } from "../process/lifecycle.ts";
@@ -26,7 +28,8 @@ import {
   type ReproducedLetter,
   type Reproduction,
 } from "./format.ts";
-import { createStandIns, type FieldNames } from "./stand-ins.ts";
+import { createStandIns } from "./stand-ins.ts";
+import { type ValueShape, valueShapeOf } from "./value-shape.ts";
 
 export interface ReproducibleLetter extends StoredDeadLetter {
   readonly kind: ReproducedLetter["kind"];
@@ -41,6 +44,18 @@ export interface CreateReproductionCaptureArgs {
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
   readonly restricted: (person: string) => Promise<boolean>;
+  /**
+   * The basis the failed handler processes restricted data on, which it read all the same.
+   */
+  readonly basis: RestrictionBasis | undefined;
+  /**
+   * Which of `texts` are the id of a person the store knows.
+   */
+  readonly known: (texts: readonly string[]) => Promise<ReadonlySet<string>>;
+  /**
+   * Given each person whose data is read, as it is read.
+   */
+  readonly persons: Set<string>;
 }
 
 export interface CapturedReproduction {
@@ -59,14 +74,10 @@ export interface ReproductionCapture {
   add(stream: StreamIdentity): Promise<boolean>;
   reproduction(): CapturedReproduction;
   /**
-   * An error's message as the replay would word it.
+   * An error's message as the replay would word it: in each way, the likeliest first, where a short
+   * value it quotes may be a word of its own.
    */
-  message(production: string): string;
-  text(production: string): string;
-  /**
-   * Whose data was read for it.
-   */
-  readonly persons: ReadonlySet<string>;
+  messages(production: string): readonly [string, ...string[]];
 }
 
 export interface CreateReproductionCaptureFunction {
@@ -79,7 +90,7 @@ interface Held {
   readonly personal: ReadonlySet<string>;
   // Those that read as `null`, as what the app keeps from a handler does.
   readonly withheld: ReadonlySet<string>;
-  readonly isField: FieldNames;
+  readonly shape: ValueShape;
 }
 
 interface PickedEvent {
@@ -88,31 +99,20 @@ interface PickedEvent {
   readonly held: Held | null;
 }
 
-const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$-]*$/u;
+const isText = (value: unknown): value is string => typeof value === "string";
 
-const propertiesIn = (schema: unknown, into: Set<string>): Set<string> => {
-  if (Array.isArray(schema)) for (const item of schema) propertiesIn(item, into);
-  else if (isRecord(schema)) {
-    if (isRecord(schema.properties)) {
-      for (const name of Object.keys(schema.properties)) into.add(name);
+// Every text and number in a value, as text.
+const textsIn = (value: unknown, into: Set<string>): Set<string> => {
+  if (isText(value)) into.add(value);
+  else if (typeof value === "number") into.add(String(value));
+  else if (Array.isArray(value)) for (const item of value) textsIn(item, into);
+  else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      into.add(key);
+      textsIn(item, into);
     }
-    for (const item of Object.values(schema)) propertiesIn(item, into);
   }
   return into;
-};
-
-// The key of a map may be a person's own value, and only the schema tells it from a field's name.
-const fieldNamesOf = (schema: z.ZodType | null): FieldNames => {
-  if (schema === null) return (key) => IDENTIFIER.test(key);
-  try {
-    const names = propertiesIn(
-      z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
-      new Set(),
-    );
-    return (key) => names.has(key);
-  } catch {
-    return (key) => IDENTIFIER.test(key);
-  }
 };
 
 interface HeldArgs {
@@ -150,24 +150,35 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
   aggregates,
   keys,
   restricted,
+  basis,
+  known,
+  persons,
 }) => {
-  const standIns = createStandIns();
-  const persons = new Set<string>();
+  const standIns = createStandIns({ now: new Date(letter.lastFailedAt) });
+  const looked = new Set<string>();
   const personal = new Set<string>();
   const taken = new Set<string>();
   const picked: PickedEvent[] = [];
   const failedAt = Date.parse(letter.lastFailedAt);
 
-  const fieldsOf = ({ fields, personal: marked, withheld, isField }: Held): unknown =>
+  const fieldsOf = ({ fields, personal: marked, withheld, shape }: Held): unknown =>
     isRecord(fields)
       ? Object.fromEntries(
           Object.entries(fields).map(([field, value]) => {
-            if (!marked.has(field)) return [field, standIns.clean(value)];
-            const standIn = standIns.value(value, isField);
-            return [field, withheld.has(field) ? null : standIn];
+            if (!marked.has(field)) return [field, standIns.clean(value, field)];
+            return [field, withheld.has(field) ? null : standIns.value(value, shape)];
           }),
         )
       : standIns.clean(fields);
+
+  // A record names persons no mark tells of, such as who referred a customer.
+  const findPersons = async (records: readonly unknown[]): Promise<void> => {
+    const texts = records.reduce<Set<string>>((into, record) => textsIn(record, into), new Set());
+    const fresh = [...texts].filter((text) => text !== "" && !looked.has(text));
+    for (const text of fresh) looked.add(text);
+    if (fresh.length === 0) return;
+    for (const person of await known(fresh)) standIns.person(person);
+  };
 
   const heldOf = async (args: HeldArgs): Promise<Held> => {
     const { fields, marks, shape, personIn } = args;
@@ -189,21 +200,34 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     const held: Held = {
       fields,
       personal: marked,
-      withheld: isRestricted ? marked : new Set(args.retained),
-      isField: fieldNamesOf(args.schema),
+      withheld:
+        isRestricted && !opensRequested(basis)
+          ? marked
+          : new Set(basis === undefined ? args.retained : []),
+      shape: valueShapeOf(args.schema),
     };
     // Every value is given what stands in for it before any record is written out, so the copies an
     // earlier record holds are found too.
-    fieldsOf(held);
+    const unmarked: unknown[] = isRecord(fields) ? [] : [fields];
+    for (const [field, value] of isRecord(fields) ? Object.entries(fields) : []) {
+      if (marked.has(field)) standIns.value(value, held.shape);
+      else unmarked.push(value);
+    }
+    await findPersons(unmarked);
     return held;
   };
 
   const pick = async (event: StoredEvent): Promise<PickedEvent> => {
     const { actor } = event.metadata;
     if (actor !== undefined) standIns.person(actor);
+    const { correlationId, causationId } = event.metadata;
+    await findPersons([event.aggregateId, correlationId, causationId]);
     const type = storedTypeOf(event);
     const fields = holderOf(event);
-    if (fields === null) return { event, type, held: null };
+    if (fields === null) {
+      await findPersons([event.payload]);
+      return { event, type, held: null };
+    }
     const runtime = shapeRuntimeOf({ aggregates, event });
     const envelopes = envelopesIn(event);
     const readable = holderOf(withoutRetained(event));
@@ -249,8 +273,12 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     if (stream === processStream) {
       failedPosition =
         events.findLast(
-          ({ type, payload }) =>
-            type === PROCESS_EVENTS.failed && isRecord(payload) && payload.letterId === letter.id,
+          ({ type, payload, timestamp }) =>
+            type === PROCESS_EVENTS.failed &&
+            isRecord(payload) &&
+            payload.letterId === letter.id &&
+            // A retry that failed on something else left the letter's failure newer than its event.
+            Date.parse(timestamp) >= failedAt,
         )?.position ?? null;
     }
     const by = events.filter(
@@ -258,6 +286,8 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
         eventId === letter.eventId ||
         (failedPosition === null ? Date.parse(timestamp) <= failedAt : position <= failedPosition),
     );
+    // Whom the stream names only later is as much a person in what it held by then.
+    for (const { person } of events) if (typeof person === "string") standIns.person(person);
     for (const event of by) picked.push(await pick(event));
     return by.length > 0;
   };
@@ -267,6 +297,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     persons.add(person);
     standIns.person(person);
   }
+  await findPersons([letter.aggregateId, letter.instanceId]);
   if (processStream !== null) await take(processStream);
   await take(letter);
 
@@ -374,8 +405,10 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     add: ({ aggregateType, aggregateId }) =>
       take({ aggregateType, aggregateId: standIns.original(aggregateId) }),
     reproduction,
-    message: standIns.message,
-    text: standIns.text,
-    persons,
+    messages: (production) => [
+      standIns.message(production),
+      standIns.text(production),
+      String(standIns.clean(production)),
+    ],
   };
 };

@@ -603,16 +603,18 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `app.deadLetters.retry(reproduction.letter.id)`. It reads the letter, its event and each stream
    * its handler read, up to the failure, which it finds out by running the handler again in memory,
    * on a double of every port: nothing is written to the store, and no port is called, but what a
-   * handler does outside without a port it does again. `outcome` says whether it failed the same.
+   * handler does outside without a port it does again, in this process. `outcome` says whether it
+   * failed the same.
    *
-   * No personal value is in it, nor any person's id: each is replaced by one of the same form, the
-   * same wherever it appears, and by `null` where it cannot be read, was restricted, or has no
-   * other form to take, as a boolean. The error's message is left out, since it may quote one. The
+   * Every personal value and every person's id is replaced by one of the same form, the same wherever
+   * it appears, and by `null` where the handler could not read it or it has no other form to take,
+   * as a boolean. What cannot be told stays: a copy of a value a forgetting destroyed, or of one too
+   * short to be more than a coincidence. The error's message is left out, since it may quote one. The
    * form stays, its length and its signs, and so does every value no mark makes personal. The call
    * opens personal data, so it is recorded in the access log, and rejects with what its hook throws.
    *
    * Rejects with `NotFoundError` when there is no such letter, and with
-   * `DeadLetterNotRetriableError` for a recipient's.
+   * `DeadLetterNotRetriableError` for a recipient's or one of an event of Bounda's own.
    */
   captureReproduction(letterId: string): Promise<CapturedFailure>;
   /**
@@ -2246,6 +2248,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         }),
         aggregates,
         storage,
+        basisOf: ({ kind, handler }) =>
+          (kind === "process" ? processDefinitions : policies).byName[handler]?.restricted ??
+          undefined,
         vouch: restoring.vouch,
         recordAccess,
       }),
