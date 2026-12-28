@@ -9,9 +9,7 @@ const shapeWith = (shape: Pick<Partial<ValueShape>, "isField" | "list">): ValueS
     isField: () => true,
     list: null,
     at: () => whole,
-    get item() {
-      return whole;
-    },
+    item: () => whole,
     ...shape,
   };
   return whole;
@@ -139,6 +137,21 @@ describe("createStandIns", () => {
     expect(standIns.original(link)).toBe("/u?to=ana%40example.com");
     const person = standIns.person("bo@example.com");
     expect(standIns.clean("/u?to=bo%40example.com")).toBe(`/u?to=${encodeURIComponent(person)}`);
+  });
+
+  it("brings an accented id back as it was given", () => {
+    const standIns = createStandIns({ now });
+    for (const id of ["josé-gómez", "josé-gómez".normalize("NFD"), "ñu-ñu-ñu"]) {
+      expect(standIns.original(standIns.person(id))).toBe(id);
+    }
+  });
+
+  it("words a message in both ways when a text is a person's id and a value", () => {
+    const standIns = createStandIns({ now });
+    const person = standIns.person("42");
+    const age = standIns.value(42, anyField, "age");
+    expect(standIns.message("42 is too young")).toBe(`${person} is too young`);
+    expect(standIns.otherMessage("42 is too young")).toBe(`${age} is too young`);
   });
 
   it("keeps the tag of an id, and not what looks like one at the head of a value", () => {

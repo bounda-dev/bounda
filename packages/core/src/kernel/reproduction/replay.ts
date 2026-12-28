@@ -97,7 +97,7 @@ const within = async <T>(milliseconds: number, work: Promise<T>): Promise<T | nu
  */
 export const replay: ReplayFunction = async ({ registry, env, tenant, reproduction, answer }) => {
   const read = new Map<string, StreamIdentity>();
-  const { ports, used, wasCalled } = createPortDoubles({ registry, answer });
+  const { ports, used, wasCalled, close } = createPortDoubles({ registry, answer });
   const { app, clock } = await createTestApp<Registry>({
     registry,
     env,
@@ -123,6 +123,7 @@ export const replay: ReplayFunction = async ({ registry, env, tenant, reproducti
       clock.advance(LONGEST_TIMEOUT_MS);
     }
   } finally {
+    close();
     await app.stop();
   }
 };

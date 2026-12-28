@@ -15,9 +15,9 @@ export interface ValueShape {
    */
   at(key: string): ValueShape;
   /**
-   * The shape of what a list holds.
+   * The shape of what a list holds at `index`.
    */
-  readonly item: ValueShape;
+  item(index: number): ValueShape;
 }
 
 type Node = Readonly<Record<string, unknown>>;
@@ -26,9 +26,7 @@ const NO_SHAPE: ValueShape = {
   isField: () => false,
   list: null,
   at: () => NO_SHAPE,
-  get item() {
-    return NO_SHAPE;
-  },
+  item: () => NO_SHAPE,
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -58,14 +56,26 @@ const textsOf = (branch: Node): readonly string[] | null => {
   return branch.type === "string" ? null : [];
 };
 
-const listOf = (branches: readonly Node[]): readonly string[] | null => {
+const listOf = (branches: readonly Node[], isRequired: boolean): readonly string[] | null => {
   const texts = branches.map(textsOf);
   const list = [...new Set(texts.flatMap((each) => each ?? []))];
-  // One of a list of one could only be given itself.
-  return texts.includes(null) || list.length < 2 ? null : list;
+  // One of a list of one can only be given itself, which tells nothing where nothing else can be.
+  const isCode = isRequired && branches.length === 1;
+  return texts.includes(null) || (list.length < 2 && !isCode) || list.length === 0 ? null : list;
 };
 
-const shapeOf = (root: Node, schemas: readonly unknown[]): ValueShape => {
+const schemasAt = (
+  { properties, patternProperties, additionalProperties }: Node,
+  key: string,
+): readonly unknown[] =>
+  isRecord(properties) && Object.hasOwn(properties, key)
+    ? [properties[key]]
+    : [
+        additionalProperties,
+        ...(isRecord(patternProperties) ? Object.values(patternProperties) : []),
+      ];
+
+const shapeOf = (root: Node, schemas: readonly unknown[], isRequired = false): ValueShape => {
   const branches = branchesOf(root, schemas);
   const fields = new Set(
     branches.flatMap(({ properties, propertyNames }) => [
@@ -74,31 +84,32 @@ const shapeOf = (root: Node, schemas: readonly unknown[]): ValueShape => {
     ]),
   );
   const within = new Map<string, ValueShape>();
-  let item: ValueShape | undefined;
+  const items = new Map<number, ValueShape>();
   return {
     isField: (key) => fields.has(key),
-    list: listOf(branches),
+    list: listOf(branches, isRequired),
     at: (key) => {
       const known = within.get(key);
       if (known !== undefined) return known;
+      const objects = branches.filter(({ properties }) => isRecord(properties));
       const shape = shapeOf(
         root,
-        branches.map(({ properties, additionalProperties }) =>
-          isRecord(properties) && Object.hasOwn(properties, key)
-            ? properties[key]
-            : additionalProperties,
-        ),
+        branches.flatMap((branch) => schemasAt(branch, key)),
+        objects.length > 0 && objects.every(({ required }) => listIn(required).includes(key)),
       );
       // The keys of a map are as many as its entries, and all share one shape.
       if (fields.has(key)) within.set(key, shape);
       return shape;
     },
-    get item() {
-      item ??= shapeOf(
+    item: (index) => {
+      const known = items.get(index);
+      if (known !== undefined) return known;
+      const shape = shapeOf(
         root,
-        branches.flatMap(({ items, prefixItems }) => [items, ...listIn(prefixItems)]),
+        branches.map(({ items, prefixItems }) => listIn(prefixItems)[index] ?? items),
       );
-      return item;
+      items.set(index, shape);
+      return shape;
     },
   };
 };

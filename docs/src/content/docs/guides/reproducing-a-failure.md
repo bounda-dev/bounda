@@ -72,7 +72,7 @@ With `ports`, pass doubles for them in the test, as `when` says:
 has to give all the same.
 
 With `differs`, look first at the fields in `personal`: the failure may depend on the exact value of
-one, which the file does not hold. It may also depend on something no event tells, such as a
+one, which the file does not hold, or on a plain value of a port in `ports`. It may also depend on something no event tells, such as a
 variable of the environment or the time of day of the machine.
 
 Two kinds of letter are refused with `DeadLetterNotRetriableError`: a
@@ -84,7 +84,7 @@ of Bounda's own events, such as `PersonalDataForgotten`.
 - **Every value marked `personal`** is replaced by another of the same form: `ana@example.com` by
   `kfw@tqmzxbe.pla`, a birth date by another past date of the same century. One of an enum gets any of
   its members, drawn without looking at it, so it may get itself. The same value gets the same
-  replacement wherever it is, so what compares two still works.
+  replacement in every field of its kind, so what compares two still works.
 - **Every person's id**, and every actor's, is replaced the same way, wherever it is written. An id of
   up to five digits is replaced only in ids and in fields named as one, such as `customerId`: anywhere
   else, `5` is a quantity.

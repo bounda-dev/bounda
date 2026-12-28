@@ -90,6 +90,11 @@ export interface StandIns {
    */
   message(clear: string): string;
   /**
+   * `message` where a text is both a person's id and a value, or a value of two kinds, read as the
+   * other of the two.
+   */
+  otherMessage(clear: string): string;
+  /**
    * `text` undone: the id a stream has in the store, by the one it has in the file.
    */
   original(standIn: string): string;
@@ -214,7 +219,7 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
   const listed = new Map<string, Map<string, string>>();
   const taken = new Set<string>();
   let replacers:
-    | Record<"text" | "beside" | "message" | "original", (text: string) => string>
+    | Record<"text" | "beside" | "message" | "otherMessage" | "original", (text: string) => string>
     | undefined;
 
   // `null` when no other text of its form is left: for a value, one that already stands in for
@@ -289,7 +294,8 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
       const standIn = ofText(String(personal), key);
       return standIn === null || !isNumeric(standIn) ? null : Number(standIn);
     }
-    if (Array.isArray(personal)) return personal.map((item) => value(item, shape.item, key));
+    if (Array.isArray(personal))
+      return personal.map((item, index) => value(item, shape.item(index), key));
     if (!isRecord(personal)) return null;
     return Object.fromEntries(
       Object.entries(personal).map(([name, item], index) => [
@@ -314,7 +320,13 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
         inEveryForm([...drawn.filter(isCopied), ...made.filter(isCopied), ...long]),
       ),
       message: replacing([...drawn, ...made, ...persons]),
-      original: replacing(inIds.flatMap(([from, to]) => (to === "" ? [] : [[to, from]]))),
+      otherMessage: replacing([...persons, ...made, ...drawn]),
+      // The last of two alike wins: the id as given, and not a form of it that reads the same.
+      original: replacing(
+        [...inIds, ...made.filter(isCopied), ...long].flatMap(([from, to]) =>
+          to === "" ? [] : [[to, from]],
+        ),
+      ),
     };
     return replacers;
   };
@@ -343,6 +355,7 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
     value,
     text,
     message: (clear) => replacer().message(clear),
+    otherMessage: (clear) => replacer().otherMessage(clear),
     original: (standIn) => replacer().original(standIn),
     clean,
   };

@@ -15,7 +15,7 @@ describe("valueShapeOf", () => {
     expect(shape.isField("city")).toBe(false);
     expect(shape.at("address").isField("city")).toBe(true);
     expect(shape.at("by").isField("work")).toBe(true);
-    const contacts = shape.at("contacts").item;
+    const contacts = shape.at("contacts").item(0);
     expect(contacts.isField("Ana")).toBe(false);
     expect(contacts.at("Ana").isField("phone")).toBe(true);
   });
@@ -38,15 +38,35 @@ describe("valueShapeOf", () => {
     expect(shape.at("gender").list).toEqual(["female", "male"]);
     expect(shape.at("test").list).toEqual(["positive", "negative"]);
     expect(shape.at("health").at("status").list).toEqual(["pregnant", "healthy"]);
-    expect(shape.at("sizes").item.list).toEqual(["S", "M"]);
+    expect(shape.at("sizes").item(0).list).toEqual(["S", "M"]);
     expect(shape.at("birthplace").list).toBeNull();
     expect(shape.at("title").list).toBeNull();
     expect(shape.at("nothing").list).toBeNull();
   });
 
-  it("gives no list for a literal, which could only stand for itself", () => {
-    const shape = valueShapeOf(z.object({ test: z.literal("positive").optional() }));
+  it("gives no list for a literal that could only stand for itself, unless nothing else can be there", () => {
+    const shape = valueShapeOf(
+      z.object({
+        test: z.literal("positive").optional(),
+        other: z.literal("positive").nullable(),
+        kind: z.literal("email"),
+      }),
+    );
     expect(shape.at("test").list).toBeNull();
+    expect(shape.at("other").list).toBeNull();
+    expect(shape.at("kind").list).toEqual(["email"]);
+  });
+
+  it("tells the places of a tuple apart, and reads the keys of a pattern", () => {
+    const shape = valueShapeOf(
+      z.object({
+        price: z.tuple([z.enum(["EUR", "USD"]), z.string()]),
+        phones: z.looseRecord(z.string().regex(/^p_/), z.object({ number: z.string() })),
+      }),
+    );
+    expect(shape.at("price").item(0).list).toEqual(["EUR", "USD"]);
+    expect(shape.at("price").item(1).list).toBeNull();
+    expect(shape.at("phones").at("p_1").isField("number")).toBe(true);
   });
 
   it("follows a schema that holds itself", () => {
@@ -70,7 +90,7 @@ describe("valueShapeOf", () => {
       const shape = valueShapeOf(schema);
       expect(shape.isField("a")).toBe(false);
       expect(shape.at("a").list).toBeNull();
-      expect(shape.item.list).toBeNull();
+      expect(shape.item(0).list).toBeNull();
     }
   });
 });

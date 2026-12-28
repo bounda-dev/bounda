@@ -1,3 +1,4 @@
+import { systemClock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { TestPortsChoice } from "../../register/index.ts";
 import { watchedDouble } from "../ports/watched-double.ts";
@@ -10,6 +11,10 @@ export interface PortDoubles {
    */
   used(): readonly string[];
   wasCalled(): boolean;
+  /**
+   * Leaves every later call without an answer, so what a replay left running ends there.
+   */
+  close(): void;
 }
 
 export interface CreatePortDoublesFunction {
@@ -24,6 +29,8 @@ export interface CreatePortDoublesFunction {
 
 // A handler that asks again until it hears what no double says would never end.
 const CALLS_ANSWERED = 100_000;
+// Timers run in between, and with them the limit of the replay, which promises alone would starve.
+const CALLS_BETWEEN_TIMERS = 100;
 
 const ignored = (): void => undefined;
 
@@ -46,10 +53,17 @@ export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer 
   const read = new Set<string>();
   const called = new Set<string>();
   let calls = 0;
+  let isClosed = false;
 
   const answered = (): Promise<unknown> => {
     calls += 1;
-    if (calls <= CALLS_ANSWERED) return unwatched(answer());
+    if (!isClosed && calls <= CALLS_ANSWERED) {
+      return unwatched(
+        calls % CALLS_BETWEEN_TIMERS === 0
+          ? new Promise<void>((resolve) => systemClock.after(0, resolve)).then(answer)
+          : answer(),
+      );
+    }
     // Never, so whoever awaits it meets the handler's time-out; one that does not await is thrown at.
     if (calls <= CALLS_ANSWERED * 2) return new Promise(ignored);
     throw new Error("The handler calls its ports without end");
@@ -80,6 +94,9 @@ export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer 
   );
   return {
     ports,
+    close: () => {
+      isClosed = true;
+    },
     wasCalled: () => called.size > 0,
     used: () => [
       ...called,

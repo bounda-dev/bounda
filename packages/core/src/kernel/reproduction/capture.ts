@@ -99,14 +99,16 @@ interface PickedEvent {
   readonly held: Held | null;
 }
 
-const DIGITS = /^\d+$/;
+const FEW_DIGITS = /^\d{1,5}$/;
+// Up to here a number is an amount that some person's id may be by chance.
+const LARGEST_AMOUNT = 99_999_999;
 
-// Every text in a value that may be a person's id. Digits are one only under a key that names an
-// id: anywhere else they are a quantity, which some person's id is by chance.
+// Every text in a value that may be a person's id: under a key that names an id, any.
 const idsIn = (value: unknown, isId: boolean, into: Set<string>): Set<string> => {
   if (typeof value === "string" || typeof value === "number") {
     const text = String(value);
-    if (text !== "" && (isId || !DIGITS.test(text))) into.add(text);
+    const isQuantity = typeof value === "number" ? value <= LARGEST_AMOUNT : FEW_DIGITS.test(value);
+    if (text !== "" && (isId || !isQuantity)) into.add(text);
   } else if (Array.isArray(value)) for (const item of value) idsIn(item, isId, into);
   else if (isRecord(value)) {
     for (const [key, item] of Object.entries(value)) {
@@ -413,6 +415,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     reproduction,
     messages: (production) => [
       standIns.message(production),
+      standIns.otherMessage(production),
       standIns.text(production),
       String(standIns.clean(production)),
     ],
