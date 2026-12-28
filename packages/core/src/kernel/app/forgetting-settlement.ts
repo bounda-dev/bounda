@@ -57,6 +57,10 @@ export interface CreateForgettingSettlementArgs {
   // The fence each database of the tenant holds.
   readonly fencedDatabases: readonly Pick<Storage, "fence">[];
   readonly readModels: ReadModelsRuntime;
+  // Creates those of the ones it declares that other code dropped.
+  readonly openTables: () => Promise<void>;
+  // Drops the tables of the read models the app no longer declares.
+  readonly dropStranded: () => Promise<void>;
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
   readonly stored: StoredTypes;
@@ -108,6 +112,8 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
   writtenForgottenRaw,
   fencedDatabases,
   readModels,
+  openTables,
+  dropStranded,
   aggregates,
   processes: processDefinitions,
   stored,
@@ -141,6 +147,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
   // when it is forgotten, and written with the forgetting, whose fence lets them through.
   const settleTenantForgettingWith: typeof settleTenantForgetting = async (args) => {
     await pendingDeclarations.refresh();
+    await openTables();
     await settleTenantForgetting(args);
     await writePending(adapted.forgotten(), true);
   };
@@ -173,6 +180,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
     settleTenantForgettingWith({
       storage: writtenForgotten,
       readModels: everyReadModel,
+      dropStranded,
       tenant: tenantId,
       forgetting,
       ledger: forgetLedger?.store ?? null,

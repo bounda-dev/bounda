@@ -54,7 +54,8 @@ It runs in this order, every step safe to run again:
    deleted, failed letters too, since no work of the tenant's is retried again, and every read
    model's rows, but those of a read model whose view says it holds no personal data
    (`holdsPersonalData: false`): what another instance would still open with a key it keeps in
-   memory, or a projection kept in the clear, is gone.
+   memory, or a projection kept in the clear, is gone. The table left by a read model [renamed or
+   deleted](/personal-data/read-models/#a-read-model-renamed-or-deleted) is dropped.
 
 Once every recipient is told, its notice delivered or its dead letter resolved, the letters of the
 notices are deleted, and what the engine keeps beyond the tenant's key goes too: an [encrypted file](/personal-data/keys/#encrypted-database-files)'s keys,

@@ -468,6 +468,55 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     expect(indexes).toHaveLength(1);
   });
 
+  it("empties the table of a read model dropped while a view of the app's own reads it", async () => {
+    const adapter = fresh();
+    const fields = { id: f.string().primaryKey().notPersonal() };
+    const model = await openReadModel(adapter, "places", fields);
+    await model.table.insert({ id: "1" });
+    await model.checkpointStore.set("projection:places", 4);
+    const raw = model.client.raw as Sql;
+    const table = `t${run}_${prefixes}_rm_places`;
+    await raw.unsafe(`CREATE VIEW "${table}_report" AS SELECT * FROM "${table}"`);
+    const drop = () =>
+      adapter.dropReadModel({
+        name: "places",
+        subscriber: "projection:places",
+        decide: async (store) => {
+          await store.remove("projection:places");
+          return true;
+        },
+      });
+    expect(await drop()).toBe(true);
+    expect(await raw.unsafe(`SELECT * FROM "${table}_report"`)).toHaveLength(0);
+    expect(await model.table.count()).toBe(0);
+    expect(await model.checkpointStore.get("projection:places")).toBe(0);
+    await raw.unsafe(`DROP VIEW "${table}_report"`);
+    expect(await drop()).toBe(true);
+    await expect(raw.unsafe(`SELECT * FROM "${table}"`)).rejects.toThrow("does not exist");
+  });
+
+  it("leaves a table a foreign key of the app's own references, and every row that names it", async () => {
+    const adapter = fresh();
+    const fields = { id: f.string().primaryKey().notPersonal() };
+    const model = await openReadModel(adapter, "places", fields);
+    await model.table.insert({ id: "1" });
+    const raw = model.client.raw as Sql;
+    const table = `t${run}_${prefixes}_rm_places`;
+    await raw.unsafe(
+      `CREATE TABLE "${table}_notes" (id TEXT REFERENCES "${table}" (id) ON DELETE CASCADE)`,
+    );
+    await raw.unsafe(`INSERT INTO "${table}_notes" VALUES ('1')`);
+    const dropped = adapter.dropReadModel({
+      name: "places",
+      subscriber: "projection:places",
+      decide: async () => true,
+    });
+    await expect(dropped).rejects.toThrow("other objects depend on it");
+    expect(await raw.unsafe(`SELECT * FROM "${table}_notes"`)).toHaveLength(1);
+    expect(await model.table.count()).toBe(1);
+    await raw.unsafe(`DROP TABLE "${table}_notes"`);
+  });
+
   it("creates the checkpoints table of a read model's database from before the tables were versioned", async () => {
     const adapter = fresh();
     const fields = { id: f.string().primaryKey().notPersonal() };

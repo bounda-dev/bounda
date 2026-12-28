@@ -1,9 +1,11 @@
+import type { Clock } from "../../contracts/clock.ts";
 import type { CreateDispatcherArgs } from "../dispatch/dispatcher.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
 import type { FileEncryptions } from "../personal-data/file-encryption.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
+import type { StrandedReadModels } from "../read-model/stranded-read-models.ts";
 import type { FenceWatch, FreezeKeeper } from "../tenant-fences.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
@@ -21,9 +23,11 @@ export interface CreatePassesArgs {
   readonly restoring: Pick<RestoreSettlement, "look" | "unreconciled" | "learnt" | "reconciled">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly readModelDatabases: ReadModelDatabases;
+  readonly stranded: Pick<StrandedReadModels, "keep" | "startOver">;
   readonly written: Pick<GuardedStorage, "eventStore">;
   readonly subscribers: CreateDispatcherArgs["subscribers"];
   readonly positionOf: (subscriber: string) => Promise<number>;
+  readonly clock: Clock;
 }
 
 export interface CreatePassesFunction {
@@ -41,9 +45,11 @@ export const createPasses: CreatePassesFunction = ({
   restoring,
   reconciliation,
   readModelDatabases,
+  stranded,
   written,
   subscribers,
   positionOf,
+  clock,
 }) => {
   return {
     // Nothing is delivered on a restored database before whom it brought back is forgotten again:
@@ -52,8 +58,12 @@ export const createPasses: CreatePassesFunction = ({
       await tenantCheck();
       await freezeKeeper.keep();
       await fences.check();
-      if (fences.frozen()) return;
+      if (fences.frozen()) {
+        stranded.startOver();
+        return;
+      }
       await settleDeferred();
+      await stranded.keep(clock.now());
       await settlePending();
       await fileEncryptions.settle();
       await copies?.retry();

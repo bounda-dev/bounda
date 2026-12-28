@@ -1,5 +1,6 @@
 import { type FieldsRecord, type Logger, RebuildSupersededError } from "@bounda-dev/core";
 import {
+  type DropReadModelArgs,
   type ReadModelRebuild,
   type ReadModelStorage,
   rebuildFencing,
@@ -13,8 +14,10 @@ import {
   createSqlTable,
   createSqlTenantFence,
   createTableStatements,
+  dropReadModelStatements,
   dropShadowTableStatements,
   type ExistingColumn,
+  emptyReadModelStatements,
   evolveTableStatements,
   postgresqlDialect,
   quoteIdentifier,
@@ -480,4 +483,67 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
       await end();
     },
   };
+};
+
+export interface DropPostgresqlReadModelArgs
+  extends DropReadModelArgs,
+    Pick<
+      OpenPostgresqlReadModelArgs,
+      "db" | "tablePrefix" | "checkpoints" | "checkpointsLockKey" | "tenantFence" | "fenceLock"
+    > {}
+
+export interface DropPostgresqlReadModelFunction {
+  (args: DropPostgresqlReadModelArgs): Promise<boolean>;
+}
+
+// A view of the app's own holds the table back: it is emptied instead, which leaves as little of
+// anyone, and `CASCADE` would take what is not Bounda's to drop. Not under a foreign key of the
+// app's own, whose rows the deletion could take along. One block, because the driver fails a
+// transaction in which any statement failed, savepoint or not.
+const dropOrEmptyStatement = (table: string): string => `DO $bounda$ BEGIN
+  ${dropReadModelStatements(table).join(";\n  ")};
+EXCEPTION WHEN dependent_objects_still_exist THEN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE contype = 'f' AND confrelid = to_regclass('${quoteIdentifier(table)}')
+  ) THEN
+    RAISE;
+  END IF;
+  ${emptyReadModelStatements(table).join(";\n  ")};
+END $bounda$`;
+
+// The locks in the order a rebuild's `commit` takes them.
+export const dropPostgresqlReadModel: DropPostgresqlReadModelFunction = ({
+  db,
+  tablePrefix,
+  checkpoints,
+  checkpointsLockKey,
+  tenantFence,
+  fenceLock,
+  name,
+  subscriber,
+  forgotten = false,
+  decide,
+}) => {
+  const fence = createSqlTenantFence({
+    table: tenantFence,
+    dialect: postgresqlDialect,
+    lock: fenceLock,
+  });
+  return fence.guard(db, forgotten ? "forgotten" : undefined).write(async (tx) => {
+    for (const key of [subscriber, rebuildFencing(name).lock]) {
+      await tx.run("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [
+        checkpointsLockKey,
+        key,
+      ]);
+    }
+    const store = createSqlCheckpointStore({
+      dialect: postgresqlDialect,
+      db: tx,
+      table: checkpoints,
+    });
+    if (!(await decide(store))) return false;
+    await tx.run(dropOrEmptyStatement(tableNameFor({ prefix: tablePrefix, readModel: name })), []);
+    return true;
+  });
 };

@@ -15,6 +15,7 @@ discovers it the hard way. Each has its reason, and what to do meanwhile when th
 | [A restore by hand under a frozen or forgotten tenant](#a-restore-by-hand-under-a-frozen-or-forgotten-tenant) | A write can land before the app raises the fence again |
 | [An accepted declaration in a restored copy](#an-accepted-declaration-in-a-restored-copy) | Without a forget ledger, nothing tells what was accepted since |
 | [A forgotten tenant's clear columns in old copies](#a-forgotten-tenants-clear-columns-in-old-copies) | PostgreSQL copies and a Durable Object's history keep them |
+| [A read model in a database no longer configured](#a-read-model-in-a-database-no-longer-configured) | Its table stays, and no forgetting reaches it |
 | [Ledger entries no app reads](#ledger-entries-no-app-reads) | Those left behind when a ledger moves |
 | [Copies of a tenant's key no configuration reaches](#copies-of-a-tenants-key-no-configuration-reaches) | Those in a store nothing names any more |
 | [A key copy of another lineage](#a-key-copy-of-another-lineage) | It stays until `--despite-lost-keys` |
@@ -102,6 +103,21 @@ A copy restored under the app is forgotten again before it serves anything.
 It is what `clear` costs: seal the column instead. A field of an event that the registry does not mark
 `personal()` stays readable in every copy too, as Bounda cannot tell it describes anyone. Mark every
 field that does. See [in the clear](/personal-data/read-models/#in-the-clear).
+
+### A read model in a database no longer configured
+
+The table of a read model you [rename, delete or
+move](/personal-data/read-models/#a-read-model-renamed-or-deleted) is dropped by the first forgetting it misses, in
+the storage's database and in every one a read model of the app lives on. These are left to you, to drop by hand:
+
+- one in a database no read model of the app lives on any more, which the app never opens;
+- one in a database of read models whose last event the stream does not hold, as when the stream was
+  restored from before it, or another app keeps its read models there: the runtime cannot tell whose it is.
+  `forgetTenant` leaves it too. Both log its name;
+- one that a foreign key of your own references, whose rows its deletion could take along: the log says so at
+  `error`.
+
+A materialized view of your own on PostgreSQL keeps what it copied until you refresh it.
 
 ## Ledgers and keys that moved
 

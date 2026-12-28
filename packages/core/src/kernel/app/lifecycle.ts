@@ -17,6 +17,7 @@ import type { CreatedPorts } from "../ports/ports.ts";
 import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
 import { pendingRebuilds } from "../read-model/rebuild.ts";
+import type { StrandedReadModels } from "../read-model/stranded-read-models.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
 import type { RestoreWatch } from "../shared/restores.ts";
@@ -46,6 +47,7 @@ export interface CreateLifecycleArgs {
   readonly copies: CommittedCopies | null;
   readonly restores: RestoreWatch;
   readonly readModelDatabases: ReadModelDatabases;
+  readonly stranded: Pick<StrandedReadModels, "keep">;
   readonly readModels: ReadModelsRuntime;
   readonly storage: Pick<AppStorage, "close">;
   readonly hierarchy: KeyHierarchy | null;
@@ -95,6 +97,7 @@ export const createLifecycle: CreateLifecycleFunction = ({
   copies,
   restores,
   readModelDatabases,
+  stranded,
   readModels,
   storage,
   hierarchy,
@@ -216,6 +219,8 @@ export const createLifecycle: CreateLifecycleFunction = ({
         if (entering !== null) return;
         if (through === undefined) return dispatcher.catchUp("projection");
         if (through.scheduled) return;
+        // No pass runs before this one, and an instance never started runs no other.
+        if (!fences.frozen()) await stranded.keep(clock.now());
         await dispatcher.catchUpThrough(dispatchUnderCurrentNames(aggregates, through));
       },
     },

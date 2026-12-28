@@ -30,7 +30,7 @@ import { createSqliteEventStore } from "./event-store.ts";
 import { createSqliteIdempotencyStore } from "./idempotency-store.ts";
 import { createSqliteInboxLedger } from "./inbox-ledger.ts";
 import { isMissingSqliteTable, migrateSqlite, sqliteSchemaScopesFor } from "./migrations.ts";
-import { openSqliteReadModel, rebuildSqliteReadModel } from "./read-model.ts";
+import { dropSqliteReadModel, openSqliteReadModel, rebuildSqliteReadModel } from "./read-model.ts";
 import { restoreSqliteCopy, type SqliteCopy } from "./restore-copy.ts";
 import { createSqliteScheduler } from "./scheduler.ts";
 import { storageTablesFor } from "./schema.ts";
@@ -353,6 +353,15 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           logger,
           close: release,
           progress,
+        }),
+      ),
+    dropReadModel: (args) =>
+      briefly(({ db }) =>
+        dropSqliteReadModel({
+          ...args,
+          db,
+          tablePrefix,
+          checkpoints: storageTablesFor(tablePrefix).checkpoints,
         }),
       ),
     inspect: async () => {

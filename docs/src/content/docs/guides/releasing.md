@@ -102,6 +102,10 @@ event types tells each instance which events it can read
 - A deploy that [renames or retires an aggregate or a process](/guides/renaming-aggregates/#renaming-an-aggregate-or-a-process)
   rolls the same way: the previous code and the new one write the same streams while both run, and
   the previous code's restart is refused once an instance of the new code has started.
+- A deploy that renames or deletes a read model rolls while the previous code reads the old table. The
+  table is dropped by the first forgetting or correction it misses, once the previous code has been gone for
+  an hour ([a read model renamed or
+  deleted](/personal-data/read-models/#a-read-model-renamed-or-deleted)).
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs

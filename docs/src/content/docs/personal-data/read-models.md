@@ -340,6 +340,33 @@ envelope from one row or column to another, where it [would not open](/personal-
 read the value through `table` and write it there. A projection that writes
 a value of another person through the driver still names the row's person in the `person` column.
 
+## A read model renamed or deleted
+
+A read model you rename is a new one: it fills from the events in a table of its own. The old table stays,
+as it does when you delete a read model, and so does the table left behind by one you move to another
+database. Nothing writes to that table any more, so a forgetting or a
+[correction](/personal-data/correcting/) no longer reaches it.
+
+**The first forgetting or correction it misses drops it**, whole, since nothing says any longer which of
+its columns are personal. The worker does it in two steps:
+
+1. When it finds the table behind the forgetting, it marks it to be dropped.
+2. An hour later, it drops it if the mark still stands.
+
+An instance whose code declares the read model takes the mark away when it starts, and every quarter of an
+hour while it runs. So in a [rolling deploy](/guides/releasing/#deploying-a-change-to-events) the table stays while
+the previous code runs, whose projections apply the forgetting, and it goes within two hours of its last
+instance.
+
+[Forgetting the tenant](/personal-data/forgetting-a-tenant/) drops it at once.
+
+If the code that declares it comes back, its next start creates the table again and fills it from the
+events. SQL of your own that reads `bounda_rm_<read_model>` directly finds no table after the drop: point it
+at the new name when you rename. A table that a view of your own reads is emptied and stays.
+
+A table in a database the configuration no longer names is
+[out of reach](/reference/limitations/#a-read-model-in-a-database-no-longer-configured).
+
 ## Changing a column's mark
 
 A read model whose personal columns change, a column newly sealed, kept in the clear, or given a

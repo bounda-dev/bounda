@@ -11,6 +11,7 @@ export type {
   CommitReadModelRebuildArgs,
   CreateReadModelArgs,
   CreateReadModelRebuildArgs,
+  DropReadModelArgs,
   EphemeralKeys,
   IsAdapterFunction,
   ReadModelRebuild,

@@ -954,6 +954,81 @@ describe("the SQLite forget ledger", () => {
   });
 });
 
+describe("dropping a read model on SQLite", () => {
+  it("empties the table a view of the app's own reads, so every other read model still rebuilds", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const fields = contractFields;
+    const open = (name: string) =>
+      adapter.createReadModel<ContractRow>({ name, fields, logger: silentLogger });
+    const directory = await open("directory");
+    await directory.table.insert({ orderId: "1", customerId: "ana", status: "open", total: 1 });
+    await open("people");
+    db.exec('CREATE VIEW report AS SELECT * FROM "bounda_rm_directory"');
+    const drop = () =>
+      adapter.dropReadModel({
+        name: "directory",
+        subscriber: "projection:directory",
+        decide: async () => true,
+      });
+    expect(db.prepare("SELECT * FROM report").all()).toHaveLength(1);
+    await drop();
+    expect(db.prepare("SELECT * FROM report").all()).toEqual([]);
+    const rebuild = await adapter.rebuildReadModel({
+      name: "people",
+      fields,
+      logger: silentLogger,
+      progress: "rebuild:people:0001",
+    });
+    await rebuild.commit({ subscriber: "projection:people", position: 1 });
+
+    db.exec("DROP VIEW report");
+    await drop();
+    expect(() => db.prepare('SELECT * FROM "bounda_rm_directory"')).toThrow("no such table");
+  });
+
+  it("drops one whose name leaves no room for a rebuild's tables", async () => {
+    const { adapter } = createNodeSqliteAdapter();
+    const name = `directory${"OfEveryone".repeat(3)}Here`;
+    await adapter.createReadModel({ name, fields: contractFields, logger: silentLogger });
+    const readModels = async () =>
+      (await adapter.inspect()).filter(({ store }) => store === "readModel");
+    expect(await readModels()).toHaveLength(1);
+    await adapter.dropReadModel({
+      name,
+      subscriber: `projection:${name}`,
+      decide: async () => true,
+    });
+    expect(await readModels()).toEqual([]);
+  });
+
+  it("leaves a table a foreign key of the app's own references, and every row that names it", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const directory = await adapter.createReadModel<ContractRow>({
+      name: "directory",
+      fields: contractFields,
+      logger: silentLogger,
+    });
+    await directory.table.insert({ orderId: "1", customerId: "ana", status: "open", total: 1 });
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec(
+      "CREATE TABLE notes (id TEXT REFERENCES bounda_rm_directory (order_id) ON DELETE CASCADE)",
+    );
+    db.exec("INSERT INTO notes VALUES ('1')");
+    const dropped = adapter.dropReadModel({
+      name: "directory",
+      subscriber: "projection:directory",
+      decide: async (store) => {
+        await store.set("projection:directory", 9);
+        return true;
+      },
+    });
+    await expect(dropped).rejects.toThrow("a foreign key of another table references it");
+    expect(db.prepare("SELECT * FROM notes").all()).toHaveLength(1);
+    expect(await directory.table.count()).toBe(1);
+    expect(await directory.checkpointStore.get("projection:directory")).toBe(0);
+  });
+});
+
 describe("the SQLite fence", () => {
   it("lets a query's raw SQL read through a frozen read model, whatever it starts with, in no transaction", async () => {
     const statements: string[] = [];

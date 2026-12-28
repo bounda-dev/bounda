@@ -174,6 +174,13 @@ import {
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
+import {
+  createStrandedReadModels,
+  dropStrandedReadModels,
+  keepDeclaredReadModels,
+  openDroppedTables,
+  strandedDatabasesOf,
+} from "./read-model/stranded-read-models.ts";
 import { buildRecipients, currentAddress } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
@@ -1376,6 +1383,20 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     opened.unshift(() => readModels.close());
     readModelFences.push(...Object.values(readModels.byName).map(({ storage: own }) => own));
     await freezeKeeper.keep();
+    const strandedReadModels = {
+      databases: strandedDatabasesOf({
+        readModels: Object.values(readModels.byName),
+        adapterOf: readModelAdapter,
+        storage: { adapter, checkpoints: adapted.checkpointStore },
+      }),
+      readModels: Object.values(readModels.byName),
+      events: adapted.eventStore,
+      logger,
+    };
+    // Before anything is written of a table that other code may be about to drop.
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() => keepDeclaredReadModels(strandedReadModels));
+    }
     logClearFields({ readModels: readModels.byName, config, encrypted: files.encrypted, logger });
     const fileEncryptions = createFileEncryptions({ config, clock, logger });
     const { personalCategories, recordedCategories, checkUnreadAgain } =
@@ -1492,6 +1513,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       writtenForgottenRaw,
       fencedDatabases: [adapted, ...readModelFences],
       readModels,
+      openTables: () => openDroppedTables(strandedReadModels),
+      dropStranded: () => dropStrandedReadModels(strandedReadModels),
       aggregates,
       processes: processDefinitions,
       stored,
@@ -1663,6 +1686,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const ownDatabase = (name: string): boolean => readModelAdapter(name) !== adapter;
     const scrubbed = scrubbedReadModels({ registry, readModels });
     const serving = createServing({ storage: written, digest: servingDigest(scrubbed), clock });
+    const stranded = createStrandedReadModels({
+      ...strandedReadModels,
+      events: writtenRaw.eventStore,
+      checkpoints: written.checkpointStore,
+      batchSize: config.runtime.dispatcher.batchSize,
+    });
     const rebuild = (
       name: string,
       options: RebuildReadModelOptions & {
@@ -1901,9 +1930,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restoring,
       reconciliation,
       readModelDatabases,
+      stranded,
       written,
       subscribers,
       positionOf: (subscriber) => dispatcher.positionOf(subscriber),
+      clock,
     });
     const failureRetention = createSubscriberFailureRetention({
       store: written.subscriberFailures,
@@ -1975,6 +2006,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         storage: written,
         batchSize: config.runtime.dispatcher.batchSize,
       }),
+      stranded,
       redactionScrubs,
       restores,
       restoring,
@@ -1982,6 +2014,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         dispatcher.restored();
         serving.restored();
         settledScrubs.restored();
+        stranded.startOver();
         readModelDatabases.restored();
         restoring.restored(found);
         await takeIn();
@@ -2014,6 +2047,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reconciliation,
       backfill,
       restoring,
+      stranded,
       clock,
     });
 
@@ -2100,6 +2134,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         restoring,
         projected,
         readModelDatabases,
+        stranded,
         clock,
         logger,
       }),
@@ -2114,6 +2149,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       copies,
       restores,
       readModelDatabases,
+      stranded,
       readModels,
       storage,
       hierarchy,

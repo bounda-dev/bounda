@@ -141,6 +141,20 @@ A migration over SQL records the categories that the writes already in a store n
 `StoredDeadLetter.instanceId` is the instance a process's letter failed in. The store keeps it and reads it back
 as given.
 
+## Dropping a read model
+
+`Adapter.dropReadModel` removes the table of a read model the app
+[no longer declares](/personal-data/read-models/#a-read-model-renamed-or-deleted), and the shadow a paused
+rebuild left. In one transaction, a fenced write:
+
+1. It takes the lock named `subscriber`, then the one `rebuildFencing(name)` names.
+2. It runs `decide` with the transaction's checkpoint store, and resolves what `decide` did.
+3. It drops both tables when that is `true`. A table that something of the app's own depends on, such as a view,
+   may stay if it is left empty. When `decide` throws, what it wrote rolls back.
+
+`readModelRebuildContract` covers it. Over SQL, `dropReadModelStatements` in `@bounda-dev/core/adapter/sql` has the
+statements.
+
 ## Stores inside a transaction
 
 Two stores of `StorageTransaction` write with the transaction's other writes, or not at all.
