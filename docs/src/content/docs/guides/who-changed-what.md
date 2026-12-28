@@ -44,7 +44,7 @@ export const payload = ({ z, person, personal }: Event.PayloadArgs) =>
     customerId: person(z.string()),
     from: z.number(),
     to: z.number(),
-    reason: personal(z.string()),
+    reason: personal(z.string(), { category: "explanations" }),
   });
 
 export const evolve = ({ event }: Event.EvolveArgs) => ({ total: event.payload.to });
@@ -62,7 +62,19 @@ export const evolve = () => ({ status: "held" as const });
 
 `reason` is marked `personal` because staff write it freely, and it will end up saying something about the
 customer. It is stored encrypted, and [goes if the customer asks to be
-forgotten](/guides/history-and-erasure/); who changed what, and when, stays.
+forgotten](/guides/history-and-erasure/); who changed what, and when, stays. Its
+[category](/personal-data/categories/) says what you keep it for and until when, which is yours to decide.
+Add it to `categories` in `bounda.personal-data.ts`:
+
+```ts
+explanations: {
+  basis: "legitimate-interests",
+  retention: "6y", // after the customer's last activity
+  purposes: ["Explain why an order was changed"],
+  holds: ["purchases"],
+  sources: [{ kind: "third-party", name: "Our staff" }],
+},
+```
 
 A command decides whether the change may happen, and does not take one without a reason:
 
@@ -74,7 +86,7 @@ export const payload = ({ z, personal, notPersonal }: Command.PayloadArgs) =>
   z.object({
     orderId: notPersonal(z.uuid()),
     total: z.number().positive(),
-    reason: personal(z.string().trim().min(1, "Say why")),
+    reason: personal(z.string().trim().min(1, "Say why"), { category: "explanations" }),
   });
 
 export const rejections = () => ({
@@ -150,7 +162,7 @@ export const fields = ({ f }: View.FieldsArgs) => ({
   at: f.date(),
   who: f.string().index().notPersonal(),
   what: f.string().notPersonal(),
-  why: f.string().optional().personal(),
+  why: f.string().optional().personal({ category: "explanations" }),
   causedBy: f.string().optional().notPersonal(),
 });
 ```
@@ -285,7 +297,7 @@ export const action = async ({ request, params, context }: Route.ActionArgs) => 
     await context.get(bounda).commands.changeTotal({
       orderId: params.orderId,
       total: Number(form.get("total")),
-      reason: String(form.get("reason")),
+      reason: String(form.get("reason") ?? ""),
     });
   } catch (error) {
     return failure(error);
@@ -298,15 +310,16 @@ export default function Order({ loaderData, actionData }: Route.ComponentProps) 
   return (
     <>
       <ol>
-        {changes.map(({ changeId, at, who, what, why, causedBy }) => (
-          <li key={changeId}>
-            {at.toISOString()}: {what}
-            {causedBy
-              ? `, by the app, because ${who} did this: ${changes.find((c) => c.changeId === causedBy)?.what}`
-              : `, by ${who}`}
-            {why && `. Why: ${why}`}
-          </li>
-        ))}
+        {changes.map(({ changeId, at, who, what, why, causedBy }) => {
+          const cause = changes.find((change) => change.changeId === causedBy);
+          return (
+            <li key={changeId}>
+              {at.toISOString()}: {what}, by{" "}
+              {cause ? `the app, because of "${cause.what}" by ${cause.who}` : who}
+              {why && `. Why: ${why}`}
+            </li>
+          );
+        })}
       </ol>
       <Form method="post">
         <input name="total" type="number" min="0.01" step="0.01" aria-label="New total" required />
@@ -326,21 +339,22 @@ to 80, then to 30, with a reason each time:
 2026-12-28T15:20:11.402Z: placed, for 100, by staff-7
 2026-12-28T15:20:34.118Z: total changed from 100 to 80, by staff-7. Why: Arrived a week late
 2026-12-28T15:21:02.655Z: total changed from 80 to 30, by staff-7. Why: Half of it was broken
-2026-12-28T15:21:02.731Z: held, by the app, because staff-7 did this: total changed from 80 to 30
+2026-12-28T15:21:02.731Z: held, by the app, because of "total changed from 80 to 30" by staff-7
 ```
 
 The front page shows 30, from the same event.
 
 ## Test that nothing is missing
 
-The last test compares the log with everything the app stored about an order, so it fails if a change
-leaves no row:
+The last test compares the changes the log lists with every event an order has, so it fails when someone
+adds one and forgets the log:
 
 ```ts
 // tests/audit-log.test.ts
 import { createTestApp } from "@bounda-dev/core/testing";
 import { expect, it } from "vitest";
 import { registry } from "../.bounda/registry.ts";
+import { on } from "../app/read/audit-log/projections/order/every-change.ts";
 
 const orderId = "018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e01";
 
@@ -376,15 +390,11 @@ it("changes nothing without a reason", async () => {
   await app.stop();
 });
 
-it("has a row for everything that happened to an order", async () => {
-  const app = await placed();
-  await app.as("leo").commands.changeTotal({ orderId, total: 30, reason: "Arrived broken" });
-  await app.runUntilIdle();
-
-  const stored = (await app.events.read()).filter(({ aggregateId }) => aggregateId === orderId);
-  const logged = await app.queries.changesToOrder({ orderId });
-  expect(logged.map(({ changeId }) => changeId)).toEqual(stored.map(({ id }) => id));
-  await app.stop();
+it("lists every kind of change an order can have", () => {
+  const kinds = Object.keys(registry.aggregates.order.events).map(
+    (name) => name.charAt(0).toUpperCase() + name.slice(1),
+  );
+  expect([...on].sort()).toEqual(kinds.sort());
 });
 ```
 
