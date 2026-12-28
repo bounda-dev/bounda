@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 #define GUARDED 512
@@ -35,6 +36,10 @@ static void *unreadable(void *at, size_t length, int flags) {
 __attribute__((constructor)) static void reserve(void) {
   page = (size_t)sysconf(_SC_PAGESIZE);
   arena = unreadable(NULL, ARENA, 0);
+  // The fault is what the test waits for, and nobody reads its core. Where cores go to a program
+  // through a pipe, as on GitHub's machines, the process ends only once every byte is through, and
+  // Bun's, most of it memory reserved and never used, has gigabytes.
+  if (prctl(PR_SET_DUMPABLE, 0) != 0) abort();
 }
 
 static int guards(const void *block) {
