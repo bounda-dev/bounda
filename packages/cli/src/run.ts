@@ -2,6 +2,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
+  type CapturedFailure,
   checkActor,
   DEFAULT_SAMPLES_PER_VERSION,
   DEFAULT_TENANT,
@@ -70,7 +71,7 @@ import {
 } from "./ledger-entries.ts";
 import { parseRedactionList } from "./redaction-list.ts";
 import { formatConventionError, formatReport, formatWarnings } from "./reporter.ts";
-import { formatOutcome, reproductionTest } from "./reproduction-test.ts";
+import { formatOutcome, isCapturedFailure, reproductionTest } from "./reproduction-test.ts";
 import {
   formatFiles,
   formatRecipients,
@@ -1076,6 +1077,7 @@ const runCaptureSamples = (
 
 interface ReproduceOptions extends ProjectOptions {
   readonly output?: string;
+  readonly from?: string;
 }
 
 const TEST_FILE = /(?:\.test|\.spec)?\.ts$/;
@@ -1099,6 +1101,66 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
+interface TestPaths {
+  readonly test: string;
+  readonly data: string;
+}
+
+const testPaths = (id: string, options: ReproduceOptions, cwd: string): TestPaths => {
+  const test = resolve(
+    rootOf(options, cwd),
+    options.output ?? join("tests", `reproduce-${id.replaceAll(/[^\w-]/g, "_")}.test.ts`),
+  );
+  return { test, data: test.replace(TEST_FILE, ".json") };
+};
+
+// A test already there may hold what someone wrote.
+const isTaken = async ({ test, data }: TestPaths, stderr: Output): Promise<boolean> => {
+  for (const path of [test, data]) {
+    if (await exists(path)) {
+      line(stderr, `error: ${path} already exists: remove it, or name another with --output`);
+      return true;
+    }
+  }
+  return false;
+};
+
+const writeReproduction = async (args: {
+  readonly captured: CapturedFailure;
+  readonly paths: TestPaths;
+  readonly registry: string;
+  readonly isOnCloudflare: boolean;
+  readonly stdout: Output;
+  readonly stderr: Output;
+}): Promise<number> => {
+  const { captured, paths, registry, isOnCloudflare, stdout, stderr } = args;
+  const { test, data } = paths;
+  try {
+    await mkdir(dirname(test), { recursive: true });
+    await writeFile(data, `${JSON.stringify(captured.reproduction, null, 2)}\n`, { flag: "wx" });
+    await writeFile(
+      test,
+      reproductionTest({
+        captured,
+        registryPath: importPath(test, registry),
+        reproductionPath: importPath(test, data),
+        isOnCloudflare,
+      }),
+      { flag: "wx" },
+    );
+  } catch (error) {
+    // A file system error names a path, never personal data: its message is safe to print.
+    line(
+      stderr,
+      `error: could not write the test: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return EXIT_FAILURE;
+  }
+  line(stdout, `wrote ${test}\nand its history, ${data}`);
+  for (const row of formatOutcome(captured)) line(stdout, row);
+  return EXIT_OK;
+};
+
 const runReproduce = (
   id: string,
   options: ReproduceOptions,
@@ -1111,48 +1173,67 @@ const runReproduce = (
     cwd,
     stderr,
     async (app) => {
-      const root = rootOf(options, cwd);
-      const test = resolve(
-        root,
-        options.output ?? join("tests", `reproduce-${id.replaceAll(/[^\w-]/g, "_")}.test.ts`),
-      );
-      const data = test.replace(TEST_FILE, ".json");
-      // Before any personal data is read. A test already there may hold answers someone wrote.
-      for (const path of [test, data]) {
-        if (await exists(path)) {
-          line(stderr, `error: ${path} already exists: remove it, or name another with --output`);
-          return EXIT_FAILURE;
-        }
-      }
-      const captured = await app.captureReproduction(id);
-      try {
-        await mkdir(dirname(test), { recursive: true });
-        await writeFile(data, `${JSON.stringify(captured.reproduction, null, 2)}\n`, {
-          flag: "wx",
-        });
-        await writeFile(
-          test,
-          reproductionTest({
-            captured,
-            registryPath: importPath(test, resolve(root, options.registry)),
-            reproductionPath: importPath(test, data),
-          }),
-          { flag: "wx" },
-        );
-      } catch (error) {
-        // A file system error names a path, never personal data: its message is safe to print.
-        line(
-          stderr,
-          `error: could not write the test: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return EXIT_FAILURE;
-      }
-      line(stdout, `wrote ${test}\nand its history, ${data}`);
-      for (const row of formatOutcome(captured)) line(stdout, row);
-      return EXIT_OK;
+      const paths = testPaths(id, options, cwd);
+      // Before any personal data is read.
+      if (await isTaken(paths, stderr)) return EXIT_FAILURE;
+      return writeReproduction({
+        captured: await app.captureReproduction(id),
+        paths,
+        registry: resolve(rootOf(options, cwd), options.registry),
+        isOnCloudflare: false,
+        stdout,
+        stderr,
+      });
     },
-    NO_CALL_FROM_A_WORKER,
+    "The storage is opened only by its host, as a Durable Object's is: capture the failure from a Worker with captureReproduction from @bounda-dev/cloudflare, and give the file of what it answers to bounda reproduce --from",
   );
+
+// Nothing of the file is quoted: it may be another than the one that was meant.
+const readCaptured = async (path: string): Promise<CapturedFailure> => {
+  const text = await readFile(path, "utf8");
+  let captured: unknown;
+  try {
+    captured = JSON.parse(text);
+  } catch {
+    throw new Error("it is not JSON");
+  }
+  if (isCapturedFailure(captured)) return captured;
+  throw new Error("it is not what captureReproduction answers");
+};
+
+const runReproduceFrom = async (
+  from: string,
+  options: ReproduceOptions,
+  cwd: string,
+  stdout: Output,
+  stderr: Output,
+): Promise<number> => {
+  standInWorkersRuntime();
+  const project = await load(options, cwd, logTo(stderr), stderr);
+  if (project === undefined) return EXIT_FAILURE;
+  const path = resolve(cwd, from);
+  let captured: CapturedFailure;
+  try {
+    captured = await readCaptured(path);
+  } catch (error) {
+    line(
+      stderr,
+      `error: could not read ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return EXIT_FAILURE;
+  }
+  const paths = testPaths(captured.reproduction.letter.id, options, cwd);
+  if (await isTaken(paths, stderr)) return EXIT_FAILURE;
+  const { storage } = project.config;
+  return writeReproduction({
+    captured,
+    paths,
+    registry: resolve(rootOf(options, cwd), options.registry),
+    isOnCloudflare: !isAdapter(storage) && storage.name === "cloudflare",
+    stdout,
+    stderr,
+  });
+};
 
 interface RotateTenantKeyOptions extends ActingOptions {
   readonly reseal: boolean;
@@ -2002,14 +2083,24 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       .description(
         "write a test that fails as the handler of a dead letter did, with the history it read and stand-ins for the personal data in it",
       )
-      .argument("<id>", "the dead letter's id")
+      .argument("[id]", "the dead letter's id")
+      .option(
+        "--from <file>",
+        "in place of the id, write the test of a failure captured already: what captureReproduction from @bounda-dev/cloudflare answers",
+      )
       .option(
         "--output <file>",
         "the test to write, under the root, with its history in a .json beside it (default: tests/reproduce-<id>.test.ts)",
         parseTestFile,
       ),
-  ).action(async (id: string, options: ReproduceOptions) => {
-    exitCode = await runReproduce(id, options, cwd, stdout, stderr);
+  ).action(async (id: string | undefined, options: ReproduceOptions, command: Command) => {
+    if (options.from !== undefined && id === undefined) {
+      exitCode = await runReproduceFrom(options.from, options, cwd, stdout, stderr);
+    } else if (options.from === undefined && id !== undefined) {
+      exitCode = await runReproduce(id, options, cwd, stdout, stderr);
+    } else {
+      command.error("error: name the dead letter, or a file with --from, and not both");
+    }
   });
 
   projectOptions(

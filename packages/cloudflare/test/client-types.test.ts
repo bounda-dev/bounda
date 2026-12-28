@@ -33,6 +33,7 @@ import {
   kvTenantKeys,
   type RpcOutcome,
 } from "../src/index.ts";
+import type { ReproductionStub } from "../src/reproduction.ts";
 import type { SamplesStub } from "../src/samples.ts";
 import {
   type BoundaNamespaceArgs,
@@ -108,9 +109,10 @@ describe("tenantStub", () => {
     expectTypeOf<ReturnType<typeof typed>>().toExtend<BoundaStub>();
     const untyped = () => tenantStub({ config, env, tenant: "a" });
     expectTypeOf<ReturnType<typeof untyped>>().toEqualTypeOf<
-      DurableObjectStub & BoundaStub & SamplesStub
+      DurableObjectStub & BoundaStub & SamplesStub & ReproductionStub
     >();
     expectTypeOf<ReturnType<typeof typed>>().toExtend<SamplesStub>();
+    expectTypeOf<ReturnType<typeof typed>>().toExtend<ReproductionStub>();
   });
 
   it("takes, as boundaNamespace and createWorker do, the laws the app is under by name, as its registry declares them", () => {

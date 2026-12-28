@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { createApp, type DeadLetter, silentLogger } from "@bounda-dev/core";
 import { loadProject } from "@bounda-dev/core/node";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
+import { EXIT_CONVENTION, EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "../..");
@@ -357,6 +357,44 @@ describe("bounda reproduce", () => {
     await rm(test);
     expect((await cli("reproduce", id)).stderr).toContain(`error: ${data} already exists`);
     await expect(readFile(test)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("writes the test of a failure captured elsewhere, from its file", async () => {
+    const project = await loadProject({ root, logger: silentLogger });
+    const app = await createApp({ ...project, logger: silentLogger });
+    const captured = await app.captureReproduction(idOf("greet"));
+    await app.stop();
+    await writeFile(join(root, "failure.json"), JSON.stringify(captured));
+
+    const written = await cli("reproduce", "--from", "failure.json", "--output", "from.test.ts");
+
+    expect(written).toMatchObject({ code: EXIT_OK });
+    expect(written.stdout).toContain("It fails as the handler did: TypeError.\n");
+    expect(JSON.parse(await readFile(join(root, "from.json"), "utf8"))).toEqual(
+      captured.reproduction,
+    );
+    expect(await readFile(join(root, "from.test.ts"), "utf8")).toContain(
+      'import { registry } from "./.bounda/registry.ts";',
+    );
+
+    const again = await cli("reproduce", "--from", "failure.json", "--output", "from.test.ts");
+    expect(again).toMatchObject({ code: EXIT_FAILURE });
+    expect(again.stderr).toContain("already exists");
+    await writeFile(join(root, "people.txt"), "ana@example.com");
+    for (const [file, reason] of [
+      ["people.txt", "it is not JSON\n"],
+      ["from.json", "it is not what captureReproduction answers"],
+      ["nowhere.json", "ENOENT"],
+    ] as const) {
+      const refused = await cli("reproduce", "--from", file);
+      expect(refused.code).toBe(EXIT_FAILURE);
+      expect(refused.stderr).toContain(`error: could not read ${join(root, file)}: ${reason}`);
+    }
+    for (const args of [[], ["letter-1", "--from", "failure.json"]]) {
+      const refused = await cli("reproduce", ...args);
+      expect(refused.code).toBe(EXIT_CONVENTION);
+      expect(refused.stderr).toContain("name the dead letter, or a file with --from, and not both");
+    }
   });
 
   it("refuses a letter that is not there, a file that is no test, and a path it cannot write", async () => {

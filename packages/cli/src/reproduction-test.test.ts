@@ -1,6 +1,6 @@
 import type { CapturedFailure, ReproductionOutcome } from "@bounda-dev/core";
 import { describe, expect, it } from "vitest";
-import { formatOutcome, reproductionTest } from "./reproduction-test.ts";
+import { formatOutcome, isCapturedFailure, reproductionTest } from "./reproduction-test.ts";
 
 const captured = (
   outcome: ReproductionOutcome,
@@ -30,11 +30,12 @@ const captured = (
   personal,
 });
 
-const sourceOf = (failure: CapturedFailure): string =>
+const sourceOf = (failure: CapturedFailure, isOnCloudflare = false): string =>
   reproductionTest({
     captured: failure,
     registryPath: "../.bounda/registry.ts",
     reproductionPath: "./a.json",
+    isOnCloudflare,
   });
 
 describe("reproductionTest", () => {
@@ -59,6 +60,14 @@ describe("reproductionTest", () => {
         "    },",
       ].join("\n"),
     );
+  });
+
+  it("gives the Worker's env to a test that runs in workerd", () => {
+    const written = sourceOf(captured({ status: "repeats" }), true);
+    expect(written).toContain('import { env } from "cloudflare:workers";\n');
+    expect(written).toContain("createTestApp({ registry, reproduction, env });");
+    const unanswered = sourceOf(captured({ status: "ports", ports: ["a.b"], when: null }), true);
+    expect(unanswered).toContain("    reproduction,\n    env,\n    ports: {\n");
   });
 
   it("gives no port when those of the capture are enough", () => {
@@ -118,5 +127,51 @@ describe("formatOutcome", () => {
     ],
   ] as const)("says what %j leaves to whoever runs the test", (outcome, said) => {
     expect(formatOutcome(captured(outcome))).toEqual(said);
+  });
+});
+
+describe("isCapturedFailure", () => {
+  const failure = captured({ status: "ports", ports: ["a.b"], when: "reject" });
+
+  it.each([
+    { status: "repeats" },
+    { status: "unconfirmed", ports: [] },
+    { status: "ports", ports: ["a.b"], when: null },
+    { status: "differs", error: null, ports: [] },
+    { status: "differs", error: { errorName: "Error" }, ports: [] },
+  ] as const)("takes the file of a capture that %j", (outcome) => {
+    expect(isCapturedFailure(JSON.parse(JSON.stringify(captured(outcome))))).toBe(true);
+  });
+
+  it.each([
+    ["nothing", null],
+    ["the reproduction alone", failure.reproduction],
+    ["another file", { ...failure, reproduction: { ...failure.reproduction, format: "other" } }],
+    ["no letter", { ...failure, reproduction: { ...failure.reproduction, letter: null } }],
+    [
+      "a letter without its handler",
+      {
+        ...failure,
+        reproduction: {
+          ...failure.reproduction,
+          letter: { ...failure.reproduction.letter, handler: undefined },
+        },
+      },
+    ],
+    ["no outcome", { ...failure, outcome: undefined }],
+    ["an outcome it does not know", { ...failure, outcome: { status: "other" } }],
+    ["ports that are none", { ...failure, outcome: { status: "unconfirmed", ports: [1] } }],
+    [
+      "a port that is code",
+      {
+        ...failure,
+        outcome: { status: "ports", ports: ["x: (() => process.exit())(), y.z"], when: null },
+      },
+    ],
+    ["an unknown when", { ...failure, outcome: { status: "ports", ports: [], when: "never" } }],
+    ["an error that is none", { ...failure, outcome: { status: "differs", error: 1, ports: [] } }],
+    ["no personal fields", { ...failure, personal: undefined }],
+  ])("refuses %s", (_, value) => {
+    expect(isCapturedFailure(value)).toBe(false);
   });
 });

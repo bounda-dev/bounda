@@ -138,7 +138,7 @@ forgotten`](/reference/cli/forget-ledger/#bounda-forgotten), which reads the eve
 Each tenant's store lives in its [Durable Object](/adapters/cloudflare/), and only the object opens
 it. So these run as in any project:
 
-- `generate`, `personal-data inventory` and `check-tenant-export`.
+- `generate`, `personal-data inventory`, `check-tenant-export` and `reproduce --from`.
 
 The rest exit with `2`, and say why. What to do instead:
 
@@ -146,9 +146,10 @@ The rest exit with `2`, and say why. What to do instead:
 | --- | --- |
 | `status`, `rebuild`, `dead-letters`, `personal-data export` and `changes`, `forget <person>`, `redact`, `restrict`, `unrestrict`, `recipients`, `freeze-tenant`, `unfreeze-tenant`, `export-tenant`, `forget-tenant`, `tenant-key rotate` and `retire` | Call the [same operation](/reference/cli/in-code/) from a Worker, through `connect(tenantStub({ config, env, tenant }))`, as [the HTTP API](/adapters/cloudflare/http-api/) shows |
 | `samples capture` | Call `captureStoredSamples` from a Worker, as [guarding the store](/guides/guarding-the-store/#on-cloudflare) shows |
+| `reproduce <id>` | Call `captureReproduction` from a Worker, as [reproducing a failure](/guides/reproducing-a-failure/#on-cloudflare) shows, and run `reproduce --from` on what it answers |
 | `migrate` | Nothing to run: each object migrates its tables the first time it starts on the new code |
 | `restore` | Restore inside the object, as [Backups and restores](/guides/backups/#restoring) shows. It restarts on the restored storage and forgets again whoever the restore brought back |
-| `restored`, `forgotten`, `forget --from`, `forget-ledger apply`, `reproduce` | No call from a Worker does this |
+| `restored`, `forgotten`, `forget --from`, `forget-ledger apply` | No call from a Worker does this |
 | `forget-ledger prune`, `forget-ledger stranded` | The tenant's object prunes and applies its ledger itself |
 | `rekey` | Nothing to run: the object's storage is no database file encrypted under the tenant's keys |
 | `tenant-key rewrap-master`, `tenant-key remove-stale` | The `scheduled` of `createWorker` does it, since the key store is reached only from a Worker: it [rewraps](/adapters/cloudflare/keys/#rotating-the-master-key), and [removes the copies](/adapters/cloudflare/keys/#moving-tenant-keys) in the stores named among `formerTenantKeys` |

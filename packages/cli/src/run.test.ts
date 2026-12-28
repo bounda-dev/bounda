@@ -3441,7 +3441,10 @@ describe("bounda samples capture", () => {
       [["forget-tenant", "acme", "--yes"], throughConnect],
       [["forget", "--from", "forgotten.jsonl"], noCall],
       [["restored"], noCall],
-      [["reproduce", "letter-1"], noCall],
+      [
+        ["reproduce", "letter-1"],
+        "error: The storage is opened only by its host, as a Durable Object's is: capture the failure from a Worker with captureReproduction from @bounda-dev/cloudflare, and give the file of what it answers to bounda reproduce --from\n",
+      ],
       [["forget-ledger", "apply", "--from", "forgotten.jsonl"], noCall],
     ] as const) {
       const refused = await cli([...args, ...registry], root);
