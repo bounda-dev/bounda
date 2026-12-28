@@ -95,16 +95,40 @@ describe("matching", () => {
       { path: [], text: "", lower: "", opaque: false },
     ]);
     expect(leavesIn("true")).toEqual([{ path: [], text: "true", lower: "true", opaque: false }]);
-    expect(leavesIn('  ["ana@example.com"]').map(({ path }) => path)).toEqual([["[0]"]]);
+    expect(leavesIn('  ["ana@example.com"]').map(({ path }) => path)).toEqual([[], ["[0]"]]);
     expect(leavesIn('{"a":1} trailing').map(({ text }) => text)).toEqual(['{"a":1} trailing']);
     expect(leavesIn("plain [text").map(({ text }) => text)).toEqual(["plain [text"]);
     expect(found("42", [true, null, undefined, () => 42])).toBe(false);
+  });
+
+  it("finds a JSON document held as text whole, however deep and however spaced, and not by a word in it", () => {
+    const text = '{"number":"J7654321","issued":"Spain"}';
+    const spaced = '{ "issued": "SPAIN", "number": "J7654321" }';
+    for (const copy of [
+      text,
+      spaced,
+      { copies: [text] },
+      JSON.stringify({ copies: [text] }),
+      JSON.stringify({ outer: JSON.stringify([spaced]) }),
+      `Passport: ${text}`,
+    ]) {
+      expect(found(text, copy)).toBe(true);
+    }
+    for (const other of ["Spain", { country: "Spain" }, '{"issued":"Spain"}', '["number"]']) {
+      expect(found(text, other)).toBe(false);
+    }
+    expect(found('["ES"]', '{"langs":["ES"]}')).toBe(false);
+  });
+
+  it("takes a JSON document with nothing in it for no copy of another", () => {
+    for (const empty of ["{}", "[]", "[null]"]) expect(found(empty, { tags: empty })).toBe(false);
   });
 
   it("names the path to what it found", () => {
     const self: Record<string, unknown> = { to: "ana@example.com" };
     self.self = self;
     expect(leavesIn({ payload: '{"lines":[{"note":"x"}]}' }).map(({ path }) => path)).toEqual([
+      ["payload"],
       ["payload"],
       ["payload", "lines"],
       ["payload", "lines", "[0]", "note"],

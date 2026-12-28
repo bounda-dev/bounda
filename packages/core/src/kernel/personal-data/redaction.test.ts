@@ -222,4 +222,12 @@ describe("redactedMatcher", () => {
     expect(matcher.holds({ to: "bo@example.com", plan: "pro" })).toBe(false);
     expect(matcher.quotedIn(null)).toBe(false);
   });
+
+  it("finds a JSON document redacted as text inside a value that holds it, and not by a word in it", () => {
+    const text = JSON.stringify({ number: "J7654321", issued: "Spain" });
+    const passport = redactedMatcher("c-1", [{ category: "default", value: text, key: null }]);
+    expect(passport.holds({ copies: [text] })).toBe(true);
+    expect(passport.quotedIn(JSON.stringify({ copies: [text] }))).toBe(true);
+    expect(passport.holds({ country: "Spain" })).toBe(false);
+  });
 });
