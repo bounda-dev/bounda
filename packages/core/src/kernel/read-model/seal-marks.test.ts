@@ -3,13 +3,15 @@ import { memory } from "../../memory/index.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const drawn = (high: number, low: number): void => {
-  vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
-    (array as Uint32Array).set([high, low]);
-    return array;
+  vi.stubGlobal("crypto", {
+    getRandomValues: (array: Uint32Array) => {
+      array.set([high, low]);
+      return array;
+    },
   });
 };
 

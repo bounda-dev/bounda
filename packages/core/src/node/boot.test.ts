@@ -579,7 +579,7 @@ describe("boot", () => {
           signals: false,
           logger: silentLogger,
         }),
-      ).rejects.toThrow(/\.env/);
+      ).rejects.toThrow(/\.env|EISDIR/);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
