@@ -302,6 +302,8 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
     armExpiry();
   };
 
+  // Awaited where it is called, never returned bare from an async function: it may reject before
+  // anything awaits it, which workerd reports as unhandled though its caller handles it.
   const open = async (
     person: string,
     stored: StoredPersonalKey,
@@ -379,13 +381,13 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
         keys.add(person, category, { ...(await wrapped(key)), fingerprint: key.fingerprint }),
       held: async (person, category) => {
         const stored = await keys.get(person, category);
-        return stored === null ? null : open(person, stored);
+        return stored === null ? null : await open(person, stored);
       },
       opened: async (person, fingerprint) => {
         const found = await keys.find(person, fingerprint);
         return found === null
           ? null
-          : open(person, found.key, found.retainedSince !== null, found.successor);
+          : await open(person, found.key, found.retainedSince !== null, found.successor);
       },
       heldAll: async (person) =>
         Promise.all(
@@ -423,7 +425,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
       create: async (person, category) => {
         const fresh = await generate();
         const inForce = await keys.add(person, category, fresh.stored);
-        if (inForce.fingerprint !== fresh.key.fingerprint) return open(person, inForce);
+        if (inForce.fingerprint !== fresh.key.fingerprint) return await open(person, inForce);
         remember(fresh.key.fingerprint, person, Promise.resolve(fresh.key.cryptoKey));
         return fresh.key;
       },
