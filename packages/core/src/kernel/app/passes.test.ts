@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createFixedClock } from "../../contracts/clock.ts";
 import { type CreatePassesArgs, createPasses } from "./passes.ts";
 
 // Passes over parts that only tell what was asked of them.
@@ -19,7 +20,12 @@ const passes = (frozen: boolean) => {
     fileEncryptions: { settle: telling("files", undefined) },
     copies: { retry: telling("copies", undefined) },
     restoring: { look: telling("restores", false) },
+    stranded: {
+      keep: telling("claims", undefined),
+      startOver: () => asked.push("claims start over"),
+    },
     readModelDatabases: { check: telling("read models", true) },
+    clock: createFixedClock(),
   } as unknown as CreatePassesArgs);
   return { beforePass, asked };
 };
@@ -33,6 +39,7 @@ describe("createPasses", () => {
       "freeze",
       "fences",
       "thaw",
+      "claims",
       "writers",
       "files",
       "copies",
@@ -41,6 +48,6 @@ describe("createPasses", () => {
     ]);
     const frozen = passes(true);
     await frozen.beforePass();
-    expect(frozen.asked).toEqual(["tenant", "freeze", "fences"]);
+    expect(frozen.asked).toEqual(["tenant", "freeze", "fences", "claims start over"]);
   });
 });

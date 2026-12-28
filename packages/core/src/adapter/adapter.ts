@@ -278,6 +278,23 @@ export interface CreateReadModelArgs {
   readonly logger: Logger;
 }
 
+export interface DropReadModelArgs {
+  readonly name: string;
+  /**
+   * The lock its projections take, as `ReadModelStorage.transact` does.
+   */
+  readonly subscriber: string;
+  /**
+   * Goes through the fence while it says the tenant is forgotten, as `Storage.forgotten` does.
+   */
+  readonly forgotten?: boolean;
+  /**
+   * Whether to drop it, asked once the locks are held. What it writes through `checkpointStore`
+   * commits with the drop, and rolls back when it throws.
+   */
+  readonly decide: (checkpointStore: CheckpointStore) => Promise<boolean>;
+}
+
 export interface RestoreArgs {
   /**
    * Where the copy is, as the engine names a database: a file's path for SQLite.
@@ -308,6 +325,13 @@ export interface Adapter<Name extends string = string, Options = unknown>
   rebuildReadModel<Row extends object>(
     args: CreateReadModelRebuildArgs,
   ): Promise<ReadModelRebuild<Row>>;
+  /**
+   * Removes the table of a read model the app no longer declares, and the shadow a rebuild of it
+   * left. In one transaction, holding the lock named `subscriber` and then `rebuildFencing(name)`'s:
+   * runs `decide`, and drops what there is when it resolves `true`; a table something of the app's
+   * own depends on, such as a view, may stay, emptied. Resolves what `decide` did.
+   */
+  dropReadModel(args: DropReadModelArgs): Promise<boolean>;
   /**
    * Opens a forget ledger in this database, for an app whose storage is another one. Touches the
    * database only when the ledger is first used, creating its table then, so a database that is

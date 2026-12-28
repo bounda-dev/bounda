@@ -58,6 +58,7 @@ import type { DelayedPolicies } from "../policy/delayed.ts";
 import { PROCESS_DEADLINE_COMMAND, type ProcessDeadlinePayload } from "../process/deadlines.ts";
 import type { ProcessDeadlines } from "../process/deliver-deadline.ts";
 import { PROCESSES_SUBSCRIBER } from "../process/runner.ts";
+import type { StrandedReadModels } from "../read-model/stranded-read-models.ts";
 import type { CurrentAddressFunction } from "../recipients/build.ts";
 import type { RecipientCatchUp } from "../recipients/notices.ts";
 import { createMutex } from "../shared/mutex.ts";
@@ -169,6 +170,10 @@ export interface CreateScheduledCommandWorkerArgs {
    * Tells each recipient declared late what was recorded before it.
    */
   readonly recipientCatchUp?: RecipientCatchUp | undefined;
+  /**
+   * Swept on every pass: drops the tables a forgetting no longer reaches.
+   */
+  readonly stranded?: Pick<StrandedReadModels, "sweep"> | undefined;
   /**
    * What settles the entry a redaction leaves for the read models, once they all passed it and
    * those it reached were rebuilt.
@@ -301,6 +306,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   addressOf,
   backfill,
   recipientCatchUp,
+  stranded,
   redactionScrubs,
   restores,
   onRestored,
@@ -1003,6 +1009,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       const purgedFailures = (await failureRetention?.sweep(claimedAt)) ?? 0;
       const backfilled = (await backfill?.sweep(claimedAt)) ?? 0;
       const caughtUp = (await recipientCatchUp?.sweep()) ?? 0;
+      const dropped = (await stranded?.sweep(claimedAt)) ?? 0;
       if (unreadable !== undefined) throw unreadable.error;
       const done =
         reconciledAtOnce +
@@ -1014,7 +1021,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         purged +
         purgedFailures +
         backfilled +
-        caughtUp;
+        caughtUp +
+        dropped;
       worked = done > 0 || rebuilt;
       return done;
     });

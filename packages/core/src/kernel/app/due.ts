@@ -5,6 +5,7 @@ import type { AppStorage } from "../events/app-event-store.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import type { RetentionSweep } from "../personal-data/retention.ts";
+import type { StrandedReadModels } from "../read-model/stranded-read-models.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
 import type { Rekeying } from "./rekeying.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
@@ -18,6 +19,7 @@ export interface CreateDueTimesArgs extends Rekeying {
   readonly letterRetention: Pick<DeadLetterRetention, "nextDueAt">;
   readonly failureRetention: Pick<SubscriberFailureRetention, "nextDueAt">;
   readonly restoring: Pick<RestoreSettlement, "retryAt">;
+  readonly stranded: Pick<StrandedReadModels, "nextDueAt">;
   readonly clock: Clock;
 }
 
@@ -42,6 +44,7 @@ export const createDueTimes: CreateDueTimesFunction = ({
   reconciliation,
   backfill,
   restoring,
+  stranded,
   clock,
 }) => {
   const scheduledDueAt = (): Promise<Date | null> =>
@@ -59,6 +62,7 @@ export const createDueTimes: CreateDueTimesFunction = ({
       reseal?.nextDueAt() ?? null,
       reconciliation?.nextDueAt() ?? null,
       backfill?.nextDueAt() ?? null,
+      stranded.nextDueAt(clock.now()),
     ]);
     return due.reduce<Date | null>(
       (earliest, at) =>

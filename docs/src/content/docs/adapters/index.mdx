@@ -114,6 +114,7 @@ others take a rebuild:
 | A field marked `index()` | Adds its index |
 | A field marked `unique()` | Adds its index, and refuses to start while two rows share the value |
 | A field removed, its type changed, the primary key moved, or `unique()` dropped | Refuses, with an error that names the read model and the command that rebuilds it |
+| The read model renamed or deleted | Leaves the old table, which [the first forgetting it misses drops](/personal-data/read-models/#a-read-model-renamed-or-deleted) |
 
 `bounda rebuild <read-model>` is that command. It does so without taking the read model offline
 ([rebuilding a read model](/guides/rebuilding/)).

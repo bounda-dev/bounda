@@ -2,6 +2,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
+import type { StrandedReadModels } from "../read-model/stranded-read-models.ts";
 import { GENERATION_INTERVAL_MS } from "../shared/restores.ts";
 import type { FenceWatch, FreezeKeeper } from "../tenant-fences.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
@@ -18,6 +19,7 @@ export interface CreateRestoreLookoutArgs {
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
   readonly readModelDatabases: ReadModelDatabases;
+  readonly stranded: Pick<StrandedReadModels, "keep">;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -36,6 +38,7 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
   restoring,
   projected,
   readModelDatabases,
+  stranded,
   clock,
   logger,
 }) => {
@@ -55,6 +58,7 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
           await fences.check();
           if (!fences.frozen()) {
             await settleDeferred();
+            await stranded.keep(clock.now());
             await settlePending();
             await copies?.retry();
             // Caught up whatever it committed, so the pass that ends it settles the restore.

@@ -193,7 +193,9 @@ export type { ExistingColumn } from "./read-model-schema.ts";
 export {
   columnsOf,
   createTableStatements,
+  dropReadModelStatements,
   dropShadowTableStatements,
+  emptyReadModelStatements,
   evolveTableStatements,
   rebuildTablesFor,
   shadowTableStatements,

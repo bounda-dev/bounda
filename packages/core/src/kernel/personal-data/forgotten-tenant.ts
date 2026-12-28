@@ -195,6 +195,10 @@ export interface SettleTenantForgettingArgs {
     | "deadLetterStore"
   >;
   readonly readModels: readonly ForgottenReadModel[];
+  /**
+   * Drops the tables of the read models the app no longer declares, once every fence is raised.
+   */
+  readonly dropStranded: () => Promise<void>;
   readonly tenant: string;
   readonly forgetting: TenantForgetting;
   /**
@@ -246,6 +250,7 @@ export interface SettleTenantForgettingFunction {
 export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   storage,
   readModels,
+  dropStranded,
   tenant,
   forgetting,
   ledger,
@@ -348,6 +353,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
       work: ({ table }) => table.delete({}),
     });
   }
+  await dropStranded();
 };
 
 export interface CreateTenantNoticeSubscriberArgs {

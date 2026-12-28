@@ -275,6 +275,8 @@ export interface RebuildTablesForFunction {
   (table: string): RebuildTables;
 }
 
+const REBUILD_SUFFIX_LENGTH = "__rebuild".length;
+
 /**
  * `<table>__rebuild` and `<table>__retired`. Read-model names are camelCase, so their snake_case
  * tables never contain a double underscore and neither name can collide with another read model.
@@ -349,4 +351,29 @@ export interface DropTableStatementsFunction {
  */
 export const dropShadowTableStatements: DropTableStatementsFunction = (table) => [
   `DROP TABLE IF EXISTS ${quoteIdentifier(rebuildTablesFor(table).shadow)}`,
+];
+
+// The shadow and the retired table; none for a table whose name leaves no room for theirs, which no
+// rebuild ever opened.
+const leftoverStatements: DropTableStatementsFunction = (table) =>
+  table.length + REBUILD_SUFFIX_LENGTH > MAX_IDENTIFIER_LENGTH
+    ? []
+    : Object.values(rebuildTablesFor(table)).map(
+        (name) => `DROP TABLE IF EXISTS ${quoteIdentifier(name)}`,
+      );
+
+/**
+ * What `Adapter.dropReadModel` runs: the live table goes, with whatever a rebuild left behind.
+ */
+export const dropReadModelStatements: DropTableStatementsFunction = (table) => [
+  `DROP TABLE IF EXISTS ${quoteIdentifier(table)}`,
+  ...leftoverStatements(table),
+];
+
+/**
+ * What it runs instead when a view of the app's own reads the live table, which stays, empty.
+ */
+export const emptyReadModelStatements: DropTableStatementsFunction = (table) => [
+  ...leftoverStatements(table),
+  `DELETE FROM ${quoteIdentifier(table)}`,
 ];

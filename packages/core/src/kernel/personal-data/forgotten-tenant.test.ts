@@ -78,6 +78,7 @@ const settle = async (
   await settleTenantForgetting({
     storage: storage.forgotten(),
     readModels: [],
+    dropStranded: async () => undefined,
     tenant: "acme",
     forgetting: FORGETTING,
     ledger: {
@@ -247,6 +248,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
     await settleTenantForgetting({
       storage: storage.forgotten(),
       readModels: [],
+      dropStranded: async () => undefined,
       tenant: "acme",
       forgetting: FORGETTING,
       ledger: null,
@@ -376,6 +378,9 @@ describe("settling a tenant's forgetting behind its fences", () => {
         },
       },
       readModels: [readModel("customers", true), readModel("totals", false)] as never,
+      dropStranded: async () => {
+        steps.push("stranded dropped");
+      },
       tenant: "acme",
       forgetting: FORGETTING,
       ledger: {
@@ -405,6 +410,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
       "customers forgotten",
       "customers rows deleted true projection:customers",
       "totals forgotten",
+      "stranded dropped",
     ]);
     expect(await storage.fence.read()).toEqual({
       state: "forgotten",
@@ -419,6 +425,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
     await settleTenantForgetting({
       storage: storage.forgotten(),
       readModels: [],
+      dropStranded: async () => undefined,
       tenant: "acme",
       forgetting: FORGETTING,
       ledger: {

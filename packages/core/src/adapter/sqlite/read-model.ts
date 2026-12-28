@@ -1,18 +1,25 @@
-import { RebuildSupersededError } from "../../contracts/errors.ts";
+import { ConfigurationError, RebuildSupersededError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { FieldsRecord } from "../../modules/view.ts";
-import type { ReadModelRebuild, ReadModelStorage } from "../index.ts";
+import type { DropReadModelArgs, ReadModelRebuild, ReadModelStorage } from "../index.ts";
 import { rebuildFencing } from "../rebuild-fencing.ts";
 import { createSqlCheckpointStore } from "../sql/checkpoint-store.ts";
-import { runInOrder, type SqlDatabase, withBatchedWrites } from "../sql/database.ts";
+import {
+  runInOrder,
+  type SqlDatabase,
+  type SqlTransaction,
+  withBatchedWrites,
+} from "../sql/database.ts";
 import { sqliteDialect } from "../sql/dialect.ts";
 import {
   columnsOf,
   createSqlReadClient,
   createSqlTable,
   createTableStatements,
+  dropReadModelStatements,
   dropShadowTableStatements,
   type ExistingColumn,
+  emptyReadModelStatements,
   evolveTableStatements,
   quoteIdentifier,
   quoteName,
@@ -401,4 +408,64 @@ export const rebuildSqliteReadModel: RebuildSqliteReadModelFunction = async <
       await end();
     },
   };
+};
+
+export interface DropSqliteReadModelArgs extends DropReadModelArgs {
+  readonly db: SqlDatabase;
+  readonly tablePrefix: string;
+  // Already quoted.
+  readonly checkpoints: string;
+}
+
+export interface DropSqliteReadModelFunction {
+  (args: DropSqliteReadModelArgs): Promise<boolean>;
+}
+
+// What of the app's own names the table. SQLite drops one under a view or a trigger, and from then
+// on refuses to rename any table of the database, every rebuild's swap: such a table is emptied
+// instead. One under a foreign key is left, since either would delete or blank the app's rows.
+const heldBy = async (tx: SqlTransaction, table: string): Promise<"key" | "view" | null> => {
+  const others = await tx.all(
+    "SELECT type, sql FROM sqlite_master WHERE tbl_name <> ? AND instr(lower(sql), ?) > 0",
+    [table, table],
+  );
+  const references = new RegExp(`\\breferences\\s+["'\`[]?${table}(?!\\w)`, "i");
+  const named = new RegExp(`(?<!\\w)${table}(?!\\w)`, "i");
+  if (others.some(({ type, sql }) => type === "table" && references.test(String(sql))))
+    return "key";
+  const read = others.some(
+    ({ type, sql }) => (type === "view" || type === "trigger") && named.test(String(sql)),
+  );
+  return read ? "view" : null;
+};
+
+// The write transaction is every lock.
+export const dropSqliteReadModel: DropSqliteReadModelFunction = ({
+  db,
+  tablePrefix,
+  checkpoints,
+  name,
+  forgotten = false,
+  decide,
+}) => {
+  const { tenantFence } = storageTablesFor(tablePrefix);
+  const fence = createSqlTenantFence({ table: tenantFence, dialect: sqliteDialect });
+  return fence.guard(db, forgotten ? "forgotten" : undefined).write(async (tx) => {
+    const store = createSqlCheckpointStore({ dialect: sqliteDialect, db: tx, table: checkpoints });
+    if (!(await decide(store))) return false;
+    const table = tableNameFor({ prefix: tablePrefix, readModel: name });
+    const held = await heldBy(tx, table);
+    if (held === "key") {
+      throw new ConfigurationError(
+        `Table "${table}" is of a read model the app no longer declares, and a foreign key of another table references it; drop that key, or the table, by hand`,
+      );
+    }
+    const statements =
+      held === "view" ? emptyReadModelStatements(table) : dropReadModelStatements(table);
+    await runInOrder(
+      tx,
+      statements.map((sql) => ({ sql, params: [] })),
+    );
+    return true;
+  });
 };

@@ -594,6 +594,31 @@ export const memory: MemoryFunction = (options = {}) => {
         pause: async () => {},
       };
     },
+    dropReadModel: async ({ name, subscriber, forgotten = false, decide }) => {
+      const releases = [];
+      try {
+        for (const lock of [subscriber, rebuildFencing(name).lock]) {
+          releases.push(await locks.acquire(lock, true));
+        }
+        return await fence.write(
+          async () => {
+            const journal = createCheckpointJournal(checkpoints);
+            try {
+              if (!(await decide(journal.store))) return false;
+            } catch (error) {
+              await journal.undo();
+              throw error;
+            }
+            tables.delete(name);
+            shadows.delete(name);
+            return true;
+          },
+          forgotten ? "forgotten" : undefined,
+        );
+      } finally {
+        for (const release of releases.reverse()) release?.();
+      }
+    },
     // Every tenant's ledger is in this adapter's store, whichever definition opens it.
     createForgetLedger: async ({ tenant }) => ({
       ...forgetLedgers.ledgerOf(tenant),

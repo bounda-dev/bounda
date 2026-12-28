@@ -40,7 +40,11 @@ import {
   readPostgresqlSchemaVersions,
 } from "./migrations.ts";
 import { type PostgresqlOptions, resolvePostgresqlOptions } from "./options.ts";
-import { openPostgresqlReadModel, rebuildPostgresqlReadModel } from "./read-model.ts";
+import {
+  dropPostgresqlReadModel,
+  openPostgresqlReadModel,
+  rebuildPostgresqlReadModel,
+} from "./read-model.ts";
 import { createPostgresqlScheduler } from "./scheduler.ts";
 import { fenceLockOf, storageTablesFor } from "./schema.ts";
 import { createPostgresqlSnapshotStore } from "./snapshot-store.ts";
@@ -309,6 +313,18 @@ export const postgresql: PostgresqlFunction = (options) => {
           progress,
         });
       }),
+    dropReadModel: (args) =>
+      briefly(({ db }) =>
+        dropPostgresqlReadModel({
+          ...args,
+          db,
+          tablePrefix,
+          checkpoints: tables.checkpoints,
+          checkpointsLockKey: tables.checkpointsLockKey,
+          tenantFence: tables.tenantFence,
+          fenceLock: fenceLockOf(tables.checkpointsLockKey),
+        }),
+      ),
     inspect: () =>
       using(async ({ db }) => {
         const names = await db.all(

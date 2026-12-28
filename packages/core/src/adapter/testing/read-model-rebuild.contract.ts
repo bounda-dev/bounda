@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { TenantForgottenError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import type { FieldsRecord } from "../../modules/view.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
-import type { Adapter, ReadModelRebuild } from "../adapter.ts";
+import type { Adapter, DropReadModelArgs, ReadModelRebuild } from "../adapter.ts";
 import { rebuildFencing } from "../rebuild-fencing.ts";
 import type { Checkpoint } from "../storage/checkpoint-store.ts";
 import { pendingEvent } from "./fixtures.ts";
@@ -445,6 +446,40 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
       expect(await model.table.findMany({ where: { customerId: "c-1" } })).toEqual([rebuilt("2")]);
       expect(await model.checkpointStore.get(SUBSCRIBER)).toBe(2);
       await model.close();
+    });
+
+    it("drops the table and the shadow of a read model, with what the decision wrote", async () => {
+      const model = await openLive<ContractRow>();
+      await model.table.insert(live("1"));
+      await model.checkpointStore.set(SUBSCRIBER, 4);
+      const paused = await open<ContractRow>();
+      await project(paused, [live("2")], 2);
+      await paused.pause();
+      const drop = (decide: DropReadModelArgs["decide"], forgotten = false) =>
+        adapter.dropReadModel({ name: NAME, subscriber: SUBSCRIBER, forgotten, decide });
+
+      expect(await drop(async (store) => (await store.get(SUBSCRIBER)) !== 4)).toBe(false);
+      const failed = drop(async (store) => {
+        await store.remove(SUBSCRIBER);
+        throw new Error("undecided");
+      });
+      await expect(failed).rejects.toThrow("undecided");
+      expect(await model.table.findMany(byId)).toEqual([live("1")]);
+      expect(await model.checkpointStore.get(SUBSCRIBER)).toBe(4);
+
+      const since = "2026-03-01T00:00:00.000Z";
+      await model.fence.set({ state: "forgotten", tenant: "acme", since });
+      await expect(drop(async () => true)).rejects.toThrow(TenantForgottenError);
+      expect(await model.table.count()).toBe(1);
+      const dropped = await drop(async (store) => {
+        await store.remove(SUBSCRIBER);
+        return true;
+      }, true);
+      expect(dropped).toBe(true);
+      expect(await model.checkpointStore.get(SUBSCRIBER)).toBe(0);
+      await model.close();
+      const tables = (await adapter.inspect()).filter(({ store }) => store === "readModel");
+      expect(tables).toEqual([]);
     });
 
     it("keeps a read model named after a storage table apart from the storage", async () => {
