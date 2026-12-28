@@ -457,7 +457,8 @@ moves](/adapters/cloudflare/data-location/).
 - **A tenant has to fit in one object**: [10 GB on the paid plan, 1 GB on the free
   one](https://developers.cloudflare.com/durable-objects/platform/limits/), in one region.
 - **A field of a read model cannot be removed or renamed in place** on Cloudflare: the object refuses to
-  start. Add a read model under another name and move your queries to it. The old table stays behind.
+  start. Add a read model under another name and move your queries to it. The old table [goes with the first
+  forgetting it misses](/personal-data/read-models/#a-read-model-renamed-or-deleted).
 
 [What it costs](/adapters/cloudflare/#what-it-costs) counts the rows each command writes, which is what
 Cloudflare bills first. Bounda is 0.x: [what is not there yet](/reference/limitations/) is worth reading
