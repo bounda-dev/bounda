@@ -41,15 +41,37 @@ shows it.
 npm create bounda@latest shop -- --framework react-router --database postgresql
 ```
 
-It comes with an order: `placeOrder` stores an `OrderPlaced` event, and the order's status is then
-`"placed"`. Create the three databases its `.env.example` names, uncomment their addresses in `.env`, and
+It comes with an order. The command `placeOrder` stores this event, which leaves the order `"placed"`:
+
+```ts
+// app/domain/order/order-placed.ts
+import type { Event } from "./+types/order-placed";
+
+export const payload = ({ z, person, personal }: Event.PayloadArgs) =>
+  z.object({
+    customerId: person(z.string()),
+    total: z.number().positive(),
+    deliveryNote: personal(z.string(), { category: "delivery" }).optional(),
+  });
+
+export const begin = ({ event }: Event.BeginArgs) => ({
+  status: "placed" as const,
+  customerId: event.payload.customerId,
+  total: event.payload.total,
+});
+```
+
+Create the three databases its `.env.example` names, uncomment their addresses in `.env`, and
 add the two files above and the ones below.
 
-To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) first; only the orders
-need to go through it. In Next.js everything but the route is the same, and [this is how to connect
+To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) first, with
+`@bounda-dev/postgresql` in place of `@bounda-dev/sqlite` and [this
+configuration](/guides/history-and-erasure/#the-database-and-two-small-stores), and write an `OrderPlaced`
+like that one and [the command](/guides/commands/) that stores it. Only the orders need to go through it.
+In Next.js everything but the route is the same, and [this is how to connect
 it](/guides/history-and-erasure/#in-nextjs).
 
-## Paid, cancelled, or paid too late
+## Paid, cancelled, or owed a refund
 
 What can happen to an order after it is placed, each a file:
 
@@ -60,7 +82,10 @@ import type { Event } from "./+types/order-paid";
 export const payload = ({ z, notPersonal }: Event.PayloadArgs) =>
   z.object({ paymentId: notPersonal(z.string()) });
 
-export const evolve = () => ({ status: "paid" as const });
+export const evolve = ({ event }: Event.EvolveArgs) => ({
+  status: "paid" as const,
+  paymentIds: [event.payload.paymentId],
+});
 ```
 
 ```ts
@@ -74,14 +99,14 @@ export const evolve = () => ({ status: "cancelled" as const });
 ```
 
 ```ts
-// app/domain/order/late-payment-received.ts
-import type { Event } from "./+types/late-payment-received";
+// app/domain/order/refund-owed.ts
+import type { Event } from "./+types/refund-owed";
 
 export const payload = ({ z, notPersonal }: Event.PayloadArgs) =>
   z.object({ paymentId: notPersonal(z.string()) });
 
-export const evolve = ({ event }: Event.EvolveArgs) => ({
-  latePaymentId: event.payload.paymentId,
+export const evolve = ({ event, state }: Event.EvolveArgs) => ({
+  paymentIds: [...(state.paymentIds ?? []), event.payload.paymentId],
 });
 ```
 
@@ -117,15 +142,15 @@ export const rejections = () => ({ NotPlaced: "There is no such order" });
 export const handler = ({ command, state, events, reject }: Command.HandlerArgs) => {
   const { paymentId } = command.payload;
   if (state.status === undefined) return reject("NotPlaced");
+  if (state.paymentIds?.includes(paymentId)) return []; // the provider told you twice
   if (state.status === "placed") return [events.orderPaid({ paymentId })];
-  if (state.status === "paid" || state.latePaymentId === paymentId) return [];
-  return [events.latePaymentReceived({ paymentId })];
+  return [events.refundOwed({ paymentId })];
 };
 ```
 
 The last line is the case that costs money when it is forgotten: the customer pays at minute 29 and your
 payment provider tells you at minute 31. The order stays cancelled, and the payment is on record to be
-refunded.
+refunded. So is a second payment for an order already paid.
 
 ## The email, at minute 30
 
@@ -172,8 +197,8 @@ export const handler = async ({ event, mailer, idempotencyKey }: Policy.HandlerA
 Pass `idempotencyKey` on to your provider. It is the same if the server stops halfway and the policy runs
 again, so [the customer gets one email](/guides/calling-the-outside-world/).
 
-Releasing the stock is another file like this one, and so is refunding a late payment:
-`refund-on-late-payment-received.ts`.
+Releasing the stock is another file like this one, and so is giving the money back:
+`send-money-back-on-refund-owed.ts`.
 
 ## The page
 
@@ -304,7 +329,7 @@ it("cancels an order nobody paid, at minute 30 and not before", async () => {
   expect(await app.queries.paymentStatus({ orderId })).toBe("cancelled");
   expect(emails).toEqual([`Your order ${orderId} was cancelled: not paid in time`]);
 
-  // The provider's webhook arrives a minute late: the order stays cancelled.
+  // The payment arrives late: the order stays cancelled.
   await app.commands.payOrder({ orderId, paymentId: "pay_1" });
   await app.runUntilIdle();
   expect(await app.queries.paymentStatus({ orderId })).toBe("cancelled");
@@ -345,8 +370,10 @@ it("leaves a paid order alone", async () => {
   own](/guides/react-router-hosting/#development-and-production-on-node).
 - **It does not close the payment at your provider.** Whoever has its payment page open can still pay, so
   let that page expire too, and refund what arrives late.
-- **It does not see the orders in tables of your own.** It counts for the orders placed through
-  `placeOrder`.
+- **It does not reach the orders you already have**, neither those in tables of your own nor those placed
+  before you deployed these files: [a process starts with what happens after
+  it](/guides/reacting-to-events/#reactions-start-when-they-are-deployed). The ones placed with
+  `placeOrder` you can cancel once, with `cancelOrder`.
 
 Bounda is 0.x: [what is not there yet](/reference/limitations/) is worth reading before you rely on it.
 [Deadlines are state](/concepts/deadlines-are-state/) explains why it has no timer to schedule or cancel.
