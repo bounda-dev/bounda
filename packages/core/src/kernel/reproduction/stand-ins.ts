@@ -320,7 +320,7 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
         inEveryForm([...drawn.filter(isCopied), ...made.filter(isCopied), ...long]),
       ),
       message: replacing([...drawn, ...made, ...persons]),
-      otherMessage: replacing([...persons, ...made, ...drawn]),
+      otherMessage: replacing([...persons, ...made, ...drawn.toReversed()]),
       // The last of two alike wins: the id as given, and not a form of it that reads the same.
       original: replacing(
         [...inIds, ...made.filter(isCopied), ...long].flatMap(([from, to]) =>

@@ -87,7 +87,8 @@ of Bounda's own events, such as `PersonalDataForgotten`.
   replacement in every field of its kind, so what compares two still works.
 - **Every person's id**, and every actor's, is replaced the same way, wherever it is written. An id of
   up to five digits is replaced only in ids and in fields named as one, such as `customerId`: anywhere
-  else, `5` is a quantity.
+  else, `5` is a quantity. So is a number of up to eight digits that is the id of someone the captured
+  events do not name.
 - **Copies of them** in other fields are replaced too, inside a longer text as well, unless they are
   too short to tell from any other word. A copy of an enum's member inside an id stays.
 - **A value with no other form to take**, such as a boolean, is `null`. So is one the handler could not

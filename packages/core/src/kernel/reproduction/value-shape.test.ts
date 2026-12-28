@@ -44,7 +44,7 @@ describe("valueShapeOf", () => {
     expect(shape.at("nothing").list).toBeNull();
   });
 
-  it("gives no list for a literal that could only stand for itself, unless nothing else can be there", () => {
+  it("gives no list for a literal, which could only stand for itself", () => {
     const shape = valueShapeOf(
       z.object({
         test: z.literal("positive").optional(),
@@ -54,7 +54,7 @@ describe("valueShapeOf", () => {
     );
     expect(shape.at("test").list).toBeNull();
     expect(shape.at("other").list).toBeNull();
-    expect(shape.at("kind").list).toEqual(["email"]);
+    expect(shape.at("kind").list).toBeNull();
   });
 
   it("tells the places of a tuple apart, and reads the keys of a pattern", () => {

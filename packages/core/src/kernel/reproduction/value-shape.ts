@@ -56,12 +56,12 @@ const textsOf = (branch: Node): readonly string[] | null => {
   return branch.type === "string" ? null : [];
 };
 
-const listOf = (branches: readonly Node[], isRequired: boolean): readonly string[] | null => {
+const listOf = (branches: readonly Node[]): readonly string[] | null => {
   const texts = branches.map(textsOf);
   const list = [...new Set(texts.flatMap((each) => each ?? []))];
-  // One of a list of one can only be given itself, which tells nothing where nothing else can be.
-  const isCode = isRequired && branches.length === 1;
-  return texts.includes(null) || (list.length < 2 && !isCode) || list.length === 0 ? null : list;
+  // One of a list of one could only be given itself, and that it is there may tell something: the
+  // field was optional, or could be another when the value was stored.
+  return texts.includes(null) || list.length < 2 ? null : list;
 };
 
 const schemasAt = (
@@ -75,7 +75,7 @@ const schemasAt = (
         ...(isRecord(patternProperties) ? Object.values(patternProperties) : []),
       ];
 
-const shapeOf = (root: Node, schemas: readonly unknown[], isRequired = false): ValueShape => {
+const shapeOf = (root: Node, schemas: readonly unknown[]): ValueShape => {
   const branches = branchesOf(root, schemas);
   const fields = new Set(
     branches.flatMap(({ properties, propertyNames }) => [
@@ -87,15 +87,13 @@ const shapeOf = (root: Node, schemas: readonly unknown[], isRequired = false): V
   const items = new Map<number, ValueShape>();
   return {
     isField: (key) => fields.has(key),
-    list: listOf(branches, isRequired),
+    list: listOf(branches),
     at: (key) => {
       const known = within.get(key);
       if (known !== undefined) return known;
-      const objects = branches.filter(({ properties }) => isRecord(properties));
       const shape = shapeOf(
         root,
         branches.flatMap((branch) => schemasAt(branch, key)),
-        objects.length > 0 && objects.every(({ required }) => listIn(required).includes(key)),
       );
       // The keys of a map are as many as its entries, and all share one shape.
       if (fields.has(key)) within.set(key, shape);

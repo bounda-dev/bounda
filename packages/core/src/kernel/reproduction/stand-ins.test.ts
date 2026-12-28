@@ -152,6 +152,14 @@ describe("createStandIns", () => {
     const age = standIns.value(42, anyField, "age");
     expect(standIns.message("42 is too young")).toBe(`${person} is too young`);
     expect(standIns.otherMessage("42 is too young")).toBe(`${age} is too young`);
+    const [one, two] = [
+      ["other", "a", "b"],
+      ["other", "c", "d", "e"],
+    ].map((list) => standIns.value("other", shapeWith({ list })));
+    expect([standIns.message("bad other"), standIns.otherMessage("bad other")]).toEqual([
+      `bad ${two}`,
+      `bad ${one}`,
+    ]);
   });
 
   it("keeps the tag of an id, and not what looks like one at the head of a value", () => {
