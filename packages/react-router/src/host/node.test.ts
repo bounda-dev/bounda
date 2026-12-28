@@ -4,13 +4,12 @@ import {
   type HostRejection,
   type Registry,
 } from "@bounda-dev/core";
+import { personalDataExportResponse, tenantExportResponse } from "@bounda-dev/core/host";
 import type { BootArgs } from "@bounda-dev/core/node";
 import { RouterContextProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoundaMiddlewareOptions } from "../create-bounda.ts";
 import { failure } from "../failure.ts";
-import { personalDataExportResponse } from "../personal-data-export.ts";
-import { tenantExportResponse } from "../tenant-export.ts";
 import * as nodeHost from "./node.ts";
 import { createHost } from "./node.ts";
 

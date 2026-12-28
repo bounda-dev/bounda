@@ -1,12 +1,12 @@
+import { describe, expect, it } from "vitest";
 import {
   type BoundaClient,
   ConcurrencyError,
   readTenantExport,
   type TenantExportPart,
   ValidationError,
-} from "@bounda-dev/core";
-import { describe, expect, it } from "vitest";
-import { tenantExportResponse } from "./tenant-export.ts";
+} from "../index.ts";
+import { tenantExportResponse } from "./tenant-export-response.ts";
 
 const header: TenantExportPart = {
   kind: "header",

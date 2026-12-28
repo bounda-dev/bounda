@@ -2,16 +2,14 @@ import {
   type AppRegistry,
   type BoundaApp,
   type BoundaClient,
-  ConfigurationError,
   type Consistency,
-  checkConsistency,
   type Logger,
   type Registry,
-  readYourWrites,
   resolveErrorText,
   type Witness,
 } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
+import { createHostedApps, type TenantAppsOptions } from "@bounda-dev/core/host";
 import { createContext, type MiddlewareFunction, type RouterContext } from "react-router";
 import { type ActorFunction, actAs } from "./actor.ts";
 import { createHandleError, type HandleBoundaErrorFunction } from "./handle-error.ts";
@@ -92,31 +90,6 @@ export interface CreateBoundaArgs<R extends Registry = AppRegistry> {
 }
 
 /**
- * How many tenants' apps the middleware keeps running, and for how long without a request.
- */
-export interface TenantAppsOptions {
-  /**
-   * At least 1. The app of the tenant least recently served goes first.
-   */
-  readonly max?: number;
-  /**
-   * An app without a request for this long is stopped at the next request of any tenant;
-   * `Infinity` keeps it.
-   */
-  readonly idleMs?: number;
-}
-
-/**
- * How many tenants' apps run at once by default.
- */
-export const DEFAULT_TENANT_APPS = 100;
-
-/**
- * How long, in milliseconds, a tenant's app is kept without a request by default.
- */
-export const DEFAULT_TENANT_IDLE_MS: number = 15 * 60_000;
-
-/**
  * A React Router middleware that boots the app on the first request, starts it and puts it in
  * the context of every request, acting as the request's `actor`, its commands carrying the
  * request's `Idempotency-Key` header, when it has one, as their `idempotencyKey`.
@@ -176,105 +149,7 @@ export interface CreateBoundaFunction {
   <R extends Registry = AppRegistry>(args?: CreateBoundaArgs<R>): Bounda<R>;
 }
 
-interface Slot<R extends Registry> {
-  app?: Promise<BoundaApp<R>> | undefined;
-  retired?: Promise<void> | undefined;
-  /**
-   * The rule of the app `app` resolved to, read without waiting for a boot in flight.
-   */
-  errorText?: ErrorText | undefined;
-}
-
 const DEFAULT_KEY = "bounda.app";
-
-// A tenant's app, the requests it serves now, and when it served the last one.
-interface TenantApp {
-  readonly slot: Slot<Registry>;
-  inFlight: number;
-  lastUsed: number;
-  readonly drained: (() => void)[];
-}
-
-// The apps of each tenant under a key, the one served last at the end, kept on `globalThis` as
-// each slot is.
-const tenantAppsFor = (key: string): Map<string, TenantApp> => {
-  const store = globalThis as unknown as Record<symbol, Map<string, TenantApp> | undefined>;
-  const symbol = Symbol.for(`${key}:tenants`);
-  const existing = store[symbol];
-  if (existing !== undefined) return existing;
-  const created = new Map<string, TenantApp>();
-  store[symbol] = created;
-  return created;
-};
-
-// Stops a tenant's app once the requests it serves have ended.
-const retireWhenDrained = async (app: TenantApp): Promise<void> => {
-  if (app.inFlight > 0) await new Promise<void>((resolve) => app.drained.push(resolve));
-  await retire(app.slot);
-};
-
-const checkTenantApps = ({ max, idleMs }: Required<TenantAppsOptions>): void => {
-  if (!Number.isInteger(max) || max < 1) {
-    throw new ConfigurationError(`tenantApps.max must be a whole number of at least 1, got ${max}`);
-  }
-  if (typeof idleMs !== "number" || Number.isNaN(idleMs) || idleMs < 0) {
-    throw new ConfigurationError(
-      `tenantApps.idleMs must be a duration in milliseconds, got ${idleMs}`,
-    );
-  }
-};
-
-const slotFor = <R extends Registry>(key: string): Slot<R> => {
-  const store = globalThis as unknown as Record<symbol, Slot<R> | undefined>;
-  const symbol = Symbol.for(key);
-  const existing = store[symbol];
-  if (existing !== undefined) return existing;
-  const created: Slot<R> = {};
-  store[symbol] = created;
-  return created;
-};
-
-const started = <R extends Registry>(app: BoundaApp<R>): BoundaApp<R> => {
-  app.start();
-  return app;
-};
-
-const retire = <R extends Registry>(slot: Slot<R>): Promise<void> => {
-  const running = slot.app;
-  slot.app = undefined;
-  slot.errorText = undefined;
-  if (running === undefined && slot.retired === undefined) return Promise.resolve();
-  const stopping = (slot.retired ?? Promise.resolve()).then(async () => {
-    const app = await running?.catch(() => undefined);
-    await app?.stop();
-  });
-  const retired = stopping
-    .catch(() => undefined)
-    .then(() => {
-      if (slot.retired === retired) slot.retired = undefined;
-    });
-  slot.retired = retired;
-  return stopping;
-};
-
-const load = <R extends Registry>(
-  slot: Slot<R>,
-  bootApp: BootBoundaFunction<R>,
-  consistency: Consistency,
-): Promise<BoundaApp<R>> => {
-  if (slot.app !== undefined) return slot.app;
-  const starting = (slot.retired === undefined ? bootApp() : slot.retired.then(() => bootApp()))
-    .then(started)
-    .then((app) => {
-      if (slot.app === starting) slot.errorText = app.config.runtime.telemetry.errorText;
-      return consistency === "read-your-writes" ? readYourWrites(app) : app;
-    });
-  slot.app = starting;
-  starting.catch(() => {
-    if (slot.app === starting) slot.app = undefined;
-  });
-  return starting;
-};
 
 /**
  * Wires Bounda into a React Router app: a context for the running app and the middleware that
@@ -308,25 +183,23 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   consistency = "read-your-writes",
   logger,
   errorText = "omit",
-  tenantApps: { max = DEFAULT_TENANT_APPS, idleMs = DEFAULT_TENANT_IDLE_MS } = {},
+  tenantApps,
   registry,
   witness,
 }: CreateBoundaArgs<R> = {}): Bounda<R> => {
-  checkConsistency(consistency);
-  checkTenantApps({ max, idleMs });
+  const apps = createHostedApps<R>({
+    boot: (tenant) =>
+      tenant === undefined && witness === undefined
+        ? bootApp()
+        : bootApp({
+            ...(tenant === undefined ? {} : { tenant }),
+            ...(witness === undefined ? {} : { witness }),
+          }),
+    key,
+    consistency,
+    tenantApps,
+  });
   const bounda = createContext<BoundaClient<R>>();
-  const slot = slotFor<R>(key);
-  void retire(slot);
-  // Each tenant's app, by the key it is kept under; those of an earlier call under `key` go first.
-  const tenants = tenantAppsFor(key);
-  const stopping = new Set<Promise<void>>();
-  const evict = (name: string, app: TenantApp): void => {
-    if (tenants.get(name) === app) tenants.delete(name);
-    const stopped = retireWhenDrained(app);
-    stopping.add(stopped);
-    void stopped.finally(() => stopping.delete(stopped));
-  };
-  for (const [name, app] of [...tenants]) evict(name, app);
   let consoleLogger: Promise<Logger> | undefined;
   // What `handleError` logs, through the witness when there is one.
   const logged = (to: Logger): Logger => (witness === undefined ? to : witness.logger(to));
@@ -341,36 +214,11 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   };
   const refuse = requestRefusals({ registry, env: process.env, logger: hostLogger });
 
-  // The tenant's app, served last now; the apps past the bound or idle too long go.
-  const tenantApp = (name: string): TenantApp => {
-    const now = Date.now();
-    const known = tenants.get(name);
-    const app = known ?? { slot: {}, inFlight: 0, lastUsed: now, drained: [] };
-    tenants.delete(name);
-    tenants.set(name, app);
-    for (const [other, each] of [...tenants]) {
-      if (each !== app && each.inFlight === 0 && now - each.lastUsed >= idleMs) evict(other, each);
-    }
-    // The one served now is last, and `max` is at least 1: it never goes here.
-    for (const [other, each] of [...tenants]) {
-      if (tenants.size <= max) break;
-      evict(other, each);
-    }
-    return app;
-  };
-
-  const release = (app: TenantApp): void => {
-    app.inFlight -= 1;
-    app.lastUsed = Date.now();
-    if (app.inFlight === 0) for (const resolve of app.drained.splice(0)) resolve();
-  };
-
   // One app serves every request.
   const sharedMiddleware =
     (actor: ActorFunction | undefined): BoundaMiddleware =>
     async (args, next) => {
-      const booting = () => (witness === undefined ? bootApp() : bootApp({ witness }));
-      const app = await load(slot, booting, consistency);
+      const app = await apps.shared();
       const client = await actAs(app, actor, args, (reason) =>
         refuse(args, reason, { tenant: app.tenant }),
       );
@@ -388,22 +236,13 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
         await refuse(args, "tenant-unresolved");
         throw error;
       }
-      const app = tenantApp(name);
-      app.inFlight += 1;
-      try {
-        const booted = await load(
-          app.slot as Slot<R>,
-          () => bootApp({ tenant: name, ...(witness === undefined ? {} : { witness }) }),
-          consistency,
-        );
-        const client = await actAs(booted, actor, args, (reason) =>
+      return apps.withTenant(name, async (app) => {
+        const client = await actAs(app, actor, args, (reason) =>
           refuse(args, reason, { tenant: name }),
         );
         args.context.set(bounda, await withIdempotencyKey(client, args.request));
-        return await next();
-      } finally {
-        release(app);
-      }
+        return next();
+      });
     };
 
   const boundaMiddleware: BoundaMiddlewareFunction = (options = {}) => {
@@ -412,21 +251,14 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
     return tenant === undefined ? sharedMiddleware(actor) : tenantMiddleware(actor, tenant);
   };
 
-  const dispose: DisposeBoundaFunction = async () => {
-    for (const [name, app] of [...tenants]) evict(name, app);
-    await Promise.all([retire(slot), ...stopping]);
-  };
-
   const handleError = createHandleError({
     message: "request failed",
     // Before any app has booted, what `boot()` would resolve without the configuration.
     errorText: () =>
-      slot.errorText ??
-      [...tenants.values()].find(({ slot: each }) => each.errorText !== undefined)?.slot
-        .errorText ??
+      apps.errorText() ??
       resolveErrorText({ env: process.env, fallback: errorText, ignoreInvalidEnv: true }),
     logger: hostLogger,
   });
 
-  return { bounda, boundaMiddleware, dispose, handleError };
+  return { bounda, boundaMiddleware, dispose: apps.dispose, handleError };
 };

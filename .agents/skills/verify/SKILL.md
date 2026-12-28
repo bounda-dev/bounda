@@ -16,7 +16,7 @@ Run everything from the repository root. Build first: `pnpm build && pnpm genera
 | `core/adapter/sql` | onboarding on SQLite and on PostgreSQL, and a scaffolded Cloudflare project |
 | `core/adapter/sqlite` | onboarding, and a scaffolded Cloudflare project |
 | `postgresql` | onboarding on PostgreSQL |
-| `react-router` | onboarding, under `dev` and as a production build; for its Cloudflare host, the scaffolded React Router app on Cloudflare |
+| `react-router`, `core/host` | onboarding, under `dev` and as a production build; for its Cloudflare host, the scaffolded React Router app on Cloudflare |
 | `cloudflare`, `create-bounda` | the scaffolded project of each stack it reaches |
 | `docs` | the docs site, the changed pages in both colour modes and at phone width |
 
