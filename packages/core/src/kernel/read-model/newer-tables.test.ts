@@ -30,8 +30,13 @@ const withRow = async (): Promise<ReadModelStorage> => {
 
 const told = () => {
   const warnings: unknown[] = [];
-  const logger: Logger = { ...silentLogger, warn: (_message, fields) => warnings.push(fields) };
-  return { logger, warnings };
+  const errors: unknown[] = [];
+  const logger: Logger = {
+    ...silentLogger,
+    error: (_message, fields) => errors.push(fields),
+    warn: (_message, fields) => warnings.push(fields),
+  };
+  return { logger, warnings, errors };
 };
 
 describe("takeTables", () => {
@@ -110,12 +115,11 @@ describe("takeTables", () => {
           },
         }),
     };
+    const { logger, errors } = told();
     const empty = (over: ReadModelStorage) =>
-      takeTables({
-        readModels: [{ name, storage: over, projectionsByEvent }],
-        logger: silentLogger,
-      });
-    await expect(empty(dying)).rejects.toThrow("killed");
+      takeTables({ readModels: [{ name, storage: over, projectionsByEvent }], logger });
+    await empty(dying);
+    expect(errors).toEqual([{ readModel: name, error: new Error("killed") }]);
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(await storage.checkpointStore.list()).toEqual([]);
     await empty(storage);
@@ -171,6 +175,26 @@ describe("an app told its database was restored", () => {
     await again.runUntilIdle();
     await again.stop();
     expect(held()).toEqual([{ order_id: "o-1" }]);
+  });
+
+  it("starts though a foreign key of the app's own holds the rows of a newer table, and tells it", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const first = await createApp({ registry, config: { storage: adapter } });
+    await first.stop();
+    db.exec(`PRAGMA foreign_keys = ON;
+      INSERT INTO bounda_rm_orders (order_id) VALUES ('o-1');
+      CREATE TABLE notes (order_id TEXT REFERENCES bounda_rm_orders (order_id));
+      INSERT INTO notes VALUES ('o-1')`);
+    await forgetOpened(adapter);
+    const { logger, errors } = told();
+    const app = await createApp({
+      registry,
+      config: { storage: adapter },
+      logger,
+    });
+    await app.stop();
+    expect(errors).toEqual([expect.objectContaining({ readModel: name })]);
+    expect(db.prepare("SELECT * FROM notes").all()).toHaveLength(1);
   });
 
   it("opens again a table the restore dropped", async () => {

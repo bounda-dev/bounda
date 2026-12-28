@@ -1581,9 +1581,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseKey,
       scheduler: written.scheduler,
     });
-    await thaw.unlessFrozen(() =>
-      takeTables({ readModels: Object.values(readModels.byName), logger }),
-    );
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() =>
+        takeTables({ readModels: Object.values(readModels.byName), logger }),
+      );
+    }
     await thaw.unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
