@@ -9,6 +9,8 @@ import { assembleApp, type BoundaApp } from "../kernel/app.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
 import type { ForgetLedgerDefinition } from "../kernel/personal-data/forget-ledger.ts";
 import { letterOf, parseReproduction, seedsOf } from "../kernel/reproduction/format.ts";
+import { createPortDoubles } from "../kernel/reproduction/port-doubles.ts";
+import { meetingTimeouts } from "../kernel/reproduction/time-outs.ts";
 import { createPendingRetries } from "../kernel/shared/pending-retries.ts";
 import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "../memory/forget-ledger.ts";
 import { memory } from "../memory/index.ts";
@@ -40,6 +42,7 @@ export type CreateTestAppArgs<R extends Registry> = {
    * implementation, even when it has only one, so a test never reaches a provider it did not ask
    * for: reading it throws a `ConfigurationError`, which a command rejects with; once any handler
    * has read it, every `app.runUntilIdle()` throws it too, since a reaction does not retry it.
+   * With `reproduction`, a port left out has the double the failure was captured with.
    */
   readonly ports?: AppTestPorts;
   /**
@@ -63,6 +66,8 @@ export type CreateTestAppArgs<R extends Registry> = {
    * in place of `events`: its history is written before the app boots and its dead letter kept as
    * `failed`, so `app.deadLetters.retry(reproduction.letter.id)` runs the handler on what it read
    * when it failed. It rejects while the handler still fails, and resolves once it no longer does.
+   * Each port `ports` leaves out is a double that does what the file says when it is called, as it
+   * was when the failure was captured, and a handler that does not finish meets its time-out.
    * Rejects with `ValidationError` what is no such file, or one of a version this code does not
    * read.
    */
@@ -155,6 +160,16 @@ const testLedgerOf = (adapter: Adapter): ForgetLedgerDefinition => {
   return created;
 };
 
+// What the test gives, and the double of each port it leaves out.
+const withDoubles = (given: AppTestPorts, doubles: AppTestPorts): AppTestPorts => {
+  const ports: Record<string, Readonly<Record<string, unknown>>> = { ...doubles };
+  for (const [owner, chosen] of Object.entries(given)) {
+    const named = Object.entries(chosen ?? {}).filter(([, port]) => port !== undefined);
+    ports[owner] = { ...ports[owner], ...Object.fromEntries(named) };
+  }
+  return ports as AppTestPorts;
+};
+
 /**
  * Creates an app for tests: in-memory storage, a clock that only moves when told to and
  * sequential ids (`id-1`, `id-2`, ...), so assertions are deterministic; over a store that holds
@@ -186,6 +201,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
   const clock = createFixedClock(
     now ?? (failure === null ? undefined : new Date(failure.letter.lastFailedAt)),
   );
+  const doubles = failure === null ? null : createPortDoubles({ registry, reproduction: failure });
   const ids = testIdsOf(adapter);
   // What the witness saw on the way in, which the tables no longer show once a person is
   // forgotten: the expectations search it beside every table the app opened.
@@ -236,7 +252,7 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
         if (failure !== null) await storage.deadLetterStore.add(letterOf(failure));
         return seeded;
       },
-      ports,
+      ports: doubles === null ? ports : withDoubles(ports, doubles.ports),
       onMissing: (error) => {
         missing ??= error;
       },
@@ -247,6 +263,19 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
   });
   const tested: BoundaApp<R> = {
     ...app,
+    ...(failure === null
+      ? {}
+      : {
+          deadLetters: {
+            ...app.deadLetters,
+            retry: (id) =>
+              meetingTimeouts({ letter: failure.letter, clock, work: app.deadLetters.retry(id) }),
+          },
+        }),
+    stop: async () => {
+      doubles?.close();
+      await app.stop();
+    },
     runUntilIdle: async (options) => {
       const result = await app.runUntilIdle(options);
       if (missing !== undefined) throw missing;

@@ -1,6 +1,5 @@
 import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
-import { systemClock } from "../../contracts/clock.ts";
 import type { StreamIdentity } from "../../contracts/event.ts";
 import { memory } from "../../memory/index.ts";
 import type { Registry } from "../../modules/registry.ts";
@@ -14,17 +13,14 @@ export interface ReplayArgs {
   readonly env: AppEnv;
   readonly tenant: string;
   readonly reproduction: Reproduction;
-  /**
-   * What each call of a port returns.
-   */
-  readonly answer: () => Promise<unknown>;
 }
 
 export interface Replayed {
   /**
-   * What the retry rejected with; `null` when it went through.
+   * What the retry rejected with, and whether it is what a port's double did; `null` when it went
+   * through.
    */
-  readonly failure: { readonly error: unknown } | null;
+  readonly failure: { readonly error: unknown; readonly isOfPort: boolean } | null;
   /**
    * The streams the handler read, by the names of the file.
    */
@@ -77,28 +73,14 @@ const watchedAdapter = (adapter: Adapter, read: (stream: StreamIdentity) => void
   },
 });
 
-// How long a handler gets, of real time: it runs in memory and waits for no provider.
-const REPLAY_LIMIT_MS = 10_000;
-const LONGEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
-
-const within = async <T>(milliseconds: number, work: Promise<T>): Promise<T | null> => {
-  const late = Promise.withResolvers<null>();
-  const cancel = systemClock.after(milliseconds, () => late.resolve(null));
-  try {
-    return await Promise.race([work, late.promise]);
-  } finally {
-    cancel();
-  }
-};
-
 /**
  * Retries the letter of a reproduction in a test app of its own, in memory and with a double of
  * every port, as the test it is captured for does.
  */
-export const replay: ReplayFunction = async ({ registry, env, tenant, reproduction, answer }) => {
+export const replay: ReplayFunction = async ({ registry, env, tenant, reproduction }) => {
   const read = new Map<string, StreamIdentity>();
-  const { ports, used, wasCalled, close } = createPortDoubles({ registry, answer });
-  const { app, clock } = await createTestApp<Registry>({
+  const { ports, used, wasCalled, threw, close } = createPortDoubles({ registry, reproduction });
+  const { app } = await createTestApp<Registry>({
     registry,
     env,
     tenant,
@@ -111,17 +93,11 @@ export const replay: ReplayFunction = async ({ registry, env, tenant, reproducti
     ),
   });
   try {
-    const retried = app.deadLetters.retry(reproduction.letter.id).then(
-      () => ({ failure: null }),
-      (error: unknown) => ({ failure: { error } }),
+    const failure = await app.deadLetters.retry(reproduction.letter.id).then(
+      () => null,
+      (error: unknown) => ({ error, isOfPort: threw(error) }),
     );
-    for (;;) {
-      const settled = await within(REPLAY_LIMIT_MS, retried);
-      if (settled !== null)
-        return { ...settled, read: [...read.values()], ports: used(), called: wasCalled() };
-      // Its time-outs are on the test app's clock, which nothing else moves.
-      clock.advance(LONGEST_TIMEOUT_MS);
-    }
+    return { failure, read: [...read.values()], ports: used(), called: wasCalled() };
   } finally {
     close();
     await app.stop();

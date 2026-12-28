@@ -47,6 +47,10 @@ it("account.debitOnOrderPlaced handles OrderPlaced", async () => {
   moment of the failure.
 - The [retry](/guides/dead-letters/#retrying-and-discarding) runs the failed handler alone. It rejects
   with the handler's error until the bug is fixed.
+- Every [port](/guides/ports/) you leave out of `ports` is a double, the one the failure was captured
+  with, so the test reaches no provider. Give yours where the answer matters.
+- A handler that does not finish meets its time-out about ten seconds later, or one second when the
+  letter is of a `HANDLER_TIMEOUT`.
 - `reproduction` brings its own events, so it does not go with
   [`events`](/guides/testing-old-history/). The other options of `createTestApp` work as always.
 - It is yours from then on: name it after the bug, and add what the handler should have done. The
@@ -76,16 +80,24 @@ a comment of the test, and `outcome` does [in code](#in-code):
 | `unconfirmed` | An error of the same class and code, but the letter's message can no longer be read, because its person was forgotten or restricted. It may be another failure |
 | `differs` | It failed with `error` instead, or went through when that is `null` |
 
-With `ports`, the test gives doubles for them, as `when` says:
+With `ports`, the doubles of the test do as `when` says:
 
-- `"resolve"`: it fails the same when they resolve to nothing, as `async () => undefined` does.
+- `"resolve"`: it fails the same when they resolve to nothing.
 - `"reject"`: it fails the same when they reject with an error of the class the letter names. A port
   that failed so is the likely cause, but one whose answer made the handler throw looks alike.
-- `null`: it depends on an answer, or on one that never came. Write it in the double, which resolves to
-  nothing until you do.
+- `null`: it depends on an answer, on how the port failed, or on an answer that never came. The test has
+  a place for it, in `ports`, and until you write it they resolve to nothing:
 
-`unconfirmed` and `differs` bring `ports` too: those the handler read and never called, which the test
-has to give all the same.
+```ts
+const { app } = await createTestApp({
+  registry,
+  reproduction,
+  ports: { payment: { gateway: { refund: async () => ({ refundId: "" }) } } },
+});
+```
+
+`unconfirmed` and `differs` bring `ports` too: those the handler read and never called. A double has
+none of the plain values of the port, such as a limit it holds.
 
 With `differs`, the test fails for something else, or passes. Look first at the fields in `personal`,
 which the command lists: the failure may depend on the exact value of one, which the file does not

@@ -24,6 +24,8 @@ interface Reaction {
   readonly commands: Readonly<Record<string, (payload: Payload) => Promise<unknown>>>;
   readonly mailer: {
     readonly send: (to: unknown) => Promise<void>;
+    readonly "send.now": (to: unknown) => Promise<void>;
+    readonly config: { readonly live: boolean };
     readonly quote: { readonly price: () => Promise<{ readonly amount: number }> };
   };
 }
@@ -254,12 +256,12 @@ const production = async (mailer: object = { send: async () => undefined }) => {
 };
 
 // The test a developer commits: the file as JSON brings it back.
-const retried = async ({ reproduction }: CapturedFailure, mailer: object = {}) => {
+const retried = async ({ reproduction }: CapturedFailure, mailer?: object) => {
   const file: unknown = JSON.parse(JSON.stringify(reproduction));
   const { app } = await createTestApp<Registry>({
     registry,
     reproduction: file,
-    ports: { customer: { mailer } },
+    ...(mailer === undefined ? {} : { ports: { customer: { mailer } } }),
   });
   stops.push(() => app.stop());
   return app.deadLetters.retry(reproduction.letter.id);
@@ -543,13 +545,9 @@ describe("captureReproduction", () => {
       ports: ["customer.mailer.send"],
       when: "reject",
     });
-    await expect(
-      retried(failure, {
-        send: async () => {
-          throw provider;
-        },
-      }),
-    ).rejects.toBe(provider);
+    expect(failure.reproduction.ports).toBe("reject");
+    await expect(retried(failure)).rejects.toMatchObject({ name: "SmtpError" });
+    await expect(retried(failure, { send: async () => undefined })).resolves.toBeDefined();
 
     const up = await production();
     onRegistered = async ({ mailer, event }) => {
@@ -557,11 +555,14 @@ describe("captureReproduction", () => {
       throw new Refused("after it was sent");
     };
     await up.run("registerCustomer", { customerId: PERSON, email: EMAIL });
-    expect((await up.captured()).outcome).toEqual({
+    const after = await up.captured();
+    expect(after.outcome).toEqual({
       status: "ports",
       ports: ["customer.mailer.send"],
       when: "resolve",
     });
+    expect(after.reproduction.ports).toBe("resolve");
+    await expect(retried(after)).rejects.toThrow("after it was sent");
   });
 
   it("says a failure depends on a port's answer when the handler hides what it did", async () => {
@@ -605,6 +606,39 @@ describe("captureReproduction", () => {
       ports: ["customer.mailer.quote.price"],
       when: null,
     });
+  });
+
+  it("repeats in the test what it saw, whatever the handler reads of a port", async () => {
+    const { run, captured } = await production({
+      config: { live: true },
+      "send.now": async () => undefined,
+    });
+    onRegistered = async ({ mailer }) => {
+      if (mailer.config.live) await mailer["send.now"]("x");
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    const failure = await captured();
+
+    expect(failure.outcome).toMatchObject({ status: "ports", when: "resolve" });
+    await expect(retried(failure)).rejects.toThrow("stop");
+  });
+
+  it("does not say a port that fails is enough when the handler looks at how it did", async () => {
+    const { run, captured } = await production({
+      send: async () => {
+        throw new Error("mailbox full");
+      },
+    });
+    onRegistered = async ({ mailer }) => {
+      await mailer.send("x").catch((error: Error) => {
+        if (error.message === "mailbox full") throw error;
+      });
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    expect((await captured()).outcome).toMatchObject({ status: "ports", when: null });
   });
 
   it("says a port the handler read is needed, though it called nothing of it", async () => {
@@ -687,6 +721,9 @@ describe("captureReproduction", () => {
     const { outcome, reproduction } = await capturing;
     expect(reproduction.letter.errorCode).toBe("HANDLER_TIMEOUT");
     expect(outcome.status).toBe(status);
+    // In real time, as the test runner waits for it.
+    vi.useRealTimers();
+    await expect(retried(await capturing)).rejects.toMatchObject({ code: "HANDLER_TIMEOUT" });
   });
 
   it("replaces the id of a person the store knows wherever it is, though nothing captured names them", async () => {

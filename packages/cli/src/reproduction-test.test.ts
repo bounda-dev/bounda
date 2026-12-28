@@ -23,6 +23,7 @@ const captured = (
       firstFailedAt: "2026-01-01T00:00:00.000Z",
       lastFailedAt: "2026-01-01T00:00:00.000Z",
     },
+    ports: "resolve",
     events: [],
   },
   outcome,
@@ -36,43 +37,35 @@ const sourceOf = (failure: CapturedFailure): string =>
     reproductionPath: "./a.json",
   });
 
-// What the test gives as `ports`, evaluated: the types go, and `answer` is the one given.
-const portsOf = (source: string, answer: () => unknown): unknown => {
-  const literal = /^ {4}ports: (\{.*?^ {4}\}),$/ms.exec(source)?.[1];
-  if (literal === undefined) throw new Error("the test gives no ports");
-  return new Function("answer", `return ${literal.replaceAll(" as never", "")};`)(answer);
-};
-
 describe("reproductionTest", () => {
-  it("gives each port what the handler used of it, a function with members of its own included", () => {
-    const answer = (): string => "answered";
+  it("leaves a place for what each port answered, by the aggregate that has it", () => {
     const source = sourceOf(
       captured({
         status: "ports",
-        ports: ["order.mailer", "order.mailer.batch.send", "order.my-port.do", "stock.finder"],
-        when: "resolve",
+        ports: ["order.mailer.batch.send", "order.notifier", "stock.finder.find"],
+        when: null,
       }),
     );
-    const ports = portsOf(source, answer) as {
-      readonly order: Readonly<Record<string, unknown>>;
-      readonly stock: unknown;
-    };
-    expect(ports).toEqual({
-      order: { mailer: expect.any(Function), "my-port": { do: answer } },
-      stock: { finder: answer },
-    });
-    expect({ ...(ports.order.mailer as object) }).toEqual({ batch: { send: answer } });
-    expect(source).toContain("const answer = async () => undefined;");
+    expect(source).toContain(
+      [
+        "    ports: {",
+        "      order: {",
+        "        // mailer: { batch.send }",
+        "        // notifier",
+        "      },",
+        "      stock: {",
+        "        // finder: { find }",
+        "      },",
+        "    },",
+      ].join("\n"),
+    );
   });
 
-  it("has the ports fail with an error of the class the handler failed with", () => {
-    const source = sourceOf(
-      captured(
-        { status: "ports", ports: ["order.mailer"], when: "reject" },
-        { errorName: 'Smtp"Error' },
-      ),
-    );
-    expect(source).toContain('{ name: "Smtp\\"Error" }');
+  it("gives no port when those of the capture are enough", () => {
+    for (const when of ["resolve", "reject"] as const) {
+      const source = sourceOf(captured({ status: "ports", ports: ["order.mailer"], when }));
+      expect(source).toContain("createTestApp({ registry, reproduction });");
+    }
   });
 
   it("keeps in one comment line whatever name the error was thrown with", () => {
@@ -97,19 +90,6 @@ describe("reproductionTest", () => {
     expect(
       titled({ kind: "scheduled", handler: "SendReminder", eventType: "SendReminder" }),
     ).toContain('it("SendReminder runs when it is due", async');
-  });
-
-  it("gives the ports the handler only reads, and says so", () => {
-    for (const outcome of [
-      { status: "unconfirmed", ports: ["order.mailer"] },
-      { status: "differs", error: null, ports: ["order.mailer"] },
-    ] as const) {
-      const source = sourceOf(captured(outcome));
-      expect(source).toContain(
-        "// The handler reads these ports and calls nothing of them: order.mailer.\n",
-      );
-      expect(source).toContain("mailer: answer as never,");
-    }
   });
 });
 

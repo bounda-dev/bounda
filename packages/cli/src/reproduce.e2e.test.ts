@@ -220,7 +220,7 @@ describe("bounda reproduce", () => {
         "charge": "wrote /tests/charge.spec.ts
       and its history, /tests/charge.json
       The handler failed with ValidationError (VALIDATION_FAILED) for what these ports answered, which is not stored: order.gateway.intents.create.
-      Write their answers in the test.
+      Write what they answered in the test.
       ",
         "confirm": "wrote /tests/confirm.ts
       and its history, /tests/confirm.json
@@ -272,7 +272,7 @@ describe("bounda reproduce", () => {
       "order.spotOnOrderPlaced handles OrderPlaced": { status: "passed" },
       "order.confirmOnOrderPlaced handles OrderPlaced": {
         status: "failed",
-        message: expect.stringContaining("RangeError: The port failed"),
+        message: expect.stringContaining("RangeError: The port failed, as this double of it does"),
       },
       "order.chargeOnOrderPlaced handles OrderPlaced": { status: "failed" },
     });
@@ -282,21 +282,9 @@ describe("bounda reproduce", () => {
       import { registry } from "../.bounda/registry.ts";
       import reproduction from "./confirm.json" with { type: "json" };
 
-      const answer = async () => {
-        throw Object.assign(new Error("The port failed"), { name: "RangeError" });
-      };
-
       // It fails as the handler did, RangeError, when these ports fail with it: order.notifier.
       it("order.confirmOnOrderPlaced handles OrderPlaced", async () => {
-        const { app } = await createTestApp({
-          registry,
-          reproduction,
-          ports: {
-            order: {
-              notifier: answer as never,
-            },
-          },
-        });
+        const { app } = await createTestApp({ registry, reproduction });
         try {
           await app.deadLetters.retry(reproduction.letter.id);
         } finally {
@@ -311,21 +299,15 @@ describe("bounda reproduce", () => {
       import { registry } from "../.bounda/registry.ts";
       import reproduction from "./charge.json" with { type: "json" };
 
-      const answer = async () => undefined;
-
       // The handler failed with ValidationError (VALIDATION_FAILED) for what these ports answered, which is not stored: order.gateway.intents.create.
-      // Write their answers in the test.
+      // Write what they answered in the test.
       it("order.chargeOnOrderPlaced handles OrderPlaced", async () => {
         const { app } = await createTestApp({
           registry,
           reproduction,
           ports: {
             order: {
-              gateway: {
-                intents: {
-                  create: answer,
-                },
-              } as never,
+              // gateway: { intents.create }
             },
           },
         });

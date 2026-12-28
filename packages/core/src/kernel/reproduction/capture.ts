@@ -72,7 +72,7 @@ export interface ReproductionCapture {
    * time of the failure, or it was taken already.
    */
   add(stream: StreamIdentity): Promise<boolean>;
-  reproduction(): CapturedReproduction;
+  reproduction(ports: Reproduction["ports"]): CapturedReproduction;
   /**
    * An error's message as the replay would word it: in each way, the likeliest first, where a short
    * value it quotes may be a word of its own.
@@ -334,7 +334,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
   };
   const payload = await command();
 
-  const reproduction = (): CapturedReproduction => {
+  const reproduction = (ports: Reproduction["ports"]): CapturedReproduction => {
     const inOrder = picked.toSorted((a, b) => a.event.position - b.event.position);
     const seeds = new Map(inOrder.map(({ event }, index) => [event.id, `seed-${index + 1}`]));
     const id = (stored: string): string => seeds.get(stored) ?? standIns.text(stored);
@@ -400,6 +400,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
         schemaVersion: letter.schemaVersion,
         scheduledAt: letter.scheduledAt,
       },
+      ports,
       events,
     };
     return {

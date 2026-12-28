@@ -2,9 +2,14 @@ import { systemClock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppTestPorts } from "../../register/index.ts";
 import { watchedDouble } from "../ports/watched-double.ts";
+import type { Reproduction } from "./format.ts";
 
 export interface PortDoubles {
   readonly ports: AppTestPorts;
+  /**
+   * Whether `error` is what a double rejected with, handed on as it was.
+   */
+  threw(error: unknown): boolean;
   /**
    * What the handlers called, `payment.gateway.refund`, and each port they read and called nothing
    * of, `order.notifier`, which a test has to give all the same.
@@ -20,10 +25,7 @@ export interface PortDoubles {
 export interface CreatePortDoublesFunction {
   (args: {
     readonly registry: Pick<Registry, "aggregates" | "readModels">;
-    /**
-     * What each call returns.
-     */
-    readonly answer: () => Promise<unknown>;
+    readonly reproduction: Pick<Reproduction, "letter" | "ports">;
   }): PortDoubles;
 }
 
@@ -31,6 +33,9 @@ export interface CreatePortDoublesFunction {
 const CALLS_ANSWERED = 100_000;
 // Timers run in between, and with them the limit of the replay, which promises alone would starve.
 const CALLS_BETWEEN_TIMERS = 100;
+
+// The letter's own message is left out of a reproduction, since it may quote a person.
+const FAILED = "The port failed, as this double of it does";
 
 const ignored = (): void => undefined;
 
@@ -49,11 +54,22 @@ const unwatched = (answer: Promise<unknown>): Promise<unknown> => {
 /**
  * A double of every port of the registry, so no replay reaches a provider.
  */
-export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer }) => {
+export const createPortDoubles: CreatePortDoublesFunction = ({
+  registry,
+  reproduction: { letter, ports: does },
+}) => {
   const read = new Set<string>();
   const called = new Set<string>();
   let calls = 0;
   let isClosed = false;
+  const thrown = new WeakSet<object>();
+
+  const answer = async (): Promise<unknown> => {
+    if (does === "resolve") return undefined;
+    const error = Object.assign(new Error(FAILED), { name: letter.errorName });
+    thrown.add(error);
+    throw error;
+  };
 
   const answered = (): Promise<unknown> => {
     calls += 1;
@@ -98,6 +114,7 @@ export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer 
     close: () => {
       isClosed = true;
     },
+    threw: (error) => typeof error === "object" && error !== null && thrown.has(error),
     wasCalled: () => called.size > 0,
     used: () => [
       ...called,

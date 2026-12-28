@@ -23,18 +23,20 @@ import type { Reproduction } from "./format.ts";
 import { type Replayed, replay } from "./replay.ts";
 
 /**
- * How the failure of a reproduction compares with the one it was captured from:
+ * How the failure of a reproduction compares with the one it was captured from. It is what the test
+ * does, where each port left out has the same double as here.
  *
  * - `repeats`: the retry fails with the same error, class, code and message.
  * - `unconfirmed`: it fails with an error of the same class and code, but the letter's message can no
  *   longer be read, so it may be another failure: one of the values that are now `null` for the same
- *   reason. `ports` are those it read and never called, which the test has to give all the same.
+ *   reason. `ports` are those it read and never called, whose plain values a double does not have.
  * - `ports`: the handler used the ports in `ports`, and Bounda does not store what they did. `when`
  *   says what of them makes it fail the same: `resolve`, with a promise of nothing, or `reject`, with
- *   the error the letter keeps; `null` when neither is known to, so it depends on an answer only you
- *   can write, or on one that never came.
- * - `differs`: it calls no port, though it may read those in `ports`, and fails with `error` instead, or goes through when that is `null`. It may depend on
- *   the exact value of a field in `personal`, or on what no event holds.
+ *   an error of the class the letter keeps; `null` when neither is known to, so it depends on an
+ *   answer only you can write, or on one that never came.
+ * - `differs`: it calls no port, though it may read those in `ports`, and fails with `error` instead,
+ *   or goes through when that is `null`. It may depend on the exact value of a field in `personal`,
+ *   or on what no event holds.
  */
 export type ReproductionOutcome =
   | { readonly status: "repeats" }
@@ -177,11 +179,11 @@ export const reproduce: ReproduceFunction = async ({
     message: text?.errorMessage ?? null,
   };
 
-  const replayed = async (answer: () => Promise<unknown>): Promise<Replayed> => {
+  const replayed = async (ports: Reproduction["ports"]): Promise<Replayed> => {
     const asked = new Set<string>();
     for (;;) {
-      const { reproduction } = capture.reproduction();
-      const result = await replay({ registry, env, tenant, reproduction, answer });
+      const { reproduction } = capture.reproduction(ports);
+      const result = await replay({ registry, env, tenant, reproduction });
       let added = false;
       for (const stream of result.read) {
         const key = JSON.stringify(stream);
@@ -193,14 +195,8 @@ export const reproduce: ReproduceFunction = async ({
     }
   };
 
-  // As its port threw it.
-  const thrown = (): Error =>
-    Object.assign(new Error(failed.message === null ? "" : capture.messages(failed.message)[0]), {
-      name: failed.errorName,
-    });
-
   const outcomeOf = async (): Promise<ReproductionOutcome> => {
-    const { ports, called, ...answered } = await replayed(async () => undefined);
+    const { ports, called, ...answered } = await replayed("resolve");
     const likeness = likenessOf(failed, answered, capture);
     if (likeness === "same") {
       return ports.length === 0
@@ -218,15 +214,14 @@ export const reproduce: ReproduceFunction = async ({
     }
     // An error of Bounda's own is no provider's: it came of what the port answered.
     if (failed.errorCode !== undefined) return { status: "ports", ports, when: null };
-    const rejected = await replayed(async () => {
-      throw thrown();
-    });
+    const rejected = await replayed("reject");
     return {
       status: "ports",
       ports: [...new Set([...ports, ...rejected.ports])],
-      when: likenessOf(failed, rejected, capture) === "same" ? "reject" : null,
+      when: rejected.failure?.isOfPort === true ? "reject" : null,
     };
   };
   const outcome = await outcomeOf();
-  return { ...capture.reproduction(), outcome };
+  const isRejected = outcome.status === "ports" && outcome.when === "reject";
+  return { ...capture.reproduction(isRejected ? "reject" : "resolve"), outcome };
 };

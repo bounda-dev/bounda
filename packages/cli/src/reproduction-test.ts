@@ -26,8 +26,6 @@ const labelOf = ({ errorName, errorCode }: Identity): string =>
 
 const listed = (names: readonly string[]): string => names.join(", ");
 
-const GIVEN_ANYWAY = "The handler reads these ports and calls nothing of them";
-
 /**
  * How the failure repeats on what was captured, and what is left to whoever runs the test.
  */
@@ -52,7 +50,7 @@ export const formatOutcome: FormatOutcomeFunction = ({ outcome, personal, reprod
       }
       return [
         `The handler failed with ${label} for what these ports answered, which is not stored: ${ports}.`,
-        "Write their answers in the test.",
+        "Write what they answered in the test.",
       ];
     }
     case "differs":
@@ -60,6 +58,11 @@ export const formatOutcome: FormatOutcomeFunction = ({ outcome, personal, reprod
         outcome.error === null
           ? `It does not fail: the handler failed with ${label}, and goes through on what was captured.`
           : `It fails with ${labelOf(outcome.error)}, and the handler failed with ${label}.`,
+        ...(outcome.ports.length === 0
+          ? []
+          : [
+              `It may depend on a value of these ports, which no double has: ${listed(outcome.ports)}.`,
+            ]),
         ...(personal.length === 0
           ? ["It may depend on something no event holds."]
           : [
@@ -69,53 +72,23 @@ export const formatOutcome: FormatOutcomeFunction = ({ outcome, personal, reprod
   }
 };
 
-interface Double {
-  isCalled: boolean;
-  readonly members: Map<string, Double>;
-}
-
-const createDouble = (): Double => ({ isCalled: false, members: new Map() });
-
-// `payment.gateway.refund`: the ports by owner, then by name, then what the handler used of each.
-const doublesOf = (ports: readonly string[]): Double => {
-  const all = createDouble();
+// Where to write what the ports answered: the others keep the doubles the failure was captured with.
+const answersSource = (ports: readonly string[]): string => {
+  const byOwner = new Map<string, string[]>();
   for (const port of ports) {
-    let at = all;
-    for (const key of port.split(".")) {
-      const next = at.members.get(key) ?? createDouble();
-      at.members.set(key, next);
-      at = next;
-    }
-    at.isCalled = true;
+    // An owner and a port are names of files, so neither has a dot; what is called of one may.
+    const [owner = "", name = "", ...called] = port.split(".");
+    const rows = byOwner.get(owner) ?? [];
+    rows.push(called.length === 0 ? `// ${name}` : `// ${name}: { ${called.join(".")} }`);
+    byOwner.set(owner, rows);
   }
-  return all;
+  const owners = [...byOwner].flatMap(([owner, rows]) => [
+    `      ${owner}: {`,
+    ...rows.map((row) => `        ${row}`),
+    "      },",
+  ]);
+  return ["    ports: {", ...owners, "    },"].join("\n");
 };
-
-const INDENT = "  ";
-const keyOf = (name: string): string =>
-  /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name) ? name : JSON.stringify(name);
-
-const objectOf = (
-  { members }: Double,
-  depth: number,
-  sourceOf: (member: Double, depth: number) => string,
-): string => {
-  const inside = INDENT.repeat(depth + 1);
-  const rows = [...members].map(
-    ([name, member]) => `${inside}${keyOf(name)}: ${sourceOf(member, depth + 1)},\n`,
-  );
-  return `{\n${rows.join("")}${INDENT.repeat(depth)}}`;
-};
-
-const doubleSource = (double: Double, depth: number): string => {
-  if (double.members.size === 0) return "answer";
-  const object = objectOf(double, depth, doubleSource);
-  return double.isCalled ? `Object.assign(async () => answer(), ${object})` : object;
-};
-
-// Only what the handler used of each port is given, so its type is not the port's.
-const portSource = (double: Double, depth: number): string =>
-  `${doubleSource(double, depth)} as never`;
 
 // A scheduled command is its own handler, and what a deadline delivers is no event of the app.
 const titleOf = ({
@@ -127,15 +100,6 @@ const titleOf = ({
   return `${handler} handles ${eventType === "bounda.ProcessDeadline" ? "its deadline" : eventType}`;
 };
 
-const answerSource = ({ letter }: CapturedFailure["reproduction"], isRejected: boolean): string =>
-  isRejected
-    ? [
-        "const answer = async () => {",
-        `  throw Object.assign(new Error("The port failed"), { name: ${JSON.stringify(letter.errorName)} });`,
-        "};",
-      ].join("\n")
-    : "const answer = async () => undefined;";
-
 /**
  * The test that repeats a captured failure, in Vitest.
  */
@@ -145,32 +109,24 @@ export const reproductionTest: ReproductionTestFunction = ({
   reproductionPath,
 }) => {
   const { reproduction, outcome } = captured;
-  const ports = "ports" in outcome ? outcome.ports : [];
-  const notes = [
-    ...formatOutcome(captured),
-    ...(ports.length > 0 && outcome.status !== "ports"
-      ? [`${GIVEN_ANYWAY}: ${listed(ports)}.`]
-      : []),
-  ];
-  const isRejected = outcome.status === "ports" && outcome.when === "reject";
+  const isUnanswered = outcome.status === "ports" && outcome.when === null;
   return [
     'import { createTestApp } from "@bounda-dev/core/testing";',
     'import { it } from "vitest";',
     `import { registry } from ${JSON.stringify(registryPath)};`,
     `import reproduction from ${JSON.stringify(reproductionPath)} with { type: "json" };`,
     "",
-    ...(ports.length === 0 ? [] : [answerSource(reproduction, isRejected), ""]),
-    ...notes.map((note) => `// ${note}`),
+    ...formatOutcome(captured).map((note) => `// ${note}`),
     `it(${JSON.stringify(titleOf(reproduction.letter))}, async () => {`,
-    ports.length === 0
-      ? "  const { app } = await createTestApp({ registry, reproduction });"
-      : [
+    isUnanswered
+      ? [
           "  const { app } = await createTestApp({",
           "    registry,",
           "    reproduction,",
-          `    ports: ${objectOf(doublesOf(ports), 2, (owner, depth) => objectOf(owner, depth, portSource))},`,
+          answersSource(outcome.ports),
           "  });",
-        ].join("\n"),
+        ].join("\n")
+      : "  const { app } = await createTestApp({ registry, reproduction });",
     "  try {",
     "    await app.deadLetters.retry(reproduction.letter.id);",
     "  } finally {",
