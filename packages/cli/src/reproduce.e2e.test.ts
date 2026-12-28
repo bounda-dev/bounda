@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createApp, type DeadLetter, silentLogger } from "@bounda-dev/core";
@@ -12,10 +10,6 @@ import { EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
 const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "../..");
 const run = promisify(execFile);
-// With `/` on Windows too, as TypeScript reads a path.
-const installed = (path: string): readonly [string] => [
-  realpathSync(join(packageRoot, "node_modules", path)).replaceAll("\\", "/"),
-];
 
 // A shop whose order meets, at once, one failure of each kind the command tells apart.
 const FILES = {
@@ -113,14 +107,6 @@ export const handler = async ({ event, gateway }: Policy.HandlerArgs) => {
       exactOptionalPropertyTypes: true,
       types: [],
       skipLibCheck: true,
-      // On Windows TypeScript did not find a package through the junction they are behind.
-      paths: {
-        "@bounda-dev/core": installed("@bounda-dev/core/dist/index.d.ts"),
-        "@bounda-dev/core/*": installed("@bounda-dev/core/dist").map(
-          (dist) => `${dist}/*/index.d.ts`,
-        ),
-        vitest: installed("vitest/dist/index.d.ts"),
-      },
     },
     include: ["app", "tests", ".bounda/**/*", "bounda.*.ts"],
   }),
@@ -199,12 +185,14 @@ describe("bounda reproduce", () => {
   };
 
   beforeAll(async () => {
-    root = await mkdtemp(join(tmpdir(), "bounda-reproduce-"));
+    // Inside this package, whose dependencies it finds: on Windows neither TypeScript nor Vite found
+    // them through a junction from the temporary directory.
+    await mkdir(join(packageRoot, ".vitest"), { recursive: true });
+    root = await mkdtemp(join(packageRoot, ".vitest/reproduce-"));
     for (const [path, content] of Object.entries(FILES)) {
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), content);
     }
-    await symlink(join(packageRoot, "node_modules"), join(root, "node_modules"), "junction");
     expect(await cli("generate")).toMatchObject({ code: EXIT_OK });
     const project = await loadProject({ root, logger: silentLogger });
     const app = await createApp({ ...project, logger: silentLogger });
