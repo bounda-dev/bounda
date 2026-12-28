@@ -32,7 +32,7 @@ catalog:
   devalue: 6.0.4
   fast-check: 4.11.1
   github-slugger: 2.0.0
-  isbot: 5.2.7
+  isbot: 5.2.8
   lefthook: 2.3.3
   pkg-pr-new: 0.0.96
   postgres: 3.4.11
