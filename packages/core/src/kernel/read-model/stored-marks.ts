@@ -86,6 +86,9 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
     sameValueText(stored[field]) === sameValueText(row[field]);
 
   const byValue = new Map<string, Marks>();
+  // What was found by value under a key and copied from someone, by both. Without a key it is what
+  // the driver wrote over a copy, and the source is of what was there.
+  const copies = new Set<string>();
   const shown = (row: Row, { field }: StoredPersonalField): string =>
     sameValueText([field, row[person], row[field]]);
   const lookUp = async (field: StoredPersonalField, where: Where<Row>): Promise<void> => {
@@ -98,6 +101,7 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
       });
       for (const stored of page) {
         const marks = { key: stored[field.keyField], from: stored[field.fromField] };
+        if (isThere(marks.key)) copies.add(sameValueText([shown(stored, field), marks.from]));
         const known = byValue.get(shown(stored, field));
         byValue.set(shown(stored, field), known === undefined ? marks : together(known, marks));
       }
@@ -140,11 +144,13 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
   return rows.map((row) => {
     const marks = clear.flatMap((field) => {
       const found = isUnmarked(row, field) ? marksOf(row, field) : undefined;
+      const answered = row[field.fromField];
+      const isCopy = isThere(answered) && copies.has(sameValueText([shown(row, field), answered]));
       return found === undefined
         ? []
         : [
             [field.keyField, row[field.keyField] ?? found.key ?? null],
-            [field.fromField, row[field.fromField] ?? found.from ?? null],
+            [field.fromField, (isCopy ? answered : found.from) ?? null],
           ];
     });
     return marks.length === 0 ? row : { ...row, ...Object.fromEntries(marks) };

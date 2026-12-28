@@ -133,10 +133,17 @@ describe("withStoredMarks", () => {
     ]);
   });
 
-  it("keeps the source a statement answered", async () => {
-    const row = { customerId: "bo", city: "Quito", city__from: 'c-1 "cy"' };
-    const { marked } = await setUp();
-    expect(await marked([row])).toEqual([{ ...row, city__key: "bo-key" }]);
+  it("keeps the source a statement answered, but for one the driver wrote over since", async () => {
+    const copy = { customerId: "bo", city: "Lima", city__from: 'a-1 "ana"' };
+    const over = { customerId: "bo", city: "Quito", city__from: 'c-1 "cy"' };
+    const { marked } = await setUp([
+      { id: "4", customerId: "bo", city: "Lima", city__key: "bo-key" },
+      { id: "5", ...over },
+    ]);
+    expect(await marked([copy, over])).toEqual([
+      { ...copy, city__key: "bo-key" },
+      { ...over, ...own("bo-key") },
+    ]);
   });
 
   it("finds a date and JSON the driver wrote in another form, and passes over a date that is none", async () => {
