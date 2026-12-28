@@ -1,7 +1,8 @@
 import { ValidationError } from "../../contracts/errors.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { isSealed, type PersonalKey, seal } from "./crypto.ts";
+import { isSealed, type PersonalKey } from "./crypto.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { type CopySource, sealCopy } from "./sealed-copy.ts";
 import type { FieldPlaces } from "./sealed-place.ts";
 
 export interface LifecycleStateOfFunction {
@@ -78,6 +79,8 @@ export interface SealedUnder {
   readonly category: string;
   // As `seal` takes it, for a value sealed before.
   readonly sealedIn?: readonly string[] | undefined;
+  // The other categories the value was copied from, which it goes with too.
+  readonly sources?: readonly CopySource[] | undefined;
 }
 
 export interface SealStateArgs {
@@ -112,7 +115,9 @@ export const sealState: SealStateFunction = async ({ marks, state, places, perso
     if (!holdsValue(value) || isSealed(value)) continue;
     const under = await key(person, fieldCategory(marks, field), field);
     sealed[field] =
-      under === null ? null : await seal({ ...under, place: places(field).place, person, value });
+      under === null
+        ? null
+        : await sealCopy({ ...under, place: places(field).place, person, value });
   }
   return sealed;
 };

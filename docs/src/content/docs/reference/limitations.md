@@ -256,6 +256,10 @@ runtime tells both by the text, so it does not follow:
 - **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
   from somewhere other than its `table`, wrote it from nowhere the runtime saw.
 
+The state of a [process](/personal-data/marking/#in-a-processs-state) follows what a step copies from
+another category of the person it names, with the same limits, and never what it copies of someone else:
+that is the state's person's alone.
+
 It also takes for a copy what only reads the same: a projection that reads Ana's row, whose city is
 `Lima`, and writes in Bob's a text of its own that says `Lima` binds that text to Ana too, unless Bob's
 row or his field of the event says it as well.
@@ -429,9 +433,8 @@ a field of either gives it again.
 
 And it covers less than it might in two others. One is a copy in another category: a projection or a
 process that reads a kept value and writes it in a field of another category, at an event that gives the
-same text, writes what the event gives: for a projection, in a field marked personal; for a process, in
-any. Nothing tells which of the two it wrote, and leaving it out could lose what the person has just
-given.
+same text in a field marked personal, writes what the event gives. Nothing tells which of the two it
+wrote, and leaving it out could lose what the person has just given.
 
 The other is a command. One that a policy, a process or the app dispatches on a
 [basis](/personal-data/restricting/#processing-restricted-data-anyway) may record again a value a

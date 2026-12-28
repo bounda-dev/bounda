@@ -257,7 +257,11 @@ export const expectedOf = ({ db, handed }: State, into: readonly Defect[] = []):
     held: new Set([
       ...texts(opened.filter(({ under }) => under !== "clear")),
       ...db.followed
-        .filter(({ under }) => db.keys.some(({ id }) => id === under))
+        .filter(({ under, from }) =>
+          [under, ...(from === null ? [] : [from])].every((key) =>
+            db.keys.some(({ id }) => id === key),
+          ),
+        )
         .map(({ text }) => text),
     ]),
     handed,

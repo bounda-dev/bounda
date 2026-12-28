@@ -13,6 +13,7 @@ import {
   carryOpening,
   type EnvelopedField,
   envelopesIn,
+  retainedHidden,
   withPersonalData,
 } from "../personal-data/event-store.ts";
 import type { PersonalMarks } from "../personal-data/marks.ts";
@@ -137,7 +138,7 @@ const setUp = async () => {
         keys,
         eventStore,
         inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
-        onKept: (one) => told.push(one),
+        onHeld: (one) => told.push(one),
       })("ana", category, field);
       if (under === null) return null;
       const { fingerprint } = under.key;
@@ -157,7 +158,7 @@ const setUp = async () => {
         keys,
         eventStore,
         inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
-        onKept: () => undefined,
+        onHeld: () => undefined,
       })("ana", "contact", field);
       return under?.sealedIn ?? [];
     },
@@ -232,7 +233,7 @@ describe("stateKeys", () => {
     const carrier = await world.read(await world.hold({ first: "T-1" }, NOTHING));
     for (const on of [NOTHING, { carrier: null, event }, { carrier, event: null }]) {
       expect(await sealedUnder(on, "first", "T-1")).toBe("invoices in force");
-      expect(await sealedUnder(on, "mail", "T-1", "contact")).toBe("contact in force");
+      expect(await sealedUnder(on, "mail", "T-2", "contact")).toBe("contact in force");
     }
     expect(told).toEqual([]);
   });
@@ -366,6 +367,81 @@ describe("stateKeys", () => {
     const world = await keptState();
     const on = { carrier: world.carrier, event: await given(world, { taxId: "Spain" }) };
     expect(await world.sealedUnder(on, "first", "Spain", "contact")).toBe("contact in force");
+  });
+
+  describe("of a value copied from another category", () => {
+    const stateOf = async (world: World, id: string) =>
+      ((await world.read(id)).payload as { readonly state: unknown }).state;
+
+    // The state holds in `invoices` the address the event gives in `contact`.
+    const copiedState = async () => {
+      const world = await setUp();
+      const event = await given(world, { mail: "a@x" });
+      const held = await world.hold({ first: "a@x" }, { carrier: null, event });
+      return { ...world, held, event };
+    };
+
+    it("is read by nobody once either category is forgotten", async () => {
+      for (const forgot of ["contact", "invoices"]) {
+        const world = await copiedState();
+        expect(await stateOf(world, world.held)).toEqual({ first: "a@x" });
+        await world.forget({ forgot: [forgot] });
+        expect(await stateOf(world, world.held)).toEqual({ first: null });
+      }
+    });
+
+    it("is still of both once a later step leaves it, copies it on or makes a text of it", async () => {
+      for (const state of [{ first: "a@x" }, { last: "a@x" }, { last: "To a@x" }]) {
+        const world = await copiedState();
+        const carrier = await world.read(world.held);
+        const event = await given(world, { taxId: "T-1" });
+        const later = await world.hold(state, { carrier, event });
+        await world.forget({ forgot: ["contact"] });
+        expect(Object.values((await stateOf(world, later)) as object)).toEqual([null]);
+      }
+    });
+
+    it("is of the field's alone once the person gives it there", async () => {
+      const world = await copiedState();
+      const carrier = await world.read(world.held);
+      const event = await given(world, { taxId: "a@x" });
+      const later = await world.hold({ first: "a@x" }, { carrier, event });
+      await world.forget({ forgot: ["contact"] });
+      expect(await stateOf(world, later)).toEqual({ first: "a@x" });
+    });
+
+    it("is kept once either category is, and ends with the first", async () => {
+      for (const kept of ["contact", "invoices"]) {
+        const world = await copiedState();
+        await world.forget({ kept: [kept] });
+        const carrier = await world.read(world.held);
+        expect(retainedHidden(carrier)?.payload).toEqual({ state: { first: null } });
+        const later = await world.hold({ first: "a@x" }, { carrier, event: null });
+        const read = await world.read(later);
+        expect(read.payload).toEqual({ state: { first: "a@x" } });
+        expect(retainedHidden(read)?.payload).toEqual({ state: { first: null } });
+        const [other] = ["contact", "invoices"].filter((one) => one !== kept);
+        await world.forget({ forgot: [other as string] });
+        expect(await stateOf(world, later)).toEqual({ first: null });
+      }
+    });
+
+    it("has the append refused once the category it comes from is forgotten meanwhile", async () => {
+      const world = await copiedState();
+      await world.forget({ kept: ["contact"] });
+      const carrier = await world.read(world.held);
+      world.endRetentionBeforeNextWrite();
+      await expect(world.hold({ first: "a@x" }, { carrier, event: null })).rejects.toThrow(
+        ForgottenSinceLoadError,
+      );
+    });
+
+    it("says nothing of a value of someone else", async () => {
+      const world = await setUp();
+      const event = await given(world, { mail: "b@x" }, "bo");
+      const held = await world.hold({ first: "b@x" }, { carrier: null, event });
+      expect(await stateOf(world, held)).toEqual({ first: "b@x" });
+    });
   });
 
   // Sealed under a key gone or replaced meanwhile, as by a reseal that went past the stream, it
