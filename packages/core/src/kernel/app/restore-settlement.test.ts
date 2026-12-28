@@ -356,6 +356,38 @@ describe("createRestoreSettlement, declaring", () => {
     expect(resolved).toBe(true);
   });
 
+  it("finishes the restore itself when another call queued before it started the jobs over", async () => {
+    let failing = 1;
+    const { settlement, restarts, steps } = setUp({
+      ledger: false,
+      told: false,
+      presuming: async () => {
+        if (failing-- > 0) throw new Error("the database is down");
+      },
+    });
+    settlement.found({ first: true });
+    const [looked, declared] = await Promise.allSettled([settlement.look(), settlement.declare()]);
+    expect([looked.status, declared.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+    expect(restarts).toHaveLength(1);
+    expect(steps.filter((step) => step === "presumed")).toHaveLength(1);
+  });
+
+  it("starts the jobs over for another restore found while it waited", async () => {
+    let meanwhile = (): void => undefined;
+    const { settlement, restarts } = setUp({
+      ledger: false,
+      told: false,
+      worker: async () => meanwhile(),
+    });
+    meanwhile = () => {
+      meanwhile = () => undefined;
+      settlement.found({ first: false });
+    };
+    await settlement.declare();
+    expect(restarts).toEqual([{ first: false, reconciled: false }]);
+    expect(settlement.outstanding()).toBeNull();
+  });
+
   it("does not have the ledger read again for a restore it told, with none waiting", async () => {
     const { settlement, restarts, tellRestore } = setUp();
     tellRestore();

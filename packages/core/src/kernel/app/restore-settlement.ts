@@ -294,11 +294,9 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
         // As one with any found before it: handled apart, it would start the jobs over twice. None is
         // left once a pass or another call took it, which may have failed after: waited for, then
         // finished.
-        if (outstanding !== null) await restartFound(outstanding);
-        else {
-          await restarted(null);
-          await finishFound();
-        }
+        do await restarted(outstanding);
+        while (outstanding !== null);
+        await finishFound();
         // Settled before it resolves, as no read is under way that the restore could have fed.
         if (ledger !== null) await settleRestore();
       }
