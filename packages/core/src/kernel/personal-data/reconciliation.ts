@@ -1206,7 +1206,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // Whether a run after a restore, on a frozen tenant, left the rows of the ledger's stores as the
   // copy brought them: the next reads the ledger from the start too.
   let rowsStale = false;
-  let staleLeft = false;
+  // How many writes of those rows a frozen tenant refused: runs may overlap, and each compares it.
+  let rowsRefused = 0;
   // How many restores it was told of: a run that began before the last one tells nothing of it.
   let restores = 0;
   // When the last run that read the ledger through ran, unless it left a redaction for being young
@@ -1795,14 +1796,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       await write();
     } catch (error) {
       if (!isFenceError(error)) throw error;
-      staleLeft = true;
+      rowsRefused += 1;
     }
   };
 
   const reconciled = async (now: Date): Promise<PassResult | ReconciliationFailed> => {
     const at = now.getTime();
     const told = restores;
-    staleLeft = false;
+    const refusedBefore = rowsRefused;
     let result: PassResult;
     // What says a restore waits, as this run read it: another found meanwhile moves it.
     let kept = 0;
@@ -1863,7 +1864,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
     }
     restoredSince = false;
-    rowsStale = staleLeft;
+    rowsStale = rowsRefused !== refusedBefore;
     settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
     dueAt = result.young;
     periodicAt = at + reconcileEveryMs;

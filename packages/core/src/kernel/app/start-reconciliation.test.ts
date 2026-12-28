@@ -111,6 +111,41 @@ describe("reconcileAtStart", () => {
     expect(error).toBeInstanceOf(ForgetLedgerUnreconciledError);
   });
 
+  it("runs a thaw's step again only for a restore it neither reconciled nor kept", async () => {
+    const thaw = async (found: boolean, kept: number) => {
+      const steps: (() => Promise<void>)[] = [];
+      let settled = 0;
+      await reconcileAtStart({
+        frozenAtStart: true,
+        thaw: {
+          defer: (step: () => Promise<void>) => steps.push(step),
+          deferNext: () => undefined,
+        },
+        restores: {
+          start: async () => (found ? { first: true } : null),
+          settled: async () => {
+            settled += 1;
+          },
+        },
+        restoring: {},
+        reconciliation: { reconcile: async () => ({ failed: new Error("the ledger is down") }) },
+        checkUnreadAgain: async () => undefined,
+        written: { checkpointStore: { get: async () => kept } },
+        readModelDatabases: { check: async () => true },
+        restarted: async () => true,
+        clock: createFixedClock(),
+      } as unknown as ReconcileAtStartArgs);
+      const failed = await steps[0]?.().then(
+        () => false,
+        () => true,
+      );
+      return { failed, settled };
+    };
+    expect(await thaw(false, 0)).toEqual({ failed: false, settled: 1 });
+    expect(await thaw(true, 5)).toEqual({ failed: false, settled: 1 });
+    expect(await thaw(true, 0)).toEqual({ failed: true, settled: 0 });
+  });
+
   it("catches up a read model's database that is not back before the start resolves", async () => {
     expect(await start(false)).toEqual([
       "restores",
