@@ -1540,7 +1540,7 @@ describe("what the reconciliation commits again", () => {
       await storage.checkpointStore.set(RESTORE_COVERED, covered);
       expect(await reconciliation.reconcile(NOW)).toBe(0);
       expect(reconciliation.undone()).toBe(undone);
-      expect(reconciliation.told().past).toBe(undone === 1 ? 4 : 0);
+      expect(reconciliation.past()).toBe(undone === 1 ? 4 : 0);
     }
   });
 
@@ -1796,22 +1796,26 @@ describe("what the reconciliation commits again", () => {
     const { reconciliation, storage } = await setUp({ entries });
     await threeEvents(storage);
     await storage.checkpointStore.set(RESTORE_GENERATION, 5);
-    expect(reconciliation.told().past).toBe(0);
+    expect(reconciliation.past()).toBe(0);
     await reconciliation.reconcile(NOW);
     expect(reconciliation.undone()).toBe(1);
     // c-2's stands at the generation past the database's, though at a position it holds.
-    expect(reconciliation.told()).toEqual({ past: 6, through: Date.parse(at(2)) });
+    expect(reconciliation.past()).toBe(6);
     reconciliation.declared(1);
-    expect(reconciliation.told()).toEqual({ past: 0, through: 0 });
+    expect(reconciliation.past()).toBe(0);
+    // Read again from the start, they tell it no more, though none is covered yet.
     await reconciliation.reconcile(NOW);
-    expect(reconciliation.told().past).toBe(6);
-    // Kept while a restore it told is not declared yet.
+    expect(reconciliation.undone()).toBe(0);
+    entries.push({
+      ...entry("c-4", "e-4", at(3)),
+      committed: false,
+      reached: { position: 1, generation: 7 },
+    });
     await reconciliation.reconcile(NOW);
-    expect(reconciliation.undone()).toBe(2);
-    reconciliation.declared(1);
-    expect(reconciliation.told().past).toBe(6);
+    expect(reconciliation.undone()).toBe(1);
+    expect(reconciliation.past()).toBe(7);
     await reconciliation.restored(false);
-    expect(reconciliation.told().past).toBe(0);
+    expect(reconciliation.past()).toBe(0);
   });
 
   it("counts nothing undone written by the time the latest restore was counted, nor what a drain applies of intentions", async () => {

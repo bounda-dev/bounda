@@ -178,10 +178,6 @@ export interface DeclareRestoreOptions {
    * mark reads lower.
    */
   readonly past?: number;
-  /**
-   * The latest time of what told it, which it covers though the clock that wrote it runs ahead.
-   */
-  readonly through?: number;
 }
 
 export interface CheckRestoreOptions {
@@ -401,8 +397,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // before it: what a look compares with the database starts after it. The instances' clocks agree
   // to within the time a restart takes. What this instance read takes it too: changed under it, it
   // tells another instance's count.
-  const cover = async (through = clock.now().getTime()): Promise<number> => {
-    await advance(RESTORE_COVERED, through);
+  const cover = async (): Promise<number> => {
+    await advance(RESTORE_COVERED, clock.now().getTime());
     const covered = await checkpoints.get(RESTORE_COVERED);
     seen &&= { ...seen, covered };
     return covered;
@@ -922,9 +918,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // One counted where it was made moved the generation past the mark; one the mark tells came
         // after, as a copy of a database that held it.
         const unclaimed = await checkpoints.get(RESTORE_UNCLAIMED);
-        if (unclaimed > 0 && unclaimed === stored.restores) await keepFound();
         foundAtStart = unclaimed === stored.restores ? unclaimed : 0;
         handling = foundAtStart > 0;
+        if (foundAtStart > 0) await keepFound();
 
         // A mark that cannot be read is compared on a later check.
         const restored =
@@ -982,12 +978,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       await shared(now, false);
     },
     declare: async (options = {}) => {
-      const { through = 0 } = options;
-      const declared = await turns.run(async () => {
-        const counted = await declare(options);
-        if (through > 0) await cover(through);
-        return counted;
-      });
+      const declared = await turns.run(() => declare(options));
       // One the ledger told was reconciled before it was declared.
       if (declared.counted && options.reconciled !== true) onFound?.(declared);
       return declared;

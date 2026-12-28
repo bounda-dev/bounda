@@ -43,7 +43,7 @@ const setUp = ({
     reconciliation: {
       behindRestore: () => behindRestore,
       undone: () => undone,
-      told: () => ({ past: 0, through: 0 }),
+      past: () => 0,
       declared: (count: number) => {
         undone -= count;
         behindRestore = true;

@@ -257,6 +257,44 @@ describe("a database restored while the app runs", () => {
     expect(await app.status()).toMatchObject({ restoresFound: 1, frozenTenant: { whole: true } });
   });
 
+  it("is reconciled by a freeze asked again as soon as one failed with the ledger, so the frozen tenant answers", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    let down = false;
+    const flaky = defineForgetLedger(async () => {
+      const inner = await memoryLedger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      const read = <Result>(run: () => Promise<Result>): Promise<Result> =>
+        down ? Promise.reject(new Error("ledger is down")) : run();
+      return {
+        ...inner,
+        read: (args) => read(() => inner.read(args)),
+        readLanded: (args) => read(() => inner.readLanded(args)),
+      };
+    });
+    const memoryLedger = memory();
+    const { app } = await start({
+      adapter,
+      runtime: { personalData: { forgetLedger: { store: flaky } } },
+    });
+    await register(app, "c-1");
+    await app.runUntilIdle();
+    const copy = copyOf(db);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    restore(db, copy);
+    down = true;
+    await expect(app.freezeTenant("default")).rejects.toThrow();
+    down = false;
+    await app.freezeTenant("default");
+    expect(await app.status()).toMatchObject({ restoresFound: 1, frozenTenant: { whole: true } });
+    // Neither refused as unreconciled: it is only frozen.
+    await expect(register(app, "c-2")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
+    const events: StoredEvent[] = [];
+    for await (const part of await app.exportTenant("default")) {
+      if (part.kind === "event") events.push(part.event as StoredEvent);
+    }
+    expect(events.map(({ type }) => type)).toContain("PersonalDataForgotten");
+  });
+
   it("moves the generation after a pass that wrote no event, as a key rewrapped, and not while idle", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
     const before = await start({ adapter });

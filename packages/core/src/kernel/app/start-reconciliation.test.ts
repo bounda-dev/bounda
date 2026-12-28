@@ -32,12 +32,24 @@ const startTold = async (
   first: unknown,
   declared: unknown,
   again?: unknown,
-): Promise<{ readonly projected: number; readonly failed: unknown }> => {
+  kept = 1,
+): Promise<{
+  readonly projected: number;
+  readonly settled: number;
+  readonly failed: unknown;
+}> => {
   const results = [first, again];
   let projected = 0;
+  let settled = 0;
+  let started = false;
   const failed = await reconcileAtStart({
     frozenAtStart: false,
-    restores: { start: async () => null, settled: async () => undefined },
+    restores: {
+      start: async () => null,
+      settled: async () => {
+        settled += 1;
+      },
+    },
     restoring: {
       declareUndone: async () => declared,
       learnt: () => 1,
@@ -48,7 +60,16 @@ const startTold = async (
       behindRestore: () => again !== undefined && results.length > 0,
     },
     checkUnreadAgain: async () => undefined,
-    written: { checkpointStore: { get: async () => 0 } },
+    // None waits as it starts; what is read once it failed is what it kept.
+    written: {
+      checkpointStore: {
+        get: async () => {
+          if (started) return kept;
+          started = true;
+          return 0;
+        },
+      },
+    },
     readModelDatabases: { check: async () => true },
     projected: async () => {
       projected += 1;
@@ -58,15 +79,15 @@ const startTold = async (
     () => null,
     (error: unknown) => error,
   );
-  return { projected, failed };
+  return { projected, settled, failed };
 };
 
 describe("reconcileAtStart", () => {
   it("projects whoever any of its reads of the ledger forgot again before it resolves", async () => {
-    expect(await startTold(0, 0)).toEqual({ projected: 0, failed: null });
-    expect(await startTold(1, 0)).toEqual({ projected: 1, failed: null });
-    expect(await startTold(0, 1)).toEqual({ projected: 1, failed: null });
-    expect(await startTold(0, 0, 1)).toEqual({ projected: 1, failed: null });
+    expect(await startTold(0, 0)).toEqual({ projected: 0, settled: 1, failed: null });
+    expect(await startTold(1, 0)).toEqual({ projected: 1, settled: 1, failed: null });
+    expect(await startTold(0, 1)).toEqual({ projected: 1, settled: 1, failed: null });
+    expect(await startTold(0, 0, 1)).toEqual({ projected: 1, settled: 1, failed: null });
   });
 
   it("fails when the ledger cannot be read again after a restore it told", async () => {
@@ -77,6 +98,12 @@ describe("reconcileAtStart", () => {
       expect(failed).toBeInstanceOf(ForgetLedgerUnreconciledError);
       expect(failed).toMatchObject({ cause });
     }
+  });
+
+  it("settles a restore whose ledger it could not read only once it is kept for the next start", async () => {
+    const failed = { failed: new Error("the ledger is down") };
+    expect((await startTold(failed, 0)).settled).toBe(1);
+    expect((await startTold(failed, 0, undefined, 0)).settled).toBe(0);
   });
 
   it("catches up a read model's database that is not back before the start resolves", async () => {

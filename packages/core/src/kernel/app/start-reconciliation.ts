@@ -85,8 +85,9 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
         return;
       }
       // A restore the start counted is taken as found: the next start, which learns of it from
-      // `FORGET_LEDGER_RESTORED` alone, reconciles it again without counting it twice.
-      await restores.settled();
+      // `FORGET_LEDGER_RESTORED` alone, reconciles it again without counting it twice. Not kept
+      // there, it is left for the next start to find.
+      if ((await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0) await restores.settled();
       // A store the configuration cannot open as it stands, which no retry opens.
       if (result.failed instanceof ConfigurationError) throw result.failed;
       throw new ForgetLedgerUnreconciledError(result.failed);

@@ -1058,10 +1058,9 @@ export interface ForgetLedgerReconciliation {
   // the database had gone further than it now stands, until `declared` takes them: a restore
   // nothing else found.
   undone(): number;
-  // The highest generation an entry `undone` counts was written at, and the latest time of one: the
-  // restore declared for them goes past both, though the mark reads lower or the clock that wrote
-  // it runs ahead, or they would tell it again.
-  told(): { readonly past: number; readonly through: number };
+  // The highest generation an entry `undone` counts was written at: the restore declared for them
+  // moves the generation past it, though the mark reads lower, or they would tell it again.
+  past(): number;
   // Takes `count` of what `undone` counted as declared.
   declared(count: number): void;
 }
@@ -1213,8 +1212,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // The highest generation of the entries that told what `undone` counts, which the restore
   // declared moves past.
   let past = 0;
-  // The latest time of those entries, as whoever wrote them read it.
-  let through = 0;
+  // The entries that told a restore with nothing of theirs to apply again. The ledger is read from
+  // the start after each restore, and one written by a clock that runs ahead reads as later than the
+  // restore it told: it tells it once.
+  const toldBack = new Set<string>();
   let dueAt: number | null = null;
   // When this instance next looks whether the periodic reconciliation is due.
   let periodicAt: number = clock.now().getTime() + reconcileEveryMs;
@@ -1484,7 +1485,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // it now stands, and the highest generation of those.
     let wentBack = false;
     let reachedPast = 0;
-    let toldThrough = 0;
     // Of each event committed again in this run, whether an entry told the restore that lost it:
     // a later one written since the latest restore counted, a record of a hand application read
     // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
@@ -1533,12 +1533,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // Kept once the page is read through: a page that fails is read again, and tells it then.
           let pageWentBack = false;
           let pageReachedPast = 0;
-          let pageToldThrough = 0;
-          const ahead = await behind(page, covered, started);
+          const pageTold = new Set<string>();
+          const ahead = await behind(page, covered, started, pageTold);
           if (ahead !== null) {
             pageWentBack = true;
-            pageReachedPast = ahead.generation;
-            pageToldThrough = ahead.through;
+            pageReachedPast = ahead;
           }
           for (const entry of page) {
             const time = Date.parse(entry.forgottenAt);
@@ -1610,10 +1609,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
-              if (await lost(entry, covered)) {
+              if (!toldBack.has(entry.eventId) && (await lost(entry, covered))) {
+                pageTold.add(entry.eventId);
                 pageWentBack = true;
                 pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
-                pageToldThrough = Math.max(pageToldThrough, Date.parse(entry.forgottenAt));
               }
             }
           }
@@ -1630,7 +1629,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           if (pageWentBack && !met) {
             wentBack = true;
             reachedPast = Math.max(reachedPast, pageReachedPast);
-            toldThrough = Math.max(toldThrough, pageToldThrough);
+            for (const eventId of pageTold) toldBack.add(eventId);
           }
           const next = nextAfter(page);
           if (next === null) return;
@@ -1665,7 +1664,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       if (wentBack) {
         undone += 1;
         past = Math.max(past, reachedPast);
-        through = Math.max(through, toldThrough);
       }
     }
     // A pass in which anything failed may have left uncommitted a lift one of them called off, which
@@ -1724,15 +1722,16 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   // Read after the page, so on a database that never went back each entry was written where the
   // database stood at most: the highest generation of the entries written since the latest restore
-  // counted further than the database stands, and the latest time of those.
+  // counted further than the database stands.
   const behind = async (
     page: readonly ForgetLedgerEntry[],
     covered: number,
     started: DatabaseStand,
-  ): Promise<{ readonly generation: number; readonly through: number } | null> => {
+    telling: Set<string>,
+  ): Promise<number | null> => {
     const told = page.filter(
       (entry): entry is ForgetLedgerEntry & { readonly reached: LedgerReached } =>
-        entry.reached !== undefined && since(entry, covered),
+        entry.reached !== undefined && since(entry, covered) && !toldBack.has(entry.eventId),
     );
     if (told.length === 0) return null;
     const stand = await standOf(storage);
@@ -1741,11 +1740,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         standsShortOf(stand, reached) ||
         (Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached)),
     );
-    if (ahead.length === 0) return null;
-    return {
-      generation: Math.max(...ahead.map(({ reached }) => reached.generation)),
-      through: Math.max(...ahead.map(({ forgottenAt }) => Date.parse(forgottenAt))),
-    };
+    for (const { eventId } of ahead) telling.add(eventId);
+    return ahead.length === 0 ? null : Math.max(...ahead.map(({ reached }) => reached.generation));
   };
 
   // No row reads as a hold that ended long ago, after no failure.
@@ -1985,13 +1981,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       return forgotten;
     },
     undone: () => undone,
-    told: () => ({ past, through }),
+    past: () => past,
     declared: (count) => {
       undone = Math.max(0, undone - count);
-      if (undone === 0) {
-        past = 0;
-        through = 0;
-      }
+      if (undone === 0) past = 0;
       // The run that told it had begun before the database went back, perhaps: what it found held
       // then may be back.
       outdated();
@@ -2002,7 +1995,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       outdated();
       undone = 0;
       past = 0;
-      through = 0;
       dueAt = clock.now().getTime();
       // A hold the copy brought back is not waited for: what it held was failing before the copy.
       local = null;

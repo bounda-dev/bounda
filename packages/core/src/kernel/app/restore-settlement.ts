@@ -152,7 +152,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     if (reconciliation === undefined) return 0;
     const undone = reconciliation.undone();
     if (undone === 0) return 0;
-    await restarted(await restores.declare({ reconciled: true, ...reconciliation.told() }), {
+    await restarted(await restores.declare({ reconciled: true, past: reconciliation.past() }), {
       reconciled: true,
     });
     reconciliation.declared(undone);

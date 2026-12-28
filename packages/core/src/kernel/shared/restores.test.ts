@@ -1007,8 +1007,8 @@ describe("createRestoreWatch, watching the newest event", () => {
         },
       });
     const failing = watchOver();
-    expect(await failing.start()).toBeNull();
-    await failing.settled();
+    // Handled all the same; whoever handles it settles it once kept.
+    expect(await failing.start()).toEqual({ first: true });
     expect(await checkpointStore.get(RESTORE_UNCLAIMED)).toBe(3);
     refused = false;
     expect(await watchOver().start()).toEqual({ first: true });
@@ -1066,20 +1066,6 @@ describe("createRestoreWatch, watching the newest event", () => {
 });
 
 describe("createRestoreWatch, declaring a restore", () => {
-  it("covers the entries that told it, though the clock that wrote them runs ahead", async () => {
-    const { checkpointStore, watchOver } = await setUp();
-    const watch = watchOver();
-    const through = at(5_000).getTime();
-    await watch.declare({ reconciled: true, through });
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(through);
-    // One it counted and has not settled takes them too.
-    await watch.declare({ reconciled: true, through: through + 1 });
-    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(through + 1);
-    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
-    // What the ledger tells next was compared from there.
-    expect(await watch.check(at(1))).toBeNull();
-  });
-
   it("raises the mark before it counts: a mark it cannot raise counts nothing", async () => {
     const { checkpointStore, watchOver } = await setUp({
       ledger: (inner) => ({
