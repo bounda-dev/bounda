@@ -2090,7 +2090,7 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       )
       .option(
         "--output <file>",
-        "the test to write, under the root, with its history in a .json beside it (default: tests/reproduce-<id>.test.ts)",
+        "the test to write, relative to the root, with its history in a .json beside it (default: tests/reproduce-<id>.test.ts)",
         parseTestFile,
       ),
   ).action(async (id: string | undefined, options: ReproduceOptions, command: Command) => {

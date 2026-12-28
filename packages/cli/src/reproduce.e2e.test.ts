@@ -234,7 +234,7 @@ describe("bounda reproduce", () => {
         "spot": "wrote /tests/deep/spot.test.ts
       and its history, /tests/deep/spot.json
       It does not fail: the handler failed with Error, and goes through on what was captured.
-      It may depend on the exact value of a personal field, which the file does not hold: order.OrderPlaced.email.
+      It may depend on the exact value of a field the file replaces: order.OrderPlaced.email.
       ",
       }
     `);
@@ -327,7 +327,7 @@ describe("bounda reproduce", () => {
       import reproduction from "./spot.json" with { type: "json" };
 
       // It does not fail: the handler failed with Error, and goes through on what was captured.
-      // It may depend on the exact value of a personal field, which the file does not hold: order.OrderPlaced.email.
+      // It may depend on the exact value of a field the file replaces: order.OrderPlaced.email.
       it("order.spotOnOrderPlaced handles OrderPlaced", async () => {
         const { app } = await createTestApp({ registry, reproduction });
         try {

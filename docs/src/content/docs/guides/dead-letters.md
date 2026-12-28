@@ -37,7 +37,7 @@ What a retry runs, and when it marks the letter, depends on the kind:
 | Recipient | The [recipient's](/personal-data/recipients/) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/personal-data/recipients-over-time/#a-port-declared-late) of what took it over. | Once the handler resolves |
 
 To find out why it failed before you retry it, [reproduce it in a
-test](/guides/reproducing-a-failure/), without its personal data.
+test](/guides/reproducing-a-failure/), with the values you marked personal replaced.
 
 Two retries of one letter, or a retry and a discard, never both settle it, even when they run at
 once: whichever gets there second is refused with `DeadLetterSettledError`

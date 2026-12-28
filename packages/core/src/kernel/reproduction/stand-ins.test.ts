@@ -169,6 +169,33 @@ describe("createStandIns", () => {
     expect(standIns.value(text, anyField)).not.toContain("garcia");
   });
 
+  it("leaves a key the shape names as a field, though it is a personal value too", () => {
+    const standIns = createStandIns({ now });
+    standIns.copied("status", anyField);
+    const only = shapeWith({ isField: (key) => key === "status" });
+    expect(standIns.clean({ status: "open" }, "", only)).toEqual({ status: "open" });
+    expect(standIns.clean({ status: "open" })).not.toHaveProperty("status");
+  });
+
+  it("leaves one of a closed list as it is, though it is a personal value too", () => {
+    const standIns = createStandIns({ now });
+    standIns.copied("premium", anyField);
+    const listed = shapeWith({ list: ["premium", "basic"] });
+    expect(standIns.clean({ plan: "premium" }, "", listed)).toEqual({ plan: "premium" });
+    expect(standIns.clean({ plan: "premium" })).not.toEqual({ plan: "premium" });
+  });
+
+  it("tells what holds a personal value from what quotes one or a person's id", () => {
+    const standIns = createStandIns({ now });
+    standIns.person("customer-7");
+    for (const value of ["Bilbao", "ES", 600123456]) standIns.copied(value, anyField);
+    standIns.value("basic", shapeWith({ list: ["premium", "basic"] }));
+    for (const held of ["Bilbao", 600123456, ["x", "Bilbao"], { city: "Bilbao" }])
+      expect(standIns.holdsValue(held)).toBe(true);
+    for (const other of ["in Bilbao", "ES", "customer-7", 7, null, ["x"]])
+      expect(standIns.holdsValue(other)).toBe(false);
+  });
+
   it("replaces a key that is no field's name", () => {
     const standIn = createStandIns({ now }).value(
       { city: "Oslo", "ana@example.com": "x" },
@@ -221,6 +248,24 @@ describe("createStandIns", () => {
       or: String(phone),
       mood: "so ",
     });
+  });
+
+  it("replaces the copies of a value that is not in the file, but for what anyone may share", () => {
+    const standIns = createStandIns({ now });
+    const plans = shapeWith({ list: ["premium", "basic"] });
+    for (const shared of ["premium", true, null]) standIns.copied(shared, plans);
+    for (const shared of [100, "28001", "ES", "------"]) standIns.copied(shared, anyField);
+    const clear = { plan: "premium", limit: 100, code: "28001", to: "ES", note: "x ------ y" };
+    expect(standIns.clean(clear)).toEqual(clear);
+    expect(standIns.message("premium has 100 in ES")).toBe("premium has 100 in ES");
+
+    standIns.copied({ city: "Donostia", phones: [600123456] }, anyField);
+    standIns.copied({ "ana@example.com": 1 }, shapeWith({ isField: () => false }));
+    const copies = ["Donostia", 600123456, "ana@example.com"];
+    const replaced = standIns.clean(copies) as readonly unknown[];
+    expect(replaced).toHaveLength(copies.length);
+    for (const copy of copies) expect(replaced).not.toContain(copy);
+    expect(standIns.clean({ city: 1 })).toEqual({ city: 1 });
   });
 
   it("does not take a number inside a longer one for a person's id", () => {

@@ -122,7 +122,7 @@ describe("formatOutcome", () => {
       },
       [
         "It fails with NotFoundError (NOT_FOUND), and the handler failed with Error.",
-        "It may depend on something no event holds.",
+        "It may depend on something no event holds, or on a personal value quoted in another field, which the file replaces.",
       ],
     ],
   ] as const)("says what %j leaves to whoever runs the test", (outcome, said) => {

@@ -22,7 +22,7 @@ export interface CreateReproductionsArgs {
   /**
    * The events in the shape they are stored in, with their personal fields opened.
    */
-  readonly opened: Pick<EventStore, "load">;
+  readonly opened: Pick<EventStore, "load" | "readByPerson" | "firstPositions">;
   readonly aggregates: AggregatesRuntime;
   readonly storage: Pick<AppStorage, "personalKeys" | "persons">;
   /**
