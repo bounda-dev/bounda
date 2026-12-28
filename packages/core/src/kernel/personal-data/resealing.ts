@@ -198,6 +198,10 @@ export const walkFingerprint: MarksFingerprintFunction = (args) => fingerprintOf
 export interface ChosenKey {
   readonly key: PersonalKey;
   readonly discarded: boolean;
+  /**
+   * The category of the key, when it is not the one it was asked for.
+   */
+  readonly category?: string;
 }
 
 /**
@@ -250,9 +254,12 @@ export interface SealedBefore {
    */
   readonly clearWas?: (asked: string) => readonly string[];
   /**
-   * Beside it, where the database took them from then on, but for where the field is now.
+   * Beside it, where the database took them from then on, but for where the field is now, with what
+   * was accepted of each category.
    */
-  readonly clearWent?: (asked: string) => readonly string[];
+  readonly clearWent?: (
+    asked: string,
+  ) => readonly { readonly category: string; readonly rule?: AcceptedCategory }[];
   /**
    * Whether what is in the category given waits there, as its move has yet to be accepted. Left out
    * where nothing says.
@@ -455,16 +462,22 @@ export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, t
   });
 };
 
-// Whether the category the value goes to kept what the forgetting reached when it was asked for.
-const spared = (
-  { rule }: Pick<SealedBefore, "rule">,
-  { payload, timestamp }: Pick<Forgetting, "payload" | "timestamp">,
+// Whether the rule keeps what the forgetting reached.
+const survives = (
+  rule: NonNullable<SealedBefore["rule"]>,
+  { payload }: Pick<Forgetting, "payload">,
 ): boolean => {
-  if (rule === undefined || rule.acceptedAt > timestamp) return false;
   if (payload?.reason === "objection") return rule.survivesObjection;
   // A category's own retention ends what the law keeps in it too; the app's, as a request, does not.
   return (payload?.reason === "requested" || payload?.whole === true) && rule.survivesRequest;
 };
+
+// Whether the category the value goes to kept what the forgetting reached when it was asked for.
+const spared = (
+  { rule }: Pick<SealedBefore, "rule">,
+  forgetting: Pick<Forgetting, "payload" | "timestamp">,
+): boolean =>
+  rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
 
 type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
 
@@ -811,7 +824,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
         ...into,
         person,
         key: chosen.discarded ? null : fingerprint,
-        category,
+        category: chosen.category ?? category,
         from: from.length === 0 ? [null] : from,
         silent,
       });
@@ -889,10 +902,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
   };
 
   // Where a value held in the clear was, on its way to the category, by each forgetting since it was
-  // written that reached it there.
+  // written that reached it there or in the category itself.
   const reachedOnItsWay = async (
     person: string,
-    category: string,
     before: SealedBefore | undefined,
     was: ClearWasFunction | undefined,
     written: (forgetting: Forgetting) => boolean,
@@ -904,15 +916,13 @@ export const createResealKeys: CreateResealKeysFunction = ({
       .filter(written)
       .flatMap((by) =>
         at(by.timestamp).flatMap((there) =>
-          there === undefined || there === category || coverOf(by, there) === null
-            ? []
-            : [{ by, there }],
+          there === undefined || coverOf(by, there) === null ? [] : [{ by, there }],
         ),
       );
   };
 
-  // Whether one a forgetting kept was taken to a category that forgetting did not keep, where the
-  // retention ends it at once, though the field has moved on since.
+  // Whether one a forgetting kept was taken to a category that keeps nothing of such a forgetting,
+  // where the retention ends it at once, though the field has moved on since.
   const endedOnItsWay = async (
     person: string,
     { clearWas, clearWent }: SealedBefore = { from: [], acceptedAt: null },
@@ -924,11 +934,14 @@ export const createResealKeys: CreateResealKeysFunction = ({
       (by) =>
         written(by) &&
         clearWas(by.timestamp).some((there) => coverOf(by, there) === "retained") &&
-        clearWent(by.timestamp).some((there) => coverOf(by, there) === "forgot"),
+        clearWent(by.timestamp).some(
+          ({ category, rule }) =>
+            coverOf(by, category) === "forgot" && !(rule !== undefined && survives(rule, by)),
+        ),
     );
 
   // What those did: a walk of the database threw it away there, or the forgetting did, or it goes on
-  // being kept in the category. `null` where none reached it there.
+  // being kept in the category. `null` where none tells but one of the category itself.
   const followedFrom = async (
     person: string,
     category: string,
@@ -936,27 +949,34 @@ export const createResealKeys: CreateResealKeysFunction = ({
     waits: SealedBefore["waits"],
   ): Promise<ChosenKey | null> => {
     let waiting = false;
+    let keptThere = false;
     for (const { by, there } of reached) {
+      // Once kept in the category, any other of the category is for the first of those to tell.
+      if (there === category && (keptThere || coverOf(by, there) === "retained")) {
+        keptThere = true;
+        continue;
+      }
       if (coverOf(by, there) === "forgot") return thrownAway(person);
-      // Nothing may keep it where it goes, whose move no operator accepted.
+      const kept = await retainedBy(person, there, by);
+      // It stays where it was until the operator accepts its move, as in the database.
       if (waits?.(there)) {
+        if (!kept.discarded) return { ...kept, category: there };
         waiting = true;
         continue;
       }
-      const kept = await retainedBy(person, there, by);
       const source = kept.discarded ? null : await sourceOf(person, kept.key.fingerprint);
       // Nothing it kept is left: a later one may tell what became of it.
       if (source === null || !isKeptSource(source)) continue;
       return { key: await keptAs(person, category, source), discarded: false };
     }
-    return waiting ? kept(person, category) : null;
+    return waiting && !keptThere ? kept(person, category) : null;
   };
 
   const eventKey: ResealKeys["event"] = async (person, category, position, before, was) => {
     const written = (one: Forgetting): boolean => one.position > position;
     if (before !== undefined && before.from.length > 0)
       return followed(person, category, before, written);
-    const reached = await reachedOnItsWay(person, category, before, was, written);
+    const reached = await reachedOnItsWay(person, before, was, written);
     if (was === undefined && (await endedOnItsWay(person, before, written))) {
       return thrownAway(person);
     }
@@ -976,9 +996,11 @@ export const createResealKeys: CreateResealKeysFunction = ({
     const written = (one: Forgetting): boolean => at === null || one.timestamp > at;
     if (before !== undefined && before.from.length > 0)
       return followed(person, category, before, written);
-    const reached = await reachedOnItsWay(person, category, before, was, written);
+    const reached = await reachedOnItsWay(person, before, was, written);
     // As one in the clear is where its field is, one a forgetting kept what is there of included.
-    if (was === undefined && reached.length > 0) return thrownAway(person);
+    if (was === undefined && reached.some(({ there }) => there !== category)) {
+      return thrownAway(person);
+    }
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
     const [last, key] = await Promise.all([

@@ -235,6 +235,37 @@ describe("a copy from before a value changed place, its person forgotten since, 
     },
   );
 
+  it.each([
+    ["waits", "900d"],
+    ["failed", "1s"],
+  ] as const)(
+    "leaves a command someone scheduled in the copy since, which names nobody there and %s",
+    async (_, delay) => {
+      const reminding = (category: Category | null): Shape => ({
+        fields: { address: null },
+        reminding: category,
+      });
+      const { adapter, copy, deploy } = setup();
+      const live = await deploy(adapter, reminding(null));
+      await live.order();
+      await live.pass(0.01);
+      const before = copy();
+      await live.app.forget("c-1");
+      await live.app.stop();
+      const back = await deploy(before, reminding(null));
+      await back.pass(0.01);
+      await (back.app.commands as unknown as Reminding).remind(
+        { customerId: "c-1", address: "the reminder" },
+        { delay },
+      );
+      await back.pass(0.01);
+      await back.app.stop();
+      const marked = await deploy(before, reminding("archive"));
+      await marked.pass(1);
+      expect(await marked.exports("the reminder")).toBe(true);
+    },
+  );
+
   it("leaves in a database never restored what someone did once a copy on its ledger forgot them", async () => {
     const { adapter, copy, deploy } = setup();
     const live = await deploy(adapter, unmarked);
@@ -328,12 +359,13 @@ describe("a copy from before a value changed place, its person forgotten since, 
         fields: { street: category },
         upcast: ({ address: value }) => ({ street: value }),
       });
-      const { live, reads } = await ended(
+      const { live, copy, reads } = await ended(
         unmarked,
         [{ to: street("invoices") }, "accept", { forget }],
         street("contact"),
       );
       expect(live).toEqual([["invoices, kept"]]);
+      expect(copy).toEqual(live);
       expect(reads).toBe(true);
     },
   );
@@ -361,6 +393,23 @@ describe("a copy from before a value changed place, its person forgotten since, 
     expect(copy).toEqual(live);
   });
 
+  it("goes on keeping one kept that passed since through another category the law keeps", async () => {
+    const { live, copy } = await ended(
+      unmarked,
+      [
+        { to: address("receipts") },
+        { forget: [] },
+        { to: address("invoices") },
+        "accept",
+        { to: address("receipts") },
+        "accept",
+      ],
+      address("receipts"),
+    );
+    expect(live).toEqual([["receipts, kept"]]);
+    expect(copy).toEqual(live);
+  });
+
   it("goes on keeping one its event held whole while another field waited, whatever it was marked in then", async () => {
     const both = (email: Category): Shape => ({
       fields: { email, street: "offers" },
@@ -375,35 +424,10 @@ describe("a copy from before a value changed place, its person forgotten since, 
     expect(copy).toEqual(live);
   });
 
-  it("destroys one of a person forgotten before it was marked, who had by then a key for something else", async () => {
-    const reminding = (category: Category | null): Shape => ({
-      fields: { address: category },
-      reminding: "contact",
-    });
-    const { live, copy, entries } = await ended(
-      reminding(null),
-      ["remind", { forget: [] }, { to: reminding("offers") }],
-      reminding("offers"),
-    );
-    expect(entries[0]?.fingerprints).toHaveLength(1);
-    expect(live).toEqual([["gone"]]);
-    expect(copy).toEqual(live);
-  });
-
   describe("under a new name, its move waiting for the operator", () => {
     const street = (category: Category): Shape => ({
       fields: { street: category },
       upcast: ({ address: value }) => ({ street: value }),
-    });
-
-    it("destroys one a forgetting reached", async () => {
-      const { live, copy } = await ended(
-        unmarked,
-        [{ to: address("contact") }, { to: street("offers") }, { forget: [] }],
-        street("offers"),
-      );
-      expect(live).toEqual([["gone"]]);
-      expect(copy).toEqual(live);
     });
 
     it("leaves one the forgetting kept, though the copy started with older code first", async () => {

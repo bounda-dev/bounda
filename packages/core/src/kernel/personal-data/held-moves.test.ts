@@ -310,7 +310,7 @@ describe("where a database had a value a copy holds in the clear", () => {
     });
     return {
       was: (day: number) => before.clearWas?.(on(day)),
-      went: (day: number) => before.clearWent?.(on(day)),
+      went: (day: number) => before.clearWent?.(on(day)).map(({ category }) => category),
       waits: before.waits,
     };
   };

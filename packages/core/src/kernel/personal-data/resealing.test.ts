@@ -1417,6 +1417,40 @@ describe("createResealKeys", () => {
         await reseal().event("eve", "invoices", position - 1, undefined, () => "invoices"),
       ).toMatchObject({ discarded: false, key: { fingerprint: kept.fingerprint } });
     });
+
+    describe("while its move waits for the operator", () => {
+      const waiting = (clearWas: (asked: string) => readonly string[]) => ({
+        from: [],
+        acceptedAt: null,
+        clearWas,
+        waits: (there: string) => there === "profile",
+      });
+
+      it("discards a key when an earlier forgetting forgot it in the category it goes to", async () => {
+        const { reseal, forget } = await forgettings("eve");
+        const position = await forget({ categories: ["invoices"] }, day(2));
+        await forget({ retained: ["profile"] }, day(4));
+        const before = waiting((asked) => [asked < day(3) ? "invoices" : "profile"]);
+        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+          discarded: true,
+        });
+      });
+
+      it("keeps it where it was, under the key that kept it there", async () => {
+        const { reseal, keep, forget } = await forgettings("eve");
+        const kept = await keep("profile");
+        const position = await forget(
+          { retained: ["profile"], fingerprints: [kept.fingerprint] },
+          day(2),
+        );
+        const before = waiting(() => ["profile"]);
+        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+          discarded: false,
+          category: "profile",
+          key: { fingerprint: kept.fingerprint },
+        });
+      });
+    });
   });
 
   it("discards a key for what an event held of a category declared after the person was forgotten as a whole", async () => {

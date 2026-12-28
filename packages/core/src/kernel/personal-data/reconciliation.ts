@@ -30,6 +30,7 @@ import {
   PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
+import { isCommandType } from "../../modules/command-lineage.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -490,10 +491,29 @@ const isUnwalked = async (
   );
 };
 
-// Whether the app wrote an event after `asked`. Of whom it was, one written before anything was
-// marked does not tell.
+const someStored = async <Stored>(
+  scan: (after: string | undefined) => Promise<readonly Stored[]>,
+  idOf: (stored: Stored) => string,
+  is: (stored: Stored) => boolean,
+): Promise<boolean> => {
+  let after: string | undefined;
+  do {
+    const page = await scan(after);
+    if (page.some(is)) return true;
+    const last = page.at(-1);
+    after = last === undefined ? undefined : idOf(last);
+  } while (after !== undefined);
+  return false;
+};
+
+// Whether the app wrote an event, or scheduled a command, after `asked`. Of whom it was, one stored
+// before anything was marked does not tell.
 const isWrittenSince = async (
-  eventStore: Pick<StorageTransaction["eventStore"], "readAll" | "lastPosition">,
+  {
+    eventStore,
+    scheduler,
+    deadLetterStore,
+  }: Pick<DueStores, "eventStore" | "scheduler" | "deadLetterStore">,
   asked: string,
   batchSize: number,
 ): Promise<boolean> => {
@@ -503,9 +523,24 @@ const isWrittenSince = async (
       limit: batchSize,
     });
     const written = events.filter((event) => event.position <= through && isActivity(event));
-    if (written.length > 0) return written.some(({ timestamp }) => timestamp > asked);
+    if (written.length === 0) continue;
+    if (written.some(({ timestamp }) => timestamp > asked)) return true;
+    break;
   }
-  return false;
+  const isSince = (type: string, scheduledAt: string | undefined): boolean =>
+    scheduledAt !== undefined && scheduledAt > asked && isCommandType(type);
+  return (
+    (await someStored(
+      (after) => scheduler.scan({ after, limit: batchSize }),
+      ({ dedupeKey }) => dedupeKey,
+      ({ command, scheduledAt }) => isSince(command.type, scheduledAt),
+    )) ||
+    someStored(
+      (after) => deadLetterStore.scan({ after, limit: batchSize }),
+      ({ id }) => id,
+      ({ eventType, scheduledAt }) => isSince(eventType, scheduledAt),
+    )
+  );
 };
 
 interface EndsElsewhere {
@@ -544,13 +579,13 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     scope.kind !== "keys" && keeping.keeps(category, reason ?? "requested");
   const declaration = await stores.acceptedDeclaration.get();
   const requested = reason !== "retention";
-  // It was done, and this database holds no key it found: what it has of the person in the clear was so
-  // then too, of a field not marked by then, or was taken under one of those.
+  // It was done, and found no key: all there was of the person was in the clear, of no field marked by
+  // then.
   const beforeMarks =
     requested &&
     entry.outcome !== undefined &&
     scope.kind === "whole" &&
-    !held.some(({ key }) => fingerprints.includes(key.fingerprint)) &&
+    entry.fingerprints?.length === 0 &&
     Object.keys(declaration?.fields ?? {}).length > 0;
   const told = [...(requested ? clearBy(declaration, origins) : [])].filter(
     (category) =>
@@ -562,7 +597,7 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
   const isClear =
     (beforeMarks || told.length > 0) &&
     (await isUnwalked(stores, personId, args)) &&
-    !(await isWrittenSince(stores.eventStore, forgottenAt, args.batchSize));
+    !(await isWrittenSince(stores, forgottenAt, args.batchSize));
   // What it did keep tells more than the origins do, which an earlier version noted none of, and which
   // a second forgetting, finding no key in force, does not name.
   const inClear = isClear ? [...new Set([...told, ...(entry.outcome?.retained ?? [])])] : [];
