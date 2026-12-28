@@ -132,6 +132,8 @@ export interface Value {
   // The key of the read model's copy, where it is another than the event's; `none` once a rebuild
   // found nothing in the event to copy.
   copiedUnder: number | "none" | null;
+  // The key of the category that copy was taken from, where it is another than the column's.
+  copiedFrom: number | null;
   redacted: boolean;
   // Whether a forgetting ever kept it: from then on only a query that names a basis reads it.
   kept: boolean;

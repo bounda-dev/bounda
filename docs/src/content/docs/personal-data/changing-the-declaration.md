@@ -224,7 +224,9 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   name.
 - **A read model's column does not move with the field.** It is sealed in the category the read
   model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
-  from the event.
+  from the event. One in another category than the field [goes with the one the field
+  left](/personal-data/read-models/#copied-from-another-category) until then, so rebuild it once the
+  field has moved.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every

@@ -112,7 +112,6 @@ export const settledPatch: SettledPatchFunction = async ({
             ? await heldSources({
                 keys,
                 text: stored[field.fromField],
-                category: field.category,
               })
             : [];
         Object.assign(
@@ -155,6 +154,7 @@ export const settledPatch: SettledPatchFunction = async ({
                 handlings: context.handlings?.() ?? [],
                 event: context.event(),
                 person: owner,
+                category: field.category,
                 value,
               });
         patch[field.keyField] = keyTextUnder(

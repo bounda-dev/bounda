@@ -34,6 +34,7 @@ export const decided: DecideFunction = (state, on) => {
 };
 
 interface FieldRead extends ReadValue {
+  readonly category: string;
   readonly field: string;
 }
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SEVERAL_SOURCES } from "../../adapter/storage/sealed-fields.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
-import { carryOpening } from "../personal-data/event-store.ts";
+import { carryOpening, openedFieldsOf } from "../personal-data/event-store.ts";
+import type { PersonalMarks } from "../personal-data/marks.ts";
 import { copiedFrom, fromText, type HeldSource, sourcesIn } from "./copied-from.ts";
 import type { ReadValue } from "./written-key.ts";
 
@@ -20,21 +21,25 @@ const read = (person: string, value: unknown, more: Partial<ReadValue> = {}): Re
   ...more,
 });
 
-// Each field is of whom `of` names, and of nobody without it.
+// Each field is of whom `of` names, and of nobody without it, in the category after the space where
+// there is one.
 const eventOf = (
   payload: Record<string, unknown>,
   of: Readonly<Record<string, string>> = {},
+  marks?: PersonalMarks,
 ): StoredEvent => {
   const event = stored(payload);
   return carryOpening({
     from: event,
     to: event,
+    marks,
     envelopes: () => ({
       envelopes: Object.fromEntries(
-        Object.entries(of).map(([field, person]) => [
-          field,
-          { person, category: "contact", before: [], key: `${person}-key` },
-        ]),
+        Object.entries(of).map(([field, named]) => {
+          const [person = "", category = "contact"] = named.split(" ");
+          const key = category === "contact" ? `${person}-key` : `${person}-${category}`;
+          return [field, { person, category, before: [], key }];
+        }),
       ),
       givers: {},
       shared: {},
@@ -67,6 +72,7 @@ const from = async (
     handlings: [{ event, reads }],
     event,
     person: "bo",
+    category: "contact",
     value,
   });
   expect(sources.every(({ key, fingerprint }) => key?.fingerprint === fingerprint)).toBe(true);
@@ -182,6 +188,97 @@ describe("copiedFrom", () => {
     const back = { ...ana, person: "bo", key: keyOf("bo-key") };
     expect(await from("Bo Larsen", [read("cy", "Bo Larsen", { from: [back] })])).toEqual([
       "cy cy-key",
+    ]);
+  });
+});
+
+describe("copiedFrom, of the row's person in another category", () => {
+  const inBooks = (value: unknown, more: Partial<ReadValue> = {}) =>
+    read("bo", value, {
+      category: "books",
+      key: { fingerprint: "bo-books", retained: false },
+      ...more,
+    });
+  const books: HeldSource = {
+    person: "bo",
+    category: "books",
+    fingerprint: "bo-books",
+    key: keyOf("bo-books"),
+  };
+
+  it("names it for what is read or given there, whole or in a text", async () => {
+    expect(await from("12 High St", [inBooks("12 High St")])).toEqual(["bo bo-books"]);
+    expect(await from("Lives at 12 High St", [inBooks("12 High St")])).toEqual(["bo bo-books"]);
+    const event = eventOf({ address: "12 High St" }, { address: "bo books" });
+    expect(await from("12 High St", [], event)).toEqual(["bo bo-books"]);
+    expect(await from("elsewhere", [], event)).toEqual([]);
+  });
+
+  it("takes for the column's what its category gives too, or holds it within", async () => {
+    const moved = inBooks("Lima");
+    expect(await from("Lima", [moved, read("bo", "Lima")])).toEqual([]);
+    expect(await from("Calle Lima 3", [moved, read("bo", "Calle Lima 3")])).toEqual([]);
+    expect(await from("Calle Lima 3, Lima", [moved, read("bo", "Calle Lima 3")])).toEqual([
+      "bo bo-books",
+    ]);
+    expect(await from("Lima", [moved, read("bo", "Lima", { unsure: true })])).toEqual([
+      "bo bo-books",
+    ]);
+  });
+
+  it("takes for the column's a field on its way to its category", async () => {
+    const marks = { person: null, fields: ["address"], categories: {} } satisfies PersonalMarks;
+    const event = eventOf({ address: "Lima" }, { address: "bo books" }, marks);
+    expect(openedFieldsOf(event)[0]?.declared).toBe("default");
+    const sources = await copiedFrom({
+      keys: { forOpen: async (_, fingerprint) => keyOf(fingerprint) },
+      handlings: [],
+      event,
+      person: "bo",
+      category: "default",
+      value: "Lima",
+    });
+    expect(sources).toEqual([]);
+  });
+
+  it("goes by what the event gives over what a row read held alike", async () => {
+    const event = eventOf({ address: "Lima" }, { address: "bo orders" });
+    expect(await from("Lima", [inBooks("Lima")], event)).toEqual(["bo bo-orders"]);
+    expect(await from("Lima, 12 High St", [inBooks("12 High St")], event)).toEqual([
+      "bo bo-orders",
+      "bo bo-books",
+    ]);
+  });
+
+  it("follows a copy written back, and one that went through someone else's row", async () => {
+    expect(await from("Lima", [read("bo", "Lima", { from: [books] })])).toEqual(["bo bo-books"]);
+    expect(await from("Lima", [read("cy", "Lima", { from: [books] })])).toEqual([
+      "cy cy-key",
+      "bo bo-books",
+    ]);
+  });
+
+  it("names a source whose key is gone, whose category nothing says any more", async () => {
+    const gone: HeldSource = { ...books, category: null, key: null };
+    const ofGone = inBooks("Lima", { category: null, whoseOnly: true });
+    for (const one of [read("bo", "Lima", { from: [gone] }), ofGone]) {
+      const sources = await copiedFrom({
+        keys: { forOpen: async () => null },
+        handlings: [{ event: null, reads: [one] }],
+        event: null,
+        person: "bo",
+        category: "contact",
+        value: "Lima",
+      });
+      expect(sources).toEqual([gone]);
+    }
+  });
+
+  it("keeps the row's person's what they give in any category, when someone else gives it", async () => {
+    const ana = read("ana", "Lima");
+    expect(await from("Lima", [ana, inBooks("Lima")])).toEqual(["bo bo-books"]);
+    expect(await from("Lima", [ana, read("bo", "Lima", { from: [books] })])).toEqual([
+      "bo bo-books",
     ]);
   });
 });

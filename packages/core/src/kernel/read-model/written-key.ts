@@ -8,7 +8,8 @@ import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 // A personal value a projection read of a row, with the key it was under.
 export interface ReadValue {
   readonly person: string;
-  readonly category: string;
+  // `null` for one copied under a key that is gone, which alone said it.
+  readonly category: string | null;
   readonly value: unknown;
   readonly key: ReadKey;
   // What it was ever sealed in, where that is more than its field's category.
@@ -86,7 +87,7 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
 
 interface OneOfSeveral {
   readonly person: string;
-  readonly category: string;
+  readonly category: string | null;
   readonly key: Pick<ReadKey, "retained"> | null;
 }
 
@@ -103,16 +104,16 @@ export const isKeptAsOne: IsKeptAsOneFunction = (one, _, all) =>
       person === one.person && category === one.category && key?.retained === true,
   );
 
-// What the read says of a value of the person: the one read, or theirs copied to the row it was
-// read in.
+// What the read says of a value of the person: the one read, and theirs copied to the row it was
+// read in, of another category when the row is their own.
 const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
-  if (read.person === person) return read.whoseOnly === true ? [] : [read];
+  const own = read.person === person && read.whoseOnly !== true ? [read] : [];
   const theirs = (read.from ?? []).flatMap(({ key, ...source }) =>
     source.person === person && key !== null
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
-  return theirs.filter(isKeptAsOne);
+  return [...own, ...theirs].filter(isKeptAsOne);
 };
 
 export interface WrittenKeyArgs {
@@ -153,7 +154,9 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
-  const reads = handlings.flatMap((one) => one.reads.flatMap((read) => readsOf(read, person)));
+  // Of each value read, every key of the person's it was under.
+  const values = handlings.flatMap((one) => one.reads.map((read) => readsOf(read, person)));
+  const reads = values.flat();
   // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
   // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
   const here = reads.filter((read) => read.category === category);
@@ -198,11 +201,15 @@ export const writtenKey: WrittenKeyFunction = async ({
         );
   }
   if (kept.length === 0) return asEvent();
-  const [elsewhere] = equal;
-  if (elsewhere !== undefined) {
-    return equal.some(({ key }) => !key.retained)
+  // One value under keys of several categories takes them all to read, so it is kept once one is.
+  const elsewhere = values
+    .filter(([read]) => read !== undefined && sameValueText(read.value) === text)
+    .map((under) => under.find(({ key }) => key.retained));
+  const [copied] = elsewhere;
+  if (elsewhere.length > 0) {
+    return copied === undefined || elsewhere.includes(undefined)
       ? asEvent()
-      : keys.forCopy(person, category, elsewhere);
+      : keys.forCopy(person, category, copied);
   }
   const derived = kept.filter((read) => read.category === category);
   return derived.length === 0 ? asEvent() : keys.inPlaceOf(person, derived);

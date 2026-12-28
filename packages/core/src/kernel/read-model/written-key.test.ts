@@ -300,6 +300,28 @@ describe("writtenKey", () => {
     }
   });
 
+  it("is the kept key a value was copied from in the category to another of the person's own rows", async () => {
+    const copy: ReadValue = {
+      ...read("T-1", IN_FORCE, "contact"),
+      from: [{ person: "ana", category: "invoices", fingerprint: "kept", key: KEPT }],
+    };
+    expect(await written("T-1", [copy])).toBe("in place of kept");
+    expect(await written("made of T-1", [copy])).toBe("in place of kept");
+    expect(await written("T-1", [copy], { category: "contact" })).toBe("contact in force");
+  });
+
+  it("takes one value under several keys of the person for kept once one of them is", async () => {
+    const under = (category: string, of: PersonalKey, from: string): ReadValue => ({
+      ...read("T-1", of, category),
+      from: [{ person: "ana", category: from, fingerprint: "new", key: IN_FORCE }],
+    });
+    expect(await written("T-1", [under("invoices", KEPT, "invoices")])).toBe("in place of kept");
+    const elsewhere = under("contact", KEPT, "contracts");
+    expect(await written("T-1", [elsewhere])).toBe("invoices by what kept kept");
+    const alone = read("T-1", IN_FORCE, "contracts");
+    expect(await written("T-1", [elsewhere, alone])).toBe("invoices of event 7");
+  });
+
   it("follows the forgetting that kept a value read in another category, unless it is in force in one", async () => {
     const reads = [read("T-1", KEPT, "contracts"), read("T-0", OLDER)];
     expect(await written("T-1", reads)).toBe("invoices by what kept kept");
