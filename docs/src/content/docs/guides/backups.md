@@ -58,6 +58,24 @@ keys](/personal-data/keys/#encrypted-database-files). Copy that file as it is, t
 with its `-wal`, in one snapshot of the volume or with the app stopped. Copied one after the other while
 the app writes, the two may not match.
 
+## Trying a backup beside production
+
+To rehearse a restore, or to test with real data, you start a second app on a copy of the database.
+**Give that app a forget ledger of its own: a copy of production's, in another store.** The copied
+ledger still holds who was forgotten since the backup, so the second app forgets them again as it
+starts. What it forgets from then on stays there.
+
+If both apps use one ledger, neither can tell which of them wrote an entry, so production applies
+what the rehearsal forgot:
+
+| The rehearsal forgets a person whose data production holds | What production does |
+| --- | --- |
+| in a field it marks as personal | Forgets them too, as it would after a restore |
+| in a field it [marks later](/personal-data/marking-later/), and the app wrote nothing there in between | Forgets them once it marks the field |
+| in a field it marks later, and the app did write in between | Keeps what the field held |
+
+The ledger works the other way round as well: the rehearsal applies what production forgets.
+
 ## Restoring
 
 | Engine | With the app stopped | With the app running |
