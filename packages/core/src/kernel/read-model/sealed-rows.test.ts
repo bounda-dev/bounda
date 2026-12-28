@@ -6,6 +6,7 @@ import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import { createDisposableKey, type PersonalKey } from "../personal-data/crypto.ts";
 import { carryOpening } from "../personal-data/event-store.ts";
+import { fromText } from "./copied-from.ts";
 import {
   openRow,
   parseEnvelope,
@@ -560,6 +561,42 @@ describe("sealedValues and openRow", () => {
       { ...value, person: "bo", key: { fingerprint: "gone", retained: false }, whoseOnly: true },
     ]);
     expect(looked).toEqual(["bo", "bo"]);
+  });
+
+  it("tells of a value in the clear whose row's person has no key whoever it was copied from, each beside the others, and nothing where a statement left out whose it is", async () => {
+    const { keys, keyOf } = keysOf();
+    const from = await Promise.all(
+      ["ana", "cy"].map(async (person) => ({
+        person,
+        fingerprint: (await keyOf(person)).fingerprint,
+      })),
+    );
+    const read = async (stored: Record<string, unknown>, selected = false) => {
+      const reads: ReadValue[] = [];
+      await openRow({
+        context: {
+          layout,
+          keys,
+          onRead: (one) => {
+            reads.push(one);
+          },
+        },
+        stored: { id: "r", customerId: "bo", phone: "1", ...stored },
+        hideRetained: false,
+        selected,
+      });
+      return reads.map(({ person, whoseOnly, from: others }) => [
+        person,
+        whoseOnly,
+        others?.map((other) => other.person),
+      ]);
+    };
+    expect(await read({ phone__key: "forgotten", phone__from: fromText(from) })).toEqual([
+      ["ana", true, ["cy"]],
+      ["cy", true, ["ana"]],
+    ]);
+    expect(await read({ phone__key: null })).toEqual([["bo", true, undefined]]);
+    expect(await read({}, true)).toEqual([]);
   });
 
   it("gives a value its blind index only under a key the person holds, and none to a blank one", async () => {

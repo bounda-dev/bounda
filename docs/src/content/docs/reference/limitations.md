@@ -231,6 +231,8 @@ text, so it does not follow:
 - **A value transformed**: the initials of a name, a hash, a date written another way. It is the row's
   person's alone.
 - **A boolean.** A yes says nothing of whose it is.
+- **A column in the clear read with SQL of your own** that does not select its `<column>__key` and
+  `<column>__from` too. In a projection, read it through `table`.
 - **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
   from somewhere other than its `table`, wrote it from nowhere the runtime saw.
 

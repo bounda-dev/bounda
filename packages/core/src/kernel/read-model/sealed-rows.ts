@@ -86,6 +86,9 @@ export interface SealingContext {
   readonly onOpen?: (read: KeyedPerson) => void;
   // Told of each with the value itself, what a projection may write back.
   readonly onRead?: (read: ReadValue) => void;
+  // The projections so far whose writes through the driver are not settled yet: a value in the clear
+  // of a row they left without a key comes from what they read.
+  readonly unsettled?: () => readonly Handling[];
 }
 
 export interface KeyTextOfFunction {
@@ -364,7 +367,7 @@ export interface OpenedRow {
 }
 
 export interface OpenRowArgs {
-  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead">;
+  readonly context: Pick<SealingContext, "layout" | "keys" | "onOpen" | "onRead" | "unsettled">;
   // As the adapter decoded it: any of the stored fields, others a statement selected.
   readonly stored: Row;
   // Leaves the values under a key a forgetting kept unopened, as `null`, and asks of the key of each
@@ -426,6 +429,20 @@ const checkRenamed = async ({
   }
 };
 
+// The value as read of each of those it was copied from, beside the others.
+const ofSources = (sources: readonly HeldSource[], value: unknown): readonly ReadValue[] =>
+  sources.map((source) => {
+    const others = sources.filter((other) => other !== source);
+    return {
+      person: source.person,
+      category: source.category,
+      value,
+      key: source.key ?? { fingerprint: source.fingerprint, retained: false },
+      whoseOnly: true,
+      ...(others.length > 0 ? { from: others } : {}),
+    };
+  });
+
 interface ClearReadsArgs {
   readonly keys: SealingKeys;
   readonly field: SealedLayout["personal"][number];
@@ -433,11 +450,12 @@ interface ClearReadsArgs {
   readonly keyText: unknown;
   readonly value: unknown;
   readonly from: readonly HeldSource[];
+  readonly handlings: readonly Handling[];
 }
 
 // What reading a value in the clear tells a projection, which may copy it to someone else's row:
 // whose it is, whatever became of the key its row names. One the driver wrote names none until it
-// is settled; it is under the key its person holds then.
+// is settled, as it will be: under the key its person holds, and of whom the projection read it.
 const clearReads = async ({
   keys,
   field: { category },
@@ -445,12 +463,15 @@ const clearReads = async ({
   keyText,
   value,
   from,
+  handlings,
 }: ClearReadsArgs): Promise<readonly ReadValue[]> => {
   const ofOwn = { person: own, category, value, ...(from.length > 0 ? { from } : {}) };
   if (typeof keyText !== "string") {
     const { fingerprint } = await keys.forWrite(own, category, null);
     const key = await keys.forOpen(own, fingerprint);
-    return key === null ? [] : [{ ...ofOwn, key, whoseOnly: true }];
+    const copied = await copiedFrom({ keys, handlings, event: null, person: own, value });
+    if (key === null) return ofSources(copied, value);
+    return [{ ...ofOwn, key, whoseOnly: true, ...(copied.length > 0 ? { from: copied } : {}) }];
   }
   if (isInForceKey(keyText)) {
     return [{ ...ofOwn, key: { fingerprint: keyText, retained: false } }];
@@ -459,15 +480,7 @@ const clearReads = async ({
   const fingerprint = fingerprintIn(keyText);
   const key = isRetainedKey(keyText) ? await keys.forOpen(own, fingerprint) : null;
   if (key !== null) return [{ ...ofOwn, key }];
-  if (from.length > 0) {
-    return from.map((source) => ({
-      person: source.person,
-      category: source.category,
-      value,
-      key: source.key ?? { fingerprint: source.fingerprint, retained: false },
-      whoseOnly: true,
-    }));
-  }
+  if (from.length > 0) return ofSources(from, value);
   return isRetainedKey(keyText)
     ? [{ ...ofOwn, key: { fingerprint, retained: false }, whoseOnly: true }]
     : [];
@@ -480,7 +493,7 @@ const clearReads = async ({
 // statement selected without the row's key or person, which say where it is, or under another
 // field's name, `ConfigurationError`.
 export const openRow: OpenRowFunction = async ({
-  context: { layout, keys, onOpen, onRead },
+  context: { layout, keys, onOpen, onRead, unsettled },
   stored,
   hideRetained,
   selected = false,
@@ -551,8 +564,18 @@ export const openRow: OpenRowFunction = async ({
             : { person: own, fingerprint: keyText },
         );
       }
-      if (onRead !== undefined && typeof own === "string") {
-        for (const read of await clearReads({ keys, field, own, keyText, value, from })) {
+      // A statement that did not select the key field tells nothing of whose the value is.
+      const told = !selected || field.keyField in stored;
+      if (onRead !== undefined && typeof own === "string" && told) {
+        for (const read of await clearReads({
+          keys,
+          field,
+          own,
+          keyText,
+          value,
+          from,
+          handlings: unsettled?.() ?? [],
+        })) {
           onRead(read);
         }
       }

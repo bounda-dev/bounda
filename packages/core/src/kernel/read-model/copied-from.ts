@@ -109,12 +109,14 @@ export interface CopiedFromFunction {
   (args: CopiedFromArgs): Promise<readonly HeldSource[]>;
 }
 
-// Whether the value is the person's, in a row of theirs, unless copied there, or in a field of
-// theirs of the event.
+// Whether the value is the person's, in a row of theirs, unless copied there or not known yet to
+// be, or in a field of theirs of the event.
 const isOwn =
   (person: string) =>
   (of: ReadValue | OpenedField): boolean =>
-    of.person === person && !("from" in of && of.from !== undefined);
+    of.person === person &&
+    !("from" in of && of.from !== undefined) &&
+    !("whoseOnly" in of && of.whoseOnly === true);
 
 interface Span {
   readonly start: number;
@@ -128,10 +130,12 @@ const spansIn = (needle: Needle, leaf: Leaf): readonly Span[] => {
   if (document || opaque) return [{ start: 0, end: lower.length }];
   if (needle.word !== null) {
     // Lower case may be longer, as that of a dotted capital I is.
-    return [...lower.matchAll(wordPattern(needle.lower, "gu"))].map(({ index, 0: { length } }) => ({
-      start: index,
-      end: index + length,
-    }));
+    return [...lower.matchAll(wordPattern(needle.lower, "giu"))].map(
+      ({ index, 0: { length } }) => ({
+        start: index,
+        end: index + length,
+      }),
+    );
   }
   const spans: Span[] = [];
   for (let start = lower.indexOf(needle.lower); start !== -1; ) {

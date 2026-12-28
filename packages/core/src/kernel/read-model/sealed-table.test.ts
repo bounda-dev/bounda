@@ -12,8 +12,8 @@ import { sealedClient } from "./sealed-client.ts";
 import { applyForgetting, isForgetting } from "./sealed-forgetting.ts";
 import { parseEnvelope, type SealedLayout, sealedLayoutOf } from "./sealed-rows.ts";
 import { settledPatch } from "./sealed-settle.ts";
-import { sealedTable, storedWhere } from "./sealed-table.ts";
-import type { SealingKeys } from "./sealing-keys.ts";
+import { openAll, sealedTable, storedWhere } from "./sealed-table.ts";
+import { KeysMissingError, type SealingKeys } from "./sealing-keys.ts";
 
 const fields: FieldsRecord = {
   customerId: f.string().primaryKey().person(),
@@ -872,5 +872,35 @@ describe("applyForgetting of what was copied to someone else's row", () => {
       await forget({ categories: ["default"], fingerprints: ["a-1"] });
       expect((await storage.table.findMany()).map((row) => row.plain)).toEqual(["x-1"]);
     }
+  });
+});
+
+describe("openAll", () => {
+  it("names at once every person whose keys the rows lack, and rejects with what else went wrong only when none is", async () => {
+    const layout = sealedLayoutOf({ readModel: "customers", fields });
+    const row = (customerId: string) => ({
+      customerId,
+      email: JSON.stringify({ $personal: { person: customerId, key: "k", iv: "", data: "" } }),
+      email__key: "k",
+    });
+    const context = (missing: readonly string[]) => ({
+      layout,
+      indexer: null,
+      event: () => null,
+      keys: {
+        ...keysOf(),
+        forOpen: async (person: string) => {
+          if (missing.includes(person)) throw new KeysMissingError([person]);
+          if (person === "down") throw new Error("down");
+          return null;
+        },
+      },
+    });
+    const rows = ["down", "ana", "bo", "ana", "cy"].map(row);
+    expect(
+      await openAll(context(["ana", "bo"]), rows).catch((error: KeysMissingError) => error.persons),
+    ).toEqual(["ana", "bo"]);
+    await expect(openAll(context([]), rows)).rejects.toThrow("down");
+    expect(await openAll(context([]), rows.slice(1))).toHaveLength(4);
   });
 });

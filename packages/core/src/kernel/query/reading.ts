@@ -227,7 +227,8 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
           row[field.field] !== null &&
           !(field.fromField in row),
       );
-      const known = unsure.filter((row) => row[primaryKey] !== undefined);
+      const isKeyed = (row: Row): boolean => (row[primaryKey] ?? null) !== null;
+      const known = unsure.filter(isKeyed);
       const byKey = new Set(
         (await keptCopies(field, primaryKey, distinct(known.map((row) => row[primaryKey])))).map(
           (stored) => idText(stored[primaryKey]),
@@ -236,7 +237,7 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
       for (const row of known) if (byKey.has(idText(row[primaryKey]))) left.add(row);
       // Without its key a row is told by whom it names and what it shows.
       const shownBy = (row: Row): string => sameValueText([row[person], row[field.field]]);
-      const nameless = unsure.filter((row) => row[primaryKey] === undefined);
+      const nameless = unsure.filter((row) => !isKeyed(row));
       const byValue = new Set(
         (await keptCopies(field, person, distinct(nameless.map((row) => row[person])))).map(
           shownBy,

@@ -169,6 +169,7 @@ export const projectBatch: ProjectBatchFunction = async ({
       if (sealingRaw) return raw;
       return handling === null ? [] : [handling];
     },
+    unsettled: () => raw,
     onRead: (read) => {
       handling?.reads.push(read);
     },

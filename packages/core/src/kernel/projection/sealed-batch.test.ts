@@ -264,6 +264,63 @@ describe("projectBatch with a raw write", () => {
     });
   });
 
+  it("follows a copy the driver wrote and the projection read back, and from there to the row of a third", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const held = new Map<string, Promise<PersonalKey>>();
+    const keyOf = (person: string | null) => {
+      const known = held.get(person ?? "") ?? createDisposableKey();
+      held.set(person ?? "", known);
+      return known;
+    };
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    const ana = (await keyOf("ana")).fingerprint;
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: ana });
+    type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+    let first = true;
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            const { raw } = client as unknown as { readonly raw: Rows };
+            const rows = table as unknown as Rows;
+            if (first) {
+              const row = await rows.findOne({ customerId: "ana" });
+              await raw.upsert({ customerId: "bo", phone: row?.phone });
+              await rows.findOne({ customerId: "bo" });
+            } else {
+              const row = await rows.findOne({ customerId: "bo" });
+              await rows.upsert({ customerId: "cy", phone: row?.phone });
+            }
+            first = false;
+          }),
+          events: [event("CustomerRegistered"), event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    const fromOf = async (customerId: string) =>
+      (await storage.table.findOne({ customerId }))?.phone__from;
+    expect(await fromOf("bo")).toBe(`${ana} "ana"`);
+    expect(await fromOf("cy")).toContain(`"person":"ana","fingerprint":"${ana}"`);
+    expect(await fromOf("cy")).toContain('"person":"bo"');
+  });
+
   it("clears what the driver copied of a person to someone else's row before their forgetting in the same batch", async () => {
     const { layout, storage } = await setUp({
       customerId: f.string().primaryKey().person(),

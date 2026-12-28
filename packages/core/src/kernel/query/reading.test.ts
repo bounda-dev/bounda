@@ -752,6 +752,7 @@ describe("what the client asks of a read model with fields sealed and in the cle
     for (const kept of [
       { orderId: "o-1", customerId: "bo", phone: "555" },
       { customerId: "bo", phone: "555" },
+      { orderId: null, customerId: "bo", phone: "555" },
       { orderId: "o-1", customerId: "bo", phone: "555", phone__key: bo.fingerprint },
       { orderId: "o-2", customerId: "bo", shown: note },
       { shown: JSON.parse(note) as unknown },
@@ -763,6 +764,7 @@ describe("what the client asks of a read model with fields sealed and in the cle
       { orderId: "o-3", customerId: "bo", phone: "1" },
       { customerId: "bo", phone: "1" },
       { orderId: "o-1", customerId: "bo", phone: null },
+      { orderId: null, customerId: "bo", phone: "1" },
       { shown: own },
     ]) {
       expect((await asked(read)).rows).toEqual([read]);
