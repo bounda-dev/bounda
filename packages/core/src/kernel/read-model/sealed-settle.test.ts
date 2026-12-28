@@ -617,9 +617,9 @@ describe("settling at its edges", () => {
     const [ana, bo, cy] = [await keyOf("ana"), await keyOf("bo"), await keyOf("cy")];
     expect(patch).toMatchObject({
       email__key: bo.fingerprint,
-      email__from: `${ana.fingerprint} ana`,
+      email__from: `${ana.fingerprint} "ana"`,
       phone__key: `retained:${bo.fingerprint}`,
-      phone__from: `${cy.fingerprint} cy`,
+      phone__from: `${cy.fingerprint} "cy"`,
     });
     expect(patch).not.toHaveProperty("phone");
     const sealed = parseEnvelope(patch?.email);
@@ -627,6 +627,33 @@ describe("settling at its edges", () => {
     const places = rowPlaces({ readModel: "customers", key: "bo", person: "bo" })("email");
     expect(await unseal({ key: bo, sealed, ...places })).toMatchObject({
       $personal: { person: "ana", key: ana.fingerprint },
+    });
+  });
+
+  it("says of what a projection wrote over a copy whom it comes from now, and no longer whom the copy was of", async () => {
+    const { keys, keyOf } = keysOf();
+    const [ana, bo, cy] = [await keyOf("ana"), await keyOf("bo"), await keyOf("cy")];
+    const before = `${ana.fingerprint} "ana"`;
+    const settled = (stored: Record<string, unknown>) =>
+      settledPatch({
+        context: {
+          ...contextOf(keys),
+          handlings: () => [
+            {
+              event: null,
+              reads: [{ person: "cy", category: "default", value: "c@x", key: cy }],
+            },
+          ],
+        },
+        stored: { customerId: "bo", email__from: before, phone__from: before, ...stored },
+      });
+    const now = { email__from: `${cy.fingerprint} "cy"`, phone__from: `${cy.fingerprint} "cy"` };
+    expect(await settled({ email: "c@x", email__key: bo.fingerprint, phone: "c@x" })).toMatchObject(
+      now,
+    );
+    expect(await settled({ email: "b@x", email__key: bo.fingerprint, phone: "1" })).toMatchObject({
+      email__from: null,
+      phone__from: null,
     });
   });
 
@@ -644,7 +671,7 @@ describe("settling at its edges", () => {
     const held = await copyOf([]);
     expect(held.patch).toEqual({
       email__key: held.bo.fingerprint,
-      email__from: `${held.ana.fingerprint} ana`,
+      email__from: `${held.ana.fingerprint} "ana"`,
       email__index: 'email="a@x"',
     });
     const lost = await copyOf(["ana"]);
@@ -660,7 +687,7 @@ describe("settling at its edges", () => {
         customerId: "bo",
         email: "a@x",
         email__key: bo.fingerprint,
-        email__from: `${ana.fingerprint} ana`,
+        email__from: `${ana.fingerprint} "ana"`,
         phone: "1",
         phone__key: "k",
       },

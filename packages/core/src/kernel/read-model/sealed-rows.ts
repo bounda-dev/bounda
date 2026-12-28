@@ -356,6 +356,8 @@ export interface OpenedRow {
   readonly retained: boolean;
   // The fields whose value is under such a key.
   readonly retainedFields: readonly string[];
+  // The persons those keys are of: the row's own, or whoever a value was copied from.
+  readonly retainedOf: readonly string[];
   // Whether a value of the row is under a key in force.
   readonly inForce: boolean;
 }
@@ -444,12 +446,18 @@ export const openRow: OpenRowFunction = async ({
     person: typeof own === "string" ? own : null,
   });
   const retainedFields = new Set<string>();
+  const retainedOf = new Set<string>();
   let inForce = false;
   const noteSources = (sources: readonly HeldSource[]): void => {
     for (const { person, fingerprint, key } of sources) {
       if (key === null) continue;
       onOpen?.({ person, fingerprint, ...(key.retained ? { retained: true as const } : {}) });
     }
+  };
+  const keptAmong = (sources: readonly HeldSource[]): boolean => {
+    const kept = sources.filter((source) => source.key?.retained === true);
+    for (const { person } of kept) retainedOf.add(person);
+    return kept.length > 0;
   };
   for (const field of layout.personal) {
     delete row[field.keyField];
@@ -465,16 +473,23 @@ export const openRow: OpenRowFunction = async ({
         text: stored[field.fromField],
         category: field.category,
       });
-      const restricted = from.some((source) => source.key?.retained === true);
+      const restricted = keptAmong(from);
       if (restricted) retainedFields.add(field.field);
       noteSources(from);
+      if (typeof own === "string" && isRetainedKey(keyText)) {
+        // Marked for a source alone, it is under a key of the row's person in force.
+        const key = restricted ? await keys.forOpen(own, fingerprintIn(String(keyText))) : null;
+        if (!restricted || key?.retained === true) retainedOf.add(own);
+      }
       if (isInForceKey(keyText)) {
         const key =
           hideRetained && typeof own === "string"
             ? await keys.forOpen(own, keyText as string)
             : undefined;
-        if (key?.retained === true) retainedFields.add(field.field);
-        else if (key !== null && !restricted) inForce = true;
+        if (key?.retained === true) {
+          retainedFields.add(field.field);
+          if (typeof own === "string") retainedOf.add(own);
+        } else if (key !== null && !restricted) inForce = true;
       }
       // A value in the clear is the row's person's, under the key its key field names.
       if (typeof own === "string" && typeof keyText === "string") {
@@ -514,7 +529,10 @@ export const openRow: OpenRowFunction = async ({
     // A blank value of a row that names no one is sealed for no one, and reads `null` anywhere.
     if (selected && envelope.$personal.person !== "") checkSelected(layout, stored, field.field);
     const key = await keys.forOpen(envelope.$personal.person, envelope.$personal.key);
-    if (key?.retained === true) retainedFields.add(field.field);
+    if (key?.retained === true) {
+      retainedFields.add(field.field);
+      retainedOf.add(envelope.$personal.person);
+    }
     if (key === null || (key.retained && hideRetained)) {
       row[field.field] = null;
       continue;
@@ -538,7 +556,8 @@ export const openRow: OpenRowFunction = async ({
       open: openInPlace(places(field.field).place),
       opened: unsealed,
     });
-    const restricted = sources.some((source) => source.key?.retained === true);
+    // With another of its keys gone there is nothing left to restrict.
+    const restricted = sources.every(({ key: of }) => of !== null) && keptAmong(sources);
     if (restricted) retainedFields.add(field.field);
     if (restricted && hideRetained) {
       row[field.field] = null;
@@ -567,6 +586,7 @@ export const openRow: OpenRowFunction = async ({
     row,
     retained: retainedFields.size > 0,
     retainedFields: [...retainedFields],
+    retainedOf: [...retainedOf],
     inForce,
   };
 };

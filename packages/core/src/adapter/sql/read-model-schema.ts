@@ -1,8 +1,14 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
+import { digest } from "../../kernel/read-model/fingerprint.ts";
 import type { FieldsRecord, FieldType } from "../../modules/view.ts";
-import { FROM_FIELD_SUFFIX } from "../storage/sealed-fields.ts";
+import { FROM_FIELD_SUFFIX, SEVERAL_SOURCES } from "../storage/sealed-fields.ts";
 import type { SqlDialect } from "./dialect.ts";
-import { assertIdentifier, quoteIdentifier, toSnakeCase } from "./identifiers.ts";
+import {
+  assertIdentifier,
+  MAX_IDENTIFIER_LENGTH,
+  quoteIdentifier,
+  toSnakeCase,
+} from "./identifiers.ts";
 
 // `field` is the TypeScript name, `name` the column's.
 export interface ColumnDefinition {
@@ -73,17 +79,55 @@ export const columnsOf: ColumnsOfFunction = ({ readModel, fields, dialect }) => 
   return columns;
 };
 
-const indexName = (table: string, column: ColumnDefinition): string =>
-  quoteIdentifier(`${table}_${column.name}_idx`);
+// An index the runtime adds is no name the app can make shorter, so one too long is cut short, with
+// a digest of the whole to tell it apart.
+const indexName = (table: string, column: ColumnDefinition, suffix = "idx"): string => {
+  const name = `${table}_${column.name}_${suffix}`;
+  if (name.length <= MAX_IDENTIFIER_LENGTH) return quoteIdentifier(name);
+  const ending = `_${digest(name)}`;
+  return quoteIdentifier(`${name.slice(0, MAX_IDENTIFIER_LENGTH - ending.length)}${ending}`);
+};
 
 const isFromField = (field: string): boolean => field.endsWith(FROM_FIELD_SUFFIX);
 
-// Few rows hold a value copied from someone else, so the index of that field leaves out the rest.
-const createIndex = (table: string, column: ColumnDefinition): string => {
+interface TableIndex {
+  readonly name: string;
+  readonly create: string;
+}
+
+// The indexes of an indexed column. Few rows hold a value copied from someone else, so those of
+// that field leave out the rest. A hash finds one person by equality alone, so the rows of several
+// have an index of their own, in the order a forgetting pages through them.
+const indexesOf = (
+  table: string,
+  column: ColumnDefinition,
+  columns: readonly ColumnDefinition[],
+): readonly TableIndex[] => {
+  const on = `ON ${quoteIdentifier(table)}`;
   const quoted = quoteIdentifier(column.name);
-  const some = isFromField(column.field) ? ` WHERE ${quoted} IS NOT NULL` : "";
-  const using = column.indexMethod === undefined ? "" : ` USING ${column.indexMethod}`;
-  return `CREATE INDEX IF NOT EXISTS ${indexName(table, column)} ON ${quoteIdentifier(table)}${using} (${quoted})${some}`;
+  const name = indexName(table, column);
+  if (!isFromField(column.field)) {
+    return [{ name, create: `CREATE INDEX IF NOT EXISTS ${name} ${on} (${quoted})` }];
+  }
+  const some = `WHERE ${quoted} IS NOT NULL`;
+  if (column.indexMethod === undefined) {
+    return [{ name, create: `CREATE INDEX IF NOT EXISTS ${name} ${on} (${quoted}) ${some}` }];
+  }
+  const several = indexName(table, column, "several_idx");
+  const paged = columns
+    .filter(({ primaryKey }) => primaryKey)
+    .map((key) => quoteIdentifier(key.name))
+    .join(", ");
+  return [
+    {
+      name,
+      create: `CREATE INDEX IF NOT EXISTS ${name} ${on} USING ${column.indexMethod} (${quoted}) ${some}`,
+    },
+    {
+      name: several,
+      create: `CREATE INDEX IF NOT EXISTS ${several} ${on} (${paged}) WHERE ${quoted} > '${SEVERAL_SOURCES.gt}' AND ${quoted} < '${SEVERAL_SOURCES.lt}'`,
+    },
+  ];
 };
 
 const typeClause = (column: ColumnDefinition): string =>
@@ -116,7 +160,7 @@ export const createTableStatements: CreateTableStatementsFunction = ({ table, co
   `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(table)} (${columns.map(columnClause).join(", ")})`,
   ...columns
     .filter((column) => column.indexed && !column.primaryKey && !column.unique)
-    .map((column) => createIndex(table, column)),
+    .flatMap((column) => indexesOf(table, column, columns).map(({ create }) => create)),
 ];
 
 /**
@@ -215,7 +259,7 @@ export const evolveTableStatements: EvolveTableStatementsFunction = ({
           ]
         : []),
       ...(column.indexed && !column.unique && !column.primaryKey && current?.indexed !== true
-        ? [createIndex(table, column)]
+        ? indexesOf(table, column, columns).map(({ create }) => create)
         : []),
     ];
   });
@@ -289,8 +333,10 @@ export const swapTableStatements: SwapTableStatementsFunction = ({ table, column
       : []),
     `ALTER TABLE ${quoteIdentifier(shadow)} RENAME TO ${quoteIdentifier(table)}`,
     `DROP TABLE IF EXISTS ${quoteIdentifier(retired)}`,
-    ...indexed.map((column) => `DROP INDEX IF EXISTS ${indexName(shadow, column)}`),
-    ...indexed.map((column) => createIndex(table, column)),
+    ...indexed.flatMap((column) =>
+      indexesOf(shadow, column, columns).map(({ name }) => `DROP INDEX IF EXISTS ${name}`),
+    ),
+    ...indexed.flatMap((column) => indexesOf(table, column, columns).map(({ create }) => create)),
   ];
 };
 

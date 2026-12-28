@@ -16,6 +16,7 @@ import {
 } from "../read-model/sealed-rows.ts";
 import { sealedTable } from "../read-model/sealed-table.ts";
 import type { SealingKeyRing } from "../read-model/sealing-keys.ts";
+import { sameValueText } from "../shared/value-search.ts";
 
 type Row = Record<string, unknown>;
 
@@ -28,7 +29,8 @@ export interface ReadingStores {
    */
   readonly persons: readonly string[];
   /**
-   * The persons of the rows read so far that held a value under a key a forgetting kept.
+   * The persons whose value a row read so far held under a key a forgetting kept: the row's own,
+   * or whoever it was copied from.
    */
   readonly retained: ReadonlySet<string>;
   /**
@@ -89,7 +91,10 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
   const note = (opened: OpenedRow): void => {
     const named = personsOf(opened);
     persons.push(...named);
-    if (opened.retained) for (const person of named) retained.add(person);
+    if (!opened.retained) return;
+    for (const person of opened.retainedOf.length > 0 ? opened.retainedOf : named) {
+      retained.add(person);
+    }
   };
   const open = (stored: Row, selected = false) =>
     openRow({ context, stored, hideRetained, selected });
@@ -177,6 +182,55 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     }
     return kept;
   };
+  // The rows as stored of those persons that hold in the field a value copied from someone else
+  // whom a forgetting kept a key of.
+  const keptCopies = async (
+    { field, fromField }: SealedLayout["personal"][number],
+    owners: ReadonlySet<string>,
+  ): Promise<readonly Row[]> => {
+    if (layout.person === null) return [];
+    const named = [...owners];
+    const kept: Row[] = [];
+    for (let start = 0; start < named.length; start += KEYS_PER_STATEMENT) {
+      const copies = await all.findMany({
+        where: {
+          [fromField]: { ne: null },
+          [layout.person]: { in: named.slice(start, start + KEYS_PER_STATEMENT) },
+        },
+      });
+      await fetched(copies);
+      for (const stored of copies) {
+        if ((await open(stored)).retainedFields.includes(field)) kept.push(stored);
+      }
+    }
+    return kept;
+  };
+  // Those that show such a value in the clear without what says whom it is of: the row's own
+  // person's keys do not tell.
+  const copiedInClear = async (rows: readonly Row[]): Promise<ReadonlySet<Row>> => {
+    const left = new Set<Row>();
+    if (!hideRetained || layout.person === null) return left;
+    const { person, primaryKey } = layout;
+    for (const field of clearFields) {
+      const unsure = rows.filter(
+        (row) =>
+          typeof row[person] === "string" &&
+          row[field.field] !== undefined &&
+          row[field.field] !== null &&
+          !(field.fromField in row),
+      );
+      const copies = await keptCopies(field, new Set(unsure.map((row) => String(row[person]))));
+      for (const row of copies.length === 0 ? [] : unsure) {
+        const isOf = (stored: Row): boolean =>
+          row[primaryKey] === undefined
+            ? stored[person] === row[person] &&
+              sameValueText(stored[field.field]) === sameValueText(row[field.field])
+            : idText(stored[primaryKey]) === idText(row[primaryKey]);
+        if (copies.some(isOf)) left.add(row);
+      }
+    }
+    return left;
+  };
   // Of the rows a statement answered that show a kept value and none in force, those that hold none:
   // it may have left out of what it selects the one its condition found, so the row itself says it.
   // Without the primary key its condition alone did.
@@ -232,6 +286,21 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
       );
       if (keyed || under.some((key) => key?.retained === true)) kept.add(row);
     }
+    // The key such an envelope names is its row's person's; whom it was copied from is told inside.
+    const unsure = shown.filter(({ row, envelopes }) => envelopes.length > 0 && !kept.has(row));
+    const owners = new Set(
+      unsure.flatMap(({ envelopes }) => envelopes.map(({ $personal }) => $personal.person)),
+    );
+    for (const field of layout.personal.filter(({ sealed }) => sealed)) {
+      const copies = new Set(
+        (await keptCopies(field, owners)).map((stored) =>
+          sameValueText(parseEnvelope(stored[field.field])),
+        ),
+      );
+      for (const { row, envelopes } of unsure) {
+        if (envelopes.some((envelope) => copies.has(sameValueText(envelope)))) kept.add(row);
+      }
+    }
     return kept;
   };
   const fromClient = async (
@@ -253,6 +322,7 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     }
     await fetched(rows);
     const kept = await keptInClear(rows);
+    const copied = await copiedInClear(rows);
     const renamed = await withKeptRenamed(rows);
     const opened = await Promise.all(rows.map((row) => open(row, true)));
     const none = matching === null ? new Set<Row>() : await withNoneInForce(rows, opened);
@@ -267,7 +337,7 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
     const visible = hideRetained
       ? opened.filter((row, index) => {
           const stored = rows[index] as Row;
-          return !slipped(row) && ![kept, renamed, none].some((left) => left.has(stored));
+          return !slipped(row) && ![kept, copied, renamed, none].some((left) => left.has(stored));
         })
       : opened;
     if (view === "all" || !restricting) {

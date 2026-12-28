@@ -656,7 +656,8 @@ describe("applyForgetting statements", () => {
       table: {
         ...table,
         update: (where: Parameters<typeof table.update>[0], patch: Record<string, unknown>) => {
-          wheres.push(where);
+          // What was copied of the person to others' rows is found apart.
+          if ("customerId" in where) wheres.push(where);
           return table.update(where, patch);
         },
       },
@@ -777,9 +778,9 @@ describe("applyForgetting of what was copied to someone else's row", () => {
     const { storage, forget, rows } = await setUpCards();
     const ids = Array.from({ length: 230 }, (_, index) => String(index).padStart(3, "0"));
     for (const [index, id] of ids.entries()) {
-      await storage.table.insert(copy(id, index % 2 === 0 ? several : "a-1 ana"));
+      await storage.table.insert(copy(id, index % 2 === 0 ? several : 'a-1 "ana"'));
     }
-    const others = ["a-2 ana", "a-1 cy", "c-1 cy"].map((from, index) => copy(`x-${index}`, from));
+    const others = ["a-2 ana", "a-1 cy", 'c-1 "cy"'].map((from, index) => copy(`x-${index}`, from));
     for (const other of others) await storage.table.insert(other);
     await forget({ categories: ["default"], fingerprints: ["a-0", "a-1"] });
     const [gone, left] = [(await rows()).slice(0, 230), (await rows()).slice(230)];
@@ -801,13 +802,17 @@ describe("applyForgetting of what was copied to someone else's row", () => {
 
   it("marks what a kept key opened under the key of the row it is in, once, and destroys it when that key's time ends", async () => {
     const { storage, forget, rows } = await setUpCards();
-    await storage.table.insert(copy("one", "a-1 ana"));
+    await storage.table.insert(copy("one", 'a-1 "ana"'));
     await storage.table.insert({ ...copy("two", several), note__key: "forgotten" });
     for (let round = 0; round < 2; round += 1) {
       await forget({ retained: ["default"], fingerprints: ["a-1"] }, { "a-1": "default" });
     }
     expect(await rows()).toEqual([
-      expect.objectContaining({ note__key: "retained:bo-key", note__from: "a-1 ana", plain: "x" }),
+      expect.objectContaining({
+        note__key: "retained:bo-key",
+        note__from: 'a-1 "ana"',
+        plain: "x",
+      }),
       expect.objectContaining({ note__key: "forgotten", plain__key: "retained:bo-key" }),
     ]);
     await forget({ expired: ["default"], fingerprints: ["a-1"] });
@@ -832,7 +837,7 @@ describe("applyForgetting of what was copied to someone else's row", () => {
 
   it("leaves what is under a key given since, which the forgetting names and left in force", async () => {
     const { storage, forget, rows } = await setUpCards();
-    await storage.table.insert(copy("one", "a-1 ana"));
+    await storage.table.insert(copy("one", 'a-1 "ana"'));
     await forget({ categories: ["contact"], fingerprints: ["a-1"] }, { "a-1": "default" });
     expect((await rows())[0]).toMatchObject({ note__key: "bo-key", plain: "x" });
   });
@@ -855,7 +860,7 @@ describe("applyForgetting of what was copied to someone else's row", () => {
     });
     for (const layout of [required, keyed]) {
       const { storage, forget } = await setUpCards(layout);
-      for (const [index, plain__from] of ["a-1 ana", "c-1 cy"].entries()) {
+      for (const [index, plain__from] of ['a-1 "ana"', 'c-1 "cy"'].entries()) {
         await storage.table.insert({
           ...(layout === required ? { id: `${index}` } : {}),
           customerId: "bo",

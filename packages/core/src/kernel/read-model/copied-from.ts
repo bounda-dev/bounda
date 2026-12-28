@@ -1,7 +1,9 @@
+import { SEVERAL_SOURCES } from "../../adapter/storage/sealed-fields.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { heldFingerprint, type PersonalKey } from "../personal-data/crypto.ts";
 import { type OpenedField, openedFieldsOf } from "../personal-data/event-store.ts";
 import {
+  type Leaf,
   leavesIn,
   matches,
   type Needle,
@@ -24,13 +26,7 @@ export interface HeldSource extends Source {
   readonly key: PersonalKey | null;
 }
 
-const SEVERAL = "several:";
-
-// The texts between these name several sources, in a condition on the field.
-export const SEVERAL_SOURCES: { readonly gt: string; readonly lt: string } = {
-  gt: SEVERAL,
-  lt: "several;",
-};
+const { gt: SEVERAL } = SEVERAL_SOURCES;
 
 type Named = Pick<Source, "person" | "fingerprint">;
 
@@ -39,11 +35,12 @@ export interface FromTextFunction {
 }
 
 // What a field's `fromField` holds. One source is a text of its own, so a forgetting finds what it
-// reaches by equality; a fingerprint has no space in it.
+// reaches by equality; a fingerprint has no space in it. The person is told as JSON, which every
+// database gives back as it took it, a NUL or half a surrogate pair included.
 export const fromText: FromTextFunction = (sources) => {
   const [only] = sources;
   if (only === undefined) return null;
-  if (sources.length === 1) return `${only.fingerprint} ${only.person}`;
+  if (sources.length === 1) return `${only.fingerprint} ${JSON.stringify(only.person)}`;
   return `${SEVERAL}${JSON.stringify(sources.map(({ person, fingerprint }) => ({ person, fingerprint })))}`;
 };
 
@@ -55,7 +52,9 @@ export const sourcesIn: SourcesInFunction = (text) => {
   if (typeof text !== "string") return [];
   if (text.startsWith(SEVERAL)) return JSON.parse(text.slice(SEVERAL.length)) as readonly Named[];
   const space = text.indexOf(" ");
-  return [{ fingerprint: text.slice(0, space), person: text.slice(space + 1) }];
+  return [
+    { fingerprint: text.slice(0, space), person: JSON.parse(text.slice(space + 1)) as string },
+  ];
 };
 
 export interface HeldSourcesFunction {
@@ -109,6 +108,32 @@ const isOwn =
   (of: ReadValue | OpenedField): boolean =>
     of.person === person && !("from" in of && of.from !== undefined);
 
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+// Where the leaf holds the text looked for.
+const spansIn = (needle: Needle, leaf: Leaf): readonly Span[] => {
+  if (!matches(needle, leaf)) return [];
+  const { lower, opaque, document } = leaf;
+  if (document || opaque) return [{ start: 0, end: lower.length }];
+  if (needle.word !== null) {
+    return [...lower.matchAll(new RegExp(needle.word.source, "giu"))].map(
+      ({ index, 0: { length } }) => ({
+        start: index,
+        end: index + length,
+      }),
+    );
+  }
+  const spans: Span[] = [];
+  for (let start = lower.indexOf(needle.lower); start !== -1; ) {
+    spans.push({ start, end: start + needle.lower.length });
+    start = lower.indexOf(needle.lower, start + 1);
+  }
+  return spans;
+};
+
 const sourcesOf = (of: ReadValue | OpenedField): readonly Source[] => [
   { person: of.person, category: of.category, fingerprint: heldFingerprint(of.key) },
   ...("from" in of ? (of.from ?? []) : []).map(({ key, fingerprint, ...source }) => ({
@@ -140,15 +165,26 @@ export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, p
   });
   if (held.length === 0) return [];
   // Ids stay by design, so the person's own in someone else's value is no copy of it.
-  const own = new Set([
-    ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ lower }) => lower)),
-    person.toLowerCase(),
-  ]);
-  const copies = written.filter((leaf) => !own.has(leaf.lower));
+  const own = needlesOf({
+    values: [
+      ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ text }) => text)),
+      person,
+    ],
+    personId: [],
+  });
+  const leaves = written.map((leaf) => ({
+    leaf,
+    theirs: own.flatMap((needle) => spansIn(needle, leaf)),
+  }));
   const sources = new Map<string, Source>();
   for (const { of, needles } of held) {
-    const isCopy = needles.some(
-      (needle) => !own.has(needle.lower) && copies.some((leaf) => matches(needle, leaf)),
+    // Found only within what the person said themselves, it is a word they share.
+    const isCopy = needles.some((needle) =>
+      leaves.some(({ leaf, theirs }) =>
+        spansIn(needle, leaf).some(
+          ({ start, end }) => !theirs.some((own) => own.start <= start && end <= own.end),
+        ),
+      ),
     );
     if (!isCopy) continue;
     for (const source of sourcesOf(of)) {

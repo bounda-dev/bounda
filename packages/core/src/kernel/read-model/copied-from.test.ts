@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { SEVERAL_SOURCES } from "../../adapter/storage/sealed-fields.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
 import { carryOpening } from "../personal-data/event-store.ts";
-import {
-  copiedFrom,
-  fromText,
-  type HeldSource,
-  SEVERAL_SOURCES,
-  sourcesIn,
-} from "./copied-from.ts";
+import { copiedFrom, fromText, type HeldSource, sourcesIn } from "./copied-from.ts";
 import type { ReadValue } from "./written-key.ts";
 
 const keyOf = (fingerprint: string): PersonalKey => ({
@@ -116,6 +111,20 @@ describe("copiedFrom", () => {
     expect(await from("married to Ana Ruiz", [ana, read("bo", "married to Ana Ruiz")])).toEqual([]);
   });
 
+  it("takes for no copy a word someone else gives too within what the row's person said, and for one what holds more than their own", async () => {
+    const cy = read("cy", "Lima");
+    const own = [read("bo", "Calle Lima 3"), read("bo", "Madrid")];
+    expect(await from("Calle Lima 3, Madrid", [cy, ...own])).toEqual([]);
+    expect(await from("Calle Lima 3, Lima", [cy, ...own])).toEqual(["cy cy-key"]);
+    const long = read("cy", "Santiago de Chile");
+    expect(await from("a Santiago de Chile", [long, read("bo", "Santiago")])).toEqual([
+      "cy cy-key",
+    ]);
+    expect(await from("to Santiago de Chile", [long, read("bo", "to Santiago de Chile")])).toEqual(
+      [],
+    );
+  });
+
   it("takes no id of the row's person for a copy", async () => {
     expect(await from("bo", [read("ana", "BO")])).toEqual([]);
     expect(await from({ of: "bo" }, [read("ana", { friend: "bo" })])).toEqual([]);
@@ -154,9 +163,12 @@ describe("fromText and sourcesIn", () => {
     const several = [...one, { person: "several:", fingerprint: "YmFy" }];
     expect(fromText([])).toBeNull();
     expect(sourcesIn(null)).toEqual([]);
-    expect(fromText(one)).toBe("Zm9v+/== a person with spaces");
+    expect(fromText(one)).toBe('Zm9v+/== "a person with spaces"');
     expect(sourcesIn(fromText(one))).toEqual(one);
     expect(sourcesIn(fromText(several))).toEqual(several);
+    const odd = [{ person: "c\0-1\ud800", fingerprint: "Zm9v" }];
+    expect(fromText(odd)).toBe('Zm9v "c\\u0000-1\\ud800"');
+    expect(sourcesIn(fromText(odd))).toEqual(odd);
     const text = String(fromText(several));
     expect(text > SEVERAL_SOURCES.gt && text < SEVERAL_SOURCES.lt).toBe(true);
   });

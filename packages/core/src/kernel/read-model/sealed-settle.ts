@@ -106,11 +106,15 @@ export const settledPatch: SettledPatchFunction = async ({
                 noted: stored[field.keyField],
               })
             : undefined;
-        const from = await heldSources({
-          keys,
-          text: stored[field.fromField],
-          category: field.category,
-        });
+        // A projection wrote it over what the row says that is of.
+        const from =
+          context.handlings === undefined
+            ? await heldSources({
+                keys,
+                text: stored[field.fromField],
+                category: field.category,
+              })
+            : [];
         Object.assign(
           patch,
           await sealedValues({
@@ -157,7 +161,8 @@ export const settledPatch: SettledPatchFunction = async ({
           owner === null ? null : await keys.forOpen(owner, key.fingerprint),
           sources,
         );
-        if (sources.length > 0) patch[field.fromField] = fromText(sources);
+        const from = fromText(sources);
+        if (from !== (stored[field.fromField] ?? null)) patch[field.fromField] = from;
       }
       continue;
     }

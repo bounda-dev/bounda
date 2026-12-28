@@ -1,5 +1,9 @@
 import { isInForceKey } from "../../adapter/storage/restricted-persons.ts";
-import { FORGOTTEN_KEY, RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
+import {
+  FORGOTTEN_KEY,
+  RETAINED_KEY_PREFIX,
+  SEVERAL_SOURCES,
+} from "../../adapter/storage/sealed-fields.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import {
@@ -7,7 +11,7 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
-import { fromText, SEVERAL_SOURCES, sourcesIn } from "./copied-from.ts";
+import { fromText, sourcesIn } from "./copied-from.ts";
 import type { SealedLayout } from "./sealed-rows.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
 
@@ -41,69 +45,81 @@ interface ForgetCopiesArgs extends Pick<ApplyForgettingArgs, "layout" | "table">
   readonly keptBy: ReadonlyMap<string, boolean>;
 }
 
-// The rows that hold in the field a copy of what one of those keys opened, a page at a time by
-// their primary key, whoever they name, with whether every such key was kept.
-async function* copiesOf({
-  layout: { primaryKey },
-  table,
-  personId,
-  keptBy,
-  fromField,
-}: ForgetCopiesArgs & { readonly fromField: string }): AsyncGenerator<{
-  readonly row: Row;
-  readonly kept: boolean;
-}> {
-  const alone = [...keptBy.keys()].map((fingerprint) =>
-    fromText([{ person: personId, fingerprint }]),
-  );
-  for (const from of [{ in: alone }, SEVERAL_SOURCES]) {
-    for (let after: unknown; ; ) {
-      const rows = await table.findMany({
-        where: {
-          [fromField]: from,
-          ...(after === undefined ? {} : { [primaryKey]: { gt: after } }),
-        },
-        orderBy: { field: primaryKey, direction: "asc" },
-        limit: PAGE,
-      });
-      for (const row of rows) {
-        const named = sourcesIn(row[fromField]).flatMap(({ person, fingerprint }) =>
-          person === personId ? [keptBy.get(fingerprint)] : [],
-        );
-        if (named.some((kept) => kept !== undefined)) yield { row, kept: !named.includes(false) };
-      }
-      after = rows.at(-1)?.[primaryKey];
-      if (rows.length < PAGE) break;
-    }
+// The rows of a condition, a page at a time by their primary key.
+async function* pagesOf(
+  { layout: { primaryKey }, table }: Pick<ApplyForgettingArgs, "layout" | "table">,
+  where: Row,
+): AsyncGenerator<readonly Row[]> {
+  for (let after: unknown; ; ) {
+    const rows = await table.findMany({
+      where: { ...where, ...(after === undefined ? {} : { [primaryKey]: { gt: after } }) },
+      orderBy: { field: primaryKey, direction: "asc" },
+      limit: PAGE,
+    });
+    yield rows;
+    after = rows.at(-1)?.[primaryKey];
+    if (rows.length < PAGE) return;
   }
 }
 
 // What was copied from the person into someone else's row goes as theirs does: kept, it is marked
 // under its own row's key, which that row's person's forgetting finds it by; destroyed, it loses its
 // index, and its value where it is in the clear, with the row when the field cannot do without one.
+// Every write goes by what names the person, which reads back as it was written, and never by the
+// row's key, which may not.
 const forgetCopies = async (args: ForgetCopiesArgs): Promise<void> => {
-  const { layout, table } = args;
-  if (args.keptBy.size === 0) return;
-  for (const { field, sealed, keyField, fromField, indexField, definition } of layout.personal) {
-    for await (const { row, kept } of copiesOf({ ...args, fromField })) {
-      const own = { [layout.primaryKey]: row[layout.primaryKey] };
-      const keyText = row[keyField];
-      if (kept) {
-        if (isInForceKey(keyText)) {
-          await table.update(own, { [keyField]: `${RETAINED_KEY_PREFIX}${String(keyText)}` });
-        }
-        continue;
-      }
+  const { layout, table, personId, keptBy } = args;
+  if (keptBy.size === 0) return;
+  for (const { sealed, field, keyField, fromField, indexField, definition } of layout.personal) {
+    const forget = async (from: string | { readonly in: readonly string[] }): Promise<void> => {
       if (!sealed && (!definition.isOptional || definition.isPrimaryKey)) {
-        await table.delete(own);
-        continue;
+        await table.delete({ [fromField]: from });
+        return;
       }
-      await table.update(own, {
-        [keyField]: FORGOTTEN_KEY,
-        [fromField]: null,
-        ...(sealed ? {} : { [field]: null }),
-        ...(indexField === null ? {} : { [indexField]: null }),
+      await table.update(
+        { [fromField]: from },
+        {
+          [keyField]: FORGOTTEN_KEY,
+          [fromField]: null,
+          ...(sealed ? {} : { [field]: null }),
+          ...(indexField === null ? {} : { [indexField]: null }),
+        },
+      );
+    };
+    const keep = async (rows: readonly Row[]): Promise<void> => {
+      const marked = new Set<string>();
+      for (const { [fromField]: from, [keyField]: keyText } of rows) {
+        const one = JSON.stringify([from, keyText]);
+        if (!isInForceKey(keyText) || marked.has(one)) continue;
+        marked.add(one);
+        await table.update(
+          { [fromField]: from, [keyField]: keyText },
+          { [keyField]: `${RETAINED_KEY_PREFIX}${String(keyText)}` },
+        );
+      }
+    };
+    const alone = (ofKept: boolean): readonly string[] =>
+      [...keptBy].flatMap(([fingerprint, kept]) =>
+        kept === ofKept ? (fromText([{ person: personId, fingerprint }]) ?? []) : [],
+      );
+    const [gone, kept] = [alone(false), alone(true)];
+    if (gone.length > 0) await forget({ in: gone });
+    if (kept.length > 0) {
+      for await (const rows of pagesOf(args, { [fromField]: { in: kept } })) await keep(rows);
+    }
+    for await (const rows of pagesOf(args, { [fromField]: SEVERAL_SOURCES })) {
+      // Whether each of the person's keys a row names was kept.
+      const reached = rows.flatMap((row) => {
+        const named = sourcesIn(row[fromField]).flatMap(({ person, fingerprint }) =>
+          person === personId ? (keptBy.get(fingerprint) ?? []) : [],
+        );
+        return named.length === 0 ? [] : [{ row, keptAll: !named.includes(false) }];
       });
+      await keep(reached.flatMap(({ row, keptAll }) => (keptAll ? [row] : [])));
+      const lost = new Set(
+        reached.flatMap(({ row, keptAll }) => (keptAll ? [] : [String(row[fromField])])),
+      );
+      for (const from of lost) await forget(from);
     }
   }
 };

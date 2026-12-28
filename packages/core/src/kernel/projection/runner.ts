@@ -198,11 +198,14 @@ export const projectBatch: ProjectBatchFunction = async ({
       }
     },
   });
+  const settleRaw = async (): Promise<void> => {
+    if (raw.length === 0 || sealing.layout.personal.length === 0) return;
+    sealingRaw = true;
+    await settleUnsettled({ context, transaction });
+    sealingRaw = false;
+  };
   const settled = async (count: number): Promise<number> => {
-    if (raw.length > 0 && sealing.layout.personal.length > 0) {
-      sealingRaw = true;
-      await settleUnsettled({ context, transaction });
-    }
+    await settleRaw();
     return count;
   };
   let done = 0;
@@ -217,6 +220,9 @@ export const projectBatch: ProjectBatchFunction = async ({
       // One nothing here takes passes by, whatever kept it from being read.
       if (projections.length > 0 || isForgetting(event) || isRedaction(event)) readOrThrow(event);
       if (isForgetting(event) && sealing.layout.personal.length > 0) {
+        // It finds a copy by whom the row says it is of, which one written around the runtime
+        // does not say until it is settled.
+        await settleRaw();
         await applyForgetting({
           layout: sealing.layout,
           table: transaction.table,

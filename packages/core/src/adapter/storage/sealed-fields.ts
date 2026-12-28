@@ -20,6 +20,12 @@ export const INDEX_FIELD_SUFFIX = "__index";
  */
 export const FROM_FIELD_SUFFIX = "__from";
 
+// The texts of that field between these name several persons.
+export const SEVERAL_SOURCES: { readonly gt: string; readonly lt: string } = {
+  gt: "several:",
+  lt: "several;",
+};
+
 /**
  * Before a fingerprint in a key field, once a forgetting kept the key under an erasure exemption:
  * the value is restricted from then on, until the key's retention ends.

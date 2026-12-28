@@ -34,6 +34,13 @@ const isShared = (value: unknown): value is SharedValue => {
   return Array.isArray(shares) && shares.every(isSealed) && isSealed(Reflect.get(shared, "value"));
 };
 
+export interface IsOfOthersFunction {
+  (opened: unknown): boolean;
+}
+
+// Whether what the row's person's key opened was copied from others, whose keys it takes to read.
+export const isOfOthers: IsOfOthersFunction = (opened) => isSealed(opened) || isShared(opened);
+
 const keyOfShares = async (shares: readonly Uint8Array[]): Promise<PersonalKey> => {
   const raw = new Uint8Array(SHARE_BYTES);
   for (const share of shares) {

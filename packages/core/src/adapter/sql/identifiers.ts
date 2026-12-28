@@ -2,7 +2,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 
 const IDENTIFIER = /^[a-z][a-z0-9_]*$/;
 // PostgreSQL cuts a longer one to this in silence, so two long names could become one.
-const MAX_IDENTIFIER_LENGTH = 63;
+export const MAX_IDENTIFIER_LENGTH = 63;
 
 export interface ToSnakeCaseFunction {
   (name: string): string;

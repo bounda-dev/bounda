@@ -217,8 +217,41 @@ describe("sealedValues and openRow", () => {
       row: { id: "r", customerId: "ana", phone: "1" },
       retained: false,
       retainedFields: [],
+      retainedOf: [],
       inForce: true,
     });
+  });
+
+  it("counts a value of several persons as restricted only while all of their keys are there", async () => {
+    const { keys, keyOf } = keysOf(["cy"]);
+    const context = { layout, keys, indexer: null, event: () => null };
+    const from = await Promise.all(
+      ["ana", "cy"].map(async (person) => {
+        const key = await keyOf(person);
+        return { person, category: "default", fingerprint: key.fingerprint, key };
+      }),
+    );
+    const stored = await sealedValues({
+      context,
+      values: { id: "r", customerId: "bo", email: "both" },
+      key: "r",
+      person: "bo",
+      whole: false,
+      from,
+    });
+    expect(await openRow({ context, stored, hideRetained: true })).toMatchObject({
+      retained: true,
+      retainedOf: ["cy"],
+    });
+    const forOpen: typeof keys.forOpen = async (person, fingerprint) =>
+      person === "ana" ? null : keys.forOpen(person, fingerprint);
+    expect(
+      await openRow({
+        context: { ...context, keys: { ...keys, forOpen } },
+        stored: { ...stored, email__key: "forgotten" },
+        hideRetained: true,
+      }),
+    ).toMatchObject({ row: { email: null }, retained: false, inForce: false });
   });
 
   it("tells whoever asks of each value it opens, sealed or in the clear, with the key it is under", async () => {

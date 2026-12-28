@@ -324,6 +324,15 @@ export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) =
       await expectForgotten(world.app, "ana");
     });
 
+    it("leaves the person a copy is of theirs, once whose row held it is forgotten", async () => {
+      const world = await open();
+      await world.copy("bo", "quoted", ["a"], "quoted");
+      await world.copy("bo", "all", ["a", "c"], "gathered");
+      await world.forget("bo");
+      await expectForgotten(world.app, "bo", { categories: ["contact"] as never });
+      expect(await world.card("a")).toMatchObject({ note: "Ana Ruiz" });
+    });
+
     it("loses the copy with the person whose row holds it, though a forgetting kept what it is of", async () => {
       const world = await open();
       await world.copy("bo", "copy", ["a"], "same");

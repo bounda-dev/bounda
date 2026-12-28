@@ -286,7 +286,7 @@ export const inspectionContract: InspectionContractFunction = ({ create }) => {
         email: '{"$personal":{}}',
         email__key: "a2V5",
         email__index: "aW5kZXg=",
-        email__from: "a2V5 c-2",
+        email__from: 'a2V5 "c-2"',
         phone: "555",
         phone__key: "a2V5",
       });

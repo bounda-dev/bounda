@@ -112,6 +112,37 @@ describe("createTableStatements", () => {
     ]);
     expect(indexIn(postgresqlDialect)).toEqual([
       'CREATE INDEX IF NOT EXISTS "t_note__from_idx" ON "t" USING hash ("note__from") WHERE "note__from" IS NOT NULL',
+      `CREATE INDEX IF NOT EXISTS "t_note__from_several_idx" ON "t" ("id") WHERE "note__from" > 'several:' AND "note__from" < 'several;'`,
+    ]);
+  });
+
+  it("cuts short the name of an index too long for PostgreSQL, one of its own for each table and column, under a rebuild too", () => {
+    const personal = storedFields({
+      readModel: "customerDirectory",
+      fields: {
+        id: f.string().primaryKey(),
+        emergencyContactAddress: f.string().personal(),
+        emergencyContactAddressBefore: f.string().personal(),
+      },
+    });
+    const table = "bounda_rm_customer_directory";
+    const columns = columnsOf({
+      readModel: "customerDirectory",
+      fields: personal,
+      dialect: postgresqlDialect,
+    });
+    const namesIn = (statements: readonly string[]) =>
+      statements.flatMap((sql) => /INDEX IF (?:NOT )?EXISTS "([^"]+)"/.exec(sql)?.[1] ?? []);
+    const live = namesIn(createTableStatements({ table, columns }));
+    const shadow = namesIn(shadowTableStatements({ table, columns }));
+    const names = [...live, ...shadow];
+    expect(names).toHaveLength(8);
+    expect(new Set(names).size).toBe(8);
+    expect(names.filter((name) => name.length > 63)).toEqual([]);
+    expect(live.every((name) => name.startsWith(`${table}_emergency`))).toBe(true);
+    expect(namesIn(swapTableStatements({ table, columns, live: true }))).toEqual([
+      ...shadow,
+      ...live,
     ]);
   });
 

@@ -216,6 +216,52 @@ describe("projectBatch with sealed fields", () => {
   });
 });
 
+describe("projectBatch with a raw write", () => {
+  it("clears what the driver copied of a person to someone else's row before their forgetting in the same batch", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const bo = await createDisposableKey();
+    const keys = {
+      forWrite: async () => bo,
+      forCopy: async () => bo,
+      inPlaceOf: async () => bo,
+      forOpen: async (person: string) => (person === "bo" ? bo : null),
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: "f-1" });
+    const outcome = await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+            const row = await (table as unknown as Rows).findOne({ customerId: "ana" });
+            const { raw } = client as unknown as { readonly raw: Rows };
+            await raw.upsert({ customerId: "bo", phone: row?.phone });
+          }),
+          events: [
+            event("CustomerRegistered"),
+            event("PersonalDataForgotten", "bounda", { fingerprints: ["f-1"] }),
+          ],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    expect(outcome).toMatchObject({ acquired: true, value: 2 });
+    const row = await storage.table.findOne({ customerId: "bo" });
+    expect(row).toMatchObject({ phone__key: "forgotten" });
+    expect(row?.phone ?? null).toBeNull();
+  });
+});
+
 describe("projectBatch with a raw read", () => {
   it("notes on what a projection throws whom rawReadOf named, under the key a value of theirs goes under", async () => {
     const { layout, storage } = await setUp();

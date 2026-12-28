@@ -319,7 +319,7 @@ event marked personal of someone else, while it handles one event: a value equal
 a text or a list that holds it. So:
 
 - **What the row's person gives too is theirs.** Two people who live in the same city each keep their
-  own.
+  own, alone or in an address that names it.
 - **A value made of several persons' goes whole**, a list of everyone in a basket, with the first of
   them forgotten. A rebuild makes it again of those left. Keep one row per person to lose one alone.
 - **A value transformed is not told**: the initials of a name, or a hash of it
@@ -333,7 +333,9 @@ read model is [rebuilt](/guides/rebuilding/).
 
 A projection that takes `client.raw` writes through the driver, around the runtime. Whatever it
 leaves in a sealed column in the clear, or in a personal column without its key field, is sealed
-before the batch commits, so nothing it wrote in the clear is ever stored. It never copies an
+before the batch commits, so nothing it wrote in the clear is ever stored. Over a value already in a
+column [in the clear](#in-the-clear), set its `<column>__key` to `NULL` in the same statement, so the
+runtime says anew whose the value is. It never copies an
 envelope from one row or column to another, where it [would not open](/personal-data/keys/#a-value-opens-only-where-it-was-sealed):
 read the value through `table` and write it there. A projection that writes
 a value of another person through the driver still names the row's person in the `person` column.
