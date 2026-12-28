@@ -1,4 +1,5 @@
-import { type ResolveHookSync, registerHooks } from "node:module";
+import type { ResolveHookSync } from "node:module";
+import * as nodeModule from "node:module";
 
 // What `cloudflare:workers` exports, for a command that imports a Cloudflare project's modules
 // in Node to read them, never to run them: classes to extend and an empty `env`.
@@ -27,9 +28,35 @@ export interface StandInWorkersRuntimeFunction {
   (): void;
 }
 
+// What this module uses of Bun's global.
+interface BunRuntime {
+  plugin(plugin: {
+    readonly name: string;
+    readonly setup: (build: {
+      module(
+        specifier: string,
+        load: () => Promise<{ readonly exports: object; readonly loader: "object" }>,
+      ): void;
+    }) => void;
+  }): void;
+}
+
 // For the rest of the process: the commands that call it read the project and exit.
 export const standInWorkersRuntime: StandInWorkersRuntimeFunction = () => {
   if (registered) return;
   registered = true;
-  registerHooks({ resolve: resolveWorkersRuntime });
+  // Bun has no `registerHooks`; a named import of it would keep the whole CLI from loading there.
+  if (nodeModule.registerHooks !== undefined) {
+    nodeModule.registerHooks({ resolve: resolveWorkersRuntime });
+    return;
+  }
+  const { Bun } = globalThis as { readonly Bun?: BunRuntime };
+  Bun?.plugin({
+    name: "bounda-workers-runtime",
+    setup: (build) =>
+      build.module("cloudflare:workers", async () => ({
+        exports: (await import(STAND_IN)) as object,
+        loader: "object",
+      })),
+  });
 };

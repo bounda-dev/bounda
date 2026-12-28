@@ -1,11 +1,5 @@
-import { registerHooks } from "node:module";
-import { describe, expect, it, vi } from "vitest";
-import { resolveWorkersRuntime, standInWorkersRuntime } from "./workers-runtime.ts";
-
-vi.mock("node:module", async (original) => ({
-  ...(await original<typeof import("node:module")>()),
-  registerHooks: vi.fn(),
-}));
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveWorkersRuntime } from "./workers-runtime.ts";
 
 const context = { conditions: [], importAttributes: {}, parentURL: undefined };
 
@@ -43,9 +37,42 @@ describe("resolveWorkersRuntime", () => {
 });
 
 describe("standInWorkersRuntime", () => {
-  it("registers the hook once, however many commands of the process ask for it", () => {
-    standInWorkersRuntime();
-    standInWorkersRuntime();
-    expect(vi.mocked(registerHooks).mock.calls).toEqual([[{ resolve: resolveWorkersRuntime }]]);
+  beforeEach(() => {
+    vi.resetModules();
   });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.doUnmock("node:module");
+  });
+
+  it("registers the hook once, however many commands of the process ask for it", async () => {
+    const registerHooks = vi.fn();
+    vi.doMock("node:module", () => ({ registerHooks }));
+    const { resolveWorkersRuntime, standInWorkersRuntime } = await import("./workers-runtime.ts");
+    standInWorkersRuntime();
+    standInWorkersRuntime();
+    expect(registerHooks.mock.calls).toEqual([[{ resolve: resolveWorkersRuntime }]]);
+  });
+
+  // On Bun its global cannot be replaced, nor need it be: the commands' own tests go through it.
+  it.skipIf(process.versions.bun !== undefined)(
+    "stands in through a plugin of Bun, which has no such hook",
+    async () => {
+      vi.doMock("node:module", () => ({ registerHooks: undefined }));
+      const module = vi.fn();
+      const plugin = vi.fn(({ setup }: { setup: (build: object) => void }) => setup({ module }));
+      vi.stubGlobal("Bun", { plugin });
+      const { standInWorkersRuntime } = await import("./workers-runtime.ts");
+      standInWorkersRuntime();
+      standInWorkersRuntime();
+      expect(plugin).toHaveBeenCalledOnce();
+      expect(module.mock.calls).toEqual([["cloudflare:workers", expect.any(Function)]]);
+      const load = module.mock.calls[0]?.[1] as () => Promise<object>;
+      expect(await load()).toMatchObject({
+        loader: "object",
+        exports: { DurableObject: expect.any(Function), env: {} },
+      });
+    },
+  );
 });

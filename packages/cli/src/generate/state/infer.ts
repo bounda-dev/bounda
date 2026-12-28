@@ -46,8 +46,8 @@ interface AggregateFields {
 }
 
 interface Checkers {
-  readonly api: import("typescript/unstable/sync").API;
-  readonly project: import("typescript/unstable/sync").Project;
+  readonly api: import("typescript/unstable/async").API;
+  readonly project: import("typescript/unstable/async").Project;
   readonly enclosing: import("typescript/unstable/ast").Node;
 }
 
@@ -141,19 +141,19 @@ const readFromState = (events: readonly EventReturns[], pattern: RegExp): string
     .map(([name]) => name);
 
 // Serves `content` as `.bounda/types.ts` and returns the checkers of the project that reads it.
-const serveTypes = (
+const serveTypes = async (
   checkers: Checkers,
   typesPath: string,
   types: TypesInMemory,
   content: string,
-): Checkers => {
+): Promise<Checkers> => {
   types.content = content;
-  const snapshot = checkers.api.updateSnapshot({ fileChanges: { changed: [typesPath] } });
+  const snapshot = await checkers.api.updateSnapshot({ fileChanges: { changed: [typesPath] } });
   const project =
     snapshot.getProject(checkers.project.configFileName) ??
     snapshot.getProjects()[0] ??
     checkers.project;
-  const typesFile = project.program.getSourceFile(typesPath);
+  const typesFile = await project.program.getSourceFile(typesPath);
   const enclosing = typesFile?.statements[typesFile.statements.length - 1] ?? checkers.enclosing;
   return { api: checkers.api, project, enclosing };
 };
@@ -265,80 +265,87 @@ interface EventReturns {
 
 // Reads what an event's `begin` and `evolve` return, or, given what an earlier pass read, only
 // its `evolve` again when that one reads the state.
-const readReturns = (
-  sync: typeof import("typescript/unstable/sync"),
+const readReturns = async (
+  typescript: typeof import("typescript/unstable/async"),
   ts: typeof import("typescript/unstable/ast"),
   factory: typeof import("typescript/unstable/ast/factory"),
   checkers: Checkers,
   event: EventModel,
   previous: EventReturns | undefined,
   warn: (message: string) => void,
-): EventReturns | null => {
+): Promise<EventReturns | null> => {
   if (previous !== undefined && !previous.readsState) return previous;
   const { checker, program, emitter } = checkers.project;
-  const file = program.getSourceFile(event.path);
+  const file = await program.getSourceFile(event.path);
   if (file === undefined) {
     warn(
       `${event.relativePath} is not part of the TypeScript project, so its begin and evolve were skipped`,
     );
     return null;
   }
-  const flags = sync.NodeBuilderFlags.NoTruncation | sync.NodeBuilderFlags.UseFullyQualifiedType;
+  const flags =
+    typescript.NodeBuilderFlags.NoTruncation | typescript.NodeBuilderFlags.UseFullyQualifiedType;
   const maybeAbsent =
-    sync.TypeFlags.Any | sync.TypeFlags.Unknown | sync.TypeFlags.Undefined | sync.TypeFlags.Void;
+    typescript.TypeFlags.Any |
+    typescript.TypeFlags.Unknown |
+    typescript.TypeFlags.Undefined |
+    typescript.TypeFlags.Void;
   // Each member is printed inside a union of its own, so it takes the parentheses the printer gives
   // it next to others, and `boolean` or an enum stays whole.
-  const print = (type: import("typescript/unstable/sync").Type): PrintedType => {
-    const node = checker.typeToTypeNode(type, checkers.enclosing, flags);
+  const print = async (type: import("typescript/unstable/async").Type): Promise<PrintedType> => {
+    const node = await checker.typeToTypeNode(type, checkers.enclosing, flags);
     if (node === undefined) return UNKNOWN_TYPE;
-    const members = (
-      node.kind === ts.SyntaxKind.UnionType
+    const members = await Promise.all(
+      (node.kind === ts.SyntaxKind.UnionType
         ? (node as import("typescript/unstable/ast").UnionTypeNode).types
         : [node]
-    ).map((member) => emitter.printNode(factory.createUnionTypeNode([member])));
+      ).map((member) => emitter.printNode(factory.createUnionTypeNode([member]))),
+    );
     const unique = [...new Set(members)];
     // Spreading a state field whose type is a union, `{ ...state.prices, [zone]: price }`, gives a
     // union of objects that print the same; kept apart, they would grow the type on every pass.
     return {
-      type: unique.length === members.length ? emitter.printNode(node) : unique.join(" | "),
+      type: unique.length === members.length ? await emitter.printNode(node) : unique.join(" | "),
       members: unique,
     };
   };
-  const read = (exportName: "evolve" | "begin"): Returned | null => {
+  const read = async (exportName: "evolve" | "begin"): Promise<Returned | null> => {
     const name = exportedFunction(ts, file, exportName);
     if (name === null) return null;
-    const symbol = checker.getSymbolAtLocation(name);
-    const type = symbol === undefined ? undefined : checker.getTypeOfSymbol(symbol);
+    const symbol = await checker.getSymbolAtLocation(name);
+    const type = symbol === undefined ? undefined : await checker.getTypeOfSymbol(symbol);
     const signature =
       type === undefined
         ? undefined
-        : checker.getSignaturesOfType(type, sync.SignatureKind.Call)[0];
+        : (await checker.getSignaturesOfType(type, typescript.SignatureKind.Call))[0];
     const returned =
-      signature === undefined ? undefined : checker.getReturnTypeOfSignature(signature);
+      signature === undefined ? undefined : await checker.getReturnTypeOfSignature(signature);
     if (returned === undefined) {
       warn(`${event.relativePath}: ${exportName} has no call signature, so it was skipped`);
       return null;
     }
     return new Map(
-      checker.getPropertiesOfType(returned).map((property) => {
-        const propertyType = checker.getTypeOfSymbol(property);
-        const absent =
-          (property.flags & sync.SymbolFlags.Optional) !== 0 ||
-          propertyType === undefined ||
-          [
-            propertyType,
-            ...(propertyType.isUnionType() ? (propertyType.getTypes() ?? []) : []),
-          ].some((member) => (member.flags & maybeAbsent) !== 0);
-        return [
-          property.name,
-          { ...(propertyType === undefined ? UNKNOWN_TYPE : print(propertyType)), absent },
-        ];
-      }),
+      await Promise.all(
+        (await checker.getPropertiesOfType(returned)).map(async (property) => {
+          const propertyType = await checker.getTypeOfSymbol(property);
+          const absent =
+            (property.flags & typescript.SymbolFlags.Optional) !== 0 ||
+            propertyType === undefined ||
+            [
+              propertyType,
+              ...(propertyType.isUnionType() ? ((await propertyType.getTypes()) ?? []) : []),
+            ].some((member) => (member.flags & maybeAbsent) !== 0);
+          return [
+            property.name,
+            { ...(propertyType === undefined ? UNKNOWN_TYPE : await print(propertyType)), absent },
+          ] as const;
+        }),
+      ),
     );
   };
-  if (previous !== undefined) return { ...previous, evolve: read("evolve") };
-  const begin = read("begin");
-  const evolve = read("evolve");
+  if (previous !== undefined) return { ...previous, evolve: await read("evolve") };
+  const begin = await read("begin");
+  const evolve = await read("evolve");
   const evolveName = exportedFunction(ts, file, "evolve");
   const readsState =
     evolveName !== null &&
@@ -418,6 +425,57 @@ interface TypesInMemory {
   content: string;
 }
 
+// The checkers of the project, or why there are none.
+const openTypes = async (
+  api: Checkers["api"],
+  tsconfigPath: string,
+  typesPath: string,
+): Promise<Checkers | string> => {
+  await api.parseConfigFile(tsconfigPath);
+  const snapshot = await api.updateSnapshot({ openProjects: [tsconfigPath] });
+  const project = snapshot.getProject(tsconfigPath) ?? snapshot.getProjects()[0];
+  if (project === undefined) return `no TypeScript project could be opened from ${tsconfigPath}`;
+  const typesFile = await project.program.getSourceFile(typesPath);
+  if (typesFile === undefined) {
+    return `${typesPath} is not part of the TypeScript project at ${tsconfigPath}; include it so state can be inferred`;
+  }
+  const enclosing = typesFile.statements[typesFile.statements.length - 1] ?? typesFile;
+  return { api, project, enclosing };
+};
+
+interface CompilerProcess {
+  // Rejects when TypeScript's process ends.
+  readonly ended: Promise<never>;
+  close(): Promise<void>;
+}
+
+// TypeScript answers from a process of its own, and a request it dies without answering stays
+// pending: `generate` would end without a word, and a dev server would wait for good. Its API does
+// not tell, so this watches the process its client holds.
+const watchProcess = async (
+  api: import("typescript/unstable/async").API,
+): Promise<CompilerProcess> => {
+  const { client } = api as unknown as {
+    readonly client: {
+      connect(): Promise<void>;
+      readonly process?: import("node:child_process").ChildProcess;
+    };
+  };
+  await client.connect();
+  const ended = new Promise<never>((_, reject) => {
+    client.process?.once("exit", (code, signal) =>
+      reject(new Error(`TypeScript ended before it answered (${signal ?? `code ${code}`})`)),
+    );
+  });
+  // It ends once closed too, when nobody waits on it.
+  ended.catch(() => {});
+  return {
+    ended,
+    // Closing asks the process first, which fails when it is gone.
+    close: () => api.close().catch(() => {}),
+  };
+};
+
 const openProject = async (
   root: string,
   tsconfigPath: string,
@@ -426,43 +484,36 @@ const openProject = async (
 ): Promise<
   | {
       readonly checkers: Checkers;
-      readonly sync: typeof import("typescript/unstable/sync");
+      readonly typescript: typeof import("typescript/unstable/async");
       readonly ts: typeof import("typescript/unstable/ast");
       readonly factory: typeof import("typescript/unstable/ast/factory");
+      readonly compiler: CompilerProcess;
     }
   | string
 > => {
-  let sync: typeof import("typescript/unstable/sync");
+  let typescript: typeof import("typescript/unstable/async");
   let ts: typeof import("typescript/unstable/ast");
   let factory: typeof import("typescript/unstable/ast/factory");
   try {
-    sync = await import("typescript/unstable/sync");
+    typescript = await import("typescript/unstable/async");
     ts = await import("typescript/unstable/ast");
     factory = await import("typescript/unstable/ast/factory");
   } catch {
     return "TypeScript 7 is not installed; the generator needs it to infer a state no state.ts declares";
   }
-  const api = new sync.API({
+  const api = new typescript.API({
     cwd: root,
     fs: { readFile: (fileName) => (resolve(fileName) === typesPath ? types.content : undefined) },
   });
+  let compiler: CompilerProcess | undefined;
   try {
-    api.parseConfigFile(tsconfigPath);
-    const snapshot = api.updateSnapshot({ openProjects: [tsconfigPath] });
-    const project = snapshot.getProject(tsconfigPath) ?? snapshot.getProjects()[0];
-    if (project === undefined) {
-      api.close();
-      return `no TypeScript project could be opened from ${tsconfigPath}`;
-    }
-    const typesFile = project.program.getSourceFile(typesPath);
-    if (typesFile === undefined) {
-      api.close();
-      return `${typesPath} is not part of the TypeScript project at ${tsconfigPath}; include it so state can be inferred`;
-    }
-    const enclosing = typesFile.statements[typesFile.statements.length - 1] ?? typesFile;
-    return { checkers: { api, project, enclosing }, sync, ts, factory };
+    compiler = await watchProcess(api);
+    const checkers = await Promise.race([compiler.ended, openTypes(api, tsconfigPath, typesPath)]);
+    if (typeof checkers !== "string") return { checkers, typescript, ts, factory, compiler };
+    await compiler.close();
+    return checkers;
   } catch (error) {
-    api.close();
+    await compiler?.close();
     return `TypeScript could not open ${tsconfigPath}: ${error instanceof Error ? error.message : String(error)}`;
   }
 };
@@ -489,7 +540,7 @@ export const inferStates: InferStatesFunction = async ({
     }
     return { states: {}, warnings };
   }
-  const { sync, ts, factory } = opened;
+  const { typescript, ts, factory, compiler } = opened;
   let checkers = opened.checkers;
   const aliases = new Map(
     pending.flatMap((aggregate) => [
@@ -497,34 +548,59 @@ export const inferStates: InferStatesFunction = async ({
       [createdStateTypeName(aggregate.name), aggregate.name],
     ]),
   );
-  try {
+  const infer = async (): Promise<InferStatesResult> => {
     type Returns = ReadonlyMap<string, readonly EventReturns[]>;
-    const readAll = (previous: Returns | null): Returns =>
-      new Map(
-        pending.map((aggregate) => [
-          aggregate.name,
-          aggregate.events.flatMap((event) => {
-            const before = previous?.get(aggregate.name)?.find((read) => read.event === event);
-            const returns = readReturns(sync, ts, factory, checkers, event, before, (message) =>
-              warnings.push({ aggregate: aggregate.name, message }),
-            );
-            return returns === null ? [] : [returns];
-          }),
+    // Every event is read at once, and what each warns of is kept until all have been, so the
+    // warnings come in the order of the events and not of the answers.
+    const readAll = async (previous: Returns | null): Promise<Returns> => {
+      const read = await Promise.all(
+        pending.map(async ({ name, events }) => {
+          const before = previous?.get(name);
+          return {
+            name,
+            events: await Promise.all(
+              events.map(async (event) => {
+                const messages: string[] = [];
+                const returns = await readReturns(
+                  typescript,
+                  ts,
+                  factory,
+                  checkers,
+                  event,
+                  before?.find((earlier) => earlier.event === event),
+                  (message) => messages.push(message),
+                );
+                return { returns, messages };
+              }),
+            ),
+          };
+        }),
+      );
+      for (const { name, events } of read) {
+        for (const message of events.flatMap(({ messages }) => messages)) {
+          warnings.push({ aggregate: name, message });
+        }
+      }
+      return new Map(
+        read.map(({ name, events }) => [
+          name,
+          events.flatMap(({ returns }) => (returns === null ? [] : [returns])),
         ]),
       );
+    };
     const fieldsOfAll = (returns: Returns): Map<string, AggregateFields> =>
       new Map([...returns].map(([name, events]) => [name, fieldsOf(events)]));
     // The first pass reads every `evolve` against `core.UnknownState`, so a field it computes from
     // the state comes out as `any` or `unknown`. Each later pass reads those again against what
     // the one before inferred, until a pass learns nothing new.
-    let returns = readAll(null);
+    let returns = await readAll(null);
     let fields = fieldsOfAll(returns);
     let unsettled = new Map<string, readonly string[]>();
     if ([...returns.values()].some((events) => events.some(({ readsState }) => readsState))) {
       for (let pass = 1; pass < MAX_PASSES; pass += 1) {
         const seed = seedOf(fields);
-        checkers = serveTypes(checkers, typesPath, types, renderTypes(statesOf(seed)));
-        returns = readAll(returns);
+        checkers = await serveTypes(checkers, typesPath, types, renderTypes(statesOf(seed)));
+        returns = await readAll(returns);
         fields = fieldsOfAll(returns);
         unsettled = changedFields(seed, seedOf(fields));
         if (unsettled.size === 0) break;
@@ -564,8 +640,8 @@ export const inferStates: InferStatesFunction = async ({
 
     let states = statesOf(fields);
     const content = renderTypes(states);
-    if (content !== types.content) checkers = serveTypes(checkers, typesPath, types, content);
-    const diagnostics = checkers.project.program.getSemanticDiagnostics(typesPath);
+    if (content !== types.content) checkers = await serveTypes(checkers, typesPath, types, content);
+    const diagnostics = await checkers.project.program.getSemanticDiagnostics(typesPath);
     const downgraded = new Set<string>();
     for (const diagnostic of diagnostics) {
       const location = fieldAtOffset(content, diagnostic.pos, aliases);
@@ -588,7 +664,10 @@ export const inferStates: InferStatesFunction = async ({
     }
     if (downgraded.size > 0) states = statesOf(fields);
     return { states, warnings };
+  };
+  try {
+    return await Promise.race([compiler.ended, infer()]);
   } finally {
-    checkers.api.close();
+    await compiler.close();
   }
 };
