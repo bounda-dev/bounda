@@ -231,9 +231,8 @@ text, so it does not follow:
 - **A value transformed**: the initials of a name, a hash, a date written another way. It is the row's
   person's alone.
 - **A boolean.** A yes says nothing of whose it is.
-- **A copy of a copy read with SQL of your own**, from a column in the clear without its
-  `<column>__from`: it goes with the person whose row was read, and not with whoever that one was
-  copied from. In a projection, read it through `table`.
+- **What your own SQL copies or changes**: an `UPDATE … SELECT` through `client.raw`, or a column in
+  the clear answered under another name. In a projection, read it through `table`.
 - **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
   from somewhere other than its `table`, wrote it from nowhere the runtime saw.
 

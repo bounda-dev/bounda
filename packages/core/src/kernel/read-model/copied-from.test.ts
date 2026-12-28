@@ -140,10 +140,7 @@ describe("copiedFrom", () => {
     }
   });
 
-  it("takes for the row's person's what may be a copy only when nobody else gave it", async () => {
-    const maybe = read("bo", "Lima", { maybeCopied: true });
-    expect(await from("Lima", [read("ana", "Lima"), maybe])).toEqual(["ana ana-key"]);
-    expect(await from("Lima", [maybe])).toEqual([]);
+  it("takes for the row's person's what a row of theirs says without a key of its own", async () => {
     expect(
       await from("Lima", [read("ana", "Lima"), read("bo", "Lima", { whoseOnly: true })]),
     ).toEqual([]);

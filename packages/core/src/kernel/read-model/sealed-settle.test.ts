@@ -630,6 +630,22 @@ describe("settling at its edges", () => {
     });
   });
 
+  it("settles a copy the projection read back before the row it is of", async () => {
+    const { keys, keyOf } = keysOf();
+    const [ana, bo] = [await keyOf("ana"), await keyOf("bo")];
+    const same = { category: "default", value: "555" };
+    const reads = [
+      { ...same, person: "bo", key: bo, whoseOnly: true as const, unsettled: true as const },
+      { ...same, person: "ana", key: ana },
+    ];
+    expect(
+      await settledPatch({
+        context: { ...contextOf(keys), handlings: () => [{ event: null, reads }] },
+        stored: { customerId: "bo", phone: "555" },
+      }),
+    ).toMatchObject({ phone__from: `${ana.fingerprint} "ana"` });
+  });
+
   it("says of what a projection wrote over a copy whom it comes from now, and no longer whom the copy was of", async () => {
     const { keys, keyOf } = keysOf();
     const [ana, bo, cy] = [await keyOf("ana"), await keyOf("bo"), await keyOf("cy")];

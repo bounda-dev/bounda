@@ -470,7 +470,10 @@ const clearReads = async ({
   if (typeof keyText !== "string") {
     const { fingerprint } = await keys.forWrite(own, category, null);
     const key = await keys.forOpen(own, fingerprint);
-    const copied = await copiedFrom({ keys, handlings, event: null, person: own, value });
+    const copied =
+      from.length > 0
+        ? from
+        : await copiedFrom({ keys, handlings, event: null, person: own, value });
     if (key === null) return ofSources(copied, value);
     return [{ ...ofOwn, key, whoseOnly: true, ...(copied.length > 0 ? { from: copied } : {}) }];
   }
@@ -516,6 +519,8 @@ export const openRow: OpenRowFunction = async ({
       onOpen?.({ person, fingerprint, ...(key.retained ? { retained: true as const } : {}) });
     }
   };
+  const isUnsettled = ({ keyField }: SealedLayout["personal"][number]): boolean =>
+    (stored[keyField] ?? null) === null && (!selected || keyField in stored);
   const keptAmong = (sources: readonly HeldSource[]): boolean => {
     const kept = sources.filter((source) => source.key?.retained === true);
     for (const { person } of kept) retainedOf.add(person);
@@ -532,7 +537,8 @@ export const openRow: OpenRowFunction = async ({
     if (!field.sealed) {
       const from = await heldSources({
         keys,
-        text: stored[field.fromField],
+        // What the driver wrote over a copy leaves behind whom that was of.
+        text: isUnsettled(field) ? null : stored[field.fromField],
         category: field.category,
       });
       const restricted = keptAmong(from);
@@ -566,7 +572,6 @@ export const openRow: OpenRowFunction = async ({
         );
       }
       if (onRead !== undefined && typeof own === "string") {
-        const maybeCopied = selected && !(field.keyField in stored && field.fromField in stored);
         for (const read of await clearReads({
           keys,
           field,
@@ -576,7 +581,7 @@ export const openRow: OpenRowFunction = async ({
           from,
           handlings: unsettled?.() ?? [],
         })) {
-          onRead(maybeCopied ? { ...read, maybeCopied } : read);
+          onRead(isUnsettled(field) ? { ...read, unsettled: true } : read);
         }
       }
       continue;

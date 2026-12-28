@@ -278,6 +278,11 @@ describe("writtenKey", () => {
     expect(await written("the address", [copied])).toBe(
       await written("the address", [read("the address", KEPT)]),
     );
+    const [theirs] = copied.from;
+    const both = { ...copied, from: [{ ...theirs, fingerprint: "f", key: IN_FORCE }, theirs] };
+    expect(await written("the address", [both as ReadValue])).toBe(
+      await written("the address", [read("the address", KEPT)]),
+    );
     const gone = { ...copied, from: copied.from.map((source) => ({ ...source, key: null })) };
     const whose = { ...read("the address", KEPT), whoseOnly: true as const };
     for (const one of [gone, whose]) {

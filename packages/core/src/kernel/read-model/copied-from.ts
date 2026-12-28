@@ -109,14 +109,12 @@ export interface CopiedFromFunction {
   (args: CopiedFromArgs): Promise<readonly HeldSource[]>;
 }
 
-// Whether the value is the person's, in a row of theirs, unless it was copied there or may have
-// been, or in a field of theirs of the event.
+// Whether the value is the person's, in a row of theirs, unless it was copied there, or in a field
+// of theirs of the event.
 const isOwn =
   (person: string) =>
   (of: ReadValue | OpenedField): boolean =>
-    of.person === person &&
-    !("from" in of && of.from !== undefined) &&
-    !("maybeCopied" in of && of.maybeCopied === true);
+    of.person === person && !("from" in of && of.from !== undefined);
 
 interface Span {
   readonly start: number;

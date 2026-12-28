@@ -18,8 +18,9 @@ export interface ReadValue {
   // Says whose the value is, for a copy to follow, and no key to write it under: the row names none
   // yet, or one that is gone.
   readonly whoseOnly?: true;
-  // Read by a statement that did not select whom else it comes from, so it may be a copy.
-  readonly maybeCopied?: true;
+  // Of a row the driver wrote and nothing has settled yet: when it is, what it says of itself does
+  // not count.
+  readonly unsettled?: true;
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a
@@ -87,11 +88,13 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
 // read in.
 const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
   if (read.person === person) return read.whoseOnly === true ? [] : [read];
-  return (read.from ?? []).flatMap(({ key, ...source }) =>
+  const theirs = (read.from ?? []).flatMap(({ key, ...source }) =>
     source.person === person && key !== null
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
+  // One value under several of their keys is kept as soon as one of them is.
+  return [theirs.find(({ key }) => key.retained) ?? theirs[0] ?? []].flat();
 };
 
 export interface WrittenKeyArgs {
