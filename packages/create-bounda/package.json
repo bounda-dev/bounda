@@ -1,7 +1,19 @@
 {
   "name": "create-bounda",
   "version": "0.8.0",
-  "description": "Scaffold a new Bounda project",
+  "description": "Create a TypeScript app with event sourcing and CQRS on Bounda, with or without React Router, on Node or Cloudflare",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "create",
+    "scaffold",
+    "starter",
+    "template",
+    "react-router",
+    "cloudflare-workers"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

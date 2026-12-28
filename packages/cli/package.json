@@ -1,7 +1,16 @@
 {
   "name": "@bounda-dev/cli",
   "version": "0.8.0",
-  "description": "The bounda CLI: reads the project layout and writes the registry and the types",
+  "description": "CLI of Bounda, the event sourcing and CQRS framework for TypeScript: reads the project layout and writes the registry and the types",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "cli",
+    "codegen",
+    "code-generation"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
