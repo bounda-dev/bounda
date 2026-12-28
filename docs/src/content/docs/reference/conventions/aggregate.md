@@ -215,7 +215,10 @@ export interface Inventory {
 - a port that answers what can hold text and exports no `returnsPersonalData`, or one that does not
   fit the port;
 - `sendsPersonalData` without one of the six handlers, naming the port and the event it tells;
-- a method that answers something other than a promise, in a port that sends personal data;
+- a method that answers something other than a promise, in a port that sends personal data, those it
+  groups in an object included;
+- a promise, a class or a built-in object, such as a `Map`, in such a port: it holds methods and plain
+  data, since no call to anything else is recorded;
 - a category the app does not declare, where the port writes it.
 
 **The start refuses** a port without an implementation, and:

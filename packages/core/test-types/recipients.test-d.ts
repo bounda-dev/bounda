@@ -227,6 +227,69 @@ describe("recipients", () => {
     >().toEqualTypeOf<"Port order.mailer sends personal data, so it must return a promise">();
   });
 
+  it("asks a promise of every method of a port that sends personal data, however deep in it", () => {
+    type Checked<Port> = NotifiesRecipient<
+      "order.mailer",
+      { sendsPersonalData: unknown } & Record<
+        | "onPersonalDataForgotten"
+        | "onProcessingRestricted"
+        | "onProcessingRestrictionLiftAnnounced"
+        | "onProcessingRestrictionLifted"
+        | "onPersonalDataRedacted"
+        | "onTenantForgotten",
+        () => void
+      >,
+      Port
+    >;
+    type Refused<Method extends string> =
+      `Port order.mailer sends personal data, so its method ${Method} must return a promise`;
+    interface Grouped {
+      readonly mail: { send(to: string): Promise<void>; readonly bulk: { send(): Promise<void> } };
+      readonly channels: readonly { send(): Promise<void> }[];
+      readonly from: { readonly address: string; readonly tags: readonly string[] };
+      readonly sms?: { send(): Promise<void> };
+      flush?(): Promise<void>;
+    }
+    expectTypeOf<Checked<Grouped>>().toEqualTypeOf<true>();
+    expectTypeOf<Checked<{ mail: { format(): string } }>>().toEqualTypeOf<Refused<"mail.format">>();
+    expectTypeOf<Checked<{ mail?: { format(): string } }>>().toEqualTypeOf<
+      Refused<"mail.format">
+    >();
+    expectTypeOf<Checked<{ channels: { format(): string }[] }>>().toEqualTypeOf<
+      Refused<"channels.format">
+    >();
+    expectTypeOf<
+      Checked<{ send: ((to: string) => Promise<void>) & { render(): string } }>
+    >().toEqualTypeOf<Refused<"send.render">>();
+    expectTypeOf<Checked<{ [Symbol.dispose](): void }>>().toEqualTypeOf<Refused<"[symbol]">>();
+    // An `any`, which may answer anything.
+    expectTypeOf<Checked<{ mail: { send: ReturnType<typeof JSON.parse> } }>>().toEqualTypeOf<
+      Refused<"mail.send">
+    >();
+    type Opaque<Property extends string> =
+      `Port order.mailer sends personal data, so its ${Property} must be a method or plain data: no call to a promise, a class or a built-in object is recorded`;
+    interface Client {
+      send(): Promise<void>;
+    }
+    expectTypeOf<Checked<{ pair: readonly [Client, Client] }>>().toEqualTypeOf<true>();
+    expectTypeOf<
+      Checked<{ channels: readonly Client[] & { byName(name: string): Client } }>
+    >().toEqualTypeOf<Refused<"channels.byName">>();
+    expectTypeOf<Checked<{ client: Promise<Client> }>>().toEqualTypeOf<Opaque<"client">>();
+    expectTypeOf<Checked<{ client: PromiseLike<Client> }>>().toEqualTypeOf<Opaque<"client">>();
+    expectTypeOf<Checked<{ by: { country: ReadonlyMap<string, Client> } }>>().toEqualTypeOf<
+      Opaque<"by.country">
+    >();
+    expectTypeOf<Checked<{ all: ReadonlySet<Client> }>>().toEqualTypeOf<Opaque<"all">>();
+    expectTypeOf<Checked<{ Client: new () => Client }>>().toEqualTypeOf<Opaque<"Client">>();
+    expectTypeOf<Checked<{ since: Date }>>().toEqualTypeOf<Opaque<"since">>();
+    interface Itself {
+      send(): Promise<void>;
+      readonly self: Itself;
+    }
+    expectTypeOf<Checked<Itself>>().toEqualTypeOf<true>();
+  });
+
   it("checks in .bounda/types.ts that each implementation says who receives what the port sends", () => {
     type Implementation = { default: { send(): Promise<void> } };
     expectTypeOf<

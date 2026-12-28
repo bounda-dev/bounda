@@ -22,6 +22,7 @@ import type {
   Said,
   Transfers,
 } from "./per-law.ts";
+import type { Depth } from "./personal.ts";
 import type {
   IsPerLaw,
   OneOf,
@@ -831,33 +832,74 @@ type MissingHandler<Module> = {
     : Name;
 }[RecipientHandlerName];
 
-type SyncMethods<Port> =
-  | (Port extends (...args: never) => infer Result
-      ? Result extends PromiseLike<unknown>
-        ? never
-        : "itself"
-      : never)
-  | {
-      [Key in keyof Port]: Port[Key] extends (...args: never) => infer Result
-        ? Result extends PromiseLike<unknown>
-          ? never
-          : Key
-        : never;
-    }[keyof Port];
+// What keeps a call to a port from being recorded, and the path to it, `""` for the port itself:
+// `sync`, a method that answers no promise, and `opaque`, a value whose methods run outside the port.
+type Fault<Kind extends "sync" | "opaque", Path extends string = ""> = readonly [Kind, Path];
+
+type KeyName<Key> = Key extends string | number ? `${Key}` : "[symbol]";
+
+type At<Key, Found> =
+  Found extends Fault<infer Kind, infer Path>
+    ? Fault<Kind, Path extends "" ? KeyName<Key> : `${KeyName<Key>}.${Path}`>
+    : never;
+
+type SyncCall<Value> = Value extends (...args: never) => infer Result
+  ? Result extends PromiseLike<unknown>
+    ? never
+    : Fault<"sync">
+  : never;
+
+type Primitive = string | number | bigint | boolean | symbol | null | undefined;
+
+type Opaque =
+  | PromiseLike<unknown>
+  | (abstract new (
+      ...args: never
+    ) => unknown)
+  | Date
+  | RegExp
+  | ReadonlyMap<unknown, unknown>
+  | ReadonlySet<unknown>
+  | ArrayBuffer
+  | ArrayBufferView;
+
+// Past the depth it reads, as in an interface that holds itself, none.
+type PortFaults<Value, Level extends number = 10> = [Level] extends [never]
+  ? never
+  : 0 extends 1 & Value
+    ? Fault<"sync">
+    : Value extends Primitive
+      ? never
+      : Value extends Opaque
+        ? Fault<"opaque">
+        : Value extends readonly (infer Item)[]
+          ? PortFaults<Item, Depth[Level]> | OwnFaults<Value, keyof [] | `${number}`, Level>
+          : SyncCall<Value> | OwnFaults<Value, never, Level>;
+
+type OwnFaults<Value, Inherited, Level extends number> = {
+  [Key in Exclude<keyof Value, Inherited>]-?: At<Key, PortFaults<Value[Key], Depth[Level]>>;
+}[Exclude<keyof Value, Inherited>];
+
+type RecordsEveryCall<Name extends string, Found> = [Found] extends [never]
+  ? true
+  : Found extends Fault<infer Kind, infer Path>
+    ? `Port ${Name} sends personal data, so ${Kind extends "sync"
+        ? `${Path extends "" ? "it" : `its method ${Path}`} must return a promise`
+        : `${Path extends "" ? "it" : `its ${Path}`} must be a method or plain data: no call to a promise, a class or a built-in object is recorded`}`
+    : never;
 
 /**
  * `true` when the port module `Module` of the port `Name`, whose interface is `Port`, sends no
- * personal data, or says what it sends and exports every handler, and every method of the port
- * answers a promise, which the runtime awaits after recording what it discloses; otherwise a
- * message saying what to add, which the generator's `.bounda/types.ts` fails to compile on.
+ * personal data, or says what it sends and exports every handler, and every method of the port,
+ * however deep in it, answers a promise, which the runtime awaits after recording what it
+ * discloses, and the port holds nothing else but plain data; otherwise a message saying what to
+ * change, which the generator's `.bounda/types.ts` fails to compile on.
  */
 export type NotifiesRecipient<Name extends string, Module, Port> = Module extends {
   readonly sendsPersonalData: unknown;
 }
   ? [MissingHandler<Module>] extends [never]
-    ? [SyncMethods<Port>] extends [never]
-      ? true
-      : `Port ${Name} sends personal data, so ${SyncMethods<Port> extends "itself" ? "it" : `its method ${Extract<SyncMethods<Port>, string>}`} must return a promise`
+    ? RecordsEveryCall<Name, PortFaults<Port>>
     : `Port ${Name} sends personal data, so it exports ${MissingHandler<Module>}, which tells its recipient of ${(typeof RECIPIENT_HANDLERS)[MissingHandler<Module>]}`
   : true;
 
