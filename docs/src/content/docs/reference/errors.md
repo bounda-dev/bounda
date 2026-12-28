@@ -166,7 +166,7 @@ Carries `streamId`, `expectedVersion` and `actualVersion`.
 
 `IdempotencyKeyConflictError`. The dispatch's `idempotencyKey` was already used, within
 `runtime.commands.idempotencyKeyLifetime`, for another command, or for the same one with another
-payload or `delay`. Nothing runs.
+payload, `delay` or [actor](/concepts/ids-causation-and-correlation/#who-acts). Nothing runs.
 
 Carries `idempotencyKey`. See [idempotent commands](/guides/idempotent-commands/).
 

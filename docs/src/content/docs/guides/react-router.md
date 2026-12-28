@@ -131,7 +131,7 @@ expected to throw as `actionData`, `{ error, issues }`:
 | `ValidationError` | `VALIDATION_FAILED` | 400 | The payload does not match its schema. Each of `issues` has the `path` of the field and its `message` |
 | `DomainError` | `DOMAIN_ERROR` | 409 | The handler rejected the command. `rejected` holds the code it declares |
 | `ProcessingRestrictedError` | `PROCESSING_RESTRICTED` | 409 | The command touches data a [restriction](/personal-data/restricting/) covers |
-| `IdempotencyKeyConflictError` | `IDEMPOTENCY_KEY_CONFLICT` | 422 | The request's `Idempotency-Key` came back with another payload |
+| `IdempotencyKeyConflictError` | `IDEMPOTENCY_KEY_CONFLICT` | 422 | The request's `Idempotency-Key` came back with another payload or [actor](/concepts/ids-causation-and-correlation/#who-acts) |
 | `IdempotentAnswerErasedError` | `IDEMPOTENT_ANSWER_ERASED` | 410 | The request's `Idempotency-Key` names a command whose answer was [erased with a person's data](/personal-data/forgetting/#remembered-answers) |
 | `TenantForgottenError` | `TENANT_FORGOTTEN` | 410 | The request's tenant was [forgotten](/personal-data/forgetting-a-tenant/) |
 | `TenantFrozenError` | `TENANT_FROZEN` | 423 | The request's tenant is [frozen](/personal-data/freezing-a-tenant/). The same request passes once the freeze is lifted |
