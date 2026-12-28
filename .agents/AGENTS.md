@@ -21,7 +21,7 @@ In a Claude Code cloud session (`CLAUDE_CODE_REMOTE` is `true`), run `.agents/cl
 | `pnpm lint` / `pnpm format` | Biome check / write |
 | `pnpm typecheck` | `tsc -p` in every package and example, and in `benchmarks`; `astro check` in `docs`, on TypeScript 6 from the `docs` catalog because it does not accept 7 |
 | `pnpm build` | tsdown in every package |
-| `pnpm generate` | `bounda generate` in every example (`examples/*`) in the docs' live app (`docs/live`) and in `benchmarks`, needs `build` first |
+| `pnpm generate` | `bounda generate` in every example (`examples/*`), in the docs' live app (`docs/live`) and in `benchmarks`, needs `build` first |
 | `pnpm test` / `pnpm test:types` | Vitest, the type-level tests included / only the type-level tests (`core`'s `test-types`) |
 | `pnpm test:coverage` | the whole suite with coverage, held to the thresholds in `vitest.config.ts` |
 | `pnpm bench:rebuild` | how long rebuilding a read model takes, on SQLite and PostgreSQL (`benchmarks/README.md`): run it alone, with nothing else on the machine |
