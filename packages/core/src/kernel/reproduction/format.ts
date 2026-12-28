@@ -60,6 +60,11 @@ export interface Reproduction {
   readonly format: typeof REPRODUCTION_FORMAT;
   readonly version: typeof REPRODUCTION_VERSION;
   readonly letter: ReproducedLetter;
+  /**
+   * What every port the test gives no double of does when it is called: `resolve`, with nothing, or
+   * `reject`, with an error of the class the letter names.
+   */
+  readonly ports: "resolve" | "reject";
   readonly events: readonly ReproducedEvent[];
 }
 
@@ -88,6 +93,7 @@ const reproductionSchema: z.ZodType<Reproduction> = z.strictObject({
     schemaVersion: schemaVersion.optional(),
     scheduledAt: moment.optional(),
   }),
+  ports: z.enum(["resolve", "reject"]),
   events: z.array(
     z.strictObject({
       aggregateType: z.string(),

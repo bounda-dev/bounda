@@ -92,7 +92,7 @@ bounda forget --from forgotten.jsonl --actor ops-ana
 - Without `--actor`, the command names nobody.
 
 These take no `--actor`: `generate`, `migrate`, `rekey`, `restore`, `restored`, `samples capture`,
-`personal-data inventory`, `forgotten`, `check-tenant-export`, `forget-ledger stranded`,
+`reproduce`, `personal-data inventory`, `forgotten`, `check-tenant-export`, `forget-ledger stranded`,
 `tenant-key rewrap-master` and `tenant-key status`. `bounda forgotten` needs none: it prints ids the
 stream holds in the clear, and records nothing.
 
@@ -148,7 +148,7 @@ The rest exit with `2`, and say why. What to do instead:
 | `samples capture` | Call `captureStoredSamples` from a Worker, as [guarding the store](/guides/guarding-the-store/#on-cloudflare) shows |
 | `migrate` | Nothing to run: each object migrates its tables the first time it starts on the new code |
 | `restore` | Restore inside the object, as [Backups and restores](/guides/backups/#restoring) shows. It restarts on the restored storage and forgets again whoever the restore brought back |
-| `restored`, `forgotten`, `forget --from`, `forget-ledger apply` | No call from a Worker does this |
+| `restored`, `forgotten`, `forget --from`, `forget-ledger apply`, `reproduce` | No call from a Worker does this |
 | `forget-ledger prune`, `forget-ledger stranded` | The tenant's object prunes and applies its ledger itself |
 | `rekey` | Nothing to run: the object's storage is no database file encrypted under the tenant's keys |
 | `tenant-key rewrap-master`, `tenant-key remove-stale` | The `scheduled` of `createWorker` does it, since the key store is reached only from a Worker: it [rewraps](/adapters/cloudflare/keys/#rotating-the-master-key), and [removes the copies](/adapters/cloudflare/keys/#moving-tenant-keys) in the stores named among `formerTenantKeys` |

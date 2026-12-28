@@ -8,9 +8,15 @@ globalThis.console = new Console({ stdout: process.stderr, stderr: process.stder
 
 const { runCli } = await import("./run.ts");
 
+const flushed = (stream: NodeJS.WriteStream): Promise<void> =>
+  new Promise((resolve) => stream.write("", () => resolve()));
+
 process.exitCode = await runCli({
   argv: process.argv.slice(2),
   cwd: process.cwd(),
   stdout: process.stdout,
   stderr: process.stderr,
 });
+await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+// It gives up on a handler that never finishes, which would hold the process for ever.
+if (process.argv[2] === "reproduce") process.exit();

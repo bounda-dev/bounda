@@ -32,6 +32,7 @@ prints its flags and `bounda --version` the version installed.
 | [`bounda dead-letters list`](/reference/cli/operations/#bounda-dead-letters-list) | List the handler runs that gave up |
 | [`bounda dead-letters retry <id>`](/reference/cli/operations/#bounda-dead-letters-retry) | Run one of them again |
 | [`bounda dead-letters discard <id>`](/reference/cli/operations/#bounda-dead-letters-discard) | Settle one without running it |
+| [`bounda reproduce <id>`](/reference/cli/operations/#bounda-reproduce) | Write a test that fails as one of them did, without personal data |
 
 ## The database
 

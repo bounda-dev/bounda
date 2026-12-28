@@ -267,3 +267,42 @@ its access log record name.
 
 **On Cloudflare** it exits with `2`: call `deadLetters.discard(id)`
 [from a Worker](/reference/cli/shared/#on-cloudflare).
+
+## `bounda reproduce`
+
+Writes a test that fails as the handler of a dead letter did, with the history it read and no personal
+data in it. [Reproducing a failure in a test](/guides/reproducing-a-failure/) says what the test does
+and what is in its files.
+
+```bash
+bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70
+bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70 --output tests/no-tier.test.ts
+```
+
+```
+wrote /app/tests/no-tier.test.ts
+and its history, /app/tests/no-tier.json
+It fails as the handler did, SmtpError, when these ports fail with it: order.notifier.
+```
+
+- It runs the handler again, in memory and with a double of every port, and tells
+  [whether it failed the same](/guides/reproducing-a-failure/#whether-it-failed-the-same). It writes
+  the test either way.
+- It leaves the letter as it is, and writes nothing to the store. The capture goes in the
+  [access log](/personal-data/access-log/).
+- It writes over no file, since you may have written a port's answers in the test: when either is there,
+  it reads nothing and exits with `2`.
+
+| Flag | What it does |
+| --- | --- |
+| `--output <file>` | The test to write, under the root, ending in `.ts`; its history goes in a `.json` beside it. `tests/reproduce-<id>.test.ts` by default |
+
+Takes the [project flags](/reference/cli/shared/#project-flags).
+
+| Exit code | When |
+| --- | --- |
+| `0` | Written, whether or not it fails the same |
+| `1` | The command line is wrong |
+| `2` | The project could not be loaded, the letter is not found or [cannot be reproduced](/guides/reproducing-a-failure/#whether-it-failed-the-same), or a file was there already or could not be written |
+
+**On Cloudflare** it exits with `2`.
