@@ -8,6 +8,7 @@ import type { FenceWatch, FreezeKeeper } from "../tenant-fences.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
 import type { Thaw } from "./thaw.ts";
+import type { Unprojected } from "./unprojected.ts";
 
 export interface CreateRestoreLookoutArgs {
   readonly freezeKeeper: FreezeKeeper;
@@ -16,6 +17,7 @@ export interface CreateRestoreLookoutArgs {
   readonly pendingWriters: Pick<PendingWriters, "settlePending">;
   readonly copies: CommittedCopies | null;
   readonly restoring: Pick<RestoreSettlement, "look">;
+  readonly unprojected: Pick<Unprojected, "known">;
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
   readonly readModelDatabases: ReadModelDatabases;
@@ -36,6 +38,7 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
   pendingWriters: { settlePending },
   copies,
   restoring,
+  unprojected,
   projected,
   readModelDatabases,
   stranded,
@@ -62,7 +65,8 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
             await settlePending();
             await copies?.retry();
             // Caught up whatever it committed, so the pass that ends it settles the restore.
-            if (await restoring.look()) await projected();
+            // So is what a projection that failed left the start without.
+            if ((await restoring.look()) || unprojected.known()) await projected();
             await readModelDatabases.check();
           }
         } catch (error) {

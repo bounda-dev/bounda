@@ -2141,6 +2141,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         pendingWriters,
         copies,
         restoring,
+        unprojected,
         projected,
         readModelDatabases,
         stranded,

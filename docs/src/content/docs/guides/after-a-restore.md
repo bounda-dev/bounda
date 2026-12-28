@@ -160,8 +160,10 @@ chosen](/personal-data/recipients-over-time/#disclosures-and-restores) if the co
 - **Nothing read from a copy restored under the running app is handed out** before the ledger is
   reconciled with it: not by a read, not by a command, and not to a handler or a port.
 - **A start resolves once its read models show it.** Whoever was forgotten, restricted or corrected
-  again is so in every read model that can be projected, fields kept in the clear included. That
-  holds when an earlier start stopped half way, and when another instance started beside it.
+  again is so in every read model, fields kept in the clear included. That holds when an earlier
+  start stopped half way, and when another instance started beside it. Two starts do not wait: one
+  whose projection fails, which is tried again in the background, and one of a [frozen
+  tenant](/personal-data/freezing-a-tenant/), which is brought up to date once it thaws.
 - **A read model in a database of its own** serves, once the restore is found, nobody the stream
   does not hold, nobody forgotten or restricted since, and everyone else. That holds whichever of
   the two was restored, and from whichever moment.

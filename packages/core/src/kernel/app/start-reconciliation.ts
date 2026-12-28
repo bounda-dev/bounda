@@ -75,6 +75,8 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
       const result = await reconciliation?.reconcile(clock.now());
+      // What a start that died before the freeze left unprojected, for the pass or the watch.
+      await unprojected.settle();
       // One neither reconciled nor kept is looked for again before the next pass.
       if (typeof result !== "object" || !foundAtStart) await restores.settled();
       else if (!(await settleKept())) throw result.failed;

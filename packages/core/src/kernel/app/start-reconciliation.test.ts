@@ -138,6 +138,7 @@ describe("reconcileAtStart", () => {
           },
         },
         restoring: {},
+        unprojected: { settle: async () => false },
         reconciliation: { reconcile: async () => ({ failed: new Error("the ledger is down") }) },
         checkUnreadAgain: async () => undefined,
         written: { checkpointStore: { get: async () => kept } },
