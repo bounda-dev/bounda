@@ -157,17 +157,21 @@ export interface History {
   readonly under: number;
 }
 
-// A tax id in the process's state, and the key it is under.
+// A text in the process's state, and the key it is under.
 export interface Copied {
   readonly text: string;
   readonly person: Person;
   readonly under: number;
+  // The key of the category it was copied from, where it is another than the field's.
+  readonly from: number | null;
 }
 
-// What the process holds of a customer: the tax ids of their first invoice and of their last.
+// What the process holds of a customer: the tax ids of their first invoice and of their last, and
+// the email of the last in the category of those.
 export interface Followed {
   readonly first: Copied | null;
   readonly last: Copied | null;
+  readonly email: Copied | null;
 }
 
 interface Reminder {
@@ -267,7 +271,7 @@ export interface State {
   // The last copy taken.
   readonly copy: Database | null;
   readonly nextId: number;
-  // The tax ids the process was handed in the last step, which no redaction of an invoice reaches.
+  // The texts the process was handed in the last step, which no redaction of an invoice reaches.
   readonly handed: readonly string[];
 }
 

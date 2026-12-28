@@ -111,7 +111,9 @@ interface Followed {
 
 interface Following {
   readonly state: Followed;
-  readonly event: { readonly payload: { readonly taxId?: string | null } };
+  readonly event: {
+    readonly payload: { readonly taxId?: string | null; readonly email?: string | null };
+  };
 }
 
 interface Projecting<Row extends object> {
@@ -303,13 +305,15 @@ export const registryOf = (
                 timeout: "36500d",
               }),
               state: ({ z, personal: marked, notPersonal }: ProcessStateArgs) => {
-                const taxId = () =>
+                const text = () =>
                   marked(z.string(), { category: "invoices" as never })
                     .nullable()
                     .default(null);
                 return z.object({
-                  first: taxId(),
-                  last: taxId(),
+                  first: text(),
+                  last: text(),
+                  // Of `contact` in the event.
+                  email: text(),
                   steps: notPersonal(z.number()).default(0),
                 });
               },
@@ -320,8 +324,9 @@ export const registryOf = (
                 invoiceIssued: {
                   handler: ({ state, event }: Following) => {
                     stepped(state);
-                    const { taxId = null } = event.payload;
-                    return { first: state.first ?? taxId, last: taxId, steps: state.steps + 1 };
+                    const { taxId = null, email = null } = event.payload;
+                    const steps = state.steps + 1;
+                    return { first: state.first ?? taxId, last: taxId, email, steps };
                   },
                 },
                 customerVisited: {

@@ -33,7 +33,6 @@ import {
   isSealed,
   type PersonalKey,
   type SealedValue,
-  seal,
 } from "./crypto.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
@@ -63,6 +62,7 @@ import {
   type ResealKeys,
   type SealedBefore,
 } from "./resealing.ts";
+import { sealCopy } from "./sealed-copy.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
 
@@ -853,15 +853,16 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
             ? { key: await ownKey(then as Again, into), discarded: true }
             : followed;
         const sealedIn = categoriesSealedIn(value.value);
-        sealed[stored] = await seal({
+        sealed[stored] = await sealCopy({
           key: chosen.key,
           place: record.places(stored).place,
           person,
           category: into,
           sealedIn,
+          sources: opened.sources,
           value: opened.value,
         });
-        sealing.push({ field: stored, category: into, from, sealedIn });
+        sealing.push({ field: stored, category: into, from, sealedIn, sources: opened.sources });
         if (then !== undefined) named.add(chosen.key.fingerprint);
         thrownAway ||= chosen.discarded;
         if (own) continue;

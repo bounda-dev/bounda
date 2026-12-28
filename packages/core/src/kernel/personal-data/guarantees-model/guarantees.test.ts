@@ -679,6 +679,10 @@ const PINNED: readonly Pinned[] = [
     steps: [by("invoice"), forget(), wait(400), by("invoice"), by("visit"), wait(1900)],
   },
   {
+    name: "what a process copied to a field of another category goes with its own, though written again",
+    steps: [by("invoice"), by("visit"), forget(["contact"]), by("visit")],
+  },
+  {
     name: "a process that no longer names a basis reads nothing kept of its state",
     steps: [by("invoice"), forget(), by("visit"), deploy({ follows: null }), by("visit")],
   },

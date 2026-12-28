@@ -32,7 +32,6 @@ import {
   isSealed,
   type PersonalKey,
   seal,
-  unseal,
 } from "./crypto.ts";
 import { endedUnder, mergedEnded } from "./ended-moves.ts";
 import { type EndedTold, endedDigest } from "./ended-told.ts";
@@ -60,6 +59,7 @@ import { type PastItsDaysArgs, pastItsDays, withinItsDays } from "./past-its-day
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealState, statePersonOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
+import { type CopySource, mergedSources, openCopy, sealCopy } from "./sealed-copy.ts";
 import type { FieldPlaces, SealedAt, SealedPlace } from "./sealed-place.ts";
 import { canonicalMarks, markedOf, type RetiredMarks, retiredMarksOf } from "./stored-marks.ts";
 import { type CategoryKey, inSealingOrder, type PersonalKeys } from "./wrapped-keys.ts";
@@ -383,10 +383,20 @@ export interface OpenSealedWithFunction {
   (keys: Pick<PersonalKeys, "opened">): OpenSealedFunction;
 }
 
-// Opens a value under the key its envelope names, of any person, while they still hold it.
+// Opens a value under the keys its envelope names, of any person, while they still hold them all.
+// What is sealed again goes under the sources given, so each is the key in place of one a reseal
+// superseded.
 export const openSealedWith: OpenSealedWithFunction = (keys) => async (sealed, at) => {
-  const key = await keys.opened(sealed.$personal.person, sealed.$personal.key);
-  return key === null ? null : { value: await unseal({ key, sealed, ...at }), key };
+  const keyOf = (person: string, fingerprint: string) => keys.opened(person, fingerprint);
+  const opened = await openCopy({ sealed, at, keyOf });
+  if (opened === null || opened.sources.length === 0) return opened;
+  const sources = await Promise.all(
+    opened.sources.map(async ({ category, key }) => ({
+      category,
+      key: (key.successor && (await keyOf(sealed.$personal.person, key.successor))) || key,
+    })),
+  );
+  return { ...opened, sources };
 };
 
 export interface ResealElsewhereFunction {
@@ -405,8 +415,9 @@ export interface ResealElsewhereFunction {
 export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, to, open }) => {
   const opened = await open(sealed, from);
   if (opened === null) return sealed;
-  return seal({
+  return sealCopy({
     key: opened.key,
+    sources: opened.sources,
     place: to,
     person: sealed.$personal.person,
     category: categoryOf(sealed),
@@ -830,6 +841,8 @@ export interface FieldToSeal {
   readonly from: readonly string[];
   // Every category what it is made of was sealed in, left out for one the record held in the clear.
   readonly sealedIn?: readonly string[] | undefined;
+  // The other categories what it is made of was copied from, which it goes on going with.
+  readonly sources?: readonly CopySource[] | undefined;
   // For one the record held in the clear, in a copy restored.
   readonly was?: ClearWasFunction;
   /**
@@ -882,6 +895,8 @@ export interface OpenedReseal<Value> {
 export interface OpenedValue {
   readonly value: unknown;
   readonly key: PersonalKey;
+  // For a copy, as a process's state holds.
+  readonly sources?: readonly CopySource[];
 }
 
 /**
@@ -907,13 +922,14 @@ const sealFields = async (
   keyOf: (field: string) => PersonalKey,
 ): Promise<Record<string, unknown>> => {
   const sealed: Record<string, unknown> = { ...payload };
-  for (const { field, category, sealedIn } of sealing) {
-    sealed[field] = await seal({
+  for (const { field, category, sealedIn, sources } of sealing) {
+    sealed[field] = await sealCopy({
       key: keyOf(field),
       place: places(field).place,
       person,
       category,
       sealedIn,
+      sources,
       value: payload[field],
     });
   }
@@ -969,6 +985,7 @@ const openMoved = async (
       category,
       from: [sealed.$personal.key],
       sealedIn: categoriesSealedIn(sealed),
+      sources: value.sources,
     });
   }
   return { fields: opened, sealing };
@@ -1170,11 +1187,15 @@ export const planEventReseal: PlanEventResealFunction = ({
           state: opened,
           places,
           person: named,
-          key: async (_person, category, field) => ({
-            key: await keyOf(field),
-            category,
-            sealedIn: sealing.find((one) => one.field === field)?.sealedIn ?? [],
-          }),
+          key: async (_person, category, field) => {
+            const one = sealing.find((each) => each.field === field);
+            return {
+              key: await keyOf(field),
+              category,
+              sealedIn: one?.sealedIn ?? [],
+              sources: one?.sources,
+            };
+          },
         }),
       }),
       !retired && clearIn === undefined,
@@ -1355,6 +1376,7 @@ interface OpenedPayload {
   readonly fields: Readonly<Record<string, unknown>>;
   // The key each field that opened opened under, of those sealed for the person.
   readonly from: ReadonlyMap<string, string>;
+  readonly sources: ReadonlyMap<string, readonly CopySource[]>;
 }
 
 // The payload with every value it holds sealed opened, `null` where no key opens it any more.
@@ -1366,13 +1388,17 @@ const openedAll = async (
 ): Promise<OpenedPayload> => {
   const fields: Record<string, unknown> = { ...payload };
   const from = new Map<string, string>();
+  const sources = new Map<string, readonly CopySource[]>();
   for (const [field, value] of Object.entries(payload)) {
     if (!isSealed(value)) continue;
     const opened = await open(value, places(field));
     fields[field] = opened?.value ?? null;
-    if (opened !== null && value.$personal.person === person) from.set(field, value.$personal.key);
+    if (opened !== null && value.$personal.person === person) {
+      from.set(field, value.$personal.key);
+      sources.set(field, opened.sources ?? []);
+    }
   }
-  return { fields, from };
+  return { fields, from, sources };
 };
 
 // What holds the event's fields as stored, as its upcasts read it: its payload, or the state its
@@ -1474,11 +1500,13 @@ const upcastPlanOf = (
           made.length === 1 &&
           marks.fields.some((other) => other !== field && feeding.get(other)?.includes(stored));
         const names = splits ? namesThrough({ shape: older, payload, stored, field }) : null;
+        const sources = mergedSources(made.flatMap((one) => all?.sources.get(one) ?? []));
         return {
           field,
           category: fieldCategory(sealed, field),
           from: [...new Set(made.map((one) => all?.from.get(one) as string))],
           sealedIn: made.flatMap((one) => sealedInOf(held, one)),
+          ...(sources.length === 0 ? {} : { sources }),
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });
