@@ -33,6 +33,7 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "getting-started" },
           { slug: "getting-started/core-concepts" },
           { slug: "guides/project-layout" },
+          { slug: "guides/history-and-erasure", label: "History and erasure" },
           { slug: "examples/storefront", label: "Storefront example" },
           { slug: "examples/onboarding", label: "Onboarding example" },
         ],
