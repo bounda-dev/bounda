@@ -194,7 +194,8 @@ const openHeld: OpenHeldFunction = (keys, person, held) => {
     opened: async (of, fingerprint) => {
       if (of !== person) return keys.opened(of, fingerprint);
       const key = listed.get(fingerprint);
-      return key === undefined ? null : keys.open(person, key);
+      // Awaited for the reason `open` in wrapped-keys.ts gives.
+      return key === undefined ? null : await keys.open(person, key);
     },
   });
   return (sealed, at) => unlessElsewhere(open(sealed, at));
