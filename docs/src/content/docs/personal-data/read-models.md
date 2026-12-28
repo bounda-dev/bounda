@@ -313,7 +313,7 @@ column is not optional, before your own projection of `PersonalDataForgotten` ru
 
 After a deploy [moves a field to another category](/personal-data/changing-the-declaration/#changing-a-category),
 [rebuild](/guides/rebuilding/) the read models that copy it into a column of a third one: until then
-their rows go with the category it left, not with the one it is in. Rows written by 0.9.0 and earlier
+their rows go with the category it left, not with the one it is in. Rows written by 0.8.0 and earlier
 do not say which category they were copied from until the read model is rebuilt.
 
 ## Copied from another person
