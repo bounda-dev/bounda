@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
-import { createTestApp, expectForgotten } from "../../testing/index.ts";
+import { createTestApp, expectForgotten, expectRedacted } from "../../testing/index.ts";
 import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 import type { Table } from "../storage/table.ts";
@@ -362,6 +362,21 @@ export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) =
       expect((await world.card("one"))?.gathered).toEqual(["Bo Larsen", "Cy Moreau"]);
       await world.forget("cy");
       expect(await world.versions("one")).toEqual([{}, { gathered: ["Bo Larsen", null] }]);
+    });
+
+    it("is found by a test in a value made of several persons' while it reads", async () => {
+      const { app, copy, forget } = await open();
+      await copy("bo", "all", ["a", "c"], "gathered");
+      const found = () =>
+        expectRedacted(app, "cy", { values: ["Cy Moreau"] }).then(
+          () => "",
+          (error: Error) => error.message,
+        );
+      expect(await found()).toContain("gathered (sealed)");
+      await forget("ana");
+      const left = await found();
+      expect(left).toContain("note (sealed)");
+      expect(left).not.toContain("gathered (sealed)");
     });
 
     it("follows a copy of a copy to whoever it is of", async () => {

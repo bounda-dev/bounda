@@ -665,6 +665,50 @@ describe("what the client asks of a read model with fields sealed and in the cle
     expect(await stores().client.all("")).toEqual([]);
   });
 
+  it("opens a copy of someone else's value while their key is there and in force, whatever the key field says, and never shows whom it is of", async () => {
+    const copyIn = async (retained: readonly string[], fingerprint?: string) => {
+      const { storage, keys, storesIn } = await setUp(fields, retained);
+      const [ana, bo] = [
+        await keys.forWrite("ana", "x", null),
+        await keys.forWrite("bo", "x", null),
+      ];
+      const { place } = rowPlaces({ readModel: "customers", key: "o-1", person: "bo" })("email");
+      const inner = await seal({
+        key: fingerprint === undefined ? ana : { ...ana, fingerprint },
+        place,
+        person: "ana",
+        category: "profile",
+        value: "a@x",
+      });
+      await storage.table.upsert({
+        orderId: "o-1",
+        customerId: "bo",
+        email: JSON.stringify(
+          await seal({ key: bo, place, person: "bo", category: "profile", value: inner }),
+        ),
+        email__key: bo.fingerprint,
+        email__from: `${fingerprint ?? ana.fingerprint} ana`,
+      });
+      const all = await storesIn("all").table.findMany({});
+      return {
+        inForce: await storesIn().table.findMany({}),
+        all,
+        fetched: keys.fetches.at(-1),
+      };
+    };
+    const row = { orderId: "o-1", customerId: "bo" };
+    const held = await copyIn([]);
+    expect(held.inForce).toEqual([{ ...row, email: "a@x" }]);
+    expect(new Set(held.fetched)).toEqual(new Set(["ana", "bo"]));
+    // Kept by a forgetting this read model has not projected yet.
+    const kept = await copyIn(["ana"]);
+    expect(kept.inForce).toEqual([]);
+    expect(kept.all).toEqual([{ ...row, email: "a@x" }]);
+    // A row of a backup, the key gone since.
+    const gone = await copyIn([], "destroyed");
+    expect(gone.all).toEqual([{ ...row, email: null }]);
+  });
+
   it("notes whose rows a view that leaves out nobody read, and fetches the keys of every person a row names", async () => {
     const { stores, keys } = await clientOver(
       [

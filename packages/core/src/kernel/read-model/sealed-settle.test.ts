@@ -87,6 +87,25 @@ const sealedFor = async (field: string, key: PersonalKey, person: string, value:
     }),
   );
 
+// Ana's value in Bo's row, as a projection that copied it there seals it.
+const sealedForBoth = async ({
+  source,
+  own,
+  value,
+}: {
+  readonly source: PersonalKey;
+  readonly own: PersonalKey;
+  readonly value: unknown;
+}) => {
+  const { place } = rowPlaces({ readModel: "customers", key: "bo", person: "bo" })("email");
+  return sealedFor(
+    "email",
+    own,
+    "bo",
+    await seal({ key: source, place, person: "ana", category: "default", value }),
+  );
+};
+
 describe("settledPatch", () => {
   it("seals values left in the clear in sealed fields as the field's type reads them, under the row's person", async () => {
     const { keys, keyOf } = keysOf();
@@ -580,6 +599,78 @@ describe("settling at its edges", () => {
     });
     expect(String(ana?.email)).toMatch(/^\{"\$personal":/);
     expect(bo?.phone__key).toEqual(expect.any(String));
+  });
+
+  it("binds what a projection copied through the driver to whom it read it of, sealed or in the clear", async () => {
+    const { keys, keyOf } = keysOf(["cy"]);
+    const read = async (person: string, value: string) => ({
+      person,
+      category: "default",
+      value,
+      key: await keyOf(person),
+    });
+    const reads = [await read("ana", "a@x"), await read("cy", "555")];
+    const patch = await settledPatch({
+      context: { ...contextOf(keys), handlings: () => [{ event: null, reads }] },
+      stored: { customerId: "bo", email: "a@x", phone: "555" },
+    });
+    const [ana, bo, cy] = [await keyOf("ana"), await keyOf("bo"), await keyOf("cy")];
+    expect(patch).toMatchObject({
+      email__key: bo.fingerprint,
+      email__from: `${ana.fingerprint} ana`,
+      phone__key: `retained:${bo.fingerprint}`,
+      phone__from: `${cy.fingerprint} cy`,
+    });
+    expect(patch).not.toHaveProperty("phone");
+    const sealed = parseEnvelope(patch?.email);
+    if (sealed === null) throw new Error("the email is not sealed");
+    const places = rowPlaces({ readModel: "customers", key: "bo", person: "bo" })("email");
+    expect(await unseal({ key: bo, sealed, ...places })).toMatchObject({
+      $personal: { person: "ana", key: ana.fingerprint },
+    });
+  });
+
+  it("fills beside a sealed value whom else it was copied from, and its blind index only while their key opens it", async () => {
+    const copyOf = async (gone: readonly string[]) => {
+      const { keys, keyOf } = keysOf([], gone);
+      const [ana, bo] = [await keyOf("ana"), await keyOf("bo")];
+      const email = await sealedForBoth({ source: ana, own: bo, value: "a@x" });
+      const patch = await settledPatch({
+        context: contextOf(keys),
+        stored: { customerId: "bo", email, phone: "1", phone__key: "k" },
+      });
+      return { patch, ana, bo };
+    };
+    const held = await copyOf([]);
+    expect(held.patch).toEqual({
+      email__key: held.bo.fingerprint,
+      email__from: `${held.ana.fingerprint} ana`,
+      email__index: 'email="a@x"',
+    });
+    const lost = await copyOf(["ana"]);
+    expect(lost.patch).not.toHaveProperty("email__index");
+  });
+
+  it("seals for whom it was copied from too a value kept in the clear whose field is sealed since", async () => {
+    const { keys, keyOf } = keysOf();
+    const [ana, bo] = [await keyOf("ana"), await keyOf("bo")];
+    const patch = await settledPatch({
+      context: contextOf(keys),
+      stored: {
+        customerId: "bo",
+        email: "a@x",
+        email__key: bo.fingerprint,
+        email__from: `${ana.fingerprint} ana`,
+        phone: "1",
+        phone__key: "k",
+      },
+    });
+    const sealed = parseEnvelope(patch?.email);
+    if (sealed === null) throw new Error("the email is not sealed");
+    const places = rowPlaces({ readModel: "customers", key: "bo", person: "bo" })("email");
+    expect(await unseal({ key: bo, sealed, ...places })).toMatchObject({
+      $personal: { person: "ana" },
+    });
   });
 
   it("computes anew, page by page, a blind index computed under the database's key before", async () => {
