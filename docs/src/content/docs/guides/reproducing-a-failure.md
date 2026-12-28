@@ -4,29 +4,42 @@ description: Turn a dead letter into a test that fails as the handler did, with 
 ---
 
 A [dead letter](/guides/dead-letters/) says that a handler gave up, and on what event. Why it did is
-often in the events before that one, which only the store holds. `app.captureReproduction(id)`
-captures them, so a test fails on your machine as the handler did in production, and goes green once
-you fix it. Personal values are replaced in what it captures, so you can commit it.
+often in the events before that one, which only the store holds. `bounda reproduce` captures them and
+writes a test that fails on your machine as the handler did in production, and goes green once you
+fix it. Personal values are replaced in what it writes, so you can commit it.
 
-```ts
-import { writeFile } from "node:fs/promises";
-
-// On an app that opens the store that holds the letter.
-const { reproduction, outcome, personal } = await app.captureReproduction("019a0c4e-…");
-await writeFile("test/overdrawn.json", JSON.stringify(reproduction, null, 2));
+```bash
+bounda dead-letters list
+bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70 --output tests/overdrawn.test.ts
 ```
 
-Give the file to `createTestApp` as `reproduction`, and retry its letter:
+```
+wrote /app/tests/overdrawn.test.ts
+and its history, /app/tests/overdrawn.json
+It fails as the handler did: TypeError.
+```
+
+Run it where the app's configuration opens the store that holds the letter, with the code you are going
+to fix. [The command's reference](/reference/cli/operations/#bounda-reproduce) has its flags.
+
+## The test
+
+It is a [test app](/guides/testing/) with the captured history in it, and the letter to retry:
 
 ```ts
 import { createTestApp } from "@bounda-dev/core/testing";
+import { it } from "vitest";
 import { registry } from "../.bounda/registry.ts";
 import reproduction from "./overdrawn.json" with { type: "json" };
 
-it("debits an account that was reopened", async () => {
+// It fails as the handler did: TypeError.
+it("account.debitOnOrderPlaced handles OrderPlaced", async () => {
   const { app } = await createTestApp({ registry, reproduction });
-  await app.deadLetters.retry(reproduction.letter.id);
-  await app.stop();
+  try {
+    await app.deadLetters.retry(reproduction.letter.id);
+  } finally {
+    await app.stop();
+  }
 });
 ```
 
@@ -36,6 +49,8 @@ it("debits an account that was reopened", async () => {
   with the handler's error until the bug is fixed.
 - `reproduction` brings its own events, so it does not go with
   [`events`](/guides/testing-old-history/). The other options of `createTestApp` work as always.
+- It is yours from then on: name it after the bug, and add what the handler should have done. The
+  command never writes over it.
 
 ## How it finds the history
 
@@ -47,12 +62,12 @@ Every [port](/guides/ports/) is a double meanwhile, so no provider is called. **
 outside without a port, it does again**: a `fetch` in a policy goes out once more, and again for each
 missing stream. A handler that does not finish in ten seconds is taken for one that timed out.
 
-The handler runs in the process you call this from, so call it from a script and not from the app that
-serves your users.
+The handler runs in the process that captures, which is the command's own.
 
 ## Whether it failed the same
 
-The capture compares what the handler did with what the letter keeps, and says so in `outcome`:
+The capture compares what the handler did with what the letter keeps. The command says so, there and in
+a comment of the test, and `outcome` does [in code](#in-code):
 
 | `status` | What it means |
 | --- | --- |
@@ -61,19 +76,21 @@ The capture compares what the handler did with what the letter keeps, and says s
 | `unconfirmed` | An error of the same class and code, but the letter's message can no longer be read, because its person was forgotten or restricted. It may be another failure |
 | `differs` | It failed with `error` instead, or went through when that is `null` |
 
-With `ports`, pass doubles for them in the test, as `when` says:
+With `ports`, the test gives doubles for them, as `when` says:
 
 - `"resolve"`: it fails the same when they resolve to nothing, as `async () => undefined` does.
 - `"reject"`: it fails the same when they reject with an error of the class the letter names. A port
   that failed so is the likely cause, but one whose answer made the handler throw looks alike.
-- `null`: it depends on an answer, or on one that never came. Write it in the double.
+- `null`: it depends on an answer, or on one that never came. Write it in the double, which resolves to
+  nothing until you do.
 
 `unconfirmed` and `differs` bring `ports` too: those the handler read and never called, which the test
 has to give all the same.
 
-With `differs`, look first at the fields in `personal`: the failure may depend on the exact value of
-one, which the file does not hold, or on a plain value of a port in `ports`. It may also depend on something no event tells, such as a
-variable of the environment or the time of day of the machine.
+With `differs`, the test fails for something else, or passes. Look first at the fields in `personal`,
+which the command lists: the failure may depend on the exact value of one, which the file does not
+hold, or on a plain value of a port in `ports`. It may also depend on something no event tells, such
+as a variable of the environment or the time of day of the machine.
 
 Two kinds of letter are refused with `DeadLetterNotRetriableError`: a
 [recipient's](/personal-data/recipients/) notice, and that of a policy or a process that failed on one
@@ -98,8 +115,22 @@ of Bounda's own events, such as `PersonalDataForgotten`.
 - **The error's message is left out**, since it may quote a person. Its class and its code are there.
 
 The form itself stays: how long a value is, where its signs are, which letters are capitals. And
-everything you did not mark stays as it is stored, such as amounts, order ids and dates. **A copy of a forgotten person's value stays as well**: once the value is
-gone, nothing can tell its copy. Read the file before you commit it to a public repository.
+everything you did not mark stays as it is stored, such as amounts, order ids and dates. **A copy of a
+forgotten person's value stays as well**: once the value is gone, nothing can tell its copy. Read the file before you commit it to a public repository.
 
 The capture opens personal data to replace it, so it is recorded in the
 [access log](/personal-data/access-log/) as `captureReproduction`, with whose data it read.
+
+## In code
+
+`app.captureReproduction(id)` is what the command calls, on an app that opens the store:
+
+```ts
+import { writeFile } from "node:fs/promises";
+
+const { reproduction, outcome, personal } = await app.captureReproduction("019a0c4e-…");
+await writeFile("tests/overdrawn.json", JSON.stringify(reproduction, null, 2));
+```
+
+`personal` names the fields whose values the file replaces. Call it from a script and not from the app
+that serves your users, since the handler runs in that process.

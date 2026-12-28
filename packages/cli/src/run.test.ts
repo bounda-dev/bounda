@@ -3441,6 +3441,7 @@ describe("bounda samples capture", () => {
       [["forget-tenant", "acme", "--yes"], throughConnect],
       [["forget", "--from", "forgotten.jsonl"], noCall],
       [["restored"], noCall],
+      [["reproduce", "letter-1"], noCall],
       [["forget-ledger", "apply", "--from", "forgotten.jsonl"], noCall],
     ] as const) {
       const refused = await cli([...args, ...registry], root);

@@ -24,6 +24,7 @@ On Cloudflare, `connect(tenantStub({ config, env, tenant }))` gives a Worker the
 | `bounda dead-letters list` | `app.deadLetters.list({ status, kind, handler, limit })` |
 | `bounda dead-letters retry` | `app.deadLetters.retry(id)` |
 | `bounda dead-letters discard` | `app.deadLetters.discard(id)` |
+| `bounda reproduce` | `(await app.captureReproduction(id)).reproduction`, the content of the `.json` |
 | `bounda personal-data export` | `personalDataExportJson(await app.as(actor).streamPersonalData(person))` |
 | `bounda personal-data changes` | `app.previewPersonalDataChanges()` |
 | `bounda personal-data changes --apply` | `app.as(actor).acceptPersonalDataChanges()` |

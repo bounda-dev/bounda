@@ -1,6 +1,6 @@
 import { createReadStream, readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   checkActor,
   DEFAULT_SAMPLES_PER_VERSION,
@@ -70,6 +70,7 @@ import {
 } from "./ledger-entries.ts";
 import { parseRedactionList } from "./redaction-list.ts";
 import { formatConventionError, formatReport, formatWarnings } from "./reporter.ts";
+import { formatOutcome, reproductionTest } from "./reproduction-test.ts";
 import {
   formatFiles,
   formatRecipients,
@@ -1073,6 +1074,86 @@ const runCaptureSamples = (
     "The storage is opened only by its host, as a Durable Object's is: capture its samples from a Worker with captureStoredSamples from @bounda-dev/cloudflare",
   );
 
+interface ReproduceOptions extends ProjectOptions {
+  readonly output?: string;
+}
+
+const TEST_FILE = /(?:\.test|\.spec)?\.ts$/;
+
+const parseTestFile = (value: string): string => {
+  if (!TEST_FILE.test(value)) {
+    throw new InvalidArgumentError("expected the path of the test to write, ending in .ts");
+  }
+  return value;
+};
+
+// As a module names a file beside or above it, on any system.
+const importPath = (from: string, to: string): string => {
+  const path = relative(dirname(from), to).split(sep).join("/");
+  return path.startsWith("../") ? path : `./${path}`;
+};
+
+const exists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
+
+const runReproduce = (
+  id: string,
+  options: ReproduceOptions,
+  cwd: string,
+  stdout: Output,
+  stderr: Output,
+): Promise<number> =>
+  withApp(
+    options,
+    cwd,
+    stderr,
+    async (app) => {
+      const root = rootOf(options, cwd);
+      const test = resolve(
+        root,
+        options.output ?? join("tests", `reproduce-${id.replaceAll(/[^\w-]/g, "_")}.test.ts`),
+      );
+      const data = test.replace(TEST_FILE, ".json");
+      // Before any personal data is read. A test already there may hold answers someone wrote.
+      for (const path of [test, data]) {
+        if (await exists(path)) {
+          line(stderr, `error: ${path} already exists: remove it, or name another with --output`);
+          return EXIT_FAILURE;
+        }
+      }
+      const captured = await app.captureReproduction(id);
+      try {
+        await mkdir(dirname(test), { recursive: true });
+        await writeFile(data, `${JSON.stringify(captured.reproduction, null, 2)}\n`, {
+          flag: "wx",
+        });
+        await writeFile(
+          test,
+          reproductionTest({
+            captured,
+            registryPath: importPath(test, resolve(root, options.registry)),
+            reproductionPath: importPath(test, data),
+          }),
+          { flag: "wx" },
+        );
+      } catch (error) {
+        // A file system error names a path, never personal data: its message is safe to print.
+        line(
+          stderr,
+          `error: could not write the test: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return EXIT_FAILURE;
+      }
+      line(stdout, `wrote ${test}\nand its history, ${data}`);
+      for (const row of formatOutcome(captured)) line(stdout, row);
+      return EXIT_OK;
+    },
+    NO_CALL_FROM_A_WORKER,
+  );
+
 interface RotateTenantKeyOptions extends ActingOptions {
   readonly reseal: boolean;
 }
@@ -1913,6 +1994,22 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
       .argument("<id>", "the dead letter's id"),
   ).action(async (id: string, options: ActingOptions) => {
     exitCode = await runDiscardDeadLetter(id, options, cwd, stdout, stderr);
+  });
+
+  projectOptions(
+    program
+      .command("reproduce")
+      .description(
+        "write a test that fails as the handler of a dead letter did, with the history it read and stand-ins for the personal data in it",
+      )
+      .argument("<id>", "the dead letter's id")
+      .option(
+        "--output <file>",
+        "the test to write, under the root, with its history in a .json beside it (default: tests/reproduce-<id>.test.ts)",
+        parseTestFile,
+      ),
+  ).action(async (id: string, options: ReproduceOptions) => {
+    exitCode = await runReproduce(id, options, cwd, stdout, stderr);
   });
 
   projectOptions(
