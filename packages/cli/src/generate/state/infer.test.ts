@@ -652,37 +652,81 @@ export type PlainCreatedState = PlainState;`);
       ).toContain("readonly price?: any;");
     });
 
-    it("keeps the comments, the includes and the references of a tsconfig.json", async () => {
-      const root = await syntheticProject({
-        ...installed("5.9.3"),
-        "lib/tsconfig.json": JSON.stringify({
-          compilerOptions: {
-            ...BUNDLER,
-            noEmit: false,
-            composite: true,
-            rootDir: ".",
-            outDir: "dist",
-          },
-          include: ["index.ts"],
-        }),
-        "lib/index.ts": "export const cents: number = 1;\n",
-        "app/domain/box/box-made.ts":
-          'import { cents } from "../../../lib/dist/index.js";\nexport const begin = () => ({ cents });\n',
-      });
-      await writeFile(
-        join(root, "tsconfig.json"),
+    // A library not built, so only its reference leads from its output to its source.
+    const library = (options: Readonly<Record<string, unknown>>) => ({
+      "lib/tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          ...BUNDLER,
+          noEmit: false,
+          composite: true,
+          outDir: "dist",
+          ...options,
+        },
+        include: ["*.ts"],
+      }),
+      "lib/money.ts": "export const one: number = 1;\n",
+      "app/domain/box/box-made.ts":
+        'import { cents } from "../../../lib/dist/index.js";\nexport const begin = () => ({ cents });\n',
+    });
+    const inferredFrom = async (
+      sources: Readonly<Record<string, string>>,
+      tsconfig: string | Buffer,
+    ): Promise<string> => {
+      const root = await syntheticProject({ ...installed("5.9.3"), ...sources });
+      await writeFile(join(root, "tsconfig.json"), tsconfig);
+      expect((await generate({ root })).warnings).toEqual([]);
+      return await readFile(join(root, ".bounda/types.ts"), "utf8");
+    };
+
+    it("follows the references of a tsconfig.json with comments", async () => {
+      const types = await inferredFrom(
+        { ...library({}), "lib/index.ts": "export const cents: number = 1;\n" },
         `\uFEFF{
           // The app "alone", /* its files */
           "compilerOptions": ${JSON.stringify(BUNDLER)}, /* and
           its library */
           "include": ["app/**/*.ts", ".bounda/**/*",],
-          "references": [{ "path": "./lib" }], // built apart
+          "references": [{ "path": "./lib" }, { "path": "./gone" }], // built apart
         }`,
       );
-      expect((await generate({ root })).warnings).toEqual([]);
-      expect(await readFile(join(root, ".bounda/types.ts"), "utf8")).toContain(
-        "readonly cents: number;",
+      expect(types).toContain("readonly cents: number;");
+    });
+
+    it("reads the baseUrl of a project it references, and references that form a cycle", async () => {
+      const lib = library({ baseUrl: "." });
+      const types = await inferredFrom(
+        {
+          ...lib,
+          "lib/tsconfig.json": JSON.stringify({
+            ...JSON.parse(lib["lib/tsconfig.json"]),
+            references: [{ path: "../tsconfig.json" }],
+          }),
+          "lib/index.ts": 'import { one } from "money";\nexport const cents = one;\n',
+        },
+        JSON.stringify({
+          compilerOptions: { ...BUNDLER, types: [] },
+          include: ["app/**/*.ts", ".bounda/**/*"],
+          references: [{ path: "lib/tsconfig.json" }],
+        }),
       );
+      expect(types).toContain("readonly cents: number;");
+    });
+
+    it.each([
+      ["is empty", ""],
+      [
+        "is in UTF-16",
+        Buffer.from(`\uFEFF${JSON.stringify({ compilerOptions: BUNDLER })}`, "utf16le"),
+      ],
+    ])("infers when the tsconfig.json %s", async (_, tsconfig) => {
+      const types = await inferredFrom(
+        {
+          "app/domain/box/box-made.ts": "export const begin = () => ({ size: 1 });\n",
+          ".bounda/types.ts": "",
+        },
+        tsconfig,
+      );
+      expect(types).toContain("readonly size: number;");
     });
 
     it("includes only the @types that types names", async () => {

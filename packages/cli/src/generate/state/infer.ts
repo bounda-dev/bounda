@@ -426,22 +426,23 @@ interface TypesInMemory {
   content: string;
 }
 
-// What TypeScript reads as the project's `tsconfig.json`, when not the file on disk.
-interface ConfigInMemory {
-  content: string | null;
-}
+// The configs TypeScript reads that are not on disk, by absolute path.
+type ConfigsInMemory = Map<string, string>;
 
 // The checkers of the project, or why there are none.
 const openTypes = async (
   api: Checkers["api"],
   tsconfigPath: string,
   typesPath: string,
-  config: ConfigInMemory,
+  configs: ConfigsInMemory,
 ): Promise<Checkers | string> => {
-  const { options } = await api.parseConfigFile(tsconfigPath);
-  config.content = asProjectReadsIt({ tsconfigPath, options });
-  const snapshot = await api.updateSnapshot({ openProjects: [tsconfigPath] });
-  const project = snapshot.getProject(tsconfigPath) ?? snapshot.getProjects()[0];
+  const { path: configPath, files } = await asProjectReadsIt({
+    tsconfigPath,
+    parse: async (path) => (await api.parseConfigFile(path)).options,
+  });
+  for (const [path, content] of files) configs.set(path, content);
+  const snapshot = await api.updateSnapshot({ openProjects: [configPath] });
+  const project = snapshot.getProject(configPath) ?? snapshot.getProjects()[0];
   if (project === undefined) return `no TypeScript project could be opened from ${tsconfigPath}`;
   const typesFile = await project.program.getSourceFile(typesPath);
   if (typesFile === undefined) {
@@ -527,15 +528,15 @@ const openProject = async (
   } catch {
     return 'the TypeScript 7.0 that @bounda-dev/cli depends on is not the one it finds, as when the project overrides the version of "typescript" for every package; let @bounda-dev/cli keep its own';
   }
-  const config: ConfigInMemory = { content: null };
+  const configs: ConfigsInMemory = new Map();
   const api = new typescript.API({
     cwd: root,
     fs: {
       readFile: (fileName) => {
         const path = resolve(fileName);
-        if (path === typesPath) return types.content;
-        return path === tsconfigPath ? (config.content ?? undefined) : undefined;
+        return path === typesPath ? types.content : configs.get(path);
       },
+      fileExists: (fileName) => configs.has(resolve(fileName)) || undefined,
     },
   });
   let compiler: CompilerProcess | undefined;
@@ -543,7 +544,7 @@ const openProject = async (
     compiler = await watchProcess(api);
     const checkers = await Promise.race([
       compiler.ended,
-      openTypes(api, tsconfigPath, typesPath, config),
+      openTypes(api, tsconfigPath, typesPath, configs),
     ]);
     if (typeof checkers !== "string") return { checkers, typescript, ts, factory, compiler };
     await compiler.close();
