@@ -1,13 +1,11 @@
 import type { Clock } from "../../contracts/clock.ts";
 import { BoundaError } from "../../contracts/errors.ts";
 
-export const HANDLER_TIMEOUT = "HANDLER_TIMEOUT";
-
 export class HandlerTimeoutError extends BoundaError {
   readonly timeoutMs: number;
 
   constructor(subject: string, timeoutMs: number) {
-    super(HANDLER_TIMEOUT, `${subject} did not finish within ${timeoutMs}ms`);
+    super("HANDLER_TIMEOUT", `${subject} did not finish within ${timeoutMs}ms`);
     this.timeoutMs = timeoutMs;
   }
 }

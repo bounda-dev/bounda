@@ -268,13 +268,13 @@ export const createTestApp: CreateTestAppFunction = async <R extends Registry>({
       : {
           deadLetters: {
             ...app.deadLetters,
-            retry: (id) =>
-              meetingTimeouts({ letter: failure.letter, clock, work: app.deadLetters.retry(id) }),
+            retry: (id) => meetingTimeouts({ clock, work: app.deadLetters.retry(id) }),
           },
         }),
     stop: async () => {
-      doubles?.close();
       await app.stop();
+      // After it, since a handler still running waits for their answers to end.
+      doubles?.close();
     },
     runUntilIdle: async (options) => {
       const result = await app.runUntilIdle(options);

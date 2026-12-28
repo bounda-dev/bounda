@@ -11,9 +11,6 @@ const { runCli } = await import("./run.ts");
 const flushed = (stream: NodeJS.WriteStream): Promise<void> =>
   new Promise((resolve) => stream.write("", () => resolve()));
 
-// What a handler that never finished left running would hold the process for ever.
-const LEFT_RUNNING_MS = 2_000;
-
 process.exitCode = await runCli({
   argv: process.argv.slice(2),
   cwd: process.cwd(),
@@ -21,4 +18,5 @@ process.exitCode = await runCli({
   stderr: process.stderr,
 });
 await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
-setTimeout(() => process.exit(), LEFT_RUNNING_MS).unref();
+// It gives up on a handler that never finishes, which would hold the process for ever.
+if (process.argv[2] === "reproduce") process.exit();

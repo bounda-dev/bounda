@@ -65,7 +65,7 @@ describe("bounda binary end to end", () => {
     );
   }, 60_000);
 
-  it("ends once it has answered, though the app left something running", async () => {
+  it("ends a reproduction once it is answered, though the handler left something running", async () => {
     const root = await mkdtemp(join(tmpdir(), "bounda-cli-e2e-"));
     temporary.push(root);
     const core = (path: string): string =>
@@ -79,18 +79,22 @@ describe("bounda binary end to end", () => {
         "export default defineConfig({ storage: memory() });",
       ].join("\n"),
     );
-    const { stdout } = await run(
+    const refused = run(
       process.execPath,
       [
         join(repoRoot, "packages/cli/src/cli.ts"),
-        "dead-letters",
-        "list",
+        "reproduce",
+        "nope",
         "--registry",
         join(import.meta.dirname, "fixtures/rebuild-project/.bounda/registry.ts"),
       ],
       { cwd: root, env: { ...process.env, NODE_NO_WARNINGS: "1" }, timeout: 20_000 },
     );
-    expect(stdout).toBe("no dead letters\n");
+    await expect(refused).rejects.toMatchObject({
+      code: 2,
+      killed: false,
+      stderr: expect.stringContaining('Dead letter "nope" not found'),
+    });
   }, 60_000);
 
   it("keeps standard output to the result while the app writes to the console", async () => {

@@ -49,8 +49,7 @@ it("account.debitOnOrderPlaced handles OrderPlaced", async () => {
   with the handler's error until the bug is fixed.
 - Every [port](/guides/ports/) you leave out of `ports` is a double, the one the failure was captured
   with, so the test reaches no provider. Give yours where the answer matters.
-- A handler that does not finish meets its time-out about ten seconds later, or one second when the
-  letter is of a `HANDLER_TIMEOUT`.
+- A handler that does not finish in four seconds meets its time-out then, whatever it is.
 - `reproduction` brings its own events, so it does not go with
   [`events`](/guides/testing-old-history/). The other options of `createTestApp` work as always.
 - It is yours from then on: name it after the bug, and add what the handler should have done. The
@@ -64,7 +63,7 @@ adds it and starts over. Nothing is written to your store.
 
 Every [port](/guides/ports/) is a double meanwhile, so no provider is called. **What a handler does
 outside without a port, it does again**: a `fetch` in a policy goes out once more, and again for each
-missing stream. A handler that does not finish in ten seconds is taken for one that timed out.
+missing stream. A handler that does not finish in four seconds is taken for one that timed out.
 
 The handler runs in the process that captures, which is the command's own.
 

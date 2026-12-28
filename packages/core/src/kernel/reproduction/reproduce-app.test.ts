@@ -625,6 +625,72 @@ describe("captureReproduction", () => {
     await expect(retried(failure)).rejects.toThrow("stop");
   });
 
+  it("takes for the port's a failure the handler words itself when the port fails", async () => {
+    const { run, captured } = await production({
+      send: async () => {
+        throw new Error("mailbox full");
+      },
+    });
+    onRegistered = async ({ mailer }) => {
+      await mailer.send("x").catch(() => {
+        throw new Refused("not told");
+      });
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    const failure = await captured();
+
+    expect(failure.outcome).toMatchObject({ status: "ports", when: "reject" });
+    await expect(retried(failure)).rejects.toThrow("not told");
+  });
+
+  it("blames no port for a failure whose message can no longer be read", async () => {
+    const { run, letter, app } = await production();
+    onRegistered = async ({ mailer }) => {
+      await mailer.send("x");
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    const id = await letter();
+    await app.forget(PERSON);
+
+    const failure = await app.captureReproduction(id);
+
+    expect(failure.outcome).toEqual({
+      status: "ports",
+      ports: ["customer.mailer.send"],
+      when: null,
+    });
+    await expect(retried(failure)).rejects.toThrow("stop");
+  });
+
+  it("stops a test app while a handler waits for a port", async () => {
+    const { run, captured } = await production();
+    onRegistered = ({ mailer }) => mailer.send("x");
+    onRenamed = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    await run("renameCustomer", { customerId: PERSON, email: "ana@example.org" });
+    const { reproduction } = await captured();
+    const { app } = await createTestApp<Registry>({ registry, reproduction });
+    const asked = Promise.withResolvers<void>();
+    onRegistered = async ({ mailer }) => {
+      asked.resolve();
+      await mailer.send("x");
+      await mailer.send("x");
+    };
+    const commands = app.commands as unknown as Record<
+      string,
+      (payload: Payload) => Promise<unknown>
+    >;
+    await commands.registerCustomer?.({ customerId: "customer-bo-2", email: EMAIL });
+    const idle = app.runUntilIdle();
+    await asked.promise;
+    await app.stop();
+    await idle.catch(() => undefined);
+  });
+
   it("does not say a port that fails is enough when the handler looks at how it did", async () => {
     const { run, captured } = await production({
       send: async () => {

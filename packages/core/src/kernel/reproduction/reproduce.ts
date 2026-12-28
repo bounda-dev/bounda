@@ -212,13 +212,18 @@ export const reproduce: ReproduceFunction = async ({
         ports,
       };
     }
-    // An error of Bounda's own is no provider's: it came of what the port answered.
-    if (failed.errorCode !== undefined) return { status: "ports", ports, when: null };
+    // An error of Bounda's own is no provider's: it came of what the port answered. And one whose
+    // message is unreadable may be the handler's, which a double that takes its class would hide.
+    if (failed.errorCode !== undefined || failed.message === null)
+      return { status: "ports", ports, when: null };
     const rejected = await replayed("reject");
     return {
       status: "ports",
       ports: [...new Set([...ports, ...rejected.ports])],
-      when: rejected.failure?.isOfPort === true ? "reject" : null,
+      when:
+        rejected.failure?.isOfPort === true || likenessOf(failed, rejected, capture) === "same"
+          ? "reject"
+          : null,
     };
   };
   const outcome = await outcomeOf();
