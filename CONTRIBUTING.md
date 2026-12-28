@@ -30,6 +30,7 @@ does the same but tests only the packages your change since `origin/main` reache
 | --- | --- |
 | `packages/` | The published packages: `core`, `cli`, the adapters, `react-router` and `create-bounda` |
 | `examples/` | `storefront` (Node, SQLite) and `onboarding` (React Router), checked by CI |
+| `benchmarks/` | how long a rebuild takes, measured on the real adapters |
 | `docs/` | The documentation site, [docs.bounda.dev](https://docs.bounda.dev), built with Starlight |
 | `skills/bounda` | The skill that points coding agents at the docs |
 

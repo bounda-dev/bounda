@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "isolatedDeclarations": false,
+    "declaration": false
+  },
+  "include": [
+    "app",
+    "src",
+    ".bounda/**/*",
+    "bounda.config.ts",
+    "bounda.personal-data.ts",
+    "vitest.config.ts"
+  ]
+}

@@ -13,6 +13,8 @@ reports/
 !packages/cli/src/fixtures/**/.bounda/
 examples/**/+types/
 docs/live/**/+types/
+benchmarks/**/+types/
+benchmarks/data/
 examples/*/data/
 examples/*/ledger/
 examples/*/build/

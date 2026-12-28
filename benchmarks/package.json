@@ -1,0 +1,28 @@
+{
+  "name": "@bounda-dev/benchmarks",
+  "private": true,
+  "description": "How long Bounda takes, measured on its real adapters",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "generate": "bounda generate",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "rebuild": "node src/rebuild.ts"
+  },
+  "dependencies": {
+    "@bounda-dev/core": "workspace:*",
+    "@bounda-dev/postgresql": "workspace:*",
+    "@bounda-dev/sqlite": "workspace:*",
+    "@testcontainers/postgresql": "catalog:"
+  },
+  "devDependencies": {
+    "@bounda-dev/cli": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
