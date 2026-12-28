@@ -277,6 +277,7 @@ and what is in its files.
 ```bash
 bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70
 bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70 --output tests/no-tier.test.ts
+bounda reproduce --from failure.json
 ```
 
 ```
@@ -295,6 +296,7 @@ It fails as the handler did, SmtpError, when these ports fail with it: order.not
 
 | Flag | What it does |
 | --- | --- |
+| `--from <file>` | In place of the id: write the test of a failure captured already, [on Cloudflare](/guides/reproducing-a-failure/#on-cloudflare) or by a script of yours, from the JSON of what `captureReproduction` returned. It opens no store |
 | `--output <file>` | The test to write, under the root, ending in `.ts`; its history goes in a `.json` beside it. `tests/reproduce-<id>.test.ts` by default |
 
 Takes the [project flags](/reference/cli/shared/#project-flags).
@@ -303,6 +305,8 @@ Takes the [project flags](/reference/cli/shared/#project-flags).
 | --- | --- |
 | `0` | Written, whether or not it fails the same |
 | `1` | The command line is wrong |
-| `2` | The project could not be loaded, the letter is not found or [cannot be reproduced](/guides/reproducing-a-failure/#whether-it-failed-the-same), or a file was there already or could not be written |
+| `2` | The project could not be loaded, the letter is not found or [cannot be reproduced](/guides/reproducing-a-failure/#whether-it-failed-the-same), the file of `--from` could not be read, or a file was there already or could not be written |
 
-**On Cloudflare** it exits with `2`.
+**On Cloudflare** it exits with `2` when it is given an id: the object captures the failure, through
+`captureReproduction` [from a Worker](/guides/reproducing-a-failure/#on-cloudflare), and `--from` writes
+the test.

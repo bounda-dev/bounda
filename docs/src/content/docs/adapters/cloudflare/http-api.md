@@ -145,13 +145,14 @@ history, or a whole tenant, never has to fit in one RPC answer.
 
 ### Status and samples
 
-The CLI runs where Node can open the store, so for a Durable Object two commands have a counterpart you
+The CLI runs where Node can open the store, so for a Durable Object three commands have a counterpart you
 call from the Worker, from an admin route, say:
 
 | Command | On Cloudflare |
 | --- | --- |
 | `bounda status` | `status()` on the client |
 | `bounda samples capture` | `captureStoredSamples(stub)` ([guarding what the store holds](/guides/guarding-the-store/#on-cloudflare)) |
+| `bounda reproduce <id>` | `captureReproduction(stub, id)` ([reproducing a failure](/guides/reproducing-a-failure/#on-cloudflare)) |
 
 `status()` does not fail when the object cannot read a part of it. That part comes back marked
 `{ unreadable: true }`, as on any host ([observability](/reference/observability/)). Check

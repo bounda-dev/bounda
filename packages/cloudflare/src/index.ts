@@ -36,6 +36,7 @@ export {
 export type { KvPlacementOptions } from "./kv-placement.ts";
 export { workersLogger } from "./logger.ts";
 export type { RpcOutcome, RpcRefusal } from "./outcome.ts";
+export { captureReproduction } from "./reproduction.ts";
 export type { CaptureStoredSamplesFunction, SamplesStub } from "./samples.ts";
 export { captureStoredSamples } from "./samples.ts";
 export type { DurableSqlStorage } from "./sql-database.ts";

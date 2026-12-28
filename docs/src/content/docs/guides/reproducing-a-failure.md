@@ -145,3 +145,39 @@ await writeFile("tests/overdrawn.json", JSON.stringify(reproduction, null, 2));
 
 `personal` names the fields whose values the file replaces. Call it from a script and not from the app
 that serves your users, since the handler runs in that process.
+
+## On Cloudflare
+
+The CLI cannot open a Durable Object's store, so the object captures the failure:
+`captureReproduction(stub, letterId)` from `@bounda-dev/cloudflare` resolves to the JSON of what
+`app.captureReproduction` returns. Answer it from a route of your own Worker, behind your own
+authentication:
+
+```ts
+import { captureReproduction, tenantStub } from "@bounda-dev/cloudflare";
+import config from "../bounda.config.ts";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/admin/failure") {
+      await requireOperator(request); // your authentication
+      const tenant = url.searchParams.get("tenant") ?? "default";
+      const letter = url.searchParams.get("letter") ?? "";
+      const failure = await captureReproduction(tenantStub({ config, env, tenant }), letter);
+      return new Response(failure, { headers: { "content-type": "application/json" } });
+    }
+    // the rest of your Worker
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+Save what it answers, and have the command write the test from it:
+
+```bash
+curl --fail -H "authorization: Bearer $OPERATOR_TOKEN" -o failure.json \
+  "https://<your-worker>/admin/failure?tenant=acme&letter=019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70"
+bounda reproduce --from failure.json --output tests/overdrawn.test.ts
+```
+
+The handler runs again inside the object, beside its requests, with the code that is deployed.

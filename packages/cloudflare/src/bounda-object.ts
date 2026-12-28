@@ -287,6 +287,12 @@ export interface BoundaObjectMethods {
    */
   captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<RpcOutcome<string>>;
   /**
+   * Captures the failure of a dead letter, as `BoundaApp.captureReproduction` does, and answers the
+   * JSON of what it returns, for `bounda reproduce --from`. Call it through
+   * `captureReproduction(stub, letterId)`, from an operator's route of your own Worker.
+   */
+  captureReproduction(letterId: string): Promise<RpcOutcome<string>>;
+  /**
    * Runs the next slice of every paused rebuild, then policies, processes, due scheduled commands
    * and retries, in bounded slices, and arms the next alarm. Called by the platform.
    */
@@ -773,6 +779,13 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
     captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<RpcOutcome<string>> {
       return settle(async () =>
         serializeStoredSamples(await this.#ready().captureStoredSamples(options)),
+      );
+    }
+
+    captureReproduction(letterId: string): Promise<RpcOutcome<string>> {
+      return settle(
+        async () =>
+          `${JSON.stringify(await this.#ready().captureReproduction(letterId), null, 2)}\n`,
       );
     }
 
