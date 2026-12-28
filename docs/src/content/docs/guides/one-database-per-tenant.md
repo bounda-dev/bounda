@@ -68,24 +68,24 @@ Two commands hold the rules. `actor` is whoever is signed in, and you will see b
 // app/domain/expense/commands/submit-expense.ts
 import type { Command } from "./+types/submit-expense";
 
-export const payload = ({ z, personal, notPersonal }: Command.PayloadArgs) =>
+export const payload = ({ z, person, personal, notPersonal }: Command.PayloadArgs) =>
   z.object({
     expenseId: notPersonal(z.uuid()),
+    submittedBy: person(z.string()),
     amount: z.number().positive(),
     description: personal(z.string().min(1)),
   });
 
 export const rejections = () => ({
   AlreadySubmitted: "This expense was already submitted",
-  NobodySignedIn: "Someone has to submit an expense",
+  NotYours: "You can only submit an expense of your own",
 });
 
 export const handler = ({ command, state, events, reject }: Command.HandlerArgs) => {
-  const { actor } = command.metadata;
-  if (actor === undefined) return reject("NobodySignedIn");
+  const { submittedBy, amount, description } = command.payload;
+  if (submittedBy !== command.metadata.actor) return reject("NotYours");
   if (state.status !== undefined) return reject("AlreadySubmitted");
-  const { amount, description } = command.payload;
-  return [events.expenseSubmitted({ submittedBy: actor, amount, description })];
+  return [events.expenseSubmitted({ submittedBy, amount, description })];
 };
 ```
 
@@ -282,7 +282,7 @@ Run `npm run dev`, and submit an expense as Ana, who works at Acme:
 
 ```bash
 curl localhost:8787/commands/submitExpense -H 'authorization: Bearer ana' \
-  -d '{"expenseId":"018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e01","amount":42,"description":"Train to Bilbao"}'
+  -d '{"expenseId":"018f6a5e-4c3c-7c1e-9d4b-0b2c4a1d8e01","submittedBy":"ana","amount":42,"description":"Train"}'
 
 curl localhost:8787/queries/listExpenses -X POST -H 'authorization: Bearer bo'   # Acme: the expense
 curl localhost:8787/queries/listExpenses -X POST -H 'authorization: Bearer eva'  # Globex: []
@@ -301,13 +301,14 @@ The files under `app/domain` and `app/read` are the same. Start from
 export const middleware: Route.MiddlewareFunction[] = [
   boundaMiddleware({
     tenant: ({ request }) => requireSession(request).tenant,
-    actor: ({ request }) => requireSession(request).userId,
+    actor: ({ request }) => sessionOf(request)?.userId,
   }),
 ];
 ```
 
-`requireSession` is your `sessionOf`, throwing a `Response` with a 401 when nobody is signed in. Loaders and
-actions then call `context.get(bounda).queries.listExpenses()` and
+`requireSession` is your `sessionOf`, throwing a `Response` with a 401 when nobody is signed in. `tenant` is
+asked only when a route uses Bounda, so your sign-in page, which does not, stays open to everyone. Loaders
+and actions call `context.get(bounda).queries.listExpenses()` and
 `context.get(bounda).commands.submitExpense(…)`, as [on any other host](/guides/react-router/).
 
 ## Test it, with a database for each tenant
@@ -329,7 +330,7 @@ const as = (user: string, path: string, body: unknown = {}) =>
 
 it("keeps each company's expenses in its own database", async () => {
   const expenseId = crypto.randomUUID();
-  const expense = { expenseId, amount: 42, description: "Train to Bilbao" };
+  const expense = { expenseId, submittedBy: "ana", amount: 42, description: "Train to Bilbao" };
   expect((await as("ana", "commands/submitExpense", expense)).status).toBe(200);
 
   // Eva is at another company: she sees nothing, and cannot approve it even knowing its id.
@@ -366,7 +367,8 @@ it("sends a reminder once an expense has waited for two days", async () => {
   const notifier = async ({ text }: { readonly text: string }) => void sent.push(text);
   const { app, clock } = await createTestApp({ registry, env, ports: { expense: { notifier } } });
   const expenseId = crypto.randomUUID();
-  await app.as("ana").commands.submitExpense({ expenseId, amount: 42, description: "Train" });
+  const expense = { expenseId, submittedBy: "ana", amount: 42, description: "Train" };
+  await app.as("ana").commands.submitExpense(expense);
   await app.runUntilIdle();
 
   clock.advance(47 * HOUR);
@@ -407,8 +409,15 @@ export const handBack = async (args: LeavingArgs) => {
   return new Response(tenantExportJsonLines(await store.exportTenant(args.tenant)));
 };
 
-// Cannot be undone.
+// Cannot be undone: only once the file is checked.
 export const erase = (args: LeavingArgs) => storeOf(args).forgetTenant(args.tenant);
+```
+
+Save what `handBack` answers, and before anything else check that the file is whole, since a connection can
+drop halfway:
+
+```bash
+npx bounda check-tenant-export acme.jsonl
 ```
 
 `erase` destroys the tenant's key, so nothing marked `personal` opens again, not even in the 30 days of
