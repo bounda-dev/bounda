@@ -955,6 +955,26 @@ describe("captureReproduction", () => {
     expect(textOf(failure)).not.toMatch(/guest-7|acme|eva-garcia/);
   });
 
+  it("replaces the id of someone only a restriction is stored of", async () => {
+    const { run, letter, app } = await production();
+    await app.restrict("guest-8", { ground: "objection-pending" });
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      referrerId: "guest-8",
+      note: "at 50%, %E0%A4%A",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toContain("guest-8");
+    expect(textOf(failure)).toContain("at 50%, %E0%A4%A");
+  });
+
   it("repeats a failure whose message has a word that is also someone's name", async () => {
     const { run, letter, app } = await production();
     await run("registerCustomer", {

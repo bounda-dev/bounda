@@ -77,7 +77,7 @@ export interface ReproduceArgs {
   readonly eventStore: Pick<EventStore, "load" | "readByPerson" | "firstPositions">;
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
-  readonly persons: Pick<PersonStore, "get" | "restrictions">;
+  readonly persons: Pick<PersonStore, "restrictions">;
   /**
    * The basis the failed handler processes restricted data on.
    */
@@ -132,25 +132,17 @@ const likenessOf = (
 
 interface KnownPersonsFromArgs {
   readonly keys: Pick<PersonalKeys, "listMany">;
-  readonly persons: Pick<PersonStore, "get">;
   readonly eventStore: Pick<EventStore, "firstPositions">;
 }
 
 // A person without a key, as nothing about them is personal or it was forgotten, has an event about
-// them. A row of their own alone is what a restriction leaves of someone nothing else is stored of:
-// read one by one, it is looked for only where a value is the whole id.
+// them, as a restriction leaves one too.
 const knownPersons =
-  ({ keys, persons, eventStore }: KnownPersonsFromArgs): KnownPersonsFunction =>
-  async ({ texts, words }) => {
-    const all = [...new Set([...texts, ...words])];
-    const keyed = await keys.listMany(all);
-    const met = await eventStore.firstPositions(all.filter((text) => !keyed.has(text)));
-    const rows = await Promise.all(
-      texts.map(async (text) =>
-        !keyed.has(text) && !met.has(text) && (await persons.get(text)) !== null ? text : null,
-      ),
-    );
-    return new Set([...keyed.keys(), ...met.keys(), ...rows.filter((text) => text !== null)]);
+  ({ keys, eventStore }: KnownPersonsFromArgs): KnownPersonsFunction =>
+  async (texts) => {
+    const keyed = await keys.listMany(texts);
+    const met = await eventStore.firstPositions(texts.filter((text) => !keyed.has(text)));
+    return new Set([...keyed.keys(), ...met.keys()]);
   };
 
 /**
@@ -178,7 +170,7 @@ export const reproduce: ReproduceFunction = async ({
     keys,
     restricted,
     basis,
-    known: knownPersons({ keys, persons, eventStore }),
+    known: knownPersons({ keys, eventStore }),
     persons: read,
   });
 

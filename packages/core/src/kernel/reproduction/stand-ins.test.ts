@@ -177,6 +177,18 @@ describe("createStandIns", () => {
     expect(standIns.clean({ status: "open" })).not.toHaveProperty("status");
   });
 
+  it("gives a date of the same century when no later year of it is left", () => {
+    const standIns = createStandIns({ now: new Date("2099-05-04T10:00:00.000Z") });
+    expect(standIns.value("2099-12-31", anyField)).toMatch(/^20\d{2}-\d{2}-\d{2}$/);
+  });
+
+  it("numbers an id and a key that no other text of their form can stand in for", () => {
+    const standIns = createStandIns({ now });
+    const map = shapeWith({ isField: () => false });
+    expect(standIns.value({ "🙂🙂🙂": null }, map)).toEqual({ "key-1": null });
+    expect(standIns.person("🙃🙃🙃")).toBe("person-1");
+  });
+
   it("leaves one of a closed list as it is, though it is a personal value too", () => {
     const standIns = createStandIns({ now });
     standIns.copied("premium", anyField);

@@ -32,19 +32,11 @@ import {
 import { createStandIns, namesId } from "./stand-ins.ts";
 import { type ValueShape, valueShapeOf } from "./value-shape.ts";
 
-export interface KnownPersonsArgs {
-  readonly texts: readonly string[];
-  /**
-   * Parts of longer texts, thousands in a long history.
-   */
-  readonly words: readonly string[];
-}
-
 export interface KnownPersonsFunction {
   /**
-   * Which of them are the id of a person the store knows.
+   * Which of `texts`, thousands in a long history, are the id of a person the store knows.
    */
-  (args: KnownPersonsArgs): Promise<ReadonlySet<string>>;
+  (texts: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 export interface ReproducibleLetter extends StoredDeadLetter {
@@ -262,7 +254,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     );
     for (const word of words) lookedWords.add(word);
     if (fresh.length === 0) return;
-    for (const person of await known({ texts: fresh, words })) name(person);
+    for (const person of await known([...fresh, ...words])) name(person);
   };
 
   const heldOf = async (args: HeldArgs): Promise<Held> => {
