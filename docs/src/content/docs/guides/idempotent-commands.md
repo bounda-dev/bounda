@@ -20,8 +20,8 @@ const placed = await app.commands.placeOrder(payload, { idempotencyKey: key });
 
 The first dispatch under a key runs the command and remembers what it answered, in the same
 transaction as the events it stores. Every later dispatch with the same key, the same command,
-the same payload and the same `delay` answers the same without running the handler: the same `StoredDispatch`, its
-`position` included, so [reading your own writes](/guides/deployment/#reading-your-own-writes)
+the same payload, the same `delay` and the same [actor](/concepts/ids-causation-and-correlation/#who-acts)
+answers the same without running the handler: the same `StoredDispatch`, its `position` included, so [reading your own writes](/guides/deployment/#reading-your-own-writes)
 waits for the same read models; the same `ScheduledDispatch` for a command with `delay`, which is
 scheduled once; or the same rejection, thrown again as a `DomainError` with its code. A dispatch
 that failed, with a `ConcurrencyError` after its retries, a `HANDLER_TIMEOUT` or an error of the
@@ -30,9 +30,9 @@ handler's, is not remembered, so the client's retry runs it.
 Two dispatches racing for one key both run; one records its outcome and the other loses on the
 key, rolls back whatever it stored, and answers what the key holds. The events land once.
 
-The key names one command with one payload and one `delay`. The same key with another command,
-with another payload, or scheduled when it ran at once (or the other way round, or with another
-delay), is a bug of the caller, not a retry: the dispatch rejects with
+The key names one command with one payload, one `delay` and one actor. The same key with another
+command, with another payload, from another actor, or scheduled when it ran at once (or the other
+way round, or with another delay), is a bug of the caller, not a retry: the dispatch rejects with
 `IdempotencyKeyConflictError` (`IDEMPOTENCY_KEY_CONFLICT`) and runs nothing. The payload is
 compared as JSON, keys in any order, with maps, sets and bigints compared by what they hold.
 

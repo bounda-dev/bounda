@@ -98,13 +98,10 @@ A few rules keep it correct:
   which a provider such as Stripe refuses.
 - **Without a key on the provider's side**, look the operation up by your own reference before
   calling again, and give a process a timeout for a provider that may never answer.
-- **The command a reaction dispatches can arrive twice**, when the reaction is retried after
-  dispatching it. The retry gives it the same id, so a scheduled command stays scheduled once and
-  the command's own `idempotencyKey` does not change, but one that already ran runs again: its
-  handler decides from state and returns no events the second time, as `recordConfirmationSent`
-  does in the [storefront example](/examples/storefront/).
 - **A run that fails leaves no command behind**, so a retry that decides differently starts from
-  nothing ([what the runtime promises](/guides/reacting-to-events/#what-the-runtime-promises)).
+  nothing ([what the runtime promises](/guides/reacting-to-events/#what-the-runtime-promises)). An
+  automatic retry gives the commands it dispatches again the same ids, so the `idempotencyKey` their
+  handlers receive does not change.
 
 ## Personal data sent out
 
