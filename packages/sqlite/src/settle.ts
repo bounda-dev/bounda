@@ -55,7 +55,8 @@ const settle = ({ client, path, opens }: HeldFile): void => {
   }
 };
 
-const settleAll = (): void => {
+// What the process does as it exits.
+export const settleFilesInUse = (): void => {
   for (const file of inUse) {
     try {
       settle(file);
@@ -68,8 +69,8 @@ const settleAll = (): void => {
 // Settles the file if the process exits before what this returns is called.
 export const settleAtExit: SettleAtExitFunction = ({ client, url, opens }) => {
   if (inUse.size === 0) {
-    process.off("exit", settleAll);
-    process.once("exit", settleAll);
+    process.off("exit", settleFilesInUse);
+    process.once("exit", settleFilesInUse);
   }
   const file: HeldFile = { client: new WeakRef(client), path: pathOf(url), opens };
   inUse.add(file);
