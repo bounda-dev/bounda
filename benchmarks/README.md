@@ -22,7 +22,9 @@ model is asked what it holds, and a wrong answer fails the benchmark.
 
 Every option is at its default, so the SQLite file is encrypted, as an app's with a master key is.
 PostgreSQL runs in a container on the same machine, the nearest a database can be: the rebuild
-waits for it at every write, so one across a network takes longer. The four read models cost different things:
+waits for it at every write, so one across a network takes longer.
+
+The four read models cost different things:
 
 | Read model | What it is |
 |---|---|
@@ -55,5 +57,5 @@ tens of thousands of events. Every run is in one process, which holds the histor
 ## Comparing two versions
 
 Run both on the same machine, one after the other, with nothing else running; the command waits
-for any other heavy run of this clone to end. A difference smaller
-than the one between the fastest and the slowest run of either says nothing.
+for any other heavy run of this clone to end. A difference smaller than the one between the
+fastest and the slowest run of either says nothing.
