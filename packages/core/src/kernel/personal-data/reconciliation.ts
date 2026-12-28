@@ -544,13 +544,13 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     scope.kind !== "keys" && keeping.keeps(category, reason ?? "requested");
   const declaration = await stores.acceptedDeclaration.get();
   const requested = reason !== "retention";
-  // It was done, and found no key: all there was of the person was in the clear, of no field marked by
-  // then.
+  // It was done, and this database holds no key it found: what it has of the person in the clear was so
+  // then too, of a field not marked by then, or was taken under one of those.
   const beforeMarks =
     requested &&
     entry.outcome !== undefined &&
     scope.kind === "whole" &&
-    entry.fingerprints?.length === 0 &&
+    !held.some(({ key }) => fingerprints.includes(key.fingerprint)) &&
     Object.keys(declaration?.fields ?? {}).length > 0;
   const told = [...(requested ? clearBy(declaration, origins) : [])].filter(
     (category) =>

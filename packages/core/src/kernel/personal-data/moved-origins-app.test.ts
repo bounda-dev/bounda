@@ -43,7 +43,8 @@ describe("a copy from before a value changed place, its person forgotten since, 
       half = false,
       copyAlone = false,
       busy,
-    }: { half?: boolean; copyAlone?: boolean; busy?: Shape } = {},
+      older,
+    }: { half?: boolean; copyAlone?: boolean; busy?: Shape; older?: Shape } = {},
   ) => {
     const ledger = memory();
     const { adapter, copy, deploy, stopped } = setup(ledger);
@@ -89,6 +90,11 @@ describe("a copy from before a value changed place, its person forgotten since, 
       const back = await deploy(before, busy);
       await back.order();
       await back.pass(0.01);
+      await back.app.stop();
+    }
+    if (older !== undefined) {
+      const back = await deploy(before, older);
+      await back.pass(1);
       await back.app.stop();
     }
     const restored = await deploy(before, last);
@@ -368,4 +374,67 @@ describe("a copy from before a value changed place, its person forgotten since, 
     expect(live).toEqual([["invoices, kept", "gone"]]);
     expect(copy).toEqual(live);
   });
+
+  it("destroys one of a person forgotten before it was marked, who had by then a key for something else", async () => {
+    const reminding = (category: Category | null): Shape => ({
+      fields: { address: category },
+      reminding: "contact",
+    });
+    const { live, copy, entries } = await ended(
+      reminding(null),
+      ["remind", { forget: [] }, { to: reminding("offers") }],
+      reminding("offers"),
+    );
+    expect(entries[0]?.fingerprints).toHaveLength(1);
+    expect(live).toEqual([["gone"]]);
+    expect(copy).toEqual(live);
+  });
+
+  describe("under a new name, its move waiting for the operator", () => {
+    const street = (category: Category): Shape => ({
+      fields: { street: category },
+      upcast: ({ address: value }) => ({ street: value }),
+    });
+
+    it("destroys one a forgetting reached", async () => {
+      const { live, copy } = await ended(
+        unmarked,
+        [{ to: address("contact") }, { to: street("offers") }, { forget: [] }],
+        street("offers"),
+      );
+      expect(live).toEqual([["gone"]]);
+      expect(copy).toEqual(live);
+    });
+
+    it("leaves one the forgetting kept, though the copy started with older code first", async () => {
+      const { live, copy, reads } = await ended(
+        unmarked,
+        [{ to: address("archive") }, { forget: [] }, { to: street("offers") }],
+        street("offers"),
+        { older: unmarked },
+      );
+      expect(live).toEqual([["archive, kept"]]);
+      expect(copy).not.toContainEqual(["gone"]);
+      expect(reads).toBe(true);
+    });
+  });
+
+  it.each([
+    ["one of them", ["archive"]],
+    ["both", ["archive", "contact"]],
+  ] as const)(
+    "does with two an upcast merges what the database did when a forgetting named %s",
+    async (_, forget) => {
+      const merged = {
+        fields: { both: "offers" },
+        upcast: ({ address: one, email }: Record<string, unknown>) => ({ both: `${one} ${email}` }),
+      } as Shape;
+      const { live, copy } = await ended(
+        { fields: { address: "archive", email: "contact" } },
+        [{ to: merged }, "accept", { forget }],
+        merged,
+      );
+      expect(copy).toEqual(live);
+    },
+  );
 });

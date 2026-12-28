@@ -1498,7 +1498,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const went = takenFromLedger(withEarlier(listed, inCopy), inCopy);
           const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
           // It moves no more, so how far the walk went there stays told.
-          replacedFields.set(id, { ...went, ...(behind === undefined ? {} : { behind }) });
+          // What a copy that knew nothing of it holds of it is in the clear, until code that marks it
+          // walks there.
+          const unsealed = inCopy === undefined && holdsAny;
+          replacedFields.set(id, {
+            ...went,
+            ...(behind === undefined ? {} : { behind }),
+            ...(unsealed ? { brought: {} } : {}),
+          });
         }
         return {
           categories: Object.fromEntries(replaced),
