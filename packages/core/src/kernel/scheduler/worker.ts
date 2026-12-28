@@ -978,7 +978,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         const undone = reconciliation.undone();
         if (undone > 0) {
           try {
-            handled = await restores.declare({ reconciled: true });
+            handled = await restores.declare({ reconciled: true, ...reconciliation.told() });
             settling = true;
             reconciliation.declared(undone);
             await restart(handled, true);

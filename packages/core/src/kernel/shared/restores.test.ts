@@ -991,6 +991,29 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
   });
 
+  it("leaves one counted in place for the next start when it cannot keep that it waits", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    await restoredInPlace(checkpointStore, 3);
+    let refused = true;
+    const watchOver = () =>
+      createRestoreWatch({
+        checkpoints: checkpointStore,
+        events: { lastPosition: async () => 0, readAll: async () => [] },
+        marks: null,
+        clock: { now: () => at(0) },
+        logger: silentLogger,
+        keepFound: async () => {
+          if (refused) throw new Error("no write");
+        },
+      });
+    const failing = watchOver();
+    expect(await failing.start()).toBeNull();
+    await failing.settled();
+    expect(await checkpointStore.get(RESTORE_UNCLAIMED)).toBe(3);
+    refused = false;
+    expect(await watchOver().start()).toEqual({ first: true });
+  });
+
   it("keeps that a restore waits before it counts it, and counts none it could not keep", async () => {
     const { checkpointStore } = await memory().createStorage();
     const counts: number[] = [];
@@ -1043,6 +1066,20 @@ describe("createRestoreWatch, watching the newest event", () => {
 });
 
 describe("createRestoreWatch, declaring a restore", () => {
+  it("covers the entries that told it, though the clock that wrote them runs ahead", async () => {
+    const { checkpointStore, watchOver } = await setUp();
+    const watch = watchOver();
+    const through = at(5_000).getTime();
+    await watch.declare({ reconciled: true, through });
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(through);
+    // One it counted and has not settled takes them too.
+    await watch.declare({ reconciled: true, through: through + 1 });
+    expect(await checkpointStore.get(RESTORE_COVERED)).toBe(through + 1);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    // What the ledger tells next was compared from there.
+    expect(await watch.check(at(1))).toBeNull();
+  });
+
   it("raises the mark before it counts: a mark it cannot raise counts nothing", async () => {
     const { checkpointStore, watchOver } = await setUp({
       ledger: (inner) => ({

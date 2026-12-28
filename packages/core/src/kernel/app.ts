@@ -126,6 +126,7 @@ import type {
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { keepRestoreFound } from "./personal-data/landing.ts";
 import {
   declaresPersonalData,
   RECORDED_PERSONAL_DATA,
@@ -134,7 +135,7 @@ import {
 import { marksPersonalData, marksPersonalFields } from "./personal-data/marks.ts";
 import { createNewKeys } from "./personal-data/new-keys.ts";
 import { createValuePlacing, type ValuePlacing } from "./personal-data/placing.ts";
-import { FORGET_LEDGER_RESTORED, type ForgetAgainEntry } from "./personal-data/reconciliation.ts";
+import type { ForgetAgainEntry } from "./personal-data/reconciliation.ts";
 import { withoutWithdrawalIds } from "./personal-data/redaction-withdrawal.ts";
 import { walkFingerprint } from "./personal-data/resealing.ts";
 import { restrictedPersonsHosts } from "./personal-data/restricted-persons.ts";
@@ -1255,8 +1256,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
       onFound: (found) => settlement?.found(found),
       keepFound: async () => {
-        if (ledgerStore === undefined) return;
-        await watchedCheckpoints().compareAndSet(FORGET_LEDGER_RESTORED, 0, 1);
+        if (ledgerStore === undefined && formerLedgers === null) return;
+        await keepRestoreFound(watchedCheckpoints(), clock);
       },
     });
     const copies =

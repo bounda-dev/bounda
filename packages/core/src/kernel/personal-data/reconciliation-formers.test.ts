@@ -296,7 +296,7 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     await storage.checkpointStore.set(RESTORE_GENERATION, 5);
     expect(await reconciliation.reconcile(NOW)).toBe(0);
     expect(reconciliation.undone()).toBe(1);
-    expect(reconciliation.past()).toBe(3);
+    expect(reconciliation.told().past).toBe(3);
   });
 
   it("prunes in the periodic reconciliation each former store that prunes, past keepFor, after the ledger in force, each recorded as a former store's", async () => {
@@ -464,6 +464,6 @@ describe("the reconciliation of the stores a ledger was kept in before", () => {
     failing = false;
     expect(await reconciliation.reconcile(NOW)).toBe(0);
     expect(reconciliation.undone()).toBe(1);
-    expect(reconciliation.past()).toBe(7);
+    expect(reconciliation.told().past).toBe(7);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { RestoreUnreconciledError } from "../../contracts/errors.ts";
+import { ForgetLedgerUnavailableError, RestoreUnreconciledError } from "../../contracts/errors.ts";
 import { GENERATION_INTERVAL_MS, type Restored } from "../shared/restores.ts";
 import { type CreateRestoreSettlementArgs, createRestoreSettlement } from "./restore-settlement.ts";
 
@@ -21,6 +21,7 @@ const setUp = ({
   let checked = true;
   let behindRestore = false;
   let handled: Restored | null = null;
+  let undone = 0;
   const reconciliations: number[] = [];
   const steps: string[] = [];
   const verified: number[] = [];
@@ -33,9 +34,20 @@ const setUp = ({
     settlement.found(found);
   };
   const settlement = createRestoreSettlement({
-    restores: { check: verify, verify, settled: async () => undefined },
+    restores: {
+      check: verify,
+      verify,
+      settled: async () => undefined,
+      declare: async () => ({ first: true, counted: true }),
+    },
     reconciliation: {
       behindRestore: () => behindRestore,
+      undone: () => undone,
+      told: () => ({ past: 0, through: 0 }),
+      declared: (count: number) => {
+        undone -= count;
+        behindRestore = true;
+      },
       outdated: () => {
         behindRestore = true;
       },
@@ -83,6 +95,9 @@ const setUp = ({
     },
     whileReconciling: (run: () => Promise<void>) => {
       duringReconcile = run;
+    },
+    tellRestore: () => {
+      undone = 1;
     },
     loseDatabase: () => {
       checked = false;
@@ -264,5 +279,20 @@ describe("createRestoreSettlement, settled", () => {
     await settlement.look();
     settlement.reconciled(settlement.learnt());
     expect(settlement.unreconciled()).toBe(false);
+  });
+});
+
+describe("createRestoreSettlement, applying by hand", () => {
+  it("applies nothing while the ledger cannot be read again after a restore it told", async () => {
+    const { settlement, tellRestore, takeLedger, whileReconciling, failure } = setUp();
+    whileReconciling(async () => {
+      tellRestore();
+      takeLedger(true);
+    });
+    const refused = await settlement.reconcileFirst().catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ForgetLedgerUnavailableError);
+    expect((refused as ForgetLedgerUnavailableError).cause).toBe(failure);
+    takeLedger(false);
+    await settlement.reconcileFirst();
   });
 });

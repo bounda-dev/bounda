@@ -229,7 +229,9 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
       if (forgotten > 0)
         logger.warn("committed before the freeze what the forget ledger held", { forgotten });
-      await restoring.declareUndone();
+      const again = await restoring.declareUndone();
+      // Frozen, no write forgets whom the copy brought back.
+      if (typeof again !== "number") throw again.failed;
     });
     freezeKeeper.recorded(frozen.frozenAt);
     await fences.check({ now: true });

@@ -4,6 +4,7 @@ import type { GuardedStorage } from "../events/guarded-storage.ts";
 import {
   FORGET_LEDGER_RESTORED,
   type ForgetLedgerReconciliation,
+  type ReconciliationFailed,
 } from "../personal-data/reconciliation.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
@@ -66,7 +67,9 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       await restores.settled();
       // A step of its own, right after this one, so a declaration that fails is made again
       // alone.
-      thaw.deferNext(declareUndone);
+      thaw.deferNext(async () => {
+        await declareUndone();
+      });
     });
   } else await startRestores();
   // Before the app serves anything: a backup restored brings back persons forgotten since, and
@@ -75,23 +78,26 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   if (reconciliation !== undefined && !frozenAtStart) {
     const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
     if (unsettled && !foundAtStart) await reconciliation.restored(false);
-    const forgotten = await reconciliation.reconcile(clock.now());
-    if (typeof forgotten !== "number") {
+    let forgotten = 0;
+    const taken = async (result: number | ReconciliationFailed): Promise<void> => {
+      if (typeof result === "number") {
+        forgotten += result;
+        return;
+      }
       // A restore the start counted is taken as found: the next start, which learns of it from
       // `FORGET_LEDGER_RESTORED` alone, reconciles it again without counting it twice.
       await restores.settled();
       // A store the configuration cannot open as it stands, which no retry opens.
-      if (forgotten.failed instanceof ConfigurationError) throw forgotten.failed;
-      throw new ForgetLedgerUnreconciledError(forgotten.failed);
-    }
+      if (result.failed instanceof ConfigurationError) throw result.failed;
+      throw new ForgetLedgerUnreconciledError(result.failed);
+    };
+    await taken(await reconciliation.reconcile(clock.now()));
     await checkUnreadAgain();
     // The ledger held a committed entry the database lacks, or one written where the database
     // had gone further than it stands: a restore, whatever the mark said.
-    await declareUndone();
-    if (reconciliation.behindRestore()) {
-      const again = await reconciliation.reconcile(clock.now());
-      if (typeof again !== "number") throw new ForgetLedgerUnreconciledError(again.failed);
-    }
+    await taken(await declareUndone());
+    // Another found meanwhile.
+    if (reconciliation.behindRestore()) await taken(await reconciliation.reconcile(clock.now()));
     if (forgotten > 0) await projected();
     restoring.reconciled(restoring.learnt());
   }

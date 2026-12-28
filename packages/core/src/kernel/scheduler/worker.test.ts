@@ -148,7 +148,7 @@ describe("scheduled command worker", () => {
         behindRestore: () => false,
         outdated: () => undefined,
         undone: () => 0,
-        past: () => 0,
+        told: () => ({ past: 0, through: 0 }),
         declared: () => undefined,
         restored: async (first) => {
           steps.push(`restored ${first}`);
@@ -221,7 +221,7 @@ describe("scheduled command worker", () => {
         behindRestore: () => false,
         outdated: () => undefined,
         undone: () => undone,
-        past: () => 0,
+        told: () => ({ past: 0, through: 0 }),
         declared: () => {
           undone = 0;
         },
@@ -254,7 +254,7 @@ describe("scheduled command worker", () => {
         behindRestore: () => false,
         outdated: () => undefined,
         undone: () => 2,
-        past: () => 0,
+        told: () => ({ past: 0, through: 0 }),
         declared: (count) => {
           steps.push(`declared ${count}`);
         },
@@ -284,7 +284,7 @@ describe("scheduled command worker", () => {
         },
         check: async () => null,
         declare: async (options) => {
-          expect(options).toEqual({ reconciled: true });
+          expect(options).toEqual({ reconciled: true, past: 3, through: 9 });
           steps.push("declare");
           if (failing) throw new Error("store is down");
           return { first: true, counted: true };
@@ -304,7 +304,7 @@ describe("scheduled command worker", () => {
         behindRestore: () => false,
         outdated: () => undefined,
         undone: () => undone,
-        past: () => 0,
+        told: () => ({ past: 3, through: 9 }),
         declared: (count) => {
           steps.push(`declared ${count}`);
           undone -= count;

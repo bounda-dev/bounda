@@ -6,9 +6,12 @@ import type {
 } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
+import { memory } from "../../memory/index.ts";
 import {
   FORGET_LEDGER_LANDED,
+  FORGET_LEDGER_RESTORED,
   FORGET_LEDGER_STORE_MARK,
+  keepRestoreFound,
   landedCursorOf,
   landedRowIn,
   landedRowOf,
@@ -57,11 +60,45 @@ describe("where the database reads a ledger's store from", () => {
     expect(landedRowOf(8)).toBe(`${FORGET_LEDGER_LANDED}@8`);
     expect(
       await landedCursorOf(ledger, {
-        get: async (name) => (name === landedRowOf(8) ? 42 : 1),
+        get: async (name) => (name === landedRowOf(8) ? 42 : 0),
       }),
     ).toBe(42);
+    // A restore that waits for the ledger to be read whole leaves the row saying nothing.
+    expect(
+      await landedCursorOf(ledger, {
+        get: async (name) =>
+          name === landedRowOf(8) ? 42 : name === FORGET_LEDGER_RESTORED ? 1 : 0,
+      }),
+    ).toBe(0);
     // A database without Bounda's tables has read nothing.
     expect(await landedCursorOf(ledger, null)).toBe(0);
+  });
+
+  it("keeps each restore found past the one before, once taken too, whoever keeps another meanwhile", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const clock = createFixedClock(AT);
+    const first = await keepRestoreFound(checkpointStore, clock);
+    expect(first).toBe(AT.getTime());
+    let other = true;
+    const second = await keepRestoreFound(
+      {
+        get: async (name) => {
+          const kept = await checkpointStore.get(name);
+          if (other) {
+            other = false;
+            await keepRestoreFound(checkpointStore, clock);
+          }
+          return kept;
+        },
+        compareAndSet: checkpointStore.compareAndSet,
+      },
+      clock,
+    );
+    expect(second).toBe(first + 2);
+    expect(await checkpointStore.get(FORGET_LEDGER_RESTORED)).toBe(second);
+    await checkpointStore.set(FORGET_LEDGER_RESTORED, 0);
+    clock.advance(10);
+    expect(await keepRestoreFound(checkpointStore, clock)).toBeGreaterThan(second);
   });
 
   it("raises a mark for a store that has none, once, and keeps the highest it knows of", async () => {
