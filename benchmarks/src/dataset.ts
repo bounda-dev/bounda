@@ -1,93 +1,46 @@
-// The history every measurement rebuilds from, as the commands that write it, one event each. The
-// same number of events gives the same commands, whatever the machine.
+// The history every measurement rebuilds from. The same number of events gives the same ones,
+// whatever the machine.
 
-export type Step =
-  | {
-      readonly command: "placeOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly customerId: string;
-        readonly shipTo: string;
-        readonly lines: readonly {
-          readonly productId: string;
-          readonly name: string;
-          readonly quantity: number;
-          readonly price: number;
-        }[];
-        readonly total: number;
-      };
-    }
-  | {
-      readonly command: "payOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly method: string;
-        readonly reference: string;
-      };
-    }
-  | {
-      readonly command: "packOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly warehouse: string;
-        readonly parcels: number;
-      };
-    }
-  | {
-      readonly command: "shipOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly carrier: string;
-        readonly trackingCode: string;
-      };
-    }
-  | {
-      readonly command: "deliverOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly attempts: number;
-        readonly leftAt: string;
-      };
-    }
-  | {
-      readonly command: "cancelOrder";
-      readonly payload: { readonly orderId: string; readonly reason: string };
-    }
-  | {
-      readonly command: "returnOrder";
-      readonly payload: {
-        readonly orderId: string;
-        readonly reason: string;
-        readonly refund: number;
-      };
-    }
-  | {
-      readonly command: "addOrderNote";
-      readonly payload: { readonly orderId: string; readonly note: string };
-    }
-  | {
-      readonly command: "receiveStock";
-      readonly payload: {
-        readonly productId: string;
-        readonly supplier: string;
-        readonly quantity: number;
-      };
-    }
-  | {
-      readonly command: "changePrice";
-      readonly payload: {
-        readonly productId: string;
-        readonly price: number;
-        readonly reason: string;
-      };
-    };
-
-export interface StreamOfFunction {
-  (step: Step): string;
+export interface OrderPlaced {
+  readonly customerId: string;
+  readonly shipTo: string;
+  readonly lines: {
+    readonly productId: string;
+    readonly name: string;
+    readonly quantity: number;
+    readonly price: number;
+  }[];
+  readonly total: number;
 }
 
-export const streamOf: StreamOfFunction = ({ payload }) =>
-  "orderId" in payload ? payload.orderId : payload.productId;
+interface OrderPayloads {
+  readonly OrderPlaced: OrderPlaced;
+  readonly OrderPaid: { readonly method: string; readonly reference: string };
+  readonly OrderPacked: { readonly warehouse: string; readonly parcels: number };
+  readonly OrderShipped: { readonly carrier: string; readonly trackingCode: string };
+  readonly OrderDelivered: { readonly attempts: number; readonly leftAt: string };
+  readonly OrderCancelled: { readonly reason: string };
+  readonly OrderReturned: { readonly reason: string; readonly refund: number };
+  readonly OrderNoteAdded: { readonly note: string };
+}
+
+interface ProductPayloads {
+  readonly StockReceived: { readonly supplier: string; readonly quantity: number };
+  readonly PriceChanged: { readonly price: number; readonly reason: string };
+}
+
+type EventsOf<AggregateType extends string, Payloads> = {
+  readonly [Type in keyof Payloads]: {
+    readonly aggregateType: AggregateType;
+    readonly aggregateId: string;
+    readonly type: Type;
+    readonly payload: Payloads[Type];
+  };
+}[keyof Payloads];
+
+type OrderEvent = EventsOf<"order", OrderPayloads>;
+
+export type PlannedEvent = OrderEvent | EventsOf<"product", ProductPayloads>;
 
 // Orders under way at once: the events of one order lie this far apart in the global stream, as
 // they do in a shop, so a batch seldom holds two of them.
@@ -118,7 +71,7 @@ const WORDS =
   );
 
 export interface PlanHistoryFunction {
-  (events: number): Generator<Step, void>;
+  (events: number): Generator<PlannedEvent, void>;
 }
 
 export const planHistory: PlanHistoryFunction = function* (events) {
@@ -134,7 +87,8 @@ export const planHistory: PlanHistoryFunction = function* (events) {
   // Squared, so a few products hold long streams and most hold short ones.
   const product = (): string => `product-${Math.floor(random() ** 2 * products)}`;
 
-  const life = (orderId: string): Step[] => {
+  const life = (aggregateId: string): OrderEvent[] => {
+    const order = { aggregateType: "order", aggregateId } as const;
     const lines = Array.from({ length: 1 + below(8) }, () => ({
       productId: product(),
       name: text(5),
@@ -142,58 +96,66 @@ export const planHistory: PlanHistoryFunction = function* (events) {
       price: 100 + below(20_000),
     }));
     const total = lines.reduce((sum, { quantity, price }) => sum + quantity * price, 0);
-    const placed: Step = {
-      command: "placeOrder",
+    const placed: OrderEvent = {
+      ...order,
+      type: "OrderPlaced",
       payload: {
-        orderId,
         customerId: `customer-${below(customers)}`,
         shipTo: `${1 + below(200)} ${text(3)}, ${below(100_000)}`,
         lines,
         total,
       },
     };
-    const paid: Step = {
-      command: "payOrder",
-      payload: { orderId, method: pick(["card", "transfer", "wallet"]), reference: code(24) },
-    };
     const notes = Array.from(
       { length: Math.floor(random() ** 6 * 12) },
-      (): Step => ({ command: "addOrderNote", payload: { orderId, note: text(20 + below(60)) } }),
+      (): OrderEvent => ({
+        ...order,
+        type: "OrderNoteAdded",
+        payload: { note: text(20 + below(60)) },
+      }),
     );
     if (random() < 0.1) {
-      const cancelled: Step = { command: "cancelOrder", payload: { orderId, reason: text(6) } };
-      return [placed, ...notes, cancelled];
+      return [placed, ...notes, { ...order, type: "OrderCancelled", payload: { reason: text(6) } }];
     }
-    const returned: Step[] =
-      random() < 0.08
-        ? [{ command: "returnOrder", payload: { orderId, reason: text(8), refund: total } }]
-        : [];
-    return [
+    const delivered: OrderEvent[] = [
       placed,
-      paid,
-      ...notes,
-      { command: "packOrder", payload: { orderId, warehouse: code(4), parcels: 1 + below(3) } },
       {
-        command: "shipOrder",
-        payload: { orderId, carrier: pick(["north", "south"]), trackingCode: code(20) },
+        ...order,
+        type: "OrderPaid",
+        payload: { method: pick(["card", "transfer", "wallet"]), reference: code(24) },
       },
-      { command: "deliverOrder", payload: { orderId, attempts: 1 + below(3), leftAt: text(4) } },
-      ...returned,
+      ...notes,
+      { ...order, type: "OrderPacked", payload: { warehouse: code(4), parcels: 1 + below(3) } },
+      {
+        ...order,
+        type: "OrderShipped",
+        payload: { carrier: pick(["north", "south"]), trackingCode: code(20) },
+      },
+      { ...order, type: "OrderDelivered", payload: { attempts: 1 + below(3), leftAt: text(4) } },
     ];
+    return random() < 0.08
+      ? [
+          ...delivered,
+          { ...order, type: "OrderReturned", payload: { reason: text(8), refund: total } },
+        ]
+      : delivered;
   };
 
-  const open: Step[][] = [];
+  const open: OrderEvent[][] = [];
   let orders = 0;
   for (let written = 0; written < events; written += 1) {
     if (random() < PRODUCT_SHARE) {
+      const of = { aggregateType: "product", aggregateId: product() } as const;
       yield random() < 0.7
         ? {
-            command: "receiveStock",
-            payload: { productId: product(), supplier: code(12), quantity: 1 + below(500) },
+            ...of,
+            type: "StockReceived",
+            payload: { supplier: code(12), quantity: 1 + below(500) },
           }
         : {
-            command: "changePrice",
-            payload: { productId: product(), price: 100 + below(20_000), reason: text(6) },
+            ...of,
+            type: "PriceChanged",
+            payload: { price: 100 + below(20_000), reason: text(6) },
           };
       continue;
     }
@@ -204,6 +166,6 @@ export const planHistory: PlanHistoryFunction = function* (events) {
       order = life(`order-${orders}`);
       open[slot] = order;
     }
-    yield order.shift() as Step;
+    yield order.shift() as OrderEvent;
   }
 };

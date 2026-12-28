@@ -44,7 +44,6 @@ export const configOf: ConfigOfFunction = (target) => ({
   storage: storageOf(target),
   runtime: {
     role: "web",
-    overrides: { product: { snapshot: { every: 100 } } },
     ...(target.adapter === "memory"
       ? {}
       : {

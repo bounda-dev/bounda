@@ -11,7 +11,7 @@
     "generate": "bounda generate",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "rebuild": "node src/rebuild.ts"
+    "rebuild": "node ../scripts/heavy-run.ts node src/rebuild.ts"
   },
   "dependencies": {
     "@bounda-dev/core": "workspace:*",

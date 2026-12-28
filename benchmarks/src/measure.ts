@@ -18,8 +18,14 @@ export interface MeasureFunction {
 }
 
 export const measure: MeasureFunction = async ({ config, env, readModel, events, answers }) => {
-  const start = performance.now();
-  const result = await rebuildReadModel({ registry, config, env, name: readModel });
+  const rebuild = () => rebuildReadModel({ registry, config, env, name: readModel });
+  let start = performance.now();
+  let result = await rebuild();
+  // A run stopped halfway left a rebuild under way, which this one resumed: that is not a whole one.
+  if (result.done && result.events < events && result.position >= events) {
+    start = performance.now();
+    result = await rebuild();
+  }
   const seconds = (performance.now() - start) / 1000;
   if (!result.done || result.events !== events) {
     throw new Error(`The rebuild of ${readModel} read ${result.events} events of ${events}`);

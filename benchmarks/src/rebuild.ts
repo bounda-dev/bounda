@@ -55,7 +55,7 @@ const withHistory = async (
     const target = { adapter, dir: "", masterKey: createMasterKey() };
     const [config, env] = [configOf(target), envOf(target)];
     log(`Writing ${events} events in memory`);
-    await seed({ config, env, events, concurrency: 1 });
+    await seed({ config, env, events });
     await work((readModel) => measure({ config, env, readModel, events, answers }));
     return;
   }
