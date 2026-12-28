@@ -18,6 +18,8 @@ export interface ReadValue {
   // Says whose the value is, for a copy to follow, and no key to write it under: the row names none
   // yet, or one that is gone.
   readonly whoseOnly?: true;
+  // Read by a statement that did not select whom else it comes from, so it may be a copy.
+  readonly maybeCopied?: true;
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a
@@ -81,6 +83,17 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
     value,
   );
 
+// What the read says of a value of the person: the one read, or theirs copied to the row it was
+// read in.
+const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
+  if (read.person === person) return read.whoseOnly === true ? [] : [read];
+  return (read.from ?? []).flatMap(({ key, ...source }) =>
+    source.person === person && key !== null
+      ? [{ person, category: source.category, value: read.value, key }]
+      : [],
+  );
+};
+
 export interface WrittenKeyArgs {
   readonly keys: Pick<SealingKeys, "forWrite" | "forCopy" | "forOpen" | "inPlaceOf">;
   // The handlings the value may come from: the one that writes it, or, for one written through
@@ -119,9 +132,7 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
-  const reads = handlings.flatMap((one) =>
-    one.reads.filter((read) => read.person === person && read.whoseOnly !== true),
-  );
+  const reads = handlings.flatMap((one) => one.reads.flatMap((read) => readsOf(read, person)));
   // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
   // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
   const here = reads.filter((read) => read.category === category);

@@ -563,7 +563,7 @@ describe("sealedValues and openRow", () => {
     expect(looked).toEqual(["bo", "bo"]);
   });
 
-  it("tells of a value in the clear whose row's person has no key whoever it was copied from, each beside the others, and nothing where a statement left out whose it is", async () => {
+  it("tells of a value in the clear whose row's person has no key whoever it was copied from, each beside the others, and that it may be a copy where a statement left out whom it is of", async () => {
     const { keys, keyOf } = keysOf();
     const from = await Promise.all(
       ["ana", "cy"].map(async (person) => ({
@@ -585,18 +585,27 @@ describe("sealedValues and openRow", () => {
         hideRetained: false,
         selected,
       });
-      return reads.map(({ person, whoseOnly, from: others }) => [
+      return reads.map(({ person, whoseOnly, maybeCopied, from: others }) => [
         person,
         whoseOnly,
+        maybeCopied,
         others?.map((other) => other.person),
       ]);
     };
     expect(await read({ phone__key: "forgotten", phone__from: fromText(from) })).toEqual([
-      ["ana", true, ["cy"]],
-      ["cy", true, ["ana"]],
+      ["ana", undefined, undefined, ["cy"]],
+      ["cy", undefined, undefined, ["ana"]],
     ]);
-    expect(await read({ phone__key: null })).toEqual([["bo", true, undefined]]);
-    expect(await read({}, true)).toEqual([]);
+    const gone = fromText([{ person: "ana", fingerprint: "gone" }]);
+    expect(await read({ phone__key: "forgotten", phone__from: gone })).toEqual([
+      ["ana", true, undefined, undefined],
+    ]);
+    expect(await read({ phone__key: null })).toEqual([["bo", true, undefined, undefined]]);
+    expect(await read({}, true)).toEqual([["bo", true, true, undefined]]);
+    expect(await read({ phone__key: "k" }, true)).toEqual([["bo", undefined, true, undefined]]);
+    expect(await read({ phone__key: "k", phone__from: null }, true)).toEqual([
+      ["bo", undefined, undefined, undefined],
+    ]);
   });
 
   it("gives a value its blind index only under a key the person holds, and none to a blank one", async () => {

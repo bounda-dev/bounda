@@ -270,6 +270,21 @@ describe("writtenKey", () => {
     expect(await written({ a: 1, b: 2 }, [read({ b: 2, a: 1 }, KEPT)])).toBe("in place of kept");
   });
 
+  it("is the key a value was read under in someone else's row it had been copied to, and none a read only says whose it is by", async () => {
+    const copied = {
+      ...read("the address", IN_FORCE, "invoices", "bo"),
+      from: [{ person: "ana", category: "invoices", fingerprint: KEPT.fingerprint, key: KEPT }],
+    };
+    expect(await written("the address", [copied])).toBe(
+      await written("the address", [read("the address", KEPT)]),
+    );
+    const gone = { ...copied, from: copied.from.map((source) => ({ ...source, key: null })) };
+    const whose = { ...read("the address", KEPT), whoseOnly: true as const };
+    for (const one of [gone, whose]) {
+      expect(await written("the address", [one])).toBe(await written("the address", []));
+    }
+  });
+
   it("follows the forgetting that kept a value read in another category, unless it is in force in one", async () => {
     const reads = [read("T-1", KEPT, "contracts"), read("T-0", OLDER)];
     expect(await written("T-1", reads)).toBe("invoices by what kept kept");

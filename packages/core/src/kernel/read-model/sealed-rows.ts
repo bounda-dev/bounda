@@ -437,8 +437,9 @@ const ofSources = (sources: readonly HeldSource[], value: unknown): readonly Rea
       person: source.person,
       category: source.category,
       value,
-      key: source.key ?? { fingerprint: source.fingerprint, retained: false },
-      whoseOnly: true,
+      ...(source.key === null
+        ? { key: { fingerprint: source.fingerprint, retained: false }, whoseOnly: true as const }
+        : { key: source.key }),
       ...(others.length > 0 ? { from: others } : {}),
     };
   });
@@ -564,9 +565,8 @@ export const openRow: OpenRowFunction = async ({
             : { person: own, fingerprint: keyText },
         );
       }
-      // A statement that did not select the key field tells nothing of whose the value is.
-      const told = !selected || field.keyField in stored;
-      if (onRead !== undefined && typeof own === "string" && told) {
+      if (onRead !== undefined && typeof own === "string") {
+        const maybeCopied = selected && !(field.keyField in stored && field.fromField in stored);
         for (const read of await clearReads({
           keys,
           field,
@@ -576,7 +576,7 @@ export const openRow: OpenRowFunction = async ({
           from,
           handlings: unsettled?.() ?? [],
         })) {
-          onRead(read);
+          onRead(maybeCopied ? { ...read, maybeCopied } : read);
         }
       }
       continue;
