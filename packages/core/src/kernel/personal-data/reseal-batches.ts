@@ -34,6 +34,7 @@ import {
   type CommandRewritePlan,
   type LeftCommand,
   planCommandRewrite,
+  type RewrittenCommand,
   rewriteCommand,
 } from "./command-rewrite.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
@@ -342,6 +343,19 @@ export const personsAfter: PersonsAfterFunction = (persons, person, payload, sea
   return mergedPersons(
     (persons ?? []).filter((held) => held.person !== person || !left.has(held.fingerprint)),
     sealedUnder.map((fingerprint) => ({ person, fingerprint })),
+  );
+};
+
+// The same for a payload written again in its current shape, whose every sealed value is told.
+const personsRewritten = (
+  persons: readonly KeyedPerson[] | undefined,
+  { sealing }: CommandRewrite,
+  { sealedFor }: RewrittenCommand,
+): readonly KeyedPerson[] => {
+  const left = new Set<string | null>(sealing.flatMap(({ from }) => from));
+  return mergedPersons(
+    (persons ?? []).filter(({ fingerprint }) => !left.has(fingerprint)),
+    sealedFor,
   );
 };
 
@@ -879,7 +893,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           dedupeKey: entry.dedupeKey,
           from: entry.command.payload,
           payload: written.payload,
-          persons: mergedPersons(entry.persons ?? [], written.sealedFor),
+          persons: personsRewritten(entry.persons, plan, written),
           schemaVersion: { from: entry.schemaVersion, to: plan.schemaVersion },
         });
         if (
@@ -1086,7 +1100,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       );
       discarded ||= written.discarded;
       stored = written.payload;
-      persons = mergedPersons(persons ?? [], written.sealedFor);
+      persons = personsRewritten(persons, rewrite, written);
     }
     if (payloadAsRead && payload !== null) {
       const holding = createHoldingOpen({

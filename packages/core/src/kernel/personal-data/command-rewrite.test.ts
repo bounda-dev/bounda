@@ -36,6 +36,11 @@ const stored: StoredCommand = {
 
 const ADA = testSealedValue("c-1", "1");
 
+const sealedIn = (category: string, sealed: SealedValue): SealedValue => ({
+  $personal: { ...sealed.$personal, category },
+});
+const ADA_IN_CONTACT = sealedIn("contact", ADA);
+
 const opened = (payload: object, envelopes: Envelopes = {}): OpenedPayload => ({
   payload,
   forgotten: false,
@@ -128,7 +133,7 @@ describe("planCommandRewrite", () => {
       planCommandRewrite({
         of: legacy,
         stored,
-        payload: { customerId: "c-1", mail: ADA },
+        payload: { customerId: "c-1", mail: ADA_IN_CONTACT },
         opened: opened(
           { customerId: "c-1", mail: "ada@example.com" },
           { mail: { person: "c-1", category: "contact" } },
@@ -141,11 +146,48 @@ describe("planCommandRewrite", () => {
           person: "c-1",
           category: "default",
           from: [ADA.$personal.key],
-          sealedIn: ["default"],
+          sealedIn: ["contact"],
         },
       ],
-      current: { customerId: "c-1", email: ADA, contact: "ada@example.com" },
+      current: { customerId: "c-1", email: ADA_IN_CONTACT, contact: "ada@example.com" },
     });
+  });
+
+  it("moves an envelope passed along to the category the marks have its field in, for whom it was sealed, renamed or not", () => {
+    const sealed = sealedIn("cards", testSealedValue("c-9", "9"));
+    const noting = commandOf([(payload: object) => ({ ...payload, note: "hi" })]);
+    for (const [of, field] of [
+      [renaming, "mail"],
+      [noting, "email"],
+    ] as const) {
+      expect(
+        planCommandRewrite({
+          of,
+          stored,
+          payload: { customerId: "c-1", name: ADA, [field]: sealed },
+          opened: opened(
+            { customerId: "c-1", name: "Ada", [field]: "ada@example.com" },
+            {
+              name: { person: "c-1", category: "default" },
+              [field]: { person: "c-9", category: "cards" },
+            },
+          ),
+        }),
+      ).toMatchObject({
+        persons: ["c-1", "c-9"],
+        renamed: {},
+        sealing: [
+          {
+            field: "email",
+            person: "c-9",
+            category: "contact",
+            from: [sealed.$personal.key],
+            sealedIn: ["cards"],
+          },
+        ],
+        current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
+      });
+    }
   });
 
   it("writes in the clear, as the command's code writes it now, a value made from a sealed one in a field the schema declares unmarked", () => {
@@ -284,7 +326,7 @@ describe("planCommandRewrite", () => {
     });
   });
 
-  it("leaves a payload whose upcasts throw, and one that holds nothing in the clear its marks name now", () => {
+  it("leaves a payload whose upcasts throw, and one that holds nothing in the clear its marks name now, nor in another category than they do", () => {
     const error = new Error("cannot read it");
     const throwing = commandOf([
       () => {
@@ -300,7 +342,7 @@ describe("planCommandRewrite", () => {
       planCommandRewrite({
         of: renaming,
         stored,
-        payload: { customerId: "c-1", mail: ADA },
+        payload: { customerId: "c-1", mail: ADA_IN_CONTACT },
         opened: opened(payload, { mail: { person: "c-1", category: "contact" } }),
       }),
     ).toBeNull();

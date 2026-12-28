@@ -7,7 +7,7 @@ import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts
 import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
-import { categoriesSealedIn, isSealed, type SealedValue, seal } from "./crypto.ts";
+import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
@@ -72,7 +72,7 @@ export interface PlanCommandRewriteFunction {
 const textOf = (value: unknown): string => JSON.stringify([value]);
 
 // The envelopes the upcasts pass along as they are, run over the payload as stored, where the
-// opened payload gives that field the value the envelope holds: each stays under the key it has.
+// opened payload gives that field the value the envelope holds.
 const passedAlong = (
   { of, stored, payload }: PlanCommandRewriteArgs,
   opened: Readonly<Record<string, unknown>>,
@@ -103,7 +103,8 @@ const passedAlong = (
  * every value made from a sealed one where no schema declares a field, in the default category: what
  * the command's code writes now. Each is sealed for the person whose envelope fed it, a sealed value
  * never changing person, and otherwise for the one the current shape names. An envelope the upcasts
- * pass along as it is stays under the key it has. `null` for a payload a key no longer opens: the
+ * pass along as it is stays under the key it has, unless the marks have its field in another
+ * category, whose key it moves to. `null` for a payload a key no longer opens: the
  * forgetting that removed it removes the command too.
  */
 export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
@@ -118,7 +119,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     return { left: "throws", error };
   }
   if (!isRecord(current)) return null;
-  const kept = passedAlong(args, read, current);
+  const passed = passedAlong(args, read, current);
   const { envelopes, shared, feeding } = commandAsHeld({
     of,
     stored,
@@ -132,16 +133,25 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     const value = isRecord(args.payload) ? args.payload[field] : undefined;
     return isSealed(value) ? [value] : [];
   };
+  const kept: Record<string, CommandRewrite["renamed"][string]> = {};
   const sealing: CommandFieldToSeal[] = [];
   for (const [field, value] of Object.entries(current)) {
-    if (value === undefined || field in kept) continue;
+    if (value === undefined) continue;
     const marked = marks.fields.includes(field);
-    const fed = envelopes[field];
+    const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
+    const along = passed[field];
+    if (along !== undefined && (!marked || categoryOf(along.sealed) === category)) {
+      kept[field] = along;
+      continue;
+    }
+    const fed = along?.sealed.$personal ?? envelopes[field];
     if (!marked && (fed === undefined || !undeclared.includes(field))) continue;
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
-    const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
-    const made = copiedFrom(value, feeding.get(field) ?? [], read).flatMap(sealedAs);
+    const made =
+      along === undefined
+        ? copiedFrom(value, feeding.get(field) ?? [], read).flatMap(sealedAs)
+        : [along.sealed];
     sealing.push({
       field,
       person,

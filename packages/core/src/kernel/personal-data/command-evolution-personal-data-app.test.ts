@@ -104,22 +104,32 @@ const sealed = app({
   })),
 });
 
-// After: the reminder is `NotifyCustomer`, which takes an `email`, marked in the default category.
-const renamed = app({
-  notifyCustomer: {
-    ...remind(({ z, personal }) => ({ name: personal(z.string()), email: personal(z.string()) })),
-    upcasts: {
-      formerly: ["RemindCustomer"],
-      upcasts: [
-        ({ customerId, name, mail }: { customerId: string; name: string; mail: string }) => ({
-          customerId,
-          name,
-          email: mail,
-        }),
-      ],
+// After: the reminder is `NotifyCustomer`, which takes an `email`, marked in the default category or
+// in `contact`.
+const renamedIn = (category?: "contact") =>
+  app({
+    notifyCustomer: {
+      ...remind(({ z, personal }) => ({
+        name: personal(z.string()),
+        email: personal(
+          z.string(),
+          category === undefined ? undefined : { category: category as never },
+        ),
+      })),
+      upcasts: {
+        formerly: ["RemindCustomer"],
+        upcasts: [
+          ({ customerId, name, mail }: { customerId: string; name: string; mail: string }) => ({
+            customerId,
+            name,
+            email: mail,
+          }),
+        ],
+      },
     },
-  },
-});
+  });
+
+const renamed = renamedIn();
 
 // After: `NotifyCustomer` labels the reminder with the address and, when the reminder held one, a
 // backup another customer's address gave, which it takes as declared: not personal.
@@ -327,7 +337,7 @@ describe.each([
     const store = storeOf();
     await remindAda(store, sealed);
 
-    const { app } = await start(store, renamed);
+    const { app } = await start(store, renamedIn("contact"));
     await app.runUntilIdle();
     expect(await storedOf(store)).toMatchObject({
       entry: { schemaVersion: 1 },
