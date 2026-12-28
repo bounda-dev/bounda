@@ -6,6 +6,7 @@ export const QUESTIONS = [
   ["How do I cancel an order nobody pays, without a cron?", "/guides/cancel-unpaid-orders/"],
   ["How do I give each customer a database of their own?", "/guides/one-database-per-tenant/"],
   ["How do I know who changed what, and why?", "/guides/who-changed-what/"],
+  ["How do I restore a backup without deleted customers?", "/guides/restore-without-the-deleted/"],
   ["How do I undo a step that already happened?", "/guides/sagas/"],
   ["How do I test a timeout without waiting for it?", "/guides/testing/"],
   ["An event I stored has the wrong shape. Now what?", "/guides/changing-events/"],

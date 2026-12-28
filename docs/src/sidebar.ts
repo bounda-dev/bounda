@@ -37,6 +37,7 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "guides/cancel-unpaid-orders", label: "Cancel an unpaid order" },
           { slug: "guides/one-database-per-tenant", label: "One database per tenant" },
           { slug: "guides/who-changed-what", label: "Who changed what" },
+          { slug: "guides/restore-without-the-deleted", label: "Restore without the deleted" },
           { slug: "examples/storefront", label: "Storefront example" },
           { slug: "examples/onboarding", label: "Onboarding example" },
         ],
