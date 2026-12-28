@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   type Adapter,
   type BringsForgetLedger,
@@ -20,6 +20,7 @@ import { openLibsqlCopy } from "./copy.ts";
 import { createSqliteDatabase, type LibsqlConnection } from "./database.ts";
 import { fileEncryptionOf, prepareFile } from "./encryption.ts";
 import { resolveSqliteOptions, type SqliteOptions } from "./options.ts";
+import { settleAtExit } from "./settle.ts";
 
 /**
  * The adapter `sqlite(...)` returns: what `bounda.config.ts` holds under `storage` or
@@ -35,6 +36,8 @@ export interface SqliteFunction {
 
 interface Connection extends LibsqlConnection {
   readonly client: Client;
+  // Once it is closed, the process has nothing of it to settle as it exits.
+  readonly forgetExit: () => void;
   uses: number;
 }
 
@@ -79,7 +82,11 @@ const libsqlAdapter = (
         local: medium !== "remote",
         wal: medium === "file",
       });
-      connection = { ...opened, client, uses: 0 };
+      const forgetExit =
+        "path" in options
+          ? settleAtExit({ client, path: resolve(options.path), key: () => encryptionKey })
+          : () => undefined;
+      connection = { ...opened, client, forgetExit, uses: 0 };
     }
     connection.uses += 1;
     return connection;
@@ -92,8 +99,10 @@ const libsqlAdapter = (
     releasing.uses -= 1;
     if (releasing.uses > 0) return;
     await releasing.settled();
+    await releasing.settleWal();
     if (releasing.uses > 0 || connection !== releasing) return;
     releasing.client.close();
+    releasing.forgetExit();
     connection = null;
   };
 

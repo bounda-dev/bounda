@@ -188,6 +188,25 @@ describe("a libSQL file once closed", () => {
     expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
   });
 
+  it("holds what was committed once a process exits in the middle of a write", async () => {
+    const path = join(directory, "left-writing.db");
+    const { ended } = await run(`import { sqlite } from "./index.ts";
+      const storage = await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
+      await storage.transact(async () => process.exit(0));`);
+    expect(ended).toBe("exited");
+    expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
+  });
+
+  it("leaves alone the WAL of a connection that is not the adapter's own", async () => {
+    await (await sqlite({ path: join(directory, "own.db") }).createStorage()).close();
+    const path = join(directory, "foreign.db");
+    const client = createClient({ url: `file:${path}` });
+    await client.execute("PRAGMA journal_mode = WAL");
+    await client.execute("CREATE TABLE theirs (a)");
+    client.close();
+    expect((await stat(`${path}-wal`)).size).toBeGreaterThan(0);
+  });
+
   it("closes at once while another connection reads it, and loses nothing", async () => {
     const path = join(directory, "read.db");
     const storage = await sqlite({ path }).createStorage();

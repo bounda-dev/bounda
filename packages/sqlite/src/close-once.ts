@@ -135,18 +135,6 @@ export const closeConnectionsOnce: CloseConnectionsOnceFunction = () => {
   if (module === null) return;
   const { prototype } = module;
   const { prepare, exec, close } = prototype;
-  // The file takes what its WAL holds as it is closed, not when the holder is collected: until then
-  // a copy of the file alone would lack it, and Bun ends a process without collecting anything. It
-  // waits for nobody: what another connection still reads or writes stays in the WAL, for that one
-  // to close.
-  const settleWal = (database: NativeDatabase): void => {
-    try {
-      exec.call(database, "PRAGMA busy_timeout = 0");
-      exec.call(database, "PRAGMA wal_checkpoint(TRUNCATE)");
-    } catch {
-      // The WAL keeps it, and whoever opens the file next reads it from there.
-    }
-  };
   const closeHolding = (database: NativeDatabase): void => {
     try {
       if (database.open)
@@ -192,7 +180,6 @@ export const closeConnectionsOnce: CloseConnectionsOnceFunction = () => {
   prototype.close = function (this: NativeDatabase): void {
     abandoned.unregister(this);
     unclosed.delete(this.db);
-    if (this.open) settleWal(this);
     closeHolding(this);
   };
 };
