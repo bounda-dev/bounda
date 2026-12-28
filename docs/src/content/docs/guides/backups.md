@@ -70,9 +70,9 @@ what the rehearsal forgot:
 
 | The rehearsal forgets a person whose data production holds | What production does |
 | --- | --- |
-| in a field it marks as personal | Forgets them too, as it would after a restore |
-| in a field it [marks later](/personal-data/marking-later/), and the app wrote nothing there in between | Forgets them once it marks the field |
-| in a field it marks later, and the app did write in between | Keeps what the field held |
+| in a field production marks as personal | Forgets them too, as it would after a restore |
+| in a field production [marks later](/personal-data/marking-later/), and the app wrote nothing there in between | Forgets them once it marks the field |
+| in a field production marks later, and the app did write there in between | Keeps what the field held |
 
 The ledger works the other way round as well: the rehearsal applies what production forgets.
 

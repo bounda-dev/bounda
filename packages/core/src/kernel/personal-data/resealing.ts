@@ -748,6 +748,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
         const now = (await sourceOf(person, from))?.successor ?? from;
         names.set(from, [...new Set([from, now, ...(await keys.predecessors(person, [now]))])]);
       }
+      const namesOf = (from: string): readonly string[] => names.get(from) as readonly string[];
       const noted = new Map<string, readonly KeyOrigin[]>();
       const originsOf = (key: string): readonly KeyOrigin[] =>
         noted.get(key) ?? known.get(key) ?? [];
@@ -760,7 +761,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
         if (key === null) continue;
         const before = from.flatMap((one): readonly (string | null)[] => {
           if (one === null) return silent ? [] : [null];
-          const keys = names.get(one) ?? [one];
+          const keys = namesOf(one);
           const earlier = keys.flatMap((each) =>
             (known.get(each) ?? []).filter(isOf(value)).flatMap((origin) => origin.from),
           );
@@ -774,7 +775,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
       }
       for (const value of values) {
         const { key, field, from } = value;
-        for (const one of from.flatMap((from) => (from === null ? [] : (names.get(from) ?? [])))) {
+        for (const one of from.flatMap((from) => (from === null ? [] : namesOf(from)))) {
           if (!known.has(one)) continue;
           const stays = originsOf(one).filter(
             (origin) => !isOf(value)(origin) || (one === key && origin.field === field),
@@ -783,7 +784,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
         }
       }
       for (const [key, origins] of noted) {
-        if (!known.has(key) || sameOrigins(origins, known.get(key) ?? [])) continue;
+        const before = known.get(key);
+        if (before === undefined || sameOrigins(origins, before)) continue;
         await keys.noteOrigins(person, key, origins);
       }
     }
