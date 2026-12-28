@@ -321,7 +321,8 @@ whatever goes around a client reads them as ciphertext. The log does not see:
 - **What a port sends out without saying so.** A port that exports
   [`sendsPersonalData`](/personal-data/recipients/) has each disclosure recorded, as `disclosure`. One
   that does not is, to Bounda, a port that sends none out, and so is an implementation whose `recipient`
-  is `null`.
+  is `null`. Nor does it see a call to [what a port hands back](/personal-data/recipients/#what-was-disclosed),
+  such as a client.
 - **A starting tenant that is no name.** `removeStaleTenantKeys` refuses a `tenant` of `""` before it
   knows which tenant a record would go to, and records nothing, as `as` refuses an actor.
 

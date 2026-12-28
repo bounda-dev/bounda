@@ -37,15 +37,17 @@ type MailerName = "brevo" | "mailchimp" | "memory";
 
 interface Mailer {
   send(args: { readonly to: string | null }): Promise<void>;
+  readonly letters: { send(args: { readonly to: string | null }): Promise<void> };
 }
 
 // A customer whose address a command hands to a mailer with two providers and an in-memory
 // implementation, through which nothing leaves the app.
 const registryWith = (accesses: PersonalDataAccess[] = []) => {
   const sent: [MailerName, string | null][] = [];
-  const mailer = (name: MailerName): Mailer => ({
-    send: async ({ to }) => void sent.push([name, to]),
-  });
+  const mailer = (name: MailerName): Mailer => {
+    const send: Mailer["send"] = async ({ to }) => void sent.push([name, to]);
+    return { send, letters: { send } };
+  };
   const registry = stamped({
     personalData: {
       laws: ["gdpr"],
@@ -121,6 +123,24 @@ const registryWith = (accesses: PersonalDataAccess[] = []) => {
               }) => [events.customerRegistered?.({ email: command.payload.email })],
             },
           },
+          writeToCustomer: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: async ({
+                state,
+                events,
+                mailer: port,
+              }: {
+                state: { email: string | null };
+                events: Record<string, (payload: object) => unknown>;
+                mailer: Mailer;
+              }) => {
+                await port.letters.send({ to: state.email });
+                return [events.customerWelcomed?.({})];
+              },
+            },
+          },
           welcomeCustomer: {
             module: {
               payload: ({ z, notPersonal }: CommandPayloadArgs) =>
@@ -185,6 +205,7 @@ const start = async (
     register: (customerId: string) =>
       commands.registerCustomer?.({ customerId, email: `${customerId}@example.com` }),
     welcome: (customerId: string) => commands.welcomeCustomer?.({ customerId }),
+    writeTo: (customerId: string) => commands.writeToCustomer?.({ customerId }),
     disclosed: () =>
       accesses
         .filter(({ operation }) => operation === "disclosure")
@@ -283,6 +304,31 @@ describe("the recipient of the implementation chosen", () => {
       ]);
       await app.stop();
     }
+  });
+
+  it("is told of what a method the port groups in an object sent, refused as any other for a restricted person", async () => {
+    const started = await start("brevo");
+    const { app, sent } = started;
+    await started.register("c-1");
+    await started.writeTo("c-1");
+    expect(sent).toEqual([["brevo", "c-1@example.com"]]);
+    expect(started.disclosed()).toEqual(["customer.mailer.brevo"]);
+    expect(await app.recipientsOf("c-1")).toEqual([
+      row({ ...BREVO, status: "disclosed", firstDisclosedAt: at(0), lastDisclosedAt: at(0) }),
+    ]);
+    await app.restrict("c-1", { ground: "accuracy-contested" });
+    await expect(started.writeTo("c-1")).rejects.toMatchObject({ code: PROCESSING_RESTRICTED });
+    expect(sent).toHaveLength(1);
+    await app.forget("c-1");
+    const told = (await app.events.read())
+      .filter(({ type }) => type === "PersonalDataForgotten")
+      .map(({ payload }) => payload);
+    expect(told).toMatchObject([
+      {
+        recipients: [{ port: "customer.mailer", implementation: "brevo", categories: ["contact"] }],
+      },
+    ]);
+    await app.stop();
   });
 
   it("changes with the implementation chosen, and what went to the earlier one stays listed as its own", async () => {
@@ -417,7 +463,8 @@ describe("a test app's double of a port that sends personal data", () => {
 
   it("stands for nobody on its own, and for the recipient of the implementation it stands in for", async () => {
     const sent: (string | null)[] = [];
-    const double: Mailer = { send: async ({ to }) => void sent.push(to) };
+    const send: Mailer["send"] = async ({ to }) => void sent.push(to);
+    const double: Mailer = { send, letters: { send } };
     const alone = await testApp(double);
     expect(await alone.recipientsOf("c-1")).toEqual([]);
     await alone.stop();

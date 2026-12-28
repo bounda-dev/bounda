@@ -180,7 +180,8 @@ nothing. It is still there.
 | --- | --- |
 | An implementation of a port that sends personal data has no `recipient`, or one of any other port has it | `bounda generate`, which names the file, and the start of the app |
 | The port exports `sendsPersonalData` and lacks one of the handlers | The compiler, in `.bounda/types.ts`, naming the port and the event, and the start of the app |
-| A method of the port answers something other than a promise | The compiler, in `.bounda/types.ts` |
+| A method of the port, or of an object it groups methods in, answers something other than a promise | The compiler, in `.bounda/types.ts` |
+| The port holds a promise, a class or a built-in object, such as a `Map`: it holds methods and plain data, since no call to anything else is recorded | The compiler, in `.bounda/types.ts` |
 | `sendsPersonalData` names no category, or one the app does not have | The start of the app |
 | `recipient` lacks a name, a kind, an ISO country or the safeguard its country takes | The compiler, in `.bounda/types.ts`, and the start of the app |
 | `recipient` has a safeguard where its country takes none, or any other field, such as the port's `categories` | The compiler, in `.bounda/types.ts`, and the start of the app |
@@ -261,7 +262,10 @@ implementation's name, and the app refuses to start on the same.
 
 A recipient is told only of what it received, so Bounda records it. Each call that a command, a policy,
 a process step or a query makes to a port that sends personal data first records, in a transaction of
-its own, what is disclosed: the data the run had read, of the port's categories.
+its own, what is disclosed: the data the run had read, of the port's categories. A method the port groups
+in an object, as `mailer.letters.send`, is a call to the port like any other. What a handler receives of
+such a port is a read-only view of it, which `structuredClone` does not take: write nothing to it, and
+copy what you need of its data.
 
 It records ids and names alone, never a value:
 
@@ -273,7 +277,9 @@ It does not record:
 
 - what the run read of other categories: `sendsPersonalData` is your word for what the port sends;
 - a run that read nothing of anyone's, or only their ids;
-- a call through an implementation whose `recipient` is `null`.
+- a call through an implementation whose `recipient` is `null`;
+- a call to what the port hands back, such as a client that `await mailer.connect()` answers. Only the
+  call to `connect` is recorded, so give the port the method that sends.
 
 What stays on the record when the recipient changes is in [What a disclosure
 keeps](/personal-data/recipients-over-time/#what-a-disclosure-keeps).

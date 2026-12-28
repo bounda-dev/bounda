@@ -356,7 +356,7 @@ export type ViewMarksPersonalData<View> = View extends unknown
     : true
   : never;
 
-type Depth = [never, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+export type Depth = [never, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 // A pattern, as `string` or a template literal, keys a record by any text; a literal or a union
 // of literals keys it by those alone.

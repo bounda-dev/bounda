@@ -10,6 +10,7 @@ import { fenceOf } from "../personal-data/fences.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import { refuseRestrictedRead } from "../personal-data/refusal.ts";
 import type { ImplementationRecipient, RecipientRuntime, RecipientsRuntime } from "./build.ts";
+import { gatedPort } from "./gated-port.ts";
 
 /**
  * Thrown when the person whose data was read had their stream move since: a forgetting, a
@@ -75,7 +76,7 @@ export interface Disclosures {
   tells(owner: string): boolean;
   /**
    * The owner's ports with every port that sends personal data wrapped: before each of its methods
-   * runs, what the run read of the categories the port sends is recorded as disclosed, in one
+   * runs, however deep in the port, what the run read of the categories the port sends is recorded as disclosed, in one
    * transaction that refuses it when a person's stream moved past what was read, or the person is
    * restricted and the run names no basis that opens it. Through an implementation nothing leaves
    * the app by, the call is refused the same and nothing is recorded. Reading a port stays lazy,
@@ -234,40 +235,6 @@ export const createDisclosures: CreateDisclosuresFunction = ({
     });
   };
 
-  const wrapped = (
-    recipient: RecipientRuntime,
-    implementation: unknown,
-    run: DisclosingRun,
-    known: Map<string, string | undefined>,
-  ): unknown => {
-    if (
-      (typeof implementation !== "object" && typeof implementation !== "function") ||
-      implementation === null
-    ) {
-      return implementation;
-    }
-    const methods = new Map<PropertyKey, unknown>();
-    // A port may be a function itself, called as it is, or an object of methods, each of them
-    // gated; a property that is no function is read as it is.
-    return new Proxy(implementation, {
-      apply: async (target, self, args: unknown[]) => {
-        await disclose(recipient, run, known);
-        return Reflect.apply(target as (...args: unknown[]) => unknown, self, args);
-      },
-      get: (target, property) => {
-        const value: unknown = Reflect.get(target, property, target);
-        if (typeof value !== "function") return value;
-        if (!methods.has(property)) {
-          methods.set(property, async (...args: unknown[]) => {
-            await disclose(recipient, run, known);
-            return (value as (...args: unknown[]) => unknown).apply(target, args);
-          });
-        }
-        return methods.get(property);
-      },
-    });
-  };
-
   return {
     tells: (owner) => recipients.byOwner[owner] !== undefined,
     bind: (owner, ports, run) => {
@@ -286,7 +253,7 @@ export const createDisclosures: CreateDisclosuresFunction = ({
           enumerable: true,
           get: () => {
             built ??= {
-              port: wrapped(recipient, Reflect.get(ports, name), run, known),
+              port: gatedPort(Reflect.get(ports, name), () => disclose(recipient, run, known)),
             };
             return built.port;
           },
