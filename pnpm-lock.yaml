@@ -259,8 +259,8 @@ catalogs:
       specifier: 2.0.0
       version: 2.0.0
     isbot:
-      specifier: 5.2.6
-      version: 5.2.6
+      specifier: 5.2.7
+      version: 5.2.7
     lefthook:
       specifier: 2.3.3
       version: 2.3.3
@@ -456,7 +456,7 @@ importers:
         version: 8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@7.0.2)
       isbot:
         specifier: 'catalog:'
-        version: 5.2.6
+        version: 5.2.7
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -665,7 +665,7 @@ importers:
         version: 19.3.0(@types/react@19.3.4)
       isbot:
         specifier: 'catalog:'
-        version: 5.2.6
+        version: 5.2.7
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -4392,8 +4392,8 @@ packages:
     resolution: {integrity: sha512-mE00Gnza5EEB3Ds0HfMyllZzbBrmLOX3vfWoj9A9PEnTfratQ/BcaJOuMhnkhjXvb2+FkY3VuHqtAGpTPmglFQ==}
     engines: {node: '>=18'}
 
-  isbot@5.2.6:
-    resolution: {integrity: sha512-o2QvNgpEkbUBUiFaQ0rJyFV4ZArNNFalAFqbK0fKMLAs4icBnDYZQGpwF1jg4IkwlTE6DVcFSJBg9SnXS4fNWw==}
+  isbot@5.2.7:
+    resolution: {integrity: sha512-NrqLx09TSh8AjMhSH145yKBmOGHYLmy6KHkS4nQxQvT59CTYyiLYvCGksidlBgnUYZBdCY2bbwKJD6eZ0J/XVw==}
     engines: {node: '>=18'}
 
   isexe@2.0.0:
@@ -7880,7 +7880,7 @@ snapshots:
       dedent: 1.7.2
       es-module-lexer: 2.3.2
       exit-hook: 5.1.0
-      isbot: 5.2.6
+      isbot: 5.2.7
       jsesc: 3.1.0
       lodash: 4.18.1
       p-map: 7.1.2
@@ -9717,7 +9717,7 @@ snapshots:
 
   is-unicode-supported@2.1.0: {}
 
-  isbot@5.2.6: {}
+  isbot@5.2.7: {}
 
   isexe@2.0.0: {}
 
