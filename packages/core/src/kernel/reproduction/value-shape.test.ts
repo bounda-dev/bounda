@@ -20,6 +20,20 @@ describe("valueShapeOf", () => {
     expect(contacts.at("Ana").isField("phone")).toBe(true);
   });
 
+  it("follows a schema that holds itself, whole or in a part", () => {
+    const person = z.object({
+      name: z.string(),
+      get friends() {
+        return z.array(person);
+      },
+    });
+    const root = valueShapeOf(person);
+    expect(root.at("friends").item(0).at("friends").item(3).isField("name")).toBe(true);
+    const part = valueShapeOf(z.object({ owner: person })).at("owner");
+    expect(part.at("friends").item(0).at("friends").item(0).isField("name")).toBe(true);
+    expect(part.at("friends").item(0).isField("Ana")).toBe(false);
+  });
+
   it("tells the closed list of a field, and of no other", () => {
     const shape = valueShapeOf(
       z.object({

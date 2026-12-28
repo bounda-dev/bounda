@@ -60,6 +60,8 @@ const registered = ({
   address: personal(
     z.object({ city: z.string(), tags: z.record(z.string(), z.string()) }),
   ).optional(),
+  phones: personal(z.array(z.string())).optional(),
+  guestIds: notPersonal(z.array(z.string())).optional(),
   note: notPersonal(z.string()).optional(),
   referrerId: notPersonal(z.string()).optional(),
 });
@@ -455,6 +457,72 @@ describe("captureReproduction", () => {
     const other = await app.captureReproduction(blocked?.id ?? "");
     expect(other.outcome).toEqual({ status: "differs", error: null, ports: [] });
     expect(other.personal).toEqual(["customer.CustomerRegistered.email"]);
+  });
+
+  it("replaces who acted, and what is personal in a list, and gives each the same stand-in everywhere", async () => {
+    const { app, letter, run } = await production();
+    await run("registerCustomer", { customerId: "customer-bo-2", email: "bo@example.com" });
+    onRegistered = ({ event }) => {
+      if (event.payload.phones !== undefined) throw new Refused("stop");
+    };
+    const operator = app.as("operator-eva-7").commands as unknown as Record<
+      string,
+      (payload: Payload) => Promise<unknown>
+    >;
+    await operator.registerCustomer?.({
+      customerId: PERSON,
+      email: EMAIL,
+      phones: ["+34 600 111 222", "+34 600 333 444"],
+      guestIds: ["customer-bo-2", "table-9"],
+      note: "asked by operator-eva-7 from +34 600 333 444",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(textOf(failure)).not.toMatch(/operator-eva-7|customer-bo-2|600 111 222|600 333 444/);
+    const [event] = failure.reproduction.events;
+    const { phones, guestIds, note } = (event?.payload ?? {}) as {
+      readonly phones: readonly string[];
+      readonly guestIds: readonly string[];
+      readonly note: string;
+    };
+    expect(phones).toEqual([
+      expect.stringMatching(/^\+\d\d \d{3} \d{3} \d{3}$/),
+      expect.stringMatching(/^\+\d\d \d{3} \d{3} \d{3}$/),
+    ]);
+    expect(guestIds).toEqual([expect.stringMatching(/^\w{8}-\w\w-\d$/), "table-9"]);
+    expect(note).toBe(`asked by ${event?.metadata.actor} from ${phones[1]}`);
+    await expect(retried(failure)).rejects.toThrow("stop");
+  });
+
+  it("says what it fails with instead, when it is something else", async () => {
+    const { run, captured } = await production();
+    onRegistered = ({ event }) => {
+      if (event.payload.email === EMAIL) throw new Refused("blocked");
+      throw new ValidationError("not one of ours", []);
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    expect((await captured()).outcome).toEqual({
+      status: "differs",
+      error: { errorName: "ValidationError", errorCode: "VALIDATION_FAILED" },
+      ports: [],
+    });
+  });
+
+  it("replays a handler that awaits a port as it awaits a value", async () => {
+    const { run, captured } = await production();
+    onRegistered = async ({ mailer }) => {
+      await (await mailer).send("x");
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+
+    expect((await captured()).outcome).toEqual({
+      status: "ports",
+      ports: ["customer.mailer.send"],
+      when: "resolve",
+    });
   });
 
   it("says which ports the handler called, and what of them makes it fail the same", async () => {
