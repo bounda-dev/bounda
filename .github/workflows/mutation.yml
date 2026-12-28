@@ -146,11 +146,13 @@ jobs:
           # or off it, where a shard cut short loses all it did and a longer one costs nobody a
           # wait.
           TIMEOUT_MINUTES: '{"regressions": 60, "incremental": 120, "full": 120}'
-          # The most shards a package takes, one unless named here.
+          # The most shards a package takes on the path of a merge, one unless named here.
           MAX_SHARDS: '{"core": 10, "cli": 2, "postgresql": 6}'
-          # The same for a run that tests every mutant: `full`, or any run of a package no
-          # earlier report knows.
-          MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 6}'
+          # The same off it, and for any run of a package no earlier report knows. For `core`, more
+          # than it needs, so that its minutes decide and its shards stay as long as it grows: a
+          # shard takes up to twice as long on the slowest of GitHub's machines as on the fastest,
+          # and one filled to near its timeout is cut there and loses all it did.
+          MAX_SHARDS_OFF_MERGE: '{"core": 48, "cli": 3, "postgresql": 6}'
           # The report of `core` is a hundred megabytes, and the plan may read four.
           NODE_OPTIONS: --max-old-space-size=8192
         run: |
@@ -185,11 +187,12 @@ jobs:
             if [ "$known" = false ]; then limits=full; fi
             # The minutes a shard should take. On the path of a merge a shard held is a runner
             # the repository's other jobs wait for, and a minute more is one every pull request
-            # waits; off it, fewer and longer shards cost nobody a wait.
+            # waits; off it, fewer and longer shards cost nobody a wait, as far as the slowest machine
+            # finishes them well within the timeout.
             case "$limits" in
               regressions) target=8; max="$MAX_SHARDS" ;;
-              incremental) target=20; max="$MAX_SHARDS" ;;
-              *) target=30; max="$MAX_SHARDS_FULL" ;;
+              incremental) target=20; max="$MAX_SHARDS_OFF_MERGE" ;;
+              *) target=30; max="$MAX_SHARDS_OFF_MERGE" ;;
             esac
             timeout=$(jq -r --arg limits "$limits" '.[$limits]' <<<"$TIMEOUT_MINUTES")
             fingerprint=$(tree "$package")
