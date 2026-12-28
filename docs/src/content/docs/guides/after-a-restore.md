@@ -159,6 +159,9 @@ chosen](/personal-data/recipients-over-time/#disclosures-and-restores) if the co
 
 - **Nothing read from a copy restored under the running app is handed out** before the ledger is
   reconciled with it: not by a read, not by a command, and not to a handler or a port.
+- **A start resolves once its read models show it.** Whoever was forgotten, restricted or corrected
+  again is so in every read model that can be projected, fields kept in the clear included. That
+  holds when an earlier start stopped half way, and when another instance started beside it.
 - **A read model in a database of its own** serves, once the restore is found, nobody the stream
   does not hold, nobody forgotten or restricted since, and everyone else. That holds whichever of
   the two was restored, and from whichever moment.

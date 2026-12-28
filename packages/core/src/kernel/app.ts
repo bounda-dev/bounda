@@ -71,6 +71,7 @@ import { subscribersOf } from "./app/subscribers.ts";
 import { createTenantLiveness } from "./app/tenant-liveness.ts";
 import { createTenantOperations } from "./app/tenant-operations.ts";
 import { createThaw } from "./app/thaw.ts";
+import { createUnprojected } from "./app/unprojected.ts";
 import { watchedApp } from "./app/witnessed.ts";
 import { createStoredCommands } from "./command/stored-commands.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
@@ -1774,6 +1775,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    // The dispatcher and its subscribers are built further down; no pass runs before.
+    const unprojected = createUnprojected({
+      checkpoints: written.checkpointStore,
+      subscribers: () => subscribers,
+      positionOf: (subscriber) => dispatcher.positionOf(subscriber),
+    });
     const reconciliation = createLedgerReconciliation({
       forgetLedger,
       formerLedgers,
@@ -1781,13 +1788,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tenantForgotten,
       aggregates,
       processes: processDefinitions,
-      written,
+      written: unprojected.over(written),
       categories: personalCategories,
       recipients,
       intentions,
       wrapping,
       retentionDue,
-      redactions,
+      redactions: { ...redactions, storage: unprojected.over(redactions.storage) },
       recordAccess,
       // It names the ledger's own error itself, which its reconciliation met.
       declarationCurrent: () =>
@@ -1928,6 +1935,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       fileEncryptions,
       copies,
       restoring,
+      unprojected,
       reconciliation,
       readModelDatabases,
       stranded,
@@ -2099,6 +2107,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       thaw,
       restores,
       restoring,
+      unprojected,
       reconciliation,
       checkUnreadAgain,
       written,

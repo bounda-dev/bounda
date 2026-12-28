@@ -50,4 +50,26 @@ describe("createPasses", () => {
     await frozen.beforePass();
     expect(frozen.asked).toEqual(["tenant", "freeze", "fences", "claims start over"]);
   });
+
+  it("looks after a pass at what a reconciliation committed again only when it knows of any", async () => {
+    const looks = async (known: boolean) => {
+      let settled = 0;
+      const { afterPass } = createPasses({
+        thaw: {},
+        pendingWriters: {},
+        restoring: { unreconciled: () => false },
+        unprojected: {
+          known: () => known,
+          settle: async () => {
+            settled += 1;
+            return false;
+          },
+        },
+      } as unknown as CreatePassesArgs);
+      await afterPass();
+      return settled;
+    };
+    expect(await looks(true)).toBe(1);
+    expect(await looks(false)).toBe(0);
+  });
 });
