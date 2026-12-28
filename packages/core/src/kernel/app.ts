@@ -32,6 +32,7 @@ import { createAggregateLoader } from "./aggregate/load-aggregate.ts";
 import type { AggregatesRuntime } from "./aggregate/runtime.ts";
 import { recordLineages, storedLineageOf } from "./aggregate/stored-lineage.ts";
 import { checkStoredTypes } from "./aggregate/stored-types.ts";
+import { withReadGuard } from "./aggregate/upcasting.ts";
 import { createAppliedAgain } from "./app/applied-again.ts";
 import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
 import { createClient } from "./app/client.ts";
@@ -57,6 +58,7 @@ import { createReactions } from "./app/reactions.ts";
 import { createPendingWriters, declareRecipients } from "./app/recipient-declarations.ts";
 import { createRedactions } from "./app/redactions.ts";
 import { createRekeying } from "./app/rekeying.ts";
+import { createReproductions } from "./app/reproductions.ts";
 import { createRestoreLookout } from "./app/restore-lookout.ts";
 import { createRestoreSettlement, type RestoreVouch } from "./app/restore-settlement.ts";
 import { createRetention } from "./app/retention.ts";
@@ -109,6 +111,7 @@ import { logClearFields } from "./personal-data/clear-fields.ts";
 import { createCommittedCopies } from "./personal-data/committed-copies.ts";
 import { openEncryptedFiles } from "./personal-data/encrypted-files.ts";
 import { createEndedTold } from "./personal-data/ended-told.ts";
+import { withPersonalData } from "./personal-data/event-store.ts";
 import type { ExportPersonalData, StreamPersonalData } from "./personal-data/export.ts";
 import { createFileEncryptions } from "./personal-data/file-encryption.ts";
 import type { ForgetLedgerSource } from "./personal-data/forget-ledger.ts";
@@ -180,6 +183,7 @@ import {
   recordedPendingRecipients,
   withPendingDeclarations,
 } from "./recipients/pending.ts";
+import type { CapturedFailure } from "./reproduction/reproduce.ts";
 import {
   type CapturedSamples,
   type CaptureStoredSamplesOptions,
@@ -593,6 +597,26 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * `ValidationError` a `perVersion` that is not a positive whole number.
    */
   captureStoredSamples(options?: CaptureStoredSamplesOptions): Promise<CapturedSamples>;
+  /**
+   * Captures the failure a dead letter keeps, whatever its status, for a test to repeat it:
+   * `createTestApp({ registry, reproduction })`, from `@bounda-dev/core/testing`, then
+   * `app.deadLetters.retry(reproduction.letter.id)`. It reads the letter, its event and each stream
+   * its handler read, up to the failure, which it finds out by running the handler again in memory,
+   * on a double of every port: nothing is written to the store, and no port is called, but what a
+   * handler does outside without a port it does again, in this process. `outcome` says whether it
+   * failed the same.
+   *
+   * Every personal value and every person's id is replaced by one of the same form, the same wherever
+   * it appears, and by `null` where the handler could not read it or it has no other form to take,
+   * as a boolean. What cannot be told stays: a copy of a value a forgetting destroyed, or of one too
+   * short to be more than a coincidence. The error's message is left out, since it may quote one. The
+   * form stays, its length and its signs, and so does every value no mark makes personal. The call
+   * opens personal data, so it is recorded in the access log, and rejects with what its hook throws.
+   *
+   * Rejects with `NotFoundError` when there is no such letter, and with
+   * `DeadLetterNotRetriableError` for a recipient's or one of an event of Bounda's own.
+   */
+  captureReproduction(letterId: string): Promise<CapturedFailure>;
   /**
    * The earliest moment a scheduled command or a process deadline becomes due, a person becomes
    * due for forgetting under `runtime.personalData.retention`, a person's key waits to be
@@ -2207,6 +2231,29 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           scheduler: raw.scheduler,
           aggregates,
         }),
+      captureReproduction: createReproductions({
+        registry: givenRegistry,
+        env,
+        tenant: tenantId,
+        written,
+        opened: withReadGuard({
+          eventStore: withPersonalData({
+            eventStore: writtenRaw.eventStore,
+            aggregates,
+            processes: processDefinitions,
+            keys: storage.personalKeys,
+          }),
+          aggregates,
+          stored,
+        }),
+        aggregates,
+        storage,
+        basisOf: ({ kind, handler }) =>
+          (kind === "process" ? processDefinitions : policies).byName[handler]?.restricted ??
+          undefined,
+        vouch: restoring.vouch,
+        recordAccess,
+      }),
     });
     const appMembers: Omit<BoundaApp<R>, Exclude<keyof BoundaClient<R>, "rebuildReadModel">> = {
       config,
@@ -2218,6 +2265,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       applyAgain: (entries, options) => operations.applyAgain(entries, options),
       restored: (options) => operations.restored(options),
       captureStoredSamples: (options) => operations.captureStoredSamples(options),
+      captureReproduction: (letterId) => operations.captureReproduction(letterId),
       removeKeyCopies: keyCopies.removeKeyCopies,
       pendingRebuilds: lifecycle.pendingRebuilds,
     };

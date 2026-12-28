@@ -1,8 +1,10 @@
 import type {
+  BoundaApp,
   BoundaClient,
   CreateAppArgs,
   Logger,
   PersonalDataExport,
+  Reproduction,
   Witness,
 } from "@bounda-dev/core";
 import type { Adapter } from "@bounda-dev/core/adapter";
@@ -38,6 +40,20 @@ type Args = CreateTestAppArgs<typeof registry>;
 type Ports = NonNullable<Args["ports"]>;
 
 const inventory = { reserve: async () => {} };
+
+describe("createTestApp reproduction", () => {
+  it("takes what captureReproduction returns, and the JSON a file of it is imported as", () => {
+    type Captured = Awaited<ReturnType<BoundaApp<typeof registry>["captureReproduction"]>>;
+    expectTypeOf<Captured["reproduction"]>().toEqualTypeOf<Reproduction>();
+    expectTypeOf<Captured["reproduction"]>().toExtend<Args["reproduction"]>();
+    expectTypeOf<{ readonly format: string; readonly version: number }>().toExtend<
+      Args["reproduction"]
+    >();
+    expectTypeOf<Captured["outcome"]["status"]>().toEqualTypeOf<
+      "repeats" | "unconfirmed" | "ports" | "differs"
+    >();
+  });
+});
 
 describe("createTestApp ports", () => {
   it("are the TestPorts the project registers", () => {

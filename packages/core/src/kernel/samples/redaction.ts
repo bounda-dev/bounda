@@ -19,13 +19,13 @@ const UUID =
 const UUID_VERSION_AT = 14;
 const UUID_VARIANT_AT = 19;
 
-const hashOf = (text: string, salt: number): number => {
+export const hashOf = (text: string, salt: number): number => {
   let hash = 0x811c9dc5 ^ salt;
   for (const char of text) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193);
   return hash >>> 0;
 };
 
-const randomFrom = (seed: number): (() => number) => {
+export const randomFrom = (seed: number): (() => number) => {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -62,11 +62,30 @@ const lettersOf = (alphabet: Alphabet, upper: boolean): string => {
   return upper ? UPPER : LOWER;
 };
 
+const CLASSES = [/\p{Ll}/u, /\p{Lu}/u, /\p{L}/u, /\p{M}/u, /\p{N}/u];
+const DRAWS = 64;
+
+// How many characters around one hold its script: an alphabet, or the thousands of Han and Hangul.
+const scriptSpan = (code: number): number => (code >= 0x3400 ? 0x1000 : 0x40);
+
+// For a letter, a mark or a digit outside ASCII, another of its class and its script.
+const neighbourOf = (char: string, random: () => number): string => {
+  const of = CLASSES.find((each) => each.test(char));
+  if (of === undefined) return char;
+  const code = char.codePointAt(0) ?? 0;
+  const span = scriptSpan(code);
+  for (let draw = 0; draw < DRAWS; draw += 1) {
+    const candidate = String.fromCodePoint(code - (code % span) + Math.floor(random() * span));
+    if (of.test(candidate)) return candidate;
+  }
+  return char;
+};
+
 const standInChar = (char: string, random: () => number, alphabet: Alphabet): string => {
   if (/[0-9]/.test(char)) return pick(DIGITS, random);
   if (/[a-z]/.test(char)) return pick(lettersOf(alphabet, false), random);
   if (/[A-Z]/.test(char)) return pick(lettersOf(alphabet, true), random);
-  return char;
+  return neighbourOf(char, random);
 };
 
 interface Form {
@@ -74,8 +93,10 @@ interface Form {
   /** How many leading characters stay as they are. */
   readonly kept: number;
   /** Index of a Crockford character that must stay in 0-7, when there is one. */
-  readonly bounded?: number;
+  readonly bounded?: number | undefined;
 }
+
+const FREE: Form = { alphabet: "free", kept: 0 };
 
 const formOf = (id: string): Form => {
   if (UUID.test(id)) return { alphabet: "hex", kept: 0 };
@@ -92,10 +113,18 @@ const formOf = (id: string): Form => {
   };
 };
 
-const standInOf = (id: string, ordinal: number, salt: number): string => {
+export interface StandInOfFunction {
+  (text: string, ordinal: number, salt: number, isId?: boolean): string;
+}
+
+/**
+ * A text of the same form as `text`, the same for the same ordinal and salt. Only of an id is a
+ * prefix that tags its type kept: at the head of any other text it is part of the value.
+ */
+export const standInOf: StandInOfFunction = (id, ordinal, salt, isId = true) => {
   // Seeded by the ordinal, never by the id, so a stand-in carries nothing of the real value.
   const random = randomFrom(hashOf(String(ordinal), salt));
-  const { alphabet, kept, bounded } = formOf(id);
+  const { alphabet, kept, bounded } = isId || UUID.test(id) || ULID.test(id) ? formOf(id) : FREE;
   const uuid = UUID.test(id);
   return [...id]
     .map((char, index) => {

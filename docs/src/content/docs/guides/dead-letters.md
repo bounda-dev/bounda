@@ -36,6 +36,9 @@ What a retry runs, and when it marks the letter, depends on the kind:
 | Scheduled command | The dropped command again, with the payload the letter recorded, its [personal fields](/personal-data/marking/#in-a-commands-payload) opened, as the command it is now: one filed under a former name or in an older shape goes through the command's [upcasters](/guides/stored-state/#scheduled-commands) first, and one newer code filed is refused with `CommandAheadError`, the letter left `failed`. A rejection settles the letter too: it is the aggregate's answer, logged as `command rejected`. | In the same transaction as what the run writes |
 | Recipient | The [recipient's](/personal-data/recipients/) handler again, `handler` naming its port and implementation, `customer.mailer.mailchimp`, for the stored event, with a new `idempotencyKey`; a notice a later forgetting of the person as a whole superseded is settled without running it. A port or an implementation the app no longer has is refused with the error that filed it, until it is added again or named in the [`formerly`](/personal-data/recipients-over-time/#a-port-declared-late) of what took it over. | Once the handler resolves |
 
+To find out why it failed before you retry it, [reproduce it in a
+test](/guides/reproducing-a-failure/), without its personal data.
+
 Two retries of one letter, or a retry and a discard, never both settle it, even when they run at
 once: whichever gets there second is refused with `DeadLetterSettledError`
 (`DEAD_LETTER_SETTLED`). A retry marked in the same transaction as its writes stores nothing when it

@@ -227,6 +227,7 @@ export const SECTIONS: readonly DocsSection[] = [
         label: "When something fails",
         pages: [
           { slug: "guides/dead-letters", label: "Dead letters" },
+          { slug: "guides/reproducing-a-failure" },
           { slug: "guides/what-a-start-refuses" },
           { slug: "reference/observability" },
         ],

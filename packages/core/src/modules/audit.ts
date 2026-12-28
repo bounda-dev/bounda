@@ -174,10 +174,15 @@ export interface DeadLettersListAccess extends AccessRecord<CallOutcome> {
 }
 
 /**
- * `deadLetters.get`, `retry` or `discard` of one letter.
+ * `deadLetters.get`, `retry` or `discard` of one letter, or `captureReproduction` of its failure,
+ * whose `persons` are also those of the history it read.
  */
 export interface DeadLetterAccess extends AccessRecord<CallOutcome> {
-  readonly operation: "deadLetters.get" | "deadLetters.retry" | "deadLetters.discard";
+  readonly operation:
+    | "deadLetters.get"
+    | "deadLetters.retry"
+    | "deadLetters.discard"
+    | "captureReproduction";
   readonly detail: {
     readonly letter: string;
   };
