@@ -428,6 +428,14 @@ const idle = (draft: Draft, person: Person, at?: number): boolean => {
   );
 };
 
+// The key as an entry of a retention judges it: by its person's last event where nothing says when
+// it was last active, as one given once they were forgotten, for a command alone. The database that
+// wrote the entry destroyed it for what they did since, which a copy from before that never saw.
+const asRecorded = ({ db }: Draft, key: Key): Key => ({
+  ...key,
+  lastActive: key.lastActive ?? db.activity[key.person].last,
+});
+
 // Whether the retention of a key ended, or what a forgetting kept it for.
 const ended = (draft: Draft, { person, category, lastActive, keptBy }: Key, at?: number): boolean =>
   !restricted(draft, person, category) &&
@@ -729,8 +737,9 @@ const reconcile = (draft: Draft): void => {
             forgetAgain(draft, asked);
           }
         } else {
-          const due = db.keys.filter((key) => keys.includes(key.id) && ended(draft, key, at));
-          if (due.length > 0 || reached((key) => ended(draft, key, at))) {
+          const endedThen = (key: Key): boolean => ended(draft, asRecorded(draft, key), at);
+          const due = db.keys.filter((key) => keys.includes(key.id) && endedThen(key));
+          if (due.length > 0 || reached(endedThen)) {
             forgetAgain(draft, { ...asked, keys: due.map(({ id }) => id) });
           }
         }

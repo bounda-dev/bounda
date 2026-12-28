@@ -714,6 +714,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   ): Promise<PlacingIn> => {
     const again = "asked" in by ? by : undefined;
     const listed = "asked" in by ? by.held : await transaction.personalKeys.list(person);
+    const byFingerprint = new Map(listed.map((key) => [key.key.fingerprint, key]));
     const sparing = "asked" in by ? by.reached : coveredNow(listed, by.covers);
     const declaration = await transaction.acceptedDeclaration.get();
     const keeping = keepingUnder(declaration, declared.categories);
@@ -775,11 +776,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     // the key is judged as one kept, which no activity since holds back.
     const endedOnItsWay = async (
       { position, schemaVersion }: HeldRecord,
-      { history, into, value }: PlacedValue,
+      { history, into }: PlacedValue,
+      key: HeldPersonalKey,
       asked: string,
     ): Promise<boolean> => {
-      const key = listed.find(({ key }) => key.fingerprint === value.$personal.key);
-      if (key === undefined) return false;
       activity ??= lastActivity({
         persons: transaction.persons,
         eventStore: transaction.eventStore,
@@ -828,6 +828,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       record: HeldRecord,
       id: string,
       value: PlacedValue,
+      key: HeldPersonalKey,
       asked: string,
     ): Promise<void> => {
       const field = acceptedFieldOf(declaration, id) as AcceptedField;
@@ -841,7 +842,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       });
       if (since !== into && field.categories.slice(0, -1).includes(since)) {
         onward.set(id, (onward.get(id) ?? new Map()).set(into, since));
-      } else if (waits(record, id, value, asked) && !(await endedOnItsWay(record, value, asked))) {
+      } else if (
+        waits(record, id, value, asked) &&
+        !(await endedOnItsWay(record, value, key, asked))
+      ) {
         leave(id, into);
       } else if (!whereaboutsOf(field).has(into)) {
         behind.set(id, (behind.get(id) ?? new Set()).add(into));
@@ -872,8 +876,12 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       const idOf = ({ field }: PlacedValue): string => `${placed.owner}:${field}`;
       for (const value of placed.values.filter(reached)) {
         const { field, stored, into, own, ended, beside = [] } = value;
+        const under = value.value.$personal.key;
+        const key = byFingerprint.get(under);
+        // One no key opens any more is nobody's data: no move waits for it.
+        if (key === undefined) continue;
         if (then !== undefined && !own && ended === undefined)
-          await tell(record, idOf(value), value, then.asked);
+          await tell(record, idOf(value), value, key, then.asked);
         // What else it gives waits for its operator there as well, unless the forgetting destroys it.
         for (const other of into === categoryOf(value.value) ? [] : beside) {
           const { categories } = acceptedFieldOf(declaration, idOf(other)) as AcceptedField;
@@ -889,7 +897,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
           }
         }
         const given = then?.since.get(into);
-        const under = value.value.$personal.key;
         const taken = ended === "taken";
         const there = !taken && into === categoryOf(value.value);
         if (there && (given === undefined || given !== under)) {
