@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -11,6 +12,10 @@ import { EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
 const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "../..");
 const run = promisify(execFile);
+// With `/` on Windows too, as TypeScript reads a path.
+const installed = (path: string): readonly [string] => [
+  realpathSync(join(packageRoot, "node_modules", path)).replaceAll("\\", "/"),
+];
 
 // A shop whose order meets, at once, one failure of each kind the command tells apart.
 const FILES = {
@@ -106,8 +111,16 @@ export const handler = async ({ event, gateway }: Policy.HandlerArgs) => {
       noEmit: true,
       noUncheckedIndexedAccess: true,
       exactOptionalPropertyTypes: true,
-      types: ["node"],
+      types: [],
       skipLibCheck: true,
+      // On Windows TypeScript did not find a package through the junction they are behind.
+      paths: {
+        "@bounda-dev/core": installed("@bounda-dev/core/dist/index.d.ts"),
+        "@bounda-dev/core/*": installed("@bounda-dev/core/dist").map(
+          (dist) => `${dist}/*/index.d.ts`,
+        ),
+        vitest: installed("vitest/dist/index.d.ts"),
+      },
     },
     include: ["app", "tests", ".bounda/**/*", "bounda.*.ts"],
   }),
