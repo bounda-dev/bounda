@@ -33,7 +33,8 @@ current shape. The test covers the whole chain of upcasters, and what the app do
 
 History you wrote is history you remembered. To test against what the store really holds, capture
 redacted samples of it and check them with `checkStoredSamples`: see [guarding what the store
-holds](/guides/guarding-the-store/).
+holds](/guides/guarding-the-store/). To test the history one failure depended on, [capture that
+failure](/guides/reproducing-a-failure/).
 
 ## What a seed says
 

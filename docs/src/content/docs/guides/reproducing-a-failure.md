@@ -1,0 +1,91 @@
+---
+title: Reproducing a failure in a test
+description: Turn a dead letter into a test that fails as the handler did, with the history it read and no personal data in it.
+---
+
+A [dead letter](/guides/dead-letters/) says that a handler gave up, and on what event. Why it did is
+often in the events before that one, which only the store holds. `app.captureReproduction(id)`
+captures them, so a test fails on your machine as the handler did in production, and goes green once
+you fix it. No personal value is in what it captures, so you can commit it.
+
+```ts
+import { writeFile } from "node:fs/promises";
+
+// On an app that opens the store that holds the letter.
+const { reproduction, outcome, personal } = await app.captureReproduction("019a0c4e-…");
+await writeFile("test/overdrawn.json", JSON.stringify(reproduction, null, 2));
+```
+
+Give the file to `createTestApp` as `reproduction`, and retry its letter:
+
+```ts
+import { createTestApp } from "@bounda-dev/core/testing";
+import { registry } from "../.bounda/registry.ts";
+import reproduction from "./overdrawn.json" with { type: "json" };
+
+it("debits an account that was reopened", async () => {
+  const { app } = await createTestApp({ registry, reproduction });
+  await app.deadLetters.retry(reproduction.letter.id);
+  await app.stop();
+});
+```
+
+- The test app holds the captured history and the letter, still `failed`. Its clock starts at the
+  moment of the failure.
+- The [retry](/guides/dead-letters/#retrying-and-discarding) runs the failed handler alone. It rejects
+  with the handler's error until the bug is fixed.
+- `reproduction` brings its own events, so it does not go with
+  [`events`](/guides/testing-old-history/). The other options of `createTestApp` work as always.
+
+## How it finds the history
+
+The capture runs the handler again, in memory, on the events stored up to the failure. When the
+handler reads a stream that is missing, such as another aggregate a command of it loads, the capture
+adds it and starts over. Nothing is written to your store.
+
+Every [port](/guides/ports/) is a double meanwhile, so no provider is called. **What a handler does
+outside without a port, it does again**: a `fetch` in a policy goes out once more.
+
+## Whether it failed the same
+
+The capture compares what the handler did with what the letter keeps, and says so in `outcome`:
+
+| `status` | What it means |
+| --- | --- |
+| `repeats` | The same error: its class, its code and its message |
+| `ports` | The handler called the ports in `ports`, and what they did is not stored. `when` says what makes it fail the same |
+| `differs` | It failed with `error` instead, or went through when that is `null` |
+
+With `ports`, pass doubles for them in the test, as `when` says:
+
+- `"resolve"`: it fails the same when they answer nothing.
+- `"reject"`: it fails the same when they reject with an error of the class the letter names. A port
+  that failed so is the likely cause, but one whose answer made the handler throw looks alike.
+- `null`: it depends on an answer. Write it in the double.
+
+With `differs`, look first at the fields in `personal`: the failure may depend on the exact value of
+one, which the file does not hold. It may also depend on something no event tells, such as a
+variable of the environment or the time of day of the machine.
+
+A letter of a [recipient's](/personal-data/recipients/) notice is refused with
+`DeadLetterNotRetriableError`: it tells a provider of a forgetting, and there is no history to run.
+
+## What is in the file
+
+- **Every value marked `personal`** is replaced by another of the same form: `ana@example.com` by
+  `kfw@tqmzxbe.pla`, a birth date by another date of the same century. The same value gets the same
+  replacement wherever it is, so what compares two still works.
+- **Every person's id**, and every actor's, is replaced the same way.
+- **Copies of them** in other fields are replaced too, inside a longer text as well, unless they are
+  too short to tell from any other word.
+- **A value with no other form to take**, such as a boolean, is `null`. So is one that cannot be read,
+  because its person was forgotten or their processing is
+  [restricted](/personal-data/restricting/).
+- **The error's message is left out**, since it may quote a person. Its class and its code are there.
+
+The form itself stays: how long a value is, where its signs are, which letters are capitals. And
+everything you did not mark stays as it is stored, such as amounts, order ids and dates. Read the file
+before you commit it to a public repository.
+
+The capture opens personal data to replace it, so it is recorded in the
+[access log](/personal-data/access-log/) as `captureReproduction`, with whose data it read.

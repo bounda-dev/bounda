@@ -7,7 +7,7 @@ import type { AggregatesRuntime, CommandOf, ShapeRuntime } from "../aggregate/ru
 import { shapeRuntimeOf } from "../aggregate/stored-types.ts";
 import { scheduledCommandOf } from "../command/stored-commands.ts";
 import { olderCommandShapeOf } from "../personal-data/command-shapes.ts";
-import { type PersonalMarks, personNamedBy } from "../personal-data/marks.ts";
+import { personNamedBy } from "../personal-data/marks.ts";
 import { olderShapeOf } from "../personal-data/older-shapes.ts";
 import { lifecycleStateOf, statePersonOf } from "../personal-data/process-state.ts";
 import { processOfStream } from "../process/lifecycle.ts";
@@ -27,9 +27,9 @@ interface KeptCommand {
 }
 
 // Whom an event's or a command's payload names: the field the marks name, or else its aggregate.
-const payloadPersonOf =
-  (aggregateId: string) =>
-  (fields: Readonly<Record<string, unknown>>, marks: PersonalMarks): string | null =>
+export const payloadPersonOf =
+  (aggregateId: string): AsBackfilledArgs["personIn"] =>
+  (fields, marks) =>
     marks.person === null ? aggregateId : personNamedBy(fields[marks.person]);
 
 // An event's payload, or the state a process's lifecycle event carries, which `runtime` reads, as

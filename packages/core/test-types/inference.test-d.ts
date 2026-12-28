@@ -988,6 +988,7 @@ describe("personal data", () => {
       | "deadLetters.get"
       | "deadLetters.retry"
       | "deadLetters.discard"
+      | "captureReproduction"
       | "subscriberFailures.list"
       | "subscriberFailures.get"
       | "disclosure"
@@ -1037,7 +1038,7 @@ describe("personal data", () => {
     expectTypeOf<DeadLetter["statePerson"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<DeadLetter["readPersons"]>().toEqualTypeOf<readonly string[] | undefined>();
     expectTypeOf<DeadLetterAccess["operation"]>().toEqualTypeOf<
-      "deadLetters.get" | "deadLetters.retry" | "deadLetters.discard"
+      "deadLetters.get" | "deadLetters.retry" | "deadLetters.discard" | "captureReproduction"
     >();
     expectTypeOf<DeadLetterAccess["detail"]>().toEqualTypeOf<{ readonly letter: string }>();
     expectTypeOf<
@@ -1096,6 +1097,7 @@ describe("personal data", () => {
             | "deadLetters.get"
             | "deadLetters.retry"
             | "deadLetters.discard"
+            | "captureReproduction"
             | "subscriberFailures.list"
             | "subscriberFailures.get";
         }

@@ -111,6 +111,7 @@ Each call leaves one record, and an export one more as it starts.
 | `recipientsOf` | The person | `{ recipients }`, how many; `null` when it failed |
 | `deadLetters.list` | Those [the letters name](#dead-letters-and-subscriber-failures) | `{ letters }`, how many |
 | `deadLetters.get`, `deadLetters.retry`, `deadLetters.discard` | Those the letter names | `{ letter }`, its id |
+| `captureReproduction` | Those the letter names, and those of the [history it read](/guides/reproducing-a-failure/) | `{ letter }`, its id |
 | `subscriberFailures.list` | Those the failures name | `{ failures }`, how many |
 | `subscriberFailures.get` | Those the failure names | `{ subscriber }`, its name |
 | `command`, `policy`, `process` | The restricted persons whose data it read on its [basis](/personal-data/restricting/#processing-restricted-data-anyway); recorded only when there are some | `{ handler }`, the command's type, or the policy's or process's key |
