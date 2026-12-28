@@ -217,6 +217,53 @@ describe("projectBatch with sealed fields", () => {
 });
 
 describe("projectBatch with a raw write", () => {
+  it("follows a copy of what the driver wrote in the clear earlier in the same batch", async () => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const [ana, bo] = [await createDisposableKey(), await createDisposableKey()];
+    const keyOf = async (person: string | null) => (person === "bo" ? bo : ana);
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
+    let first = true;
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ table, client }) => {
+            const { raw } = client as unknown as { readonly raw: Rows };
+            const rows = table as unknown as Rows;
+            if (first) await raw.upsert({ customerId: "ana", phone: "555-0101" });
+            else {
+              const row = await rows.findOne({ customerId: "ana" });
+              await rows.upsert({ customerId: "bo", phone: row?.phone });
+            }
+            first = false;
+          }),
+          events: [event("CustomerRegistered"), event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    expect(await storage.table.findOne({ customerId: "bo" })).toMatchObject({
+      phone__key: bo.fingerprint,
+      phone__from: `${ana.fingerprint} "ana"`,
+    });
+  });
+
   it("clears what the driver copied of a person to someone else's row before their forgetting in the same batch", async () => {
     const { layout, storage } = await setUp({
       customerId: f.string().primaryKey().person(),

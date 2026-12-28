@@ -769,6 +769,45 @@ describe("what the client asks of a read model with fields sealed and in the cle
     }
   });
 
+  it("asks of copies only the rows a statement showed, and opens none of them", async () => {
+    const { layout, keys, storage } = await setUp(mixed, ["ana"]);
+    const [ana, bo] = [await keys.forWrite("ana", "x", null), await keys.forWrite("bo", "x", null)];
+    for (const orderId of ["o-1", "o-2"]) {
+      await storage.table.upsert({
+        orderId,
+        customerId: "bo",
+        phone: "555",
+        phone__key: bo.fingerprint,
+        phone__from: `${orderId === "o-1" ? ana.fingerprint : "gone"} "ana"`,
+        note: JSON.stringify({
+          $personal: { person: "bo", key: bo.fingerprint, iv: "", data: "" },
+        }),
+      });
+    }
+    const found: unknown[] = [];
+    const row = { orderId: "o-2", customerId: "bo", phone: "555" };
+    const stores = fenced({
+      storage: {
+        table: {
+          ...storage.table,
+          findMany: async (args) => {
+            const rows = await storage.table.findMany(args);
+            found.push(...rows.map(({ orderId }) => orderId));
+            return rows;
+          },
+        },
+        client: { get: async () => null, all: async () => [row], raw: null },
+        restricted: noRestrictions,
+      },
+      layout,
+      keys,
+      indexer: null,
+      view: "unrestricted",
+    });
+    expect(await stores.client.all("")).toEqual([row]);
+    expect(found).toEqual(["o-2"]);
+  });
+
   it("notes, of a row that holds what a forgetting kept, whom that is of", async () => {
     const { layout, keys, storage } = await setUp(mixed, ["ana", "cy"]);
     const keyOf = async (person: string) => (await keys.forWrite(person, "x", null)).fingerprint;

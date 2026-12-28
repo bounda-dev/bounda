@@ -15,6 +15,9 @@ export interface ReadValue {
   readonly sealedIn?: readonly string[];
   // Whom else it comes from, where a projection copied it to the row.
   readonly from?: readonly HeldSource[];
+  // Says whose the value is, for a copy to follow, and no key to write it under: the row names none
+  // yet, or one that is gone.
+  readonly whoseOnly?: true;
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a
@@ -116,7 +119,9 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
-  const reads = handlings.flatMap((one) => one.reads.filter((read) => read.person === person));
+  const reads = handlings.flatMap((one) =>
+    one.reads.filter((read) => read.person === person && read.whoseOnly !== true),
+  );
   // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
   // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
   const here = reads.filter((read) => read.category === category);

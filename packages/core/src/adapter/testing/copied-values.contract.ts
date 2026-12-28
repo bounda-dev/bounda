@@ -388,6 +388,18 @@ export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) =
       expect(left).not.toContain("gathered (sealed)");
     });
 
+    it("follows a copy in the clear in a row of someone who gave nothing, and what is copied from there", async () => {
+      const world = await open();
+      await world.copy("dan", "copy", ["a"], "same");
+      await world.copy("bo", "again", ["copy"], "same");
+      await world.copy("bo", "other", ["c"], "same");
+      expect(await world.card("copy")).toEqual({ plain: "Ana Ruiz" });
+      await world.forget("ana");
+      expect(await world.card("copy")).toEqual({});
+      expect(await world.card("other")).toMatchObject({ plain: "Cy Moreau" });
+      await expectForgotten(world.app, "ana", { categories: ["contact"] as never });
+    });
+
     it("follows a copy of a copy to whoever it is of", async () => {
       const world = await open();
       await world.copy("bo", "copy", ["a"], "same");

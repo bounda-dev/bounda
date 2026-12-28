@@ -555,7 +555,10 @@ describe("sealedValues and openRow", () => {
     expect(await read("bo", `retained:${fingerprint}`)).toMatchObject([
       { ...value, person: "bo", key: { fingerprint, retained: true } },
     ]);
-    expect(await read("bo", "retained:gone")).toEqual([]);
+    // Gone since: it says whose the value is, and no key to write it under.
+    expect(await read("bo", "retained:gone")).toEqual([
+      { ...value, person: "bo", key: { fingerprint: "gone", retained: false }, whoseOnly: true },
+    ]);
     expect(looked).toEqual(["bo", "bo"]);
   });
 

@@ -298,7 +298,8 @@ export const sealedValues: SealedValuesFunction = async ({
     const lost = field.sealed && sources.some((source) => source.key === null);
     const read = lost ? null : own;
     stored[field.keyField] = keyTextUnder(read, sources);
-    stored[field.fromField] = read === null ? null : fromText(sources);
+    // In the clear it stays readable whoever's key is gone.
+    stored[field.fromField] = read === null && field.sealed ? null : fromText(sources);
     if (!field.sealed) continue;
     const { place } = places(field.field);
     const envelope = await seal({
@@ -425,6 +426,53 @@ const checkRenamed = async ({
   }
 };
 
+interface ClearReadsArgs {
+  readonly keys: SealingKeys;
+  readonly field: SealedLayout["personal"][number];
+  readonly own: string;
+  readonly keyText: unknown;
+  readonly value: unknown;
+  readonly from: readonly HeldSource[];
+}
+
+// What reading a value in the clear tells a projection, which may copy it to someone else's row:
+// whose it is, whatever became of the key its row names. One the driver wrote names none until it
+// is settled; it is under the key its person holds then.
+const clearReads = async ({
+  keys,
+  field: { category },
+  own,
+  keyText,
+  value,
+  from,
+}: ClearReadsArgs): Promise<readonly ReadValue[]> => {
+  const ofOwn = { person: own, category, value, ...(from.length > 0 ? { from } : {}) };
+  if (typeof keyText !== "string") {
+    const { fingerprint } = await keys.forWrite(own, category, null);
+    const key = await keys.forOpen(own, fingerprint);
+    return key === null ? [] : [{ ...ofOwn, key, whoseOnly: true }];
+  }
+  if (isInForceKey(keyText)) {
+    return [{ ...ofOwn, key: { fingerprint: keyText, retained: false } }];
+  }
+  // Only one kept is looked up, to tell whether it still is: a key not fetched yet undoes the batch.
+  const fingerprint = fingerprintIn(keyText);
+  const key = isRetainedKey(keyText) ? await keys.forOpen(own, fingerprint) : null;
+  if (key !== null) return [{ ...ofOwn, key }];
+  if (from.length > 0) {
+    return from.map((source) => ({
+      person: source.person,
+      category: source.category,
+      value,
+      key: source.key ?? { fingerprint: source.fingerprint, retained: false },
+      whoseOnly: true,
+    }));
+  }
+  return isRetainedKey(keyText)
+    ? [{ ...ofOwn, key: { fingerprint, retained: false }, whoseOnly: true }]
+    : [];
+};
+
 // Opens each sealed field of `stored` under the key its envelope names, `null` once that key is
 // gone, and leaves out the hidden fields. A value that is no envelope, which only a write that
 // went around the runtime leaves, reads as `null`: nothing in the clear comes out of a sealed
@@ -502,21 +550,10 @@ export const openRow: OpenRowFunction = async ({
               }
             : { person: own, fingerprint: keyText },
         );
-        if (onRead !== undefined && keyText !== FORGOTTEN_KEY) {
-          // Only one kept is looked up, to tell whether it still is: a key not fetched yet undoes
-          // the batch.
-          const key = isRetainedKey(keyText)
-            ? await keys.forOpen(own, fingerprintIn(keyText))
-            : { fingerprint: keyText, retained: false };
-          if (key !== null) {
-            onRead({
-              person: own,
-              category: field.category,
-              value,
-              key,
-              ...(from.length > 0 ? { from } : {}),
-            });
-          }
+      }
+      if (onRead !== undefined && typeof own === "string") {
+        for (const read of await clearReads({ keys, field, own, keyText, value, from })) {
+          onRead(read);
         }
       }
       continue;

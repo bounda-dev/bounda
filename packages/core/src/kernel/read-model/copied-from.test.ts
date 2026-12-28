@@ -125,6 +125,16 @@ describe("copiedFrom", () => {
     );
   });
 
+  it("tells a copy without the space around it, and one of a text longer in lower case", async () => {
+    expect(await from("Ana Ruiz", [read("ana", " Ana Ruiz ")])).toEqual(["ana ana-key"]);
+    expect(await from("Ana Ruiz", [read("ana", "Ana Ruiz"), read("bo", "Ana Ruiz ")])).toEqual([]);
+    for (const name of ["\u0130pek", "\u0130brahim \u0130nce"]) {
+      expect(await from(name, [read("ana", name)])).toEqual(["ana ana-key"]);
+      expect(await from(`Hi ${name}!`, [read("ana", name)])).toEqual(["ana ana-key"]);
+      expect(await from(`Hi ${name}!`, [read("ana", name), read("bo", name)])).toEqual([]);
+    }
+  });
+
   it("takes no id of the row's person for a copy", async () => {
     expect(await from("bo", [read("ana", "BO")])).toEqual([]);
     expect(await from({ of: "bo" }, [read("ana", { friend: "bo" })])).toEqual([]);

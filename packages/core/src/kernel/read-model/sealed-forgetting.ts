@@ -90,7 +90,9 @@ const forgetCopies = async (args: ForgetCopiesArgs): Promise<void> => {
       const marked = new Set<string>();
       for (const { [fromField]: from, [keyField]: keyText } of rows) {
         const one = JSON.stringify([from, keyText]);
-        if (!isInForceKey(keyText) || marked.has(one)) continue;
+        // A row whose person holds no key still shows what it has in the clear.
+        const shown = isInForceKey(keyText) || (!sealed && keyText === FORGOTTEN_KEY);
+        if (!shown || marked.has(one)) continue;
         marked.add(one);
         await table.update(
           { [fromField]: from, [keyField]: keyText },

@@ -9,6 +9,7 @@ import {
   type Needle,
   needlesOf,
   sameValueText,
+  wordPattern,
 } from "../shared/value-search.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
 import type { Handling, ReadValue } from "./written-key.ts";
@@ -80,10 +81,17 @@ export const heldSources: HeldSourcesFunction = ({ keys, text, category }) =>
 // Kept by the value itself: a projection may read many rows and write many.
 const searched = new WeakMap<object, readonly Needle[]>();
 
+// The texts of the values, and each without the space around it, which a copy often loses.
+const textsOf = (values: readonly unknown[], personId: string | readonly string[]) =>
+  needlesOf({
+    values: [...values, ...needlesOf({ values, personId }).map(({ value }) => value.trim())],
+    personId,
+  });
+
 const needlesIn = (of: ReadValue | OpenedField): readonly Needle[] => {
   const known = searched.get(of);
   if (known !== undefined) return known;
-  const needles = needlesOf({ values: [of.value], personId: of.person });
+  const needles = textsOf([of.value], of.person);
   searched.set(of, needles);
   return needles;
 };
@@ -119,12 +127,11 @@ const spansIn = (needle: Needle, leaf: Leaf): readonly Span[] => {
   const { lower, opaque, document } = leaf;
   if (document || opaque) return [{ start: 0, end: lower.length }];
   if (needle.word !== null) {
-    return [...lower.matchAll(new RegExp(needle.word.source, "giu"))].map(
-      ({ index, 0: { length } }) => ({
-        start: index,
-        end: index + length,
-      }),
-    );
+    // Lower case may be longer, as that of a dotted capital I is.
+    return [...lower.matchAll(wordPattern(needle.lower, "gu"))].map(({ index, 0: { length } }) => ({
+      start: index,
+      end: index + length,
+    }));
   }
   const spans: Span[] = [];
   for (let start = lower.indexOf(needle.lower); start !== -1; ) {
@@ -165,13 +172,13 @@ export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, p
   });
   if (held.length === 0) return [];
   // Ids stay by design, so the person's own in someone else's value is no copy of it.
-  const own = needlesOf({
-    values: [
+  const own = textsOf(
+    [
       ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ text }) => text)),
       person,
     ],
-    personId: [],
-  });
+    [],
+  );
   const leaves = written.map((leaf) => ({
     leaf,
     theirs: own.flatMap((needle) => spansIn(needle, leaf)),
