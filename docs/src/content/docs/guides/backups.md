@@ -117,6 +117,15 @@ Under a running app, restore in place, in one transaction:
 pg_restore --clean --if-exists --single-transaction --schema <schema> --dbname <database> /backups/app.dump
 ```
 
+**It leaves the tables the copy does not hold**, since `--clean` drops only those it does.
+
+- **A read model added since the copy** is emptied and projected again from the restored events: at
+  the next start, or once the running app finds the restore. In an app that declares no personal
+  data, run [`bounda restored`](/reference/cli/database/#bounda-restored) for that.
+- **The table of a read model your code does not declare**, and the `__rebuild` table of a rebuild
+  that was under way, stay as they were, and no forgetting reaches them. Drop them by hand, or
+  restore into a new database and point `url` at it, which holds only what the copy does.
+
 **It brings back the copy's fence** with the rest. Restore a frozen tenant only once it is unfrozen,
 and freeze it again after if you need it frozen
 ([limitations](/reference/limitations/#a-restore-by-hand-under-a-frozen-or-forgotten-tenant)).

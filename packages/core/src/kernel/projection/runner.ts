@@ -474,7 +474,9 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         // The checkpoint stands at the start: the batch is the first the table holds.
         const filledFrom = startedAt();
         if (filledFrom !== null) {
-          const { checkpointStore } = transaction;
+          const { checkpointStore, table } = transaction;
+          // A table newer than the copy its database went back to stays with its rows.
+          await table.delete({});
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }

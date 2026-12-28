@@ -135,6 +135,18 @@ describe("projection subscriber", () => {
     expect(await harness.storage.checkpointStore.get("projection:orderSummary")).toBe(2);
   });
 
+  it("fills from its first batch alone a table that held rows with its checkpoint at the start", async () => {
+    failProjection = false;
+    const harness = await createReactiveHarness({ registry });
+    const rows = await table(harness);
+    await rows.upsert({ orderId: "newer", status: "paid", total: 1, touched: 0 });
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 42 } });
+    await harness.dispatcher.runUntilIdle();
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-2", total: 7 } });
+    await harness.dispatcher.runUntilIdle();
+    expect((await rows.findMany({})).map(({ orderId }) => orderId).sort()).toEqual(["o-1", "o-2"]);
+  });
+
   it("holds the checkpoint while a projection fails and catches up when it recovers", async () => {
     failProjection = true;
     const harness = await createReactiveHarness({ registry });
