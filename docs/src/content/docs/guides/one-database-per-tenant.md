@@ -428,11 +428,12 @@ be deleted is `forget("ana")`, on the same store.
 ## Deploy it
 
 ```bash
-openssl rand -base64 32                        # keep it: without it, no personal data opens
-npx wrangler secret put BOUNDA_MASTER_KEY      # and paste it here
+openssl rand -base64 32
+npx wrangler secret put BOUNDA_MASTER_KEY
 npm run deploy
 ```
 
+The first line prints a key and the second asks for it. Keep a copy: without it, no personal data opens.
 Decide first where the data lives. The project says `jurisdiction: "eu"` in `bounda.config.ts`, and [an object never
 moves](/adapters/cloudflare/data-location/).
 
