@@ -9,6 +9,5 @@
 - It says whether it failed the same. When it does not, it says what it may depend on: the answer of a port, which Bounda does not store, or the exact value of a personal field. It says so too when the letter's message can no longer be read, and nothing can confirm it.
 - No provider is called, since every port is a double, and nothing is written to your store. What a handler does outside without a port, it does again.
 - Each capture is recorded in the access log as `captureReproduction`. **If your `onPersonalDataAccess` tells operations apart in an exhaustive `switch`, it stops compiling** until you add that case.
-- A Durable Object does not have it yet.
 
 [Reproducing a failure in a test](https://docs.bounda.dev/guides/reproducing-a-failure/) has the details.
