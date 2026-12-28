@@ -40,7 +40,8 @@ them, and the stock and prices of its products. Two thousand orders are under wa
 their events are interleaved. `src/dataset.ts` draws it from a fixed seed, so the same number of
 events gives the same history anywhere; on PostgreSQL, orders placed at about the same time may
 change places. The app places the orders, whose address it seals, and the other events go straight
-to its store. That takes far longer than one measurement: over half an hour for a million events.
+to its store. That takes far longer than one measurement: ten minutes or more for a million events on SQLite,
+and half an hour or more on PostgreSQL.
 
 So each history is written once and kept: in `data/`, and for PostgreSQL in a Docker volume whose
 name starts with `bounda-benchmarks-`. A change to the domain, the dataset, the configuration or

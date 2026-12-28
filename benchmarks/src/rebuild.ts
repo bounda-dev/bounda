@@ -3,7 +3,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { availableParallelism, cpus, totalmem } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { answersOf, READ_MODELS, type ReadModelName } from "./answers.ts";
 import { planHistory } from "./dataset.ts";
@@ -104,7 +104,7 @@ const git = (...args: readonly string[]): string =>
 
 const report = {
   events,
-  commit: `${git("rev-parse", "HEAD")}${git("status", "--porcelain") === "" ? "" : " and changes"}`,
+  commit: `${git("rev-parse", "HEAD")}${git("status", "--porcelain", "--untracked-files=no") === "" ? "" : " and changes"}`,
   machine: {
     cpu: cpus()[0]?.model ?? "unknown",
     cores: availableParallelism(),
@@ -116,7 +116,11 @@ const report = {
   results,
 };
 
-if (values.out !== undefined) writeFileSync(values.out, `${JSON.stringify(report, null, 2)}\n`);
+if (values.out !== undefined) {
+  // Against where the command was typed: pnpm runs it from this package's directory.
+  const file = resolve(process.env.INIT_CWD ?? process.cwd(), values.out);
+  writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`);
+}
 console.table(
   results.map(({ adapter, readModel, median, min, max, eventsPerSecond }) => ({
     adapter,
