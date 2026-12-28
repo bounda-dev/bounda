@@ -238,6 +238,24 @@ describe("a libSQL file once closed", () => {
     },
   );
 
+  // One collection takes the client, and only a later one closes its connection.
+  it("holds everything itself as soon as a storage dropped without closing it is collected", async () => {
+    const path = join(directory, "collected.db");
+    const { ended, printed } = await run(`import { statSync } from "node:fs";
+      import { setTimeout } from "node:timers/promises";
+      import { sqlite } from "./index.ts";
+      const drop = async () => {
+        await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
+      };
+      await drop();
+      await setTimeout(5);
+      globalThis.gc();
+      await setTimeout(5);
+      console.log(statSync(${JSON.stringify(`${path}-wal`)}, { throwIfNoEntry: false })?.size ?? 0);`);
+    expect(ended).toBe("exited");
+    expect(printed.trim()).toBe("0");
+  });
+
   it("leaves alone the WAL of a connection that is not the adapter's own", async () => {
     await (await sqlite({ path: join(directory, "own.db") }).createStorage()).close();
     const path = join(directory, "foreign.db");

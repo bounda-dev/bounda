@@ -2,6 +2,7 @@ import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { settleAtExit, settleFilesInUse } from "./settle.ts";
@@ -78,6 +79,7 @@ describe("settling the files in use as the process exits", () => {
 
   it.each([
     ["an escape", "with space.db", (path: string) => `file:${path.replaceAll(" ", "%20")}`],
+    ["slashes before the path", "slashes.db", (path: string) => pathToFileURL(path).href],
     ["a query and a fragment", "query.db", (path: string) => `file:${path}?tls=0#x`],
   ])("finds the file of a URL with %s", async (_, name, urlOf) => {
     const path = join(directory, name);
