@@ -313,7 +313,8 @@ describe("a Bounda Durable Object", () => {
   it("arms no alarm while frozen, wakes at once for the work behind when the freeze lifts, and not without", async () => {
     const { stub } = open();
     const tenant = stub.id.toString();
-    // In one event of the object each, so its alarm cannot run between the call and the look.
+    // Armed for now, its alarm would run between the call and the look, and leave none to read.
+    await runInDurableObject(stub, (_object, state) => holdAlarm(state.storage));
     const frozen = await runInDurableObject(stub, async (instance, state) => {
       await instance.command(
         "placeOrder",
@@ -681,6 +682,10 @@ describe("a Bounda Durable Object", () => {
 
   it("lists and accepts what its code keeps for less than it accepted, arming its alarm at once", async () => {
     const stub = env.WRAPPED_STORE.get(env.WRAPPED_STORE.newUniqueId());
+    // Accepting arms its alarm for now: held, it is still there to read.
+    await runInDurableObject(stub as unknown as DurableObjectStub, (_object, state) =>
+      holdAlarm(state.storage),
+    );
     const store = connect<typeof quietRegistry>(stub);
     await store.commands.placeOrder({ orderId: "o-1", total: 42, customer: "ada", note: "ring" });
     expect(await store.personalDataChanges()).toEqual([]);
