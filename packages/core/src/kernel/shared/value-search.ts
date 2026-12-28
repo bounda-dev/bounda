@@ -9,10 +9,10 @@ export interface Needle {
   readonly lower: string;
   readonly word: RegExp | null;
   /**
-   * What a value that is a JSON document held as text says, however it is spaced; `null` for any
-   * other, and for a document with nothing in it, which is a coincidence wherever it turns up.
+   * Whether it is a JSON document held as text, looked for whole. One without a text or a number in
+   * it is not: it says nothing of anyone, and turns up anywhere.
    */
-  readonly document: string | null;
+  readonly document: boolean;
 }
 
 export interface NeedlesOfArgs {
@@ -60,7 +60,7 @@ export const needlesOf: NeedlesOfFunction = ({ values, personId }) => {
         value.length < MIN_SUBSTRING_LENGTH
           ? new RegExp(`(?<![\\p{L}\\p{N}])${literal(value)}(?![\\p{L}\\p{N}])`, "iu")
           : null,
-      document: documentIn(value),
+      document: isDocument(value),
     });
   }
   return [...byLower.values()];
@@ -78,8 +78,7 @@ export interface Leaf {
    */
   readonly opaque: boolean;
   /**
-   * Set on a whole JSON document held as text, whose parts are leaves of their own: compared whole,
-   * with `lower` as `sameValueText` keeps the document.
+   * Set on a whole JSON document held as text, whose parts are leaves of their own: compared whole.
    */
   readonly document?: true;
 }
@@ -110,11 +109,18 @@ export const parsedJson: ParsedJsonFunction = (text) => {
   }
 };
 
-const documentText = (parsed: unknown): string => sameValueText(parsed).toLowerCase();
-
-const documentIn = (text: string): string | null => {
-  const parsed = parsedJson(text);
-  return parsed === undefined || leavesIn(parsed).length === 0 ? null : documentText(parsed);
+// Without recursion: a person's text may nest deeper than the stack.
+const isDocument = (text: string): boolean => {
+  const pending = [parsedJson(text)];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "number") return true;
+    if (typeof value === "string" && value.trim() !== "") return true;
+    if (typeof value === "object" && value !== null) {
+      for (const item of Object.values(value)) pending.push(item);
+    }
+  }
+  return false;
 };
 
 const walk = (
@@ -127,11 +133,12 @@ const walk = (
   if (value === null || value === undefined || typeof value === "boolean") return;
   if (typeof value === "string") {
     const parsed = opaque ? undefined : parsedJson(value);
+    const leaf = { path, text: value, lower: value.toLowerCase(), opaque };
     if (parsed === undefined) {
-      into.push({ path, text: value, lower: value.toLowerCase(), opaque });
+      into.push(leaf);
       return;
     }
-    into.push({ path, text: value, lower: documentText(parsed), opaque, document: true });
+    into.push({ ...leaf, document: true });
     walk(parsed, path, opaque, into, seen);
     return;
   }
@@ -195,7 +202,7 @@ export interface MatchesFunction {
 }
 
 export const matches: MatchesFunction = (needle, { text, lower, opaque, document }) => {
-  if (document) return lower === needle.document;
+  if (document) return needle.document && lower === needle.lower;
   if (opaque) return lower === needle.lower;
   if (needle.word !== null) return needle.word.test(text);
   return lower.includes(needle.lower);

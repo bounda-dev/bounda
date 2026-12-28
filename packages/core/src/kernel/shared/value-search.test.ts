@@ -101,15 +101,14 @@ describe("matching", () => {
     expect(found("42", [true, null, undefined, () => 42])).toBe(false);
   });
 
-  it("finds a JSON document held as text whole, however deep and however spaced, and not by a word in it", () => {
+  it("finds a JSON document held as text whole, whatever its case and however deep, and not by a word in it", () => {
     const text = '{"number":"J7654321","issued":"Spain"}';
-    const spaced = '{ "issued": "SPAIN", "number": "J7654321" }';
     for (const copy of [
       text,
-      spaced,
+      text.toUpperCase(),
       { copies: [text] },
       JSON.stringify({ copies: [text] }),
-      JSON.stringify({ outer: JSON.stringify([spaced]) }),
+      JSON.stringify({ outer: JSON.stringify([text]) }),
       `Passport: ${text}`,
     ]) {
       expect(found(text, copy)).toBe(true);
@@ -118,10 +117,22 @@ describe("matching", () => {
       expect(found(text, other)).toBe(false);
     }
     expect(found('["ES"]', '{"langs":["ES"]}')).toBe(false);
+    expect(found('{"floor":3}', { copies: ['{"floor":3}'] })).toBe(true);
   });
 
-  it("takes a JSON document with nothing in it for no copy of another", () => {
-    for (const empty of ["{}", "[]", "[null]"]) expect(found(empty, { tags: empty })).toBe(false);
+  it("tells apart two documents JSON would read alike", () => {
+    expect(found('{"card":6304000000000000001}', '{"card":6304000000000000002}')).toBe(false);
+  });
+
+  it("takes a JSON document without a text or a number in it for no copy of another", () => {
+    for (const empty of ["{}", "[]", "[null]", '{"news":false}', '{"note":" "}', '{"a":[{}]}']) {
+      expect(found(empty, { tags: empty })).toBe(false);
+    }
+  });
+
+  it("looks for a JSON document nested deeper than the stack", () => {
+    const deep = `${"[".repeat(20_000)}1${"]".repeat(20_000)}`;
+    expect(needlesOf({ values: [deep], personId: "c-1" })).toHaveLength(1);
   });
 
   it("names the path to what it found", () => {
