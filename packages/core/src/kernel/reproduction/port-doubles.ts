@@ -1,10 +1,10 @@
 import { systemClock } from "../../contracts/clock.ts";
 import type { Registry } from "../../modules/registry.ts";
-import type { TestPortsChoice } from "../../register/index.ts";
+import type { AppTestPorts } from "../../register/index.ts";
 import { watchedDouble } from "../ports/watched-double.ts";
 
 export interface PortDoubles {
-  readonly ports: TestPortsChoice;
+  readonly ports: AppTestPorts;
   /**
    * What the handlers called, `payment.gateway.refund`, and each port they read and called nothing
    * of, `order.notifier`, which a test has to give all the same.
@@ -93,7 +93,8 @@ export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer 
     ]),
   );
   return {
-    ports,
+    // Of every port there is, whichever the project registers.
+    ports: ports as unknown as AppTestPorts,
     close: () => {
       isClosed = true;
     },
