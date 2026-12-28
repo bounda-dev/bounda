@@ -267,6 +267,9 @@ const retried = async ({ reproduction }: CapturedFailure, mailer: object = {}) =
 
 const textOf = (captured: CapturedFailure): string => JSON.stringify(captured);
 
+// Beside a whole run, and more so under Stryker, a wait of under a second alone takes several.
+const WAIT = { timeout: 25_000 };
+
 describe("captureReproduction", () => {
   it("captures a policy's failure that depends on another aggregate, repeats it, and goes through once it is fixed", async () => {
     const { run, captured } = await production();
@@ -669,7 +672,7 @@ describe("captureReproduction", () => {
     await vi.waitFor(() => {
       clock.advance(10_000);
       expect(isIdle).toHaveBeenCalled();
-    });
+    }, WAIT);
     const id = await letter();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
@@ -679,7 +682,7 @@ describe("captureReproduction", () => {
     await vi.waitFor(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(done).toHaveBeenCalled();
-    });
+    }, WAIT);
 
     const { outcome, reproduction } = await capturing;
     expect(reproduction.letter.errorCode).toBe("HANDLER_TIMEOUT");
