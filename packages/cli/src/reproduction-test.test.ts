@@ -161,6 +161,13 @@ describe("isCapturedFailure", () => {
     ["no outcome", { ...failure, outcome: undefined }],
     ["an outcome it does not know", { ...failure, outcome: { status: "other" } }],
     ["ports that are none", { ...failure, outcome: { status: "unconfirmed", ports: [1] } }],
+    [
+      "a port that is code",
+      {
+        ...failure,
+        outcome: { status: "ports", ports: ["x: (() => process.exit())(), y.z"], when: null },
+      },
+    ],
     ["an unknown when", { ...failure, outcome: { status: "ports", ports: [], when: "never" } }],
     ["an error that is none", { ...failure, outcome: { status: "differs", error: 1, ports: [] } }],
     ["no personal fields", { ...failure, personal: undefined }],

@@ -3,6 +3,7 @@ import type { Config } from "@bounda-dev/core/config";
 import type { BoundaStub } from "./client.ts";
 import { cloudflareStorageOf } from "./definition.ts";
 import { namespaceIn } from "./jurisdiction.ts";
+import type { ReproductionStub } from "./reproduction.ts";
 import type { SamplesStub } from "./samples.ts";
 
 export interface BoundaNamespaceArgs {
@@ -88,7 +89,7 @@ export interface TenantStubArgs extends BoundaNamespaceArgs {
 }
 
 export interface TenantStubFunction {
-  (args: TenantStubArgs): DurableObjectStub & BoundaStub & SamplesStub;
+  (args: TenantStubArgs): DurableObjectStub & BoundaStub & SamplesStub & ReproductionStub;
   /**
    * Typed as the object's class, so a test reaches the object with `runInDurableObject`.
    */

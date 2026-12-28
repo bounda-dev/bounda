@@ -158,20 +158,26 @@ const areTexts = (value: unknown): boolean =>
 const isIdentity = (value: unknown): boolean =>
   isRecord(value) && typeof value.errorName === "string";
 
+// `order.mailer.send`: the aggregate or read model is written in the test as code.
+const PORT = /^[A-Za-z_$][\w$]*\.[A-Za-z_$]/;
+
+const arePorts = (value: unknown): boolean =>
+  areTexts(value) && (value as readonly string[]).every((port) => PORT.test(port));
+
 const isOutcome = (value: unknown): boolean => {
   if (!isRecord(value)) return false;
   switch (value.status) {
     case "repeats":
       return true;
     case "unconfirmed":
-      return areTexts(value.ports);
+      return arePorts(value.ports);
     case "ports":
       return (
-        areTexts(value.ports) &&
+        arePorts(value.ports) &&
         (value.when === null || value.when === "resolve" || value.when === "reject")
       );
     case "differs":
-      return areTexts(value.ports) && (value.error === null || isIdentity(value.error));
+      return arePorts(value.ports) && (value.error === null || isIdentity(value.error));
     default:
       return false;
   }

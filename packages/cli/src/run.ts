@@ -1188,9 +1188,15 @@ const runReproduce = (
     "The storage is opened only by its host, as a Durable Object's is: capture the failure from a Worker with captureReproduction from @bounda-dev/cloudflare, and give the file of what it answers to bounda reproduce --from",
   );
 
-// The file holds stand-ins alone, so what is wrong with it is printed in full.
+// Nothing of the file is quoted: it may be another than the one that was meant.
 const readCaptured = async (path: string): Promise<CapturedFailure> => {
-  const captured: unknown = JSON.parse(await readFile(path, "utf8"));
+  const text = await readFile(path, "utf8");
+  let captured: unknown;
+  try {
+    captured = JSON.parse(text);
+  } catch {
+    throw new Error("it is not JSON");
+  }
   if (isCapturedFailure(captured)) return captured;
   throw new Error("it is not what captureReproduction answers");
 };

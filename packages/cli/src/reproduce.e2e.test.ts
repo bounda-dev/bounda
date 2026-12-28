@@ -380,7 +380,9 @@ describe("bounda reproduce", () => {
     const again = await cli("reproduce", "--from", "failure.json", "--output", "from.test.ts");
     expect(again).toMatchObject({ code: EXIT_FAILURE });
     expect(again.stderr).toContain("already exists");
+    await writeFile(join(root, "people.txt"), "ana@example.com");
     for (const [file, reason] of [
+      ["people.txt", "it is not JSON\n"],
       ["from.json", "it is not what captureReproduction answers"],
       ["nowhere.json", "ENOENT"],
     ] as const) {
