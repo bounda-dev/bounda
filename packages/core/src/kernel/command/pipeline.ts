@@ -65,6 +65,7 @@ import { actedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { withTimeout } from "../shared/timeout.ts";
 import { withPorts } from "../shared/with-ports.ts";
+import { concernsSomeone, type ReadStands, type WorkVouch } from "../shared/work-vouch.ts";
 import {
   ATTRIBUTES,
   actorAttribute,
@@ -172,6 +173,11 @@ export interface CreateCommandPipelineArgs {
    * one of the pipeline's own when left out.
    */
   readonly earlierAnswers?: EarlierAnswers;
+  /**
+   * What a command read, checked before its handler takes it or its remembered answer is given; not
+   * without it.
+   */
+  readonly vouch?: WorkVouch | undefined;
 }
 
 export interface CreateCommandPipelineFunction {
@@ -460,6 +466,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
   returns,
   marks,
   earlierAnswers = createEarlierAnswers({ storage, atRest: storage.atRest, clock }),
+  vouch,
 }) => {
   // Only streams written before `begin` existed land here, so the set stays small.
   const warnedOpenings = new Set<string>();
@@ -477,11 +484,13 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     letThrough: Set<string>,
     carried: readonly KeyedPerson[],
     moved: readonly MovedValue[],
+    reading: () => ReadStands,
   ): Promise<StoredDispatch | DomainError> => {
     const basis = command.metadata.restrictionBasis;
     const attempts = config.runtime.commands.concurrencyRetries + 1;
     const { timeoutMs } = config.forAggregate(aggregate.name).commands;
     for (let attempt = 1; ; attempt += 1) {
+      const stands = reading();
       // What a forgetting kept reads as `null` to a command that names no basis for it.
       const loaded = await loader.load({
         aggregate,
@@ -490,16 +499,22 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       });
       onLoad(loaded);
       const { folded, version, persons } = loaded;
+      const opened = [...persons, ...carried];
       // Before the handler, which may hand what it read to a port: the store checks again as the
       // events are appended.
       for (const person of await refuseRestrictedRead({
         persons: storage.persons,
         keys: storage.personalKeys,
-        opened: [...persons, ...carried],
+        opened,
         touches,
         basis,
       })) {
         letThrough.add(person);
+      }
+      if (concernsSomeone({ opened, touches }) && !(await stands())) {
+        logger.debug("command read again after the database was restored", { type: command.type });
+        attempt -= 1;
+        continue;
       }
       const stream = `${aggregate.name}:${command.aggregateId}`;
       if (folded.openedWithout !== null && !warnedOpenings.has(stream)) {
@@ -777,6 +792,15 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     };
     // The restricted persons `basis` let the command read, recorded however it settles.
     const letThrough = new Set<string>();
+    // A command nobody waits for reads what its pass read before it, which it cannot read again.
+    const reading = (): ReadStands => {
+      if (vouch === undefined) return async () => true;
+      if (within === undefined) return vouch.command();
+      return async () => {
+        await vouch.work();
+        return true;
+      };
+    };
     const run = (store: EventStore): Promise<StoredDispatch | DomainError> =>
       execute(
         aggregate,
@@ -790,6 +814,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         letThrough,
         opened,
         moved,
+        reading,
       );
     const perform = async (): Promise<DispatchResult | DomainError> => {
       await refuseRestricted({ persons: stores.persons, person, basis });
@@ -885,6 +910,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       run: async (span): Promise<DispatchResult | Rejected> => {
         const replay = async (): Promise<DispatchResult | Rejected | null> => {
           if (idempotency === undefined) return null;
+          const stands = reading();
           const { filed, filings } = idempotency;
           const filedAnywhere = async () => {
             for (const at of filings) {
@@ -927,6 +953,9 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
             touches,
             basis,
           });
+          if (concernsSomeone({ opened: found.persons, touches }) && !(await stands())) {
+            return replay();
+          }
           if (basis !== undefined && through.length > 0) {
             await recordAccess({
               operation: "command",

@@ -2059,9 +2059,10 @@ describe("recipients of personal data", () => {
       ({ ...registry, readModels: { customers: unshared } }) as Registry;
     const aggregateOnly = withoutReadModelRecipients(registryWith({ told: [] }));
     const none = withoutReadModelRecipients(registryWith({ told: [], mailer: null, crm: null }));
-    expect(await headsRead(registryWith({ told: [] }))).toBeGreaterThan(0);
-    expect(await headsRead(aggregateOnly)).toBeGreaterThan(0);
-    expect(await headsRead(none)).toBe(0);
+    // Each reads it once more, to check that the database was not restored since the load.
+    expect(await headsRead(registryWith({ told: [] }))).toBeGreaterThan(1);
+    expect(await headsRead(aggregateOnly)).toBeGreaterThan(1);
+    expect(await headsRead(none)).toBe(1);
   });
 
   it("presumes no recipient holds what existed when the database went back, the ledger holding what was disclosed", async () => {

@@ -1,10 +1,10 @@
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError, ForgetLedgerUnreconciledError } from "../../contracts/errors.ts";
-import type { Logger } from "../../contracts/logger.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import {
   FORGET_LEDGER_RESTORED,
   type ForgetLedgerReconciliation,
+  type ReconciliationFailed,
 } from "../personal-data/reconciliation.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
@@ -16,7 +16,7 @@ export interface ReconcileAtStartArgs {
   readonly frozenAtStart: boolean;
   readonly thaw: Pick<Thaw, "defer" | "deferNext">;
   readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "declareUndone" | "reconciled">;
+  readonly restoring: Pick<RestoreSettlement, "declareUndone" | "learnt" | "reconciled">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly checkUnreadAgain: () => Promise<void>;
   readonly written: Pick<GuardedStorage, "checkpointStore">;
@@ -26,7 +26,6 @@ export interface ReconcileAtStartArgs {
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
   readonly clock: Clock;
-  readonly logger: Logger;
 }
 
 export interface ReconcileAtStartFunction {
@@ -45,7 +44,6 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   restarted,
   projected,
   clock,
-  logger,
 }) => {
   const { declareUndone } = restoring;
   // A copy restored while the app was stopped holds less than the forget ledger's mark: the
@@ -57,6 +55,14 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
     foundAtStart = found !== null;
     if (found !== null) await restarted(found);
   };
+  // A restore whose reconciliation failed is taken as found once it is kept for the next start, which
+  // learns of it from `FORGET_LEDGER_RESTORED` alone and reconciles it again without counting it
+  // twice. Not kept, it is left for that start to find.
+  const settleKept = async (): Promise<boolean> => {
+    const kept = await written.checkpointStore.get(FORGET_LEDGER_RESTORED).catch(() => 0);
+    if (kept > 0) await restores.settled();
+    return kept > 0;
+  };
   // A frozen tenant compares its database with the ledger once it thaws, as a start does.
   if (frozenAtStart) {
     // Run before a pass of the dispatcher, which then projects what it committed again.
@@ -65,14 +71,15 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       await startRestores();
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
-      const thawed = await reconciliation?.reconcile(clock.now());
-      if (unsettled && typeof thawed === "number") {
-        await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
-      }
-      await restores.settled();
+      const result = await reconciliation?.reconcile(clock.now());
+      // One neither reconciled nor kept is looked for again before the next pass.
+      if (typeof result !== "object" || !foundAtStart) await restores.settled();
+      else if (!(await settleKept())) throw result.failed;
       // A step of its own, right after this one, so a declaration that fails is made again
       // alone.
-      thaw.deferNext(declareUndone);
+      thaw.deferNext(async () => {
+        await declareUndone();
+      });
     });
   } else await startRestores();
   // Before the app serves anything: a backup restored brings back persons forgotten since, and
@@ -81,29 +88,26 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   if (reconciliation !== undefined && !frozenAtStart) {
     const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
     if (unsettled && !foundAtStart) await reconciliation.restored(false);
-    const forgotten = await reconciliation.reconcile(clock.now());
-    if (typeof forgotten !== "number") {
-      // A restore the start counted is taken as found, so the next start, which learns of it
-      // from the row alone, reconciles it again without counting it twice.
-      if (foundAtStart) {
-        await written.checkpointStore.set(FORGET_LEDGER_RESTORED, 1).catch((error: unknown) => {
-          logger.error("the restore the start found could not be kept for the next start", {
-            error,
-          });
-        });
+    let forgotten = 0;
+    const taken = async (result: number | ReconciliationFailed): Promise<void> => {
+      if (typeof result === "number") {
+        forgotten += result;
+        return;
       }
-      await restores.settled();
+      await settleKept();
       // A store the configuration cannot open as it stands, which no retry opens.
-      if (forgotten.failed instanceof ConfigurationError) throw forgotten.failed;
-      throw new ForgetLedgerUnreconciledError(forgotten.failed);
-    }
-    if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
+      if (result.failed instanceof ConfigurationError) throw result.failed;
+      throw new ForgetLedgerUnreconciledError(result.failed);
+    };
+    await taken(await reconciliation.reconcile(clock.now()));
     await checkUnreadAgain();
     // The ledger held a committed entry the database lacks, or one written where the database
     // had gone further than it stands: a restore, whatever the mark said.
-    await declareUndone();
+    await taken(await declareUndone());
+    // Another found meanwhile.
+    if (reconciliation.behindRestore()) await taken(await reconciliation.reconcile(clock.now()));
     if (forgotten > 0) await projected();
-    restoring.reconciled();
+    restoring.reconciled(restoring.learnt());
   }
   // Nor before a read model whose database of its own was restored apart from the stream is back
   // where it stood, or projected again from the start when it holds what another stream wrote.

@@ -1,6 +1,6 @@
 ---
 title: After a restore
-description: "What the runtime does once a copy is back: what reads answer meanwhile, and what is guaranteed about the persons forgotten since."
+description: "What the runtime does once a copy is back: what reads and commands answer meanwhile, and what is guaranteed about the persons forgotten since."
 ---
 
 Once a [backup is restored](/guides/backups/#restoring), the runtime brings the copy up to what
@@ -11,6 +11,7 @@ after.
 | You see | It means | Do |
 | --- | --- | --- |
 | A read refused with [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled) | The database went back to a copy, and the [forget ledger](/personal-data/forget-ledger/) was not reconciled with it when the read ran | [Try again](#reads-after-a-restore) |
+| A command refused with `RESTORE_UNRECONCILED` | The database went back to a copy, and the ledger cannot be read | Try again once the ledger answers: [the command did nothing](#commands-and-pending-work) |
 | A read refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) | The read model's rows are not from the same moment as the stream | Try again once it [caught up](#read-models-in-another-database) |
 | An email sent twice | [What ran after the copy was taken runs again](#what-runs-again) | Deduplicate at the receiver |
 
@@ -66,6 +67,33 @@ ledger gets reconciled is still refused once, since it read before. The read aft
 - **[`bounda restored`](/reference/cli/database/#bounda-restored)**, and `app.restored()`, settle
   the restore, reconciled and projected, before they resolve.
 - **In the [access log](/personal-data/access-log/)**, a read refused after it read is `failed`.
+
+## Commands and pending work
+
+In an app with a [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it),
+nothing read from a restored copy reaches your handlers either, nor the ports they call.
+
+**A command** that concerns a person checks that the database did not go back, after it read its
+aggregate and before its handler runs. One answered again under its
+[idempotency key](/guides/idempotent-commands/) checks before it gives the answer.
+
+- **When it finds a restore**, it has the ledger reconciled, reads again and goes on. The caller
+  notices nothing: whoever was forgotten since is forgotten again before the handler sees them.
+- **When the ledger cannot be read**, it is refused with
+  [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), its handler not run. Each
+  command sent again tries the ledger again.
+- **A command that touches no personal data** checks nothing and is never refused for it.
+
+**Policies, processes, their deadlines and scheduled commands** check the same before each run.
+
+- **While the ledger is not reconciled** with a restore, none of them starts. Projections go on.
+- **When the restore comes in the middle of a pass**, what the pass read already does not run. A
+  later pass reads it again.
+- **Waiting spends no attempt** and files no dead letter. Once the ledger is back, tried again every
+  few seconds, everyone else's work runs, and a forgotten person's runs without their data or not at
+  all, as after any forgetting.
+- **`deadLetters.retry`** reconciles the ledger first, and is refused with `RESTORE_UNRECONCILED`
+  when it cannot.
 
 ## What is guaranteed
 
@@ -130,7 +158,7 @@ chosen](/personal-data/recipients-over-time/#disclosures-and-restores) if the co
 ### For the app
 
 - **Nothing read from a copy restored under the running app is handed out** before the ledger is
-  reconciled with it.
+  reconciled with it: not by a read, not by a command, and not to a handler or a port.
 - **A read model in a database of its own** serves, once the restore is found, nobody the stream
   does not hold, nobody forgotten or restricted since, and everyone else. That holds whichever of
   the two was restored, and from whichever moment.

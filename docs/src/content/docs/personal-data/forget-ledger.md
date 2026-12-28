@@ -166,8 +166,9 @@ A Durable Object does this on every cold start, and restoring its storage restar
   whichever finds it due first, among those whose role runs the worker. A Durable Object takes it on
   the passes it wakes for, and never wakes for it alone.
 - **A database restored under the running app** is reconciled at once, on the next pass that [finds
-  the restore](/personal-data/restores/). Nothing read from the copy is handed out before then
-  ([reads after a restore](/guides/after-a-restore/#reads-after-a-restore)).
+  the restore](/personal-data/restores/). Nothing read from the copy is handed out before then,
+  by a [read](/guides/after-a-restore/#reads-after-a-restore), a [command or a
+  handler](/guides/after-a-restore/#commands-and-pending-work).
 - **A subscriber, `forget-ledger`**, copies every `PersonalDataForgotten`, change of restrictions
   and redaction of the stream to the ledger again, in batches and with a policy's guarantee. So an
   intention is marked committed even when its process did not live to do it, and a batch the ledger

@@ -136,6 +136,7 @@ expected to throw as `actionData`, `{ error, issues }`:
 | `TenantForgottenError` | `TENANT_FORGOTTEN` | 410 | The request's tenant was [forgotten](/personal-data/forgetting-a-tenant/) |
 | `TenantFrozenError` | `TENANT_FROZEN` | 423 | The request's tenant is [frozen](/personal-data/freezing-a-tenant/). The same request passes once the freeze is lifted |
 | `SchemaAheadError` | `SCHEMA_AHEAD` | 503 | The command met an event that [newer code wrote](/reference/errors/#schema_ahead). The same request passes on an instance that runs that code |
+| `RestoreUnreconciledError` | `RESTORE_UNRECONCILED` | 503 | The database [was restored](/guides/after-a-restore/#commands-and-pending-work) while the forget ledger cannot be read. The same request passes once it can |
 
 - `issues` is empty for every one but `ValidationError`.
 - `failure` goes by the error's `code`, so it answers the same for a refusal a Durable Object sends

@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { RetryConfig } from "../../config/types.ts";
-import { DeadLetterNotRetriableError, ValidationError } from "../../contracts/errors.ts";
+import {
+  DeadLetterNotRetriableError,
+  RestoreUnreconciledError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
 import type { Instant } from "../../contracts/instant.ts";
 import { memory } from "../../memory/index.ts";
@@ -36,7 +40,7 @@ interface TallyArgs {
 
 const runs: string[] = [];
 let failing = new Map<string, "terminal" | "retriable">();
-const failingEvents = new Map<string, "terminal" | "retriable">();
+const failingEvents = new Map<string, "terminal" | "retriable" | "restored">();
 // The steps, by event id or deadline, whose handler touches the order newer code placed.
 const touchingAhead = new Set<string>();
 const AHEAD = "o-ahead";
@@ -61,6 +65,7 @@ const tally =
     if (failingEvents.get(event.id) === "terminal")
       throw new ValidationError(`${event.id} refuses`, []);
     if (failingEvents.get(event.id) === "retriable") throw new Error(`${event.id} is down`);
+    if (failingEvents.get(event.id) === "restored") throw new RestoreUnreconciledError();
     return { ...state, seen: [...state.seen, label] };
   };
 
@@ -2406,6 +2411,21 @@ describe("a step drained after a retry that meets what newer code wrote", () => 
     ]);
     expect(await deployed.app.deadLetters.list({ status: "failed" })).toEqual([]);
     await deployed.app.stop();
+  });
+
+  it("leaves the letter failed, filing no other, when it meets a restored database instead, and runs on the next retry", async () => {
+    const { app, letter, failed } = await failedBeside(0);
+    failingEvents.set("later", "restored");
+    await expect(app.deadLetters.retry(letter.id)).rejects.toMatchObject({
+      code: "RESTORE_UNRECONCILED",
+    });
+    expect(await app.deadLetters.list()).toMatchObject([
+      { id: letter.id, status: "failed", parked: 1 },
+    ]);
+    failingEvents.clear();
+    expect(await app.deadLetters.retry(letter.id)).toMatchObject({ status: "retried", parked: 0 });
+    expect(runs).toEqual([failed, failed, "paid:later", "paid:later"]);
+    await app.stop();
   });
 
   it("leaves the letter failed, filing no other, at a deadline drained before a parked event, which both run on the retry once that code is deployed", async () => {

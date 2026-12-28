@@ -53,7 +53,7 @@ try {
 | [`REACTION_FINISHED`](#reaction_finished) | The run was over before this call | the run already ended |
 | [`READ_MODEL_RESTORING`](#read_model_restoring) | The read model is being brought up to date | a read's answer |
 | [`REBUILD_SUPERSEDED`](#rebuild_superseded) | Another rebuild took over | an operator's answer |
-| [`RESTORE_UNRECONCILED`](#restore_unreconciled) | The database was restored and is not settled yet | a read's answer |
+| [`RESTORE_UNRECONCILED`](#restore_unreconciled) | The database was restored and is not settled yet | a read's or a command's answer; waited out by a handler |
 | [`SCHEDULED_CLAIM_LOST`](#scheduled_claim_lost) | Another instance took the scheduled run over | handled by the runtime |
 | [`SCHEMA_AHEAD`](#schema_ahead) | Newer code wrote what this code cannot read | waited out, never given up |
 | [`SEALED_ELSEWHERE`](#sealed_elsewhere) | Something other than the app wrote a sealed value where it is | retried |
@@ -94,7 +94,7 @@ statuses but for these:
 | Code | `createWorker` | `failure()` |
 | --- | --- | --- |
 | `IDEMPOTENCY_KEY_CONFLICT`, `IDEMPOTENT_ANSWER_ERASED` | 500, code `INTERNAL`, logged | 422 and 410, as above |
-| `NOT_FOUND`, `CONCURRENCY_CONFLICT`, `CHAIN_DEPTH_EXCEEDED`, `READ_MODEL_RESTORING`, `RESTORE_UNRECONCILED`, `HANDLER_TIMEOUT` | As above | Rethrown |
+| `NOT_FOUND`, `CONCURRENCY_CONFLICT`, `CHAIN_DEPTH_EXCEEDED`, `READ_MODEL_RESTORING`, `HANDLER_TIMEOUT` | As above | Rethrown |
 | Anything else | 500, code `INTERNAL`, logged | Rethrown |
 | `INVALID_JSON`, a body it cannot parse | 400 | — |
 | `PAYLOAD_TOO_LARGE`, a body over `maxPayloadBytes` | 413 | — |
@@ -346,7 +346,7 @@ Carries `operation` and `timeoutMs`.
 
 ## Reading
 
-Both are transient: nothing read is handed out, and the same read succeeds later.
+Both are transient: nothing read is handed out, and the same call succeeds later.
 
 ### `RESTORE_UNRECONCILED`
 
@@ -354,7 +354,13 @@ Both are transient: nothing read is handed out, and the same read succeeds later
 letters or of the subscribers' failures found the database [restored from an earlier
 copy](/guides/after-a-restore/#reads-after-a-restore), or ran before the ledger was reconciled with one.
 
-The read succeeds once the ledger is reconciled and the read models projected what it committed again.
+A command, or a retry of a dead letter, that concerns a person has the ledger reconciled itself and
+goes on, so it fails with this only while the ledger cannot be read, before its handler ran.
+Policies, processes and scheduled commands [wait instead](/guides/after-a-restore/#commands-and-pending-work),
+spending no attempt.
+
+A read succeeds once the ledger is reconciled and the read models projected what it committed again;
+a command, once the ledger is reconciled.
 `cause` is the ledger's error, when it could not be read.
 
 ### `READ_MODEL_RESTORING`

@@ -727,8 +727,28 @@ describe("the forget ledger", () => {
     await written.checkpointStore.set(row, (read?.landed ?? 0) + 1);
     // Far older than the cursor's time, landed after it.
     await ledger.append([entry("c-2", "landed-late", new Date(START.getTime() - 86_400_000))]);
-    const { forgotten } = await start({ storage, forgetLedger: ledgerAdapter });
-    expect(await forgotten()).toEqual([["c-2", "requested"]]);
+    const reads: (number | undefined)[] = [];
+    const watched = defineForgetLedger(async () => {
+      const inner = await opened(ledgerAdapter);
+      return {
+        append: (entries) => inner.append(entries),
+        readMark: (name) => inner.readMark(name),
+        raiseMark: (name, mark) => inner.raiseMark(name, mark),
+        clear: () => inner.clear(),
+        fence: inner.fence,
+        read: (args) => inner.read(args),
+        readLanded: async (args) => {
+          reads.push(args.after?.landed);
+          return inner.readLanded(args);
+        },
+      };
+    });
+    const { forgotten } = await start({ storage, forgetLedger: watched });
+    // For the categories its unread entries name, to reconcile, and again from the start, as the
+    // entry it applied tells a restore.
+    const from = (read?.landed ?? 0) + 1;
+    expect(reads).toEqual([from, from, undefined]);
+    expect((await forgotten()).map(([personId]) => personId)).toEqual(["c-2", "c-1"]);
     const late = (await ledger.readLanded?.({ limit: 10 }))?.at(-1);
     expect(await written.checkpointStore.get(row)).toBe(late?.landed);
     expect(await written.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(late?.landed);
@@ -1312,18 +1332,19 @@ describe("the forget ledger", () => {
     one.clock.advance(1);
     other.clock.advance(1);
     await one.app.runUntilIdle();
-    expect(reads).toBe(5);
+    // Once more from the start, as the entry it applied tells a restore.
+    expect(reads).toBe(6);
     // The forgetting the ledger held is a restore the other instance learns of: it reads the
     // ledger at once too.
     await other.app.runUntilIdle();
-    expect(reads).toBe(6);
+    expect(reads).toBe(7);
     expect(await one.forgotten()).toEqual([["c-1", "requested"]]);
     // Settled by the pass that delivered it: the read is served.
     expect(await one.customer("c-1")).toBeNull();
     other.clock.advance(60_000);
     await other.app.runUntilIdle();
     await one.app.runUntilIdle();
-    expect(reads).toBe(7);
+    expect(reads).toBe(8);
   });
 
   it("waits for another instance's failure before its periodic reconciliation", async () => {

@@ -15,6 +15,7 @@ import type { Disclosures } from "../recipients/gate.ts";
 import { deliverInOrder } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
+import type { WorkVouch } from "../shared/work-vouch.ts";
 import type { TracerFunction } from "../telemetry.ts";
 import type { ProcessesRuntime } from "./build-processes.ts";
 import { createProcessRetry, type ProcessDeadLetters } from "./dead-letter-retry.ts";
@@ -48,6 +49,7 @@ export interface CreateProcessRunnerArgs {
   readonly recordAccess: RecordAccess;
   readonly disclosures?: Disclosures | undefined;
   readonly returns?: PortReturns | undefined;
+  readonly vouch?: Pick<WorkVouch, "work"> | undefined;
 }
 
 export interface CreateProcessRunnerFunction {
@@ -75,6 +77,7 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
   recordAccess,
   disclosures,
   returns,
+  vouch,
 }) => {
   const units = createProcessUnits({ storage, config, ids, clock });
   const failures = createProcessFailures({
@@ -99,6 +102,7 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
     recordAccess,
     disclosures,
     returns,
+    vouch,
   });
   const schedule = createDeadlineSchedule({ storage, units, clock });
   const deadlineStep = createDeadlineStep({ units, handlers, ids });

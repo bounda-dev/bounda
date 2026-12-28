@@ -74,6 +74,7 @@ describe("databasesOf", () => {
 
 const restoresFinding = (found: () => Promise<number>): RestoreWatch => ({
   start: async () => null,
+  verify: async () => undefined,
   settled: async () => undefined,
   check: async () => null,
   declare: async () => ({ first: true, counted: true }),

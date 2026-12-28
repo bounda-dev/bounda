@@ -58,7 +58,13 @@ import {
   type ForgetIntention,
   type ForgetIntentions,
 } from "./intention.ts";
-import { FORGET_LEDGER_LANDED, type Landing, landingOf } from "./landing.ts";
+import {
+  FORGET_LEDGER_LANDED,
+  FORGET_LEDGER_RESTORED,
+  keepRestoreFound,
+  type Landing,
+  landingOf,
+} from "./landing.ts";
 import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import type { PlacedAsOf, ReachesFunction } from "./placing.ts";
@@ -77,7 +83,7 @@ import { checkPersonId, transactRetrying } from "./transact.ts";
  */
 export const FORGET_LEDGER_CURSOR = "forget-ledger:applied";
 
-export { FORGET_LEDGER_LANDED } from "./landing.ts";
+export { FORGET_LEDGER_LANDED, FORGET_LEDGER_RESTORED } from "./landing.ts";
 
 export interface LandedReadFromFunction {
   (cursor: number): ForgetLedgerLanding | undefined;
@@ -103,11 +109,6 @@ export const FORGET_LEDGER_ATTEMPTS = "forget-ledger:attempts";
  * reconciliation, or finished one at start: the others leave it until `reconcileEvery` after.
  */
 export const FORGET_LEDGER_LAST_RUN = "forget-ledger:last-run";
-
-// The checkpoint row a start that found a restore and could not read the ledger through leaves
-// set, `1`: the next start reconciles as after a restore, young entries included, as no instance
-// learns of that restore again.
-export const FORGET_LEDGER_RESTORED = "forget-ledger:restored";
 
 // How many entries a reconciliation reads at once: a store that lists from its newest entry lists
 // again for every page.
@@ -1033,6 +1034,11 @@ export interface ForgetLedgerReconciliation {
    * and after one that failed.
    */
   reconciled(): boolean;
+  // Whether the database went back to a copy that no reconciliation has read the ledger through for.
+  behindRestore(): boolean;
+  // Told as soon as a restore is found, before it is handled: a run that began before counts for
+  // nothing, and the next reads the ledger from the start.
+  outdated(): void;
   status(): Promise<ForgetLedgerReconciliationStatus>;
   /**
    * After the database went back to a copy: due at once, since the copy may hold persons
@@ -1197,6 +1203,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   let done = false;
   // A restore was found since the last reconciliation that read the ledger through.
   let restoredSince = false;
+  // Whether a run after a restore, on a frozen tenant, left the rows of the ledger's stores as the
+  // copy brought them: the next reads the ledger from the start too.
+  let rowsStale = false;
+  // How many writes of those rows a frozen tenant refused: runs may overlap, and each compares it.
+  let rowsRefused = 0;
+  // How many restores it was told of: a run that began before the last one tells nothing of it.
+  let restores = 0;
   // When the last run that read the ledger through ran, unless it left a redaction for being young
   // or an entry waiting, which a run once what it waits for ends applies.
   let settledAt: number | null = null;
@@ -1204,6 +1217,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // The highest generation of the entries that told what `undone` counts, which the restore
   // declared moves past.
   let past = 0;
+  // The entries that told a restore with nothing of theirs to apply again. The ledger is read from
+  // the start after each restore, and one written by a clock that runs ahead reads as later than the
+  // restore it told: it tells it once.
+  const toldBack = new Set<string>();
+  // Of those, the ones whose restore is not declared yet.
+  const undeclared = new Set<string>();
   let dueAt: number | null = null;
   // When this instance next looks whether the periodic reconciliation is due.
   let periodicAt: number = clock.now().getTime() + reconcileEveryMs;
@@ -1499,7 +1518,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       let row: string | null = null;
       if (own !== null) {
         const before = rowsRead.get(own);
-        from = before ?? (await checkpointStore.get(own));
+        // A run under way as the database went back moved the copy's row past what it applied to the
+        // database before: after a restore the row says nothing.
+        const whole = before === undefined && (restoredSince || rowsStale);
+        if (whole) await unlessFrozen(() => checkpointStore.remove(own));
+        from = before ?? (whole ? 0 : await checkpointStore.get(own));
         rowsRead.set(own, from);
         row = before === undefined ? own : null;
       }
@@ -1518,7 +1541,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           // Kept once the page is read through: a page that fails is read again, and tells it then.
           let pageWentBack = false;
           let pageReachedPast = 0;
-          const ahead = await behind(page, covered, started);
+          const pageTold = new Set<string>();
+          const ahead = await behind(page, covered, started, pageTold);
           if (ahead !== null) {
             pageWentBack = true;
             pageReachedPast = ahead;
@@ -1593,7 +1617,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
-              if (await lost(entry, covered)) {
+              if (!toldBack.has(entry.eventId) && (await lost(entry, covered))) {
+                pageTold.add(entry.eventId);
                 pageWentBack = true;
                 pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
               }
@@ -1612,6 +1637,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           if (pageWentBack && !met) {
             wentBack = true;
             reachedPast = Math.max(reachedPast, pageReachedPast);
+            for (const eventId of pageTold) {
+              toldBack.add(eventId);
+              undeclared.add(eventId);
+            }
           }
           const next = nextAfter(page);
           if (next === null) return;
@@ -1709,10 +1738,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     page: readonly ForgetLedgerEntry[],
     covered: number,
     started: DatabaseStand,
+    telling: Set<string>,
   ): Promise<number | null> => {
     const told = page.filter(
       (entry): entry is ForgetLedgerEntry & { readonly reached: LedgerReached } =>
-        entry.reached !== undefined && since(entry, covered),
+        entry.reached !== undefined && since(entry, covered) && !toldBack.has(entry.eventId),
     );
     if (told.length === 0) return null;
     const stand = await standOf(storage);
@@ -1721,6 +1751,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         standsShortOf(stand, reached) ||
         (Date.parse(forgottenAt) < startedAt && standsShortOf(started, reached)),
     );
+    for (const { eventId } of ahead) telling.add(eventId);
     return ahead.length === 0 ? null : Math.max(...ahead.map(({ reached }) => reached.generation));
   };
 
@@ -1758,10 +1789,33 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     await checkpointStore.remove(FORGET_LEDGER_HELD_UNTIL);
   };
 
+  // A frozen tenant's database takes no write of where the ledger is read from. One that holds all
+  // the ledger tells needs none, and answers; the rows are left stale until it thaws.
+  const unlessFrozen = async (write: () => Promise<unknown>): Promise<void> => {
+    try {
+      await write();
+    } catch (error) {
+      if (!isFenceError(error)) throw error;
+      rowsRefused += 1;
+    }
+  };
+
   const reconciled = async (now: Date): Promise<PassResult | ReconciliationFailed> => {
     const at = now.getTime();
+    const told = restores;
+    const refusedBefore = rowsRefused;
     let result: PassResult;
+    // What says a restore waits, as this run read it: another found meanwhile moves it.
+    let kept = 0;
     try {
+      if (restoredSince) {
+        kept = await checkpointStore.get(FORGET_LEDGER_RESTORED);
+        if (kept === 0) {
+          await unlessFrozen(async () => {
+            kept = await keepRestoreFound(checkpointStore, clock);
+          });
+        }
+      }
       result = await run(at);
     } catch (error) {
       done = false;
@@ -1789,8 +1843,28 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         intentions: result.intended,
       });
     }
+    // It read the database before it went back: the reconciliation due since is still to come.
+    if (told !== restores) return result;
     done = true;
+    if (restoredSince) {
+      // None was kept where a frozen tenant's database refused it.
+      const taken =
+        kept === 0
+          ? Promise.resolve(true)
+          : checkpointStore.compareAndSet(FORGET_LEDGER_RESTORED, kept, 0);
+      await taken.catch((error: unknown) =>
+        logger.error("the restore reconciled could not be taken; the next start reconciles again", {
+          error,
+        }),
+      );
+      // Another was found meanwhile.
+      if (told !== restores) {
+        done = false;
+        return result;
+      }
+    }
     restoredSince = false;
+    rowsStale = rowsRefused !== refusedBefore;
     settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
     dueAt = result.young;
     periodicAt = at + reconcileEveryMs;
@@ -1872,6 +1946,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return taken;
   };
 
+  const outdated = (): void => {
+    done = false;
+    restoredSince = true;
+    restores += 1;
+    settledAt = null;
+  };
+
   const forgottenBy = (result: number | ReconciliationFailed): number =>
     typeof result === "number" ? result : 0;
 
@@ -1908,6 +1989,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     },
     nextDueAt: () => (dueAt === null ? null : new Date(dueAt)),
     reconciled: () => done,
+    behindRestore: () => restoredSince,
     status: async () => {
       const [cursor, lastRun, held] = await Promise.all([
         checkpointStore.get(FORGET_LEDGER_CURSOR),
@@ -1932,14 +2014,23 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     past: () => past,
     declared: (count) => {
       undone = Math.max(0, undone - count);
-      if (undone === 0) past = 0;
+      if (undone === 0) {
+        past = 0;
+        undeclared.clear();
+      }
+      // The run that told it had begun before the database went back, perhaps: what it found held
+      // then may be back.
+      outdated();
+      dueAt = clock.now().getTime();
     },
+    outdated,
     restored: async (first) => {
-      done = false;
-      restoredSince = true;
-      settledAt = null;
+      outdated();
       undone = 0;
       past = 0;
+      // Told of another restore than the one found, perhaps: they tell it again if they still do.
+      for (const eventId of undeclared) toldBack.delete(eventId);
+      undeclared.clear();
       dueAt = clock.now().getTime();
       // A hold the copy brought back is not waited for: what it held was failing before the copy.
       local = null;

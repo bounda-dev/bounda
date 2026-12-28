@@ -29,6 +29,7 @@ import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import { isRecord, mergeFields } from "../shared/merge-fields.ts";
 import { withTimeout } from "../shared/timeout.ts";
 import { withPorts } from "../shared/with-ports.ts";
+import { concernsSomeone, type WorkVouch } from "../shared/work-vouch.ts";
 import { ATTRIBUTES, actorAttribute, type TracerFunction, traced } from "../telemetry.ts";
 import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
@@ -120,6 +121,7 @@ export interface CreateProcessHandlersArgs {
   readonly recordAccess: RecordAccess;
   readonly disclosures?: Disclosures | undefined;
   readonly returns?: PortReturns | undefined;
+  readonly vouch?: Pick<WorkVouch, "work"> | undefined;
 }
 
 export interface CreateProcessHandlersFunction {
@@ -141,6 +143,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
   recordAccess,
   disclosures,
   returns,
+  vouch,
 }) => {
   // Refused before the handler runs, unless the process declares the basis it runs on: then run,
   // and recorded however it settles when it let restricted data through.
@@ -161,6 +164,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
         basis: basis ?? undefined,
       }),
     );
+    if (concernsSomeone(reads)) await vouch?.work();
     if (basis === null) return step(letThrough);
     return recorded(
       async (outcome, error) => {

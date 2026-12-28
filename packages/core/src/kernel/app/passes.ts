@@ -1,11 +1,9 @@
-import type { Clock } from "../../contracts/clock.ts";
 import type { CreateDispatcherArgs } from "../dispatch/dispatcher.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
 import type { FileEncryptions } from "../personal-data/file-encryption.ts";
 import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
-import type { RestoreWatch } from "../shared/restores.ts";
 import type { FenceWatch, FreezeKeeper } from "../tenant-fences.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
@@ -20,14 +18,12 @@ export interface CreatePassesArgs {
   readonly pendingWriters: Pick<PendingWriters, "settlePending">;
   readonly fileEncryptions: FileEncryptions;
   readonly copies: CommittedCopies | null;
-  readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "restart" | "unreconciled" | "reconciled">;
+  readonly restoring: Pick<RestoreSettlement, "look" | "unreconciled" | "learnt" | "reconciled">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly readModelDatabases: ReadModelDatabases;
   readonly written: Pick<GuardedStorage, "eventStore">;
   readonly subscribers: CreateDispatcherArgs["subscribers"];
   readonly positionOf: (subscriber: string) => Promise<number>;
-  readonly clock: Clock;
 }
 
 export interface CreatePassesFunction {
@@ -42,16 +38,13 @@ export const createPasses: CreatePassesFunction = ({
   pendingWriters: { settlePending },
   fileEncryptions,
   copies,
-  restores,
   restoring,
   reconciliation,
   readModelDatabases,
   written,
   subscribers,
   positionOf,
-  clock,
 }) => {
-  const { restart: restartFound } = restoring;
   return {
     // Nothing is delivered on a restored database before whom it brought back is forgotten again:
     // the pass then delivers that forgetting to the read models.
@@ -64,8 +57,7 @@ export const createPasses: CreatePassesFunction = ({
       await settlePending();
       await fileEncryptions.settle();
       await copies?.retry();
-      const found = await restores.check(clock.now());
-      if (found !== null) await restartFound(found);
+      await restoring.look();
       // A read model's database restored apart from the stream is projected back before it serves.
       await readModelDatabases.check();
     },
@@ -76,12 +68,13 @@ export const createPasses: CreatePassesFunction = ({
       // Due again until it read the ledger through after the restore, an entry it left for being
       // young included.
       if (reconciliation.nextDueAt() !== null) return;
+      const through = restoring.learnt();
       const head = await written.eventStore.lastPosition();
       for (const { name, kind } of subscribers) {
         // One backing off, or behind what was committed since the pass began, has not.
         if (kind === "projection" && (await positionOf(name)) < head) return;
       }
-      restoring.reconciled();
+      restoring.reconciled(through);
     },
   };
 };

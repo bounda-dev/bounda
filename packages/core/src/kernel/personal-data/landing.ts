@@ -118,10 +118,30 @@ export interface LandedCursorOfFunction {
   ): Promise<number>;
 }
 
+// The checkpoint row that says, above `0`, that a restore found waits for the ledger to be read
+// whole: the start after an app stopped before it did reconciles as after a restore, young entries
+// included, as no instance learns of that restore again.
+export const FORGET_LEDGER_RESTORED = "forget-ledger:restored";
+
+// Moves the row past every restore kept before, so a reconciliation that had begun takes only
+// those it read of. Resolves to where it left it.
+export const keepRestoreFound = async (
+  checkpoints: Pick<CheckpointStore, "get" | "compareAndSet">,
+  clock: Pick<Clock, "now">,
+): Promise<number> => {
+  for (;;) {
+    const kept = await checkpoints.get(FORGET_LEDGER_RESTORED);
+    // By the clock, so a value taken is never kept again.
+    const next = Math.max(kept + 1, clock.now().getTime());
+    if (await checkpoints.compareAndSet(FORGET_LEDGER_RESTORED, kept, next)) return next;
+  }
+};
+
 // Where the last write the database has read of the ledger's store landed, `0` for a store it
-// never read or one that has no mark yet.
+// never read, one that has no mark yet, or while a restore found waits for it to be read whole.
 export const landedCursorOf: LandedCursorOfFunction = async (ledger, checkpoints) => {
   if (checkpoints === null) return 0;
+  if ((await checkpoints.get(FORGET_LEDGER_RESTORED)) > 0) return 0;
   const row = await landedRowIn(ledger);
   return row === null ? 0 : checkpoints.get(row);
 };

@@ -248,8 +248,9 @@ export interface PersonalDataConfig {
  * backup rolled back, or one whose commit never happened. The start waits for that
  * reconciliation, and fails with `ForgetLedgerUnreconciledError` when the ledger cannot be read;
  * a read that finds the database restored under the running app fails with
- * `RestoreUnreconciledError` until the ledger is reconciled with it. Commands that touch no
- * personal data never call the ledger.
+ * `RestoreUnreconciledError` until the ledger is reconciled with it, and so does a command that
+ * concerns a person while it cannot be; policies, processes and scheduled commands wait. Commands
+ * that touch no personal data never call the ledger.
  */
 export interface ForgetLedgerConfig {
   /**

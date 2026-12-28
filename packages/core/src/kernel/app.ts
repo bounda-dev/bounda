@@ -60,7 +60,11 @@ import { createRedactions } from "./app/redactions.ts";
 import { createRekeying } from "./app/rekeying.ts";
 import { createReproductions } from "./app/reproductions.ts";
 import { createRestoreLookout } from "./app/restore-lookout.ts";
-import { createRestoreSettlement, type RestoreVouch } from "./app/restore-settlement.ts";
+import {
+  createRestoreSettlement,
+  type RestoreSettlement,
+  type RestoreVouch,
+} from "./app/restore-settlement.ts";
 import { createRetention } from "./app/retention.ts";
 import { reconcileAtStart } from "./app/start-reconciliation.ts";
 import { subscribersOf } from "./app/subscribers.ts";
@@ -122,6 +126,7 @@ import type {
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { keepRestoreFound } from "./personal-data/landing.ts";
 import {
   declaresPersonalData,
   RECORDED_PERSONAL_DATA,
@@ -195,6 +200,7 @@ import { guardedLogger } from "./shared/guarded-logger.ts";
 import { ignoredRetries, type PendingRetries } from "./shared/pending-retries.ts";
 import { createRestoreWatch } from "./shared/restores.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
+import type { WorkVouch } from "./shared/work-vouch.ts";
 import { teedTracer } from "./span-recorder.ts";
 import { type AppStatus, readAppStatus } from "./status.ts";
 import { type TracerFunction, tracer } from "./telemetry.ts";
@@ -1236,6 +1242,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       formerLedgers,
       checkpoints: adapted.checkpointStore,
     });
+    // Built further down, and never for a tenant forgotten at the start.
+    let settlement: Pick<RestoreSettlement, "found"> | undefined;
     const restores = createRestoreWatch({
       checkpoints: {
         get: (name) => watchedCheckpoints().get(name),
@@ -1246,6 +1254,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       marks: restoreMarksOf({ ledgerStore, tenantForgotten }),
       clock,
       logger,
+      onFound: (found) => settlement?.found(found),
+      keepFound: async () => {
+        if (ledgerStore === undefined && formerLedgers === null) return;
+        await keepRestoreFound(watchedCheckpoints(), clock);
+      },
     });
     const copies =
       ledgerStore === undefined
@@ -1562,7 +1575,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
     });
     const disclosures = createDisclosures({ recipients, storage, intentions, recordAccess, clock });
+    // The settlement is built further down; nothing runs before the app is assembled.
+    const workVouch: WorkVouch = {
+      command: () => restoring.vouch.command(),
+      work: () => restoring.vouch.work(),
+    };
     const { marks, earlierAnswers, pipeline } = createCommands({
+      vouch: workVouch,
       aggregates,
       processes: processDefinitions,
       loader,
@@ -1593,6 +1612,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       vouch: { before: (readModel) => readVouch.before(readModel) },
     });
     const { processes, policies, policyExecutor, following } = createReactions({
+      vouch: workVouch,
       registry,
       aggregates,
       processes: processDefinitions,
@@ -1825,6 +1845,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         };
       },
     };
+    const takeIn = async (): Promise<void> => {
+      earlierAnswers.reset();
+      // A copy from before a reseal holds the database's keys of then, not those this instance
+      // read since.
+      await databaseKey?.refresh().catch((error: unknown) => {
+        logger.error("the database's key could not be read again", { error });
+      });
+      // Before the reconciliation the restore brings: the copy takes what was accepted since from
+      // the ledger, and nothing is forgotten while it cannot, which the settle logs.
+      if (!tenantForgotten()) await accepting.settle().catch(() => undefined);
+    };
     const restoring = createRestoreSettlement({
       restores,
       reconciliation,
@@ -1834,8 +1865,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       readModelDatabases,
       restarted,
       projected,
+      takeIn,
       clock,
     });
+    settlement = restoring;
     // A pass checks first whether the tenant was forgotten elsewhere, once the check exists.
     let tenantCheck: () => Promise<void> = async () => undefined;
     const subscribers = subscribersOf({
@@ -1865,14 +1898,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingWriters,
       fileEncryptions,
       copies,
-      restores,
       restoring,
       reconciliation,
       readModelDatabases,
       written,
       subscribers,
       positionOf: (subscriber) => dispatcher.positionOf(subscriber),
-      clock,
     });
     const failureRetention = createSubscriberFailureRetention({
       store: written.subscriberFailures,
@@ -1904,6 +1935,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       beforePass: passes.beforePass,
       afterPass: passes.afterPass,
       paused: fences.frozen,
+      restoring,
       refused: fences.refused,
       clock,
       logger,
@@ -1945,21 +1977,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       redactionScrubs,
       restores,
-      onRestored: async () => {
+      restoring,
+      onRestored: async (found) => {
         dispatcher.restored();
         serving.restored();
         settledScrubs.restored();
-        earlierAnswers.reset();
         readModelDatabases.restored();
-        restoring.restored();
-        // A copy from before a reseal holds the database's keys of then, not those this instance
-        // read since.
-        await databaseKey?.refresh().catch((error: unknown) => {
-          logger.error("the database's key could not be read again", { error });
-        });
-        // Before the reconciliation the restore brings: the copy takes what was accepted since from
-        // the ledger, and nothing is forgotten while it cannot, which the settle logs.
-        if (!tenantForgotten()) await accepting.settle().catch(() => undefined);
+        restoring.restored(found);
+        await takeIn();
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,
@@ -1988,6 +2013,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       backfill,
+      restoring,
       clock,
     });
 
@@ -2046,7 +2072,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restarted,
       projected,
       clock,
-      logger,
     });
     // Once every check passed, since code from before a rename, a retirement or a merge refuses to
     // start from then on; a forgotten tenant's start writes nothing.
@@ -2072,7 +2097,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         pendingWriters,
         copies,
-        restores,
         restoring,
         projected,
         readModelDatabases,
@@ -2120,7 +2144,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingDeclarations,
       pendingWriters,
       ledger,
-      restores,
       restoring,
       reconciliation,
       reseal,
@@ -2193,7 +2216,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       tenantOperations,
       forgettingRecord,
-      vouch: restoring.vouch,
+      restoring,
       liveness,
       lifecycle,
       recordAccess,

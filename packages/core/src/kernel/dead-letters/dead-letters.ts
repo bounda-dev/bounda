@@ -10,6 +10,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import {
   DeadLetterSettledError,
   NotFoundError,
+  RestoreUnreconciledError,
   SealedElsewhereError,
 } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
@@ -33,6 +34,7 @@ import type { ProcessDeadLetters } from "../process/dead-letter-retry.ts";
 import { actedBy } from "../shared/causation.ts";
 import { thrownValue } from "../shared/retry.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
+import type { WorkByHand } from "../shared/work-vouch.ts";
 import { type TracerFunction, tracedOperation } from "../telemetry.ts";
 import type { DeadLetterRetry } from "./retry.ts";
 
@@ -121,6 +123,10 @@ export interface CreateDeadLettersArgs {
    * would hand out, and the access log records the refusal as the read's outcome.
    */
   readonly vouch?: () => Promise<() => Promise<void>>;
+  /**
+   * What a retry waits for before it reads its letter, and runs under.
+   */
+  readonly byHand?: WorkByHand;
 }
 
 export interface CreateDeadLettersFunction {
@@ -149,6 +155,7 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
   actor,
   recordAccess,
   vouch,
+  byHand,
 }) => {
   // What the store is asked for a `handler` filter, by any name of its lineage: a policy's or a
   // process's identity, as rows keep it, and each name of a scheduled command's lineage, as its
@@ -253,13 +260,21 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
     };
   };
 
-  // A letter once settled: rejecting for what does not open in it, as `list` and `get` do, would say
-  // it was not.
-  const openedSettled = (letter: StoredDeadLetter): Promise<DeadLetter> =>
-    opened(letter).catch((error: unknown) => {
-      if (error instanceof SealedElsewhereError) return unopened(letter);
+  // A letter once settled: rejecting for what does not open in it, or for a restore it may have been
+  // read from, as `list` and `get` do, would say it was not.
+  const openedSettled = async (letter: StoredDeadLetter): Promise<DeadLetter> => {
+    try {
+      const check = await vouch?.();
+      const read = await opened(letter);
+      await check?.();
+      return read;
+    } catch (error) {
+      if (error instanceof SealedElsewhereError || error instanceof RestoreUnreconciledError) {
+        return unopened(letter);
+      }
       throw error;
-    });
+    }
+  };
 
   // The letter as its retry left it, with the `resolvedAt` the retry stored.
   const retried = async (letter: StoredDeadLetter): Promise<DeadLetter> => ({
@@ -306,6 +321,27 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
         error,
         restricted: restrictedRecord(asked, letThrough),
       });
+
+  const retry = async (id: string): Promise<DeadLetter> => {
+    const letter = await checked(letterRecord("deadLetters.retry", id, null), () =>
+      failedLetter(id),
+    );
+    return recorded(letterRecord("deadLetters.retry", id, letter), async () => {
+      await retries.retry(letter, actor).catch((error: unknown) => {
+        throw thrownValue(error);
+      });
+      logger.info("dead letter retried", {
+        id,
+        kind: letter.kind,
+        handler: letterUnderCurrentName(names, letter).handler,
+        at: clock.now().toISOString(),
+        ...actedBy(actor),
+      });
+      const settled = await retried(letter);
+      if (letter.kind !== "process") return settled;
+      return { ...settled, parked: await processes.stillParked(letter) };
+    });
+  };
 
   const calls: DeadLetters = {
     list: async (args, options) => {
@@ -375,24 +411,8 @@ export const createDeadLetters: CreateDeadLettersFunction = ({
       });
     },
     retry: async (id) => {
-      const letter = await checked(letterRecord("deadLetters.retry", id, null), () =>
-        failedLetter(id),
-      );
-      return recorded(letterRecord("deadLetters.retry", id, letter), async () => {
-        await retries.retry(letter, actor).catch((error: unknown) => {
-          throw thrownValue(error);
-        });
-        logger.info("dead letter retried", {
-          id,
-          kind: letter.kind,
-          handler: letterUnderCurrentName(names, letter).handler,
-          at: clock.now().toISOString(),
-          ...actedBy(actor),
-        });
-        const settled = await retried(letter);
-        if (letter.kind !== "process") return settled;
-        return { ...settled, parked: await processes.stillParked(letter) };
-      });
+      await checked(letterRecord("deadLetters.retry", id, null), async () => byHand?.ready());
+      return byHand === undefined ? retry(id) : byHand.during(() => retry(id));
     },
     discard: async (id) => {
       const letter = await checked(letterRecord("deadLetters.discard", id, null), () =>

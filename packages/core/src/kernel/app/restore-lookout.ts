@@ -2,7 +2,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
-import { GENERATION_INTERVAL_MS, type RestoreWatch } from "../shared/restores.ts";
+import { GENERATION_INTERVAL_MS } from "../shared/restores.ts";
 import type { FenceWatch, FreezeKeeper } from "../tenant-fences.ts";
 import type { PendingWriters } from "./recipient-declarations.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
@@ -14,8 +14,7 @@ export interface CreateRestoreLookoutArgs {
   readonly thaw: Pick<Thaw, "settle">;
   readonly pendingWriters: Pick<PendingWriters, "settlePending">;
   readonly copies: CommittedCopies | null;
-  readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "restart">;
+  readonly restoring: Pick<RestoreSettlement, "look">;
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
   readonly readModelDatabases: ReadModelDatabases;
@@ -34,8 +33,7 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
   thaw: { settle: settleDeferred },
   pendingWriters: { settlePending },
   copies,
-  restores,
-  restoring: { restart: restartFound },
+  restoring,
   projected,
   readModelDatabases,
   clock,
@@ -59,12 +57,8 @@ export const createRestoreLookout: CreateRestoreLookoutFunction = ({
             await settleDeferred();
             await settlePending();
             await copies?.retry();
-            const found = await restores.check(clock.now());
             // Caught up whatever it committed, so the pass that ends it settles the restore.
-            if (found !== null) {
-              await restartFound(found);
-              await projected();
-            }
+            if (await restoring.look()) await projected();
             await readModelDatabases.check();
           }
         } catch (error) {

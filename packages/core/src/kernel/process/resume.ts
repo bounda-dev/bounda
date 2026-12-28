@@ -2,7 +2,7 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
-import { metNewerCode } from "../shared/newer-code.ts";
+import { waitsUncounted } from "../shared/uncounted.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
@@ -57,10 +57,10 @@ class StepFailed extends Error {
   }
 }
 
-// What a drained step's handler threw, as the step throws it: work that met what newer code wrote
-// fails no step but waits for that code, as on delivery, so it is thrown on as it is.
+// What a drained step's handler threw, as the step throws it: work that waits for newer code, or for
+// a restored database to be reconciled, fails no step, as on delivery, so it is thrown on as it is.
 const stepError = (error: unknown): unknown =>
-  metNewerCode(error) ? error : new StepFailed(error);
+  waitsUncounted(error) ? error : new StepFailed(error);
 
 // What a drained step's handler threw; any other error, the commit's, is thrown on as it is.
 const failedStep = (error: unknown): unknown => {

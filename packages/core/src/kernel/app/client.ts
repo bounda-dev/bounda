@@ -49,6 +49,7 @@ import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { PersonalDataChangedError } from "../recipients/gate.ts";
 import { recipientsOf as listRecipientsOf } from "../recipients/listing.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
+import type { WorkByHand } from "../shared/work-vouch.ts";
 import { subscriberNamed } from "../snapshot/subscriber.ts";
 import type { AppStatus } from "../status.ts";
 import { type TracerFunction, tracedOperation } from "../telemetry.ts";
@@ -87,7 +88,7 @@ export interface CreateClientArgs {
   readonly exportsAs: (actor: string | undefined) => Exports;
   readonly tenantOperations: Omit<TenantOperations, "named">;
   readonly forgettingRecord: Pick<ForgettingRecord, "recordOwn">;
-  readonly vouch: RestoreVouch;
+  readonly restoring: WorkByHand & { readonly vouch: Pick<RestoreVouch, "before"> };
   readonly liveness: Pick<TenantLiveness, "guarded">;
   readonly lifecycle: Pick<Lifecycle, "forgottenRunner">;
   readonly recordAccess: RecordAccess;
@@ -142,7 +143,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
     retireKeys: retireTenantKeys,
   },
   forgettingRecord: { recordOwn: ownForgettingRecord },
-  vouch: { before: vouchBefore },
+  restoring,
   liveness: { guarded },
   lifecycle: { forgottenRunner },
   recordAccess,
@@ -186,7 +187,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       actor,
       recordAccess,
       errorText,
-      vouch: () => vouchBefore(),
+      vouch: () => restoring.vouch.before(),
     });
     const letters = createDeadLetters({
       tracer: appTracer,
@@ -199,7 +200,8 @@ export const createClient: CreateClientFunction = <R extends Registry>({
       errorText,
       actor,
       recordAccess,
-      vouch: () => vouchBefore(),
+      vouch: () => restoring.vouch.before(),
+      byHand: restoring,
     });
     return {
       commands: createCommandsFacade({

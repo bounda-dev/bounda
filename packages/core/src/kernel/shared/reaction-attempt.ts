@@ -3,13 +3,17 @@ import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-stor
 import type { ClaimKey } from "../../adapter/storage/inbox-ledger.ts";
 import type { ResolvedRetryConfig } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ClaimLostError, SchemaAheadError } from "../../contracts/errors.ts";
+import {
+  ClaimLostError,
+  RestoreUnreconciledError,
+  SchemaAheadError,
+} from "../../contracts/errors.ts";
 import type { DispatcherBackoff } from "../dispatch/dispatcher.ts";
 import { CommitFailed, commitAttempt, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ReactionOutcome } from "./in-order.ts";
-import { metNewerCode } from "./newer-code.ts";
 import type { PendingRetries } from "./pending-retries.ts";
 import { classifyFailure, errorIdentity, errorLabel, retryDelayMs } from "./retry.ts";
+import { metRestore, waitsUncounted } from "./uncounted.ts";
 
 export interface RunAttemptArgs {
   readonly storage: Storage;
@@ -60,6 +64,13 @@ export interface RunAttemptFunction {
 // or the keys of a category alike: the mark of a wait no attempt counts.
 const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_AHEAD" });
 
+// And of one that met a restored database, which nothing it waits out would end: the passes deliver
+// to no reaction until it is reconciled.
+const RESTORED = errorLabel({
+  errorName: RestoreUnreconciledError.name,
+  errorCode: "RESTORE_UNRECONCILED",
+});
+
 /**
  * Runs one attempt of a reaction to one event: claims the event in the inbox, runs the reaction
  * on a unit of work and commits the unit with the claim's completion, or records the failure. A
@@ -68,7 +79,8 @@ const AHEAD = errorLabel({ errorName: SchemaAheadError.name, errorCode: "SCHEMA_
  * out again meanwhile stops there. Once the reruns are spent the conflict is a retriable failure.
  * A failure of the reaction spends an attempt and holds the event for its back-off, until the
  * attempts run out or the failure is terminal, when the give-up is committed with the claim; one
- * that met what newer code wrote spends none and is never given up. A commit or a renewal
+ * that met what newer code wrote, or a restored database not reconciled yet, spends none and is
+ * never given up. A commit or a renewal
  * that fails for any other reason is thrown as it is: the claim stays pending until its lease
  * expires.
  */
@@ -96,7 +108,7 @@ export const runAttempt: RunAttemptFunction = async ({
   const now = clock.now();
   const existing = await storage.inboxLedger.get(key);
   if (existing?.status === "succeeded") return "done";
-  if (existing?.status === "failed") {
+  if (existing?.status === "failed" && existing.lastError !== RESTORED) {
     // A wait for newer code is not one a test's clock can skip past: nothing here ends it.
     const ahead = existing.lastError === AHEAD;
     const dueAt = new Date(
@@ -138,9 +150,12 @@ export const runAttempt: RunAttemptFunction = async ({
   } catch (error) {
     if (lost(error)) return "hold";
     if (error instanceof CommitFailed) throw error.cause;
-    if (metNewerCode(error)) {
+    if (waitsUncounted(error)) {
       try {
-        await storage.inboxLedger.release({ ...claim, error: AHEAD });
+        await storage.inboxLedger.release({
+          ...claim,
+          error: metRestore(error) ? RESTORED : AHEAD,
+        });
       } catch (releasing) {
         if (lost(releasing)) return "hold";
         throw releasing;

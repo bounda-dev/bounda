@@ -8,6 +8,7 @@ import {
   type LedgerRestriction,
   type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
+import { fenceError } from "../../adapter/storage/tenant-fence.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -45,6 +46,7 @@ import {
 } from "./intention.ts";
 import {
   landingLedger as formerLanding,
+  keepRestoreFound,
   type Landing,
   landedRowIn,
   landedRowOf,
@@ -62,6 +64,7 @@ import {
   FORGET_LEDGER_HELD_UNTIL,
   FORGET_LEDGER_LANDED,
   FORGET_LEDGER_LAST_RUN,
+  FORGET_LEDGER_RESTORED,
   type ForgetAgainEntry,
   forgetAgain,
   restrictedSince,
@@ -847,7 +850,7 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.checkpointStore.get("null")).toBe(0);
   });
 
-  it("keeps the store's row after a restore found, and reads past it", async () => {
+  it("reads the store from the start after a restore found, whose copy a run under way may have moved the row of, and past it again then", async () => {
     const { ledger, reads, append } = await landingLedger();
     const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing: landingAt(5) });
     await append([entry("c-1", "e-1", at(1))]);
@@ -856,7 +859,80 @@ describe("the forget ledger's reconciliation, by landing", () => {
     await reconciliation.restored(true);
     reads.length = 0;
     await reconciliation.reconcile(NOW);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
     expect(reads[0]).toEqual({ after: { landed: first?.landed, eventId: "" }, limit: 2 });
+  });
+
+  it("forgets again whom a restore brought back while a run read, though that run moved the copy's row past their entry", async () => {
+    const { ledger, append } = await landingLedger();
+    await append([entry("c-1", "e-1", at(1)), entry("c-2", "e-2", at(2))]);
+    const before = await reconcilingOn(ledger, ["c-1", "c-2"]);
+    expect(await before.reconciliation.reconcile(NOW)).toBe(2);
+    const moved = await before.storage.checkpointStore.get(FORGET_LEDGER_LANDED);
+    // The copy, which holds both again, once the run wrote into it.
+    const copy = await reconcilingOn(ledger, ["c-1", "c-2"]);
+    await copy.storage.checkpointStore.set(FORGET_LEDGER_LANDED, moved);
+    copy.reconciliation.outdated();
+    expect(await copy.reconciliation.reconcile(NOW)).toBe(2);
+    expect(copy.reconciliation.behindRestore()).toBe(false);
+    expect(await copy.storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(moved);
+  });
+
+  it("reconciles a frozen tenant that holds all the ledger tells, and reads the ledger whole again once it thaws", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    await append([entry("c-1", "e-1", at(1))]);
+    let frozen = false;
+    const taking = async <Result>(write: () => Promise<Result>): Promise<Result> => {
+      if (frozen) throw fenceError({ state: "frozen", tenant: DEFAULT_TENANT, since: at(0) });
+      return write();
+    };
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+      wrap: (storage) => ({
+        ...storage,
+        checkpointStore: {
+          ...storage.checkpointStore,
+          remove: (name) => taking(() => storage.checkpointStore.remove(name)),
+          compareAndSet: (name, expected, position) =>
+            taking(() => storage.checkpointStore.compareAndSet(name, expected, position)),
+        },
+      }),
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    frozen = true;
+    reconciliation.outdated();
+    const wholes: boolean[] = [];
+    for (const thawing of [false, true, false]) {
+      if (thawing) frozen = false;
+      reads.length = 0;
+      expect(await reconciliation.reconcile(NOW)).toBe(0);
+      expect(reconciliation.behindRestore()).toBe(false);
+      wholes.push(reads[0]?.after === undefined);
+    }
+    expect(wholes).toEqual([true, true, false]);
+  });
+
+  it("takes the restore it read of alone: one another instance keeps while it runs waits still", async () => {
+    const { ledger, append } = await landingLedger();
+    await append([entry("c-1", "e-1", at(1))]);
+    const { reconciliation, storage } = await reconcilingOn(ledger, ["c-1"]);
+    const clock = createFixedClock(new Date(NOW));
+    const waits = () => storage.checkpointStore.get(FORGET_LEDGER_RESTORED);
+    reconciliation.outdated();
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await waits()).toBe(0);
+    const first = await keepRestoreFound(storage.checkpointStore, clock);
+    reconciliation.outdated();
+    const read = ledger.readLanded.bind(ledger);
+    let second = 0;
+    ledger.readLanded = async (args) => {
+      second ||= await keepRestoreFound(storage.checkpointStore, clock);
+      return read(args);
+    };
+    await reconciliation.reconcile(NOW);
+    expect(second).toBeGreaterThan(first);
+    expect(await waits()).toBe(second);
   });
 
   it("reads an entry that lands after the cursor passed its time, however old, from where the last write it read landed", async () => {
@@ -1761,13 +1837,23 @@ describe("what the reconciliation commits again", () => {
     expect(reconciliation.past()).toBe(6);
     reconciliation.declared(1);
     expect(reconciliation.past()).toBe(0);
+    // Read again from the start, they tell it no more, though none is covered yet.
     await reconciliation.reconcile(NOW);
-    expect(reconciliation.past()).toBe(6);
-    // Kept while a restore it told is not declared yet.
+    expect(reconciliation.undone()).toBe(0);
+    entries.push({
+      ...entry("c-4", "e-4", at(3)),
+      committed: false,
+      reached: { position: 1, generation: 7 },
+    });
     await reconciliation.reconcile(NOW);
-    expect(reconciliation.undone()).toBe(2);
-    reconciliation.declared(1);
-    expect(reconciliation.past()).toBe(6);
+    expect(reconciliation.undone()).toBe(1);
+    expect(reconciliation.past()).toBe(7);
+    // Another restore handled before it was declared leaves it to be told again.
+    await reconciliation.restored(false);
+    expect(reconciliation.undone()).toBe(0);
+    await reconciliation.reconcile(NOW);
+    expect(reconciliation.undone()).toBe(1);
+    expect(reconciliation.past()).toBe(7);
     await reconciliation.restored(false);
     expect(reconciliation.past()).toBe(0);
   });
@@ -3569,6 +3655,36 @@ describe("the reconciliation's status and restores", () => {
     expect(await storage.checkpointStore.get(FORGET_LEDGER_ATTEMPTS)).toBe(0);
     expect(await storage.checkpointStore.get(FORGET_LEDGER_HELD_UNTIL)).toBe(0);
     expect(await reconciliation.sweep(NOW)).toBe(0);
+    expect(reconciliation.reconciled()).toBe(true);
+  });
+
+  it("stays behind a restore told while it ran, which it may have read from before, until the next run", async () => {
+    let during: (() => Promise<void>) | undefined;
+    const { reconciliation } = await setUp({
+      entries: [],
+      wrap: (storage) => ({
+        ...storage,
+        checkpointStore: {
+          ...storage.checkpointStore,
+          get: async (name) => {
+            const run = during;
+            during = undefined;
+            await run?.();
+            return storage.checkpointStore.get(name);
+          },
+        },
+      }),
+    });
+    expect(reconciliation.behindRestore()).toBe(false);
+    await reconciliation.restored(false);
+    expect(reconciliation.behindRestore()).toBe(true);
+    during = () => reconciliation.restored(false);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(during).toBeUndefined();
+    expect(reconciliation.behindRestore()).toBe(true);
+    expect(reconciliation.reconciled()).toBe(false);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(reconciliation.behindRestore()).toBe(false);
     expect(reconciliation.reconciled()).toBe(true);
   });
 

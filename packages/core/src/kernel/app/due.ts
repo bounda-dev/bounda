@@ -7,6 +7,7 @@ import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation
 import type { RetentionSweep } from "../personal-data/retention.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
 import type { Rekeying } from "./rekeying.ts";
+import type { RestoreSettlement } from "./restore-settlement.ts";
 
 export interface CreateDueTimesArgs extends Rekeying {
   readonly retention: RetentionSweep | undefined;
@@ -16,6 +17,7 @@ export interface CreateDueTimesArgs extends Rekeying {
   readonly worker: Pick<ScheduledCommandWorker, "leaseMs">;
   readonly letterRetention: Pick<DeadLetterRetention, "nextDueAt">;
   readonly failureRetention: Pick<SubscriberFailureRetention, "nextDueAt">;
+  readonly restoring: Pick<RestoreSettlement, "retryAt">;
   readonly clock: Clock;
 }
 
@@ -39,6 +41,7 @@ export const createDueTimes: CreateDueTimesFunction = ({
   reseal,
   reconciliation,
   backfill,
+  restoring,
   clock,
 }) => {
   const scheduledDueAt = (): Promise<Date | null> =>
@@ -46,8 +49,9 @@ export const createDueTimes: CreateDueTimesFunction = ({
   // A test app's `runUntilIdle` moves its clock to what `scheduledDueAt` says, never to a
   // retention deadline: that would forget every person the test created.
   const nextDueAt = async (): Promise<Date | null> => {
+    // Nothing scheduled runs while a restore waits for the ledger, which is what is due then.
     const due = await Promise.all([
-      scheduledDueAt(),
+      restoring.retryAt() ?? scheduledDueAt(),
       retention?.nextDueAt() ?? null,
       letterRetention.nextDueAt(),
       failureRetention.nextDueAt(),

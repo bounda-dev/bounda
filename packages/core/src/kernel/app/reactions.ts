@@ -21,6 +21,7 @@ import type { RecipientsRuntime } from "../recipients/build.ts";
 import type { Disclosures } from "../recipients/gate.ts";
 import { createRecipientSubscriber, type RecipientDelivery } from "../recipients/notices.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
+import type { WorkVouch } from "../shared/work-vouch.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
 export interface CreateReactionsArgs {
@@ -34,6 +35,7 @@ export interface CreateReactionsArgs {
   readonly declaredRecipients: readonly DeclaredRecipient[];
   readonly returns: PortReturns;
   readonly disclosures: Disclosures | undefined;
+  readonly vouch: WorkVouch;
   readonly delivery: RecipientDelivery;
   readonly intentions: ForgetIntentions;
   readonly pendingRetries: PendingRetries;
@@ -68,6 +70,7 @@ export const createReactions: CreateReactionsFunction = ({
   declaredRecipients,
   returns,
   disclosures,
+  vouch,
   delivery,
   intentions,
   pendingRetries,
@@ -94,6 +97,7 @@ export const createReactions: CreateReactionsFunction = ({
     intentions,
     recordAccess,
     disclosures,
+    vouch,
     returns,
   });
   const policies = buildPolicies({ registry, aggregates });
@@ -111,6 +115,7 @@ export const createReactions: CreateReactionsFunction = ({
     keys: storage.personalKeys,
     recordAccess,
     disclosures,
+    vouch,
     returns,
   });
   const reactive = [

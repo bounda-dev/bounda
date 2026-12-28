@@ -5,6 +5,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import {
   CategoryAheadError,
   ConfigurationError,
+  RestoreUnreconciledError,
   type TenantForgottenError,
   TenantFrozenError,
   ValidationError,
@@ -28,7 +29,6 @@ import type { KeyRotation } from "../personal-data/rotation.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "../personal-data/wrapped-keys.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
 import { LEASE_MS } from "../shared/lease.ts";
-import type { RestoreWatch } from "../shared/restores.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import {
   createTenantFreezer,
@@ -65,8 +65,7 @@ export interface CreateTenantOperationsArgs {
   readonly pendingDeclarations: PendingRecipients;
   readonly pendingWriters: Pick<PendingWriters, "writePending">;
   readonly ledger: ForgetLedger | null;
-  readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "restart" | "settle" | "declareUndone">;
+  readonly restoring: Pick<RestoreSettlement, "behind" | "look" | "settle" | "declareUndone">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly reseal: PersonalDataReseal | undefined;
   readonly rotation: KeyRotation | undefined;
@@ -116,8 +115,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   pendingDeclarations,
   pendingWriters: { writePending },
   ledger,
-  restores,
-  restoring: { restart: restartFound, settle: settleRestore, declareUndone },
+  restoring,
   reconciliation,
   reseal: keyedReseal,
   rotation: keyedRotation,
@@ -227,16 +225,18 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
   const freezeThisTenant = async (name: string): Promise<TenantFrozenResult> => {
     named("freezeTenant", name);
     // A copy restored under the app is settled while the tenant still takes what settles it.
-    const found = await restores.check(clock.now());
-    if (found !== null) {
-      await restartFound(found);
-      if (ledger !== null) await settleRestore();
+    // A look leaves alone a ledger tried a moment ago.
+    if (((await restoring.look()) || restoring.behind()) && ledger !== null) {
+      await restoring.settle();
     }
     const frozen = await freezer.freeze(async () => {
       const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
       if (forgotten > 0)
         logger.warn("committed before the freeze what the forget ledger held", { forgotten });
-      await declareUndone();
+      const again = await restoring.declareUndone();
+      // Frozen, no write forgets whom the copy brought back.
+      if (typeof again !== "number") throw again.failed;
+      if (restoring.behind()) throw new RestoreUnreconciledError();
     });
     freezeKeeper.recorded(frozen.frozenAt);
     await fences.check({ now: true });

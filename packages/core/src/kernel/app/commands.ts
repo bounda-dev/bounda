@@ -13,6 +13,7 @@ import { marksFingerprint } from "../personal-data/resealing.ts";
 import type { PortReturns } from "../ports/returns.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import type { Disclosures } from "../recipients/gate.ts";
+import type { WorkVouch } from "../shared/work-vouch.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
 export interface CreateCommandsArgs {
@@ -30,6 +31,7 @@ export interface CreateCommandsArgs {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly tracer: TracerFunction;
+  readonly vouch: WorkVouch;
 }
 
 export interface Commands {
@@ -57,6 +59,7 @@ export const createCommands: CreateCommandsFunction = ({
   clock,
   logger,
   tracer: appTracer,
+  vouch,
 }) => {
   const marks = marksFingerprint({ aggregates, processes: processDefinitions });
   const earlierAnswers = createEarlierAnswers({ storage, atRest: storage.atRest, clock });
@@ -74,6 +77,7 @@ export const createCommands: CreateCommandsFunction = ({
     returns,
     marks,
     earlierAnswers,
+    vouch,
     onRejection: (rejection) => {
       for (const observed of observers) observed.push(rejection);
     },

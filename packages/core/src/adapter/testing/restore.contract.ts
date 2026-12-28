@@ -768,6 +768,84 @@ const withMailer = (base: typeof registry): Registry =>
     },
   }) as unknown as Registry;
 
+// What the registry's own handlers were handed: every email and note a command, a policy or a process
+// read, with what runs as the policy is.
+interface Tape {
+  readonly handed: string[];
+  onWelcome: () => Promise<void>;
+}
+
+const taped = (tape: Tape): Registry => {
+  const customer = registry.aggregates.customer as unknown as {
+    readonly commands: Readonly<Record<string, { readonly module: object }>>;
+  };
+  const hand = (who: string, value: string | null | undefined): void => {
+    tape.handed.push(`${who}:${value ?? "nobody"}`);
+  };
+  return stamped({
+    ...registry,
+    aggregates: {
+      customer: {
+        ...customer,
+        commands: {
+          ...customer.commands,
+          printCustomer: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ state }: { state: CustomerState }) => {
+                hand("print", state.email);
+                return [];
+              },
+            },
+          },
+          noteCustomer: {
+            module: {
+              ...customer.commands.noteCustomer?.module,
+              handler: ({
+                command,
+                state,
+              }: {
+                command: { payload: { note: string } };
+                state: CustomerState;
+              }) => {
+                hand("note", command.payload.note);
+                hand("note", state.email);
+                return [];
+              },
+            },
+          },
+        },
+        policies: {
+          welcomeOnCustomerRegistered: {
+            module: {
+              handler: async ({ event }: { event: { payload: { email: string | null } } }) => {
+                hand("policy", event.payload.email);
+                await tape.onWelcome();
+              },
+            },
+          },
+        },
+        processes: {
+          onboarding: {
+            ...(customer as unknown as { processes: { onboarding: object } }).processes.onboarding,
+            handlers: {
+              customer: {
+                customerRegistered: {
+                  handler: ({ event }: { event: { payload: { email: string | null } } }) => {
+                    hand("process", event.payload.email);
+                    return {};
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  } as unknown as Registry);
+};
+
 const openedAs = (definition: AdapterDefinition | undefined): Adapter => {
   if (definition === undefined || !isAdapter(definition)) {
     throw new Error("The app holds no adapter there");
@@ -3761,6 +3839,154 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         });
         expect(await first.queries.getCustomer?.({ customerId: "ana" })).toBeNull();
         await expectForgottenIn(first, "ana");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // ana and bob registered, their welcome, their onboarding and a note of each still to run, the
+    // database copied then, and ana forgotten: the copy, put back under the app, brings her work back.
+    const withWorkInTheCopy = async (role: RuntimeRole = "all") => {
+      const target = await create();
+      const clock = createFixedClock(START);
+      const { definition, state } = faultyLedger(target.forgetLedger);
+      const tape: Tape = { handed: [], onWelcome: ignored };
+      const first = await start(target.storage, definition, BEFORE_ROTATION, clock, {
+        role,
+        registry: taped(tape),
+      });
+      for (const person of ["bob", "ana"]) {
+        const { email, name, note } = valuesOf(person);
+        await first.commands.registerCustomer?.({ customerId: person, email, name });
+        await expect(
+          first.commands.confirmCustomer?.(
+            { customerId: person },
+            { idempotencyKey: `c-${person}` },
+          ),
+        ).rejects.toThrow(email);
+        await first.commands.noteCustomer?.({ customerId: person, note }, { delay: "1h" });
+      }
+      await target.backUp();
+      await first.app.forget("ana");
+      const putBack = async (): Promise<void> => {
+        await target.restore(openedAs(first.app.config.storage));
+      };
+      return { first, clock, state, tape, putBack };
+    };
+    const ofAna = Object.values(valuesOf("ana"));
+    const expectNothingOfAna = (handed: unknown): void => {
+      for (const value of ofAna) expect(JSON.stringify(handed)).not.toContain(value);
+    };
+
+    it.skipIf(!hot).each<[RuntimeRole, "reject" | "replay" | "print"]>([
+      ["all", "reject"],
+      ["all", "replay"],
+      ["all", "print"],
+      ["web", "reject"],
+      ["web", "replay"],
+      ["web", "print"],
+    ])(
+      "hands no command, nor answers it with, whom a restore under it brought back (role %s, %s)",
+      async (role, command) => {
+        const { first, tape, putBack } = await withWorkInTheCopy(role);
+        await putBack();
+        // The first call that meets the copy, before any pass or read does.
+        const answer = await (command === "print"
+          ? first.commands.printCustomer?.({ customerId: "ana" })
+          : first.commands.confirmCustomer?.(
+              { customerId: "ana" },
+              command === "replay" ? { idempotencyKey: "c-ana" } : {},
+            )
+        )?.catch((error: Error) => error.message);
+        expectNothingOfAna([answer, tape.handed]);
+        expect(tape.handed).toEqual(command === "print" ? ["print:nobody"] : []);
+        if (command === "reject") expect(answer).toBe("This customer cannot be confirmed yet");
+        await expect(first.commands.confirmCustomer?.({ customerId: "bob" })).rejects.toThrow(
+          valuesOf("bob").email,
+        );
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "refuses every command that reads while the ledger cannot be reconciled with a restore under it, and answers once it is",
+      async () => {
+        const { first, state, tape, putBack } = await withWorkInTheCopy();
+        state.failing = true;
+        await putBack();
+        const refused = { code: "RESTORE_UNRECONCILED", cause: { message: "the ledger is down" } };
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          await expect(
+            first.commands.confirmCustomer?.({ customerId: "ana" }),
+          ).rejects.toMatchObject(refused);
+          await expect(
+            first.commands.confirmCustomer?.({ customerId: "ana" }, { idempotencyKey: "c-ana" }),
+          ).rejects.toMatchObject(refused);
+          await expect(first.commands.printCustomer?.({ customerId: "ana" })).rejects.toMatchObject(
+            refused,
+          );
+        }
+        expect(tape.handed).toEqual([]);
+        state.failing = false;
+        await first.commands.printCustomer?.({ customerId: "ana" });
+        await first.commands.printCustomer?.({ customerId: "bob" });
+        expect(tape.handed).toEqual(["print:nobody", `print:${valuesOf("bob").email}`]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "runs no work while the ledger cannot be reconciled with a restore under it, and everyone else's once it is, no attempt spent",
+      async () => {
+        const { first, clock, state, tape, putBack } = await withWorkInTheCopy();
+        state.failing = true;
+        await putBack();
+        clock.advance(NOTE_DELAY_MS);
+        for (let pass = 0; pass < 4; pass += 1) {
+          clock.advance(NOTE_DELAY_MS);
+          await first.app.runUntilIdle();
+        }
+        expect(tape.handed).toEqual([]);
+        // What wakes a host then is the next try of the ledger, not the work overdue.
+        const due = await first.app.nextDueAt();
+        expect(due?.getTime()).toBeGreaterThan(clock.now().getTime());
+        state.failing = false;
+        clock.advance(GENERATION_INTERVAL_MS);
+        await first.app.runUntilIdle();
+        const { email, note } = valuesOf("bob");
+        expect([...tape.handed].sort()).toEqual(
+          [
+            `note:${email}`,
+            `note:${note}`,
+            "policy:nobody",
+            `policy:${email}`,
+            "process:nobody",
+            `process:${email}`,
+          ].sort(),
+        );
+        expect(await first.app.deadLetters.list()).toEqual([]);
+        await expectForgotten(openedAs(first.app.config.storage), "ana", { values: ofAna });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "runs nothing of whom a restore in the middle of a pass brought back",
+      async () => {
+        const { first, clock, tape, putBack } = await withWorkInTheCopy();
+        // The process, which the same pass delivers to next, reads its events from the copy.
+        let restores = 0;
+        tape.onWelcome = async () => {
+          restores += 1;
+          if (restores === 1) await putBack();
+        };
+        clock.advance(NOTE_DELAY_MS);
+        await first.app.runUntilIdle();
+        clock.advance(GENERATION_INTERVAL_MS);
+        await first.app.runUntilIdle();
+        expectNothingOfAna(tape.handed);
+        expect(tape.handed).toContain(`process:${valuesOf("bob").email}`);
+        expect(tape.handed).toContain(`note:${valuesOf("bob").note}`);
+        expect(await first.app.deadLetters.list()).toEqual([]);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

@@ -7,6 +7,7 @@ import {
   ProcessingRestrictedError,
   type RejectFunction,
   type Rejection,
+  RestoreUnreconciledError,
   SchemaAheadError,
   TenantForgottenError,
   TenantFrozenError,
@@ -142,6 +143,13 @@ describe("failure", () => {
     expect(answer.init).toEqual({ status: 503 });
     const plain = failure(Object.assign(new Error("ahead"), { code: "SCHEMA_AHEAD" }));
     expect(plain.init).toEqual({ status: 503 });
+  });
+
+  it("answers a command refused while a restored database waits for the forget ledger with a 503", () => {
+    const error = new RestoreUnreconciledError();
+    const answer = failure(error);
+    expect(answer.data).toEqual({ error: error.message, issues: [] });
+    expect(answer.init).toEqual({ status: 503 });
   });
 
   it("answers the refusals a Durable Object sends back, which arrive as plain errors with their code", () => {

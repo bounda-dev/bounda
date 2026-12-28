@@ -3,6 +3,7 @@ import {
   DeadLetterNotRetriableError,
   DeadLetterSettledError,
   NotFoundError,
+  RestoreUnreconciledError,
   ValidationError,
 } from "../../contracts/errors.ts";
 import { SCHEDULED_COMMAND_FAILED_EVENT } from "../../modules/bounda-events.ts";
@@ -23,7 +24,7 @@ import {
   orderAggregateEntry,
   unrecordedAccess,
 } from "../test-support.ts";
-import { createDeadLetters, type DeadLetters } from "./dead-letters.ts";
+import { type CreateDeadLettersArgs, createDeadLetters, type DeadLetters } from "./dead-letters.ts";
 
 const calls: string[] = [];
 const keys: string[] = [];
@@ -152,7 +153,7 @@ const setUp = async () => {
     logger,
     config: { runtime: { policies: { retry: { strategy: "none" } } } },
   });
-  const deadLetters: DeadLetters = createDeadLetters({
+  const args: CreateDeadLettersArgs = {
     names: { aggregates: { byName: {}, commandLineage: new Map() } },
     tracer,
     recordAccess: unrecordedAccess,
@@ -162,8 +163,9 @@ const setUp = async () => {
     clock: harness.clock,
     logger,
     errorText: "omit",
-  });
-  return { harness, deadLetters, entries };
+  };
+  const deadLetters: DeadLetters = createDeadLetters(args);
+  return { harness, deadLetters, entries, args };
 };
 
 describe("deadLetters", () => {
@@ -220,6 +222,42 @@ describe("deadLetters", () => {
       correlationId: placed?.metadata.correlationId,
       depth: 1,
     });
+  });
+
+  it("retries and reads nothing until the forget ledger is reconciled with a restore, and says a letter is settled without the text it may have read from the copy", async () => {
+    policyMode = "domain";
+    const { harness, args } = await setUp();
+    let refused: "ready" | "read" | undefined = "ready";
+    let during = 0;
+    const deadLetters = createDeadLetters({
+      ...args,
+      vouch: async () => async () => {
+        if (refused === "read") throw new RestoreUnreconciledError();
+      },
+      byHand: {
+        ready: async () => {
+          if (refused === "ready") throw new RestoreUnreconciledError();
+        },
+        during: (pass) => {
+          during += 1;
+          return pass();
+        },
+      },
+    });
+    await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId: "o-1", total: 10 } });
+    await harness.dispatcher.runUntilIdle();
+    const [letter] = await deadLetters.list();
+    expect(letter?.errorMessage).toBe("mail server rejects it");
+    policyMode = "ok";
+    await expect(deadLetters.retry(letter?.id ?? "")).rejects.toThrow(RestoreUnreconciledError);
+    expect(calls).toHaveLength(1);
+    expect(during).toBe(0);
+    refused = "read";
+    expect(await deadLetters.retry(letter?.id ?? "")).toMatchObject({
+      status: "retried",
+      errorMessage: null,
+    });
+    expect(during).toBe(1);
   });
 
   it("marks a policy letter retried together with the retry's writes, or neither", async () => {

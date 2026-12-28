@@ -257,6 +257,85 @@ describe("a database restored while the app runs", () => {
     expect(await app.status()).toMatchObject({ restoresFound: 1, frozenTenant: { whole: true } });
   });
 
+  it("is reconciled by a freeze asked again as soon as one failed with the ledger, so the frozen tenant answers", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    let down = false;
+    const flaky = defineForgetLedger(async () => {
+      const inner = await memoryLedger.createForgetLedger({ tenant: DEFAULT_TENANT });
+      const read = <Result>(run: () => Promise<Result>): Promise<Result> =>
+        down ? Promise.reject(new Error("ledger is down")) : run();
+      return {
+        ...inner,
+        read: (args) => read(() => inner.read(args)),
+        readLanded: (args) => read(() => inner.readLanded(args)),
+      };
+    });
+    const memoryLedger = memory();
+    const { app } = await start({
+      adapter,
+      runtime: { personalData: { forgetLedger: { store: flaky } } },
+    });
+    await register(app, "c-1");
+    await app.runUntilIdle();
+    const copy = copyOf(db);
+    await app.forget("c-1");
+    await app.runUntilIdle();
+    restore(db, copy);
+    down = true;
+    await expect(app.freezeTenant("default")).rejects.toThrow();
+    down = false;
+    await app.freezeTenant("default");
+    expect(await app.status()).toMatchObject({ restoresFound: 1, frozenTenant: { whole: true } });
+    // Neither refused as unreconciled: it is only frozen.
+    await expect(register(app, "c-2")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
+    const events: StoredEvent[] = [];
+    for await (const part of await app.exportTenant("default")) {
+      if (part.kind === "event") events.push(part.event as StoredEvent);
+    }
+    expect(events.map(({ type }) => type)).toContain("PersonalDataForgotten");
+  });
+
+  it("leaves a freeze another instance made as it is, though it waits for the ledger itself", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const ledgerAdapter = memory();
+    let down = false;
+    const storeOf = (failing: boolean) =>
+      defineForgetLedger(async () => {
+        const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+        const read = <Result>(run: () => Promise<Result>): Promise<Result> =>
+          failing && down ? Promise.reject(new Error("ledger is down")) : run();
+        return {
+          ...inner,
+          read: (args) => read(() => inner.read(args)),
+          readLanded: (args) => read(() => inner.readLanded(args)),
+        };
+      });
+    const on = (failing: boolean) =>
+      start({
+        adapter,
+        runtime: { personalData: { forgetLedger: { store: storeOf(failing) } } },
+      });
+    const { app: waiting } = await on(true);
+    const { app: other } = await on(false);
+    await register(waiting, "c-1");
+    await waiting.runUntilIdle();
+    const copy = copyOf(db);
+    await waiting.forget("c-1");
+    await waiting.runUntilIdle();
+    restore(db, copy);
+    down = true;
+    await expect(waiting.freezeTenant("default")).rejects.toThrow();
+    down = false;
+    const { frozenAt } = await other.freezeTenant("default");
+    expect(await waiting.freezeTenant("default")).toMatchObject({ frozenAt });
+    // Its own restore settled against the frozen database, which holds all the ledger tells.
+    const events: StoredEvent[] = [];
+    for await (const part of await waiting.exportTenant("default")) {
+      if (part.kind === "event") events.push(part.event as StoredEvent);
+    }
+    expect(events.map(({ type }) => type)).toContain("PersonalDataForgotten");
+  });
+
   it("moves the generation after a pass that wrote no event, as a key rewrapped, and not while idle", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
     const before = await start({ adapter });
@@ -720,8 +799,8 @@ describe("a database restored while the app was stopped", () => {
     expect(restarts(again)).toEqual([]);
   });
 
-  // A copy restored while the app was stopped, found by a start whose ledger reads fail.
-  const foundByAFailedStart = async ({ keeping = true }: { readonly keeping?: boolean } = {}) => {
+  // A copy restored while the app was stopped, and a ledger whose reads a test makes fail.
+  const restoredWhileStopped = async () => {
     const paths = files();
     const store = createNodeSqliteAdapter(paths.storage);
     const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
@@ -750,39 +829,32 @@ describe("a database restored while the app was stopped", () => {
     await before.app.runUntilIdle();
     await before.app.stop();
     restore(store.db, copy);
-    down = true;
-    // The row kept for the next start, which a database that takes no write of it does not keep.
-    const refusing: Adapter = {
-      ...store.adapter,
-      createStorage: async () => {
-        const opened = await store.adapter.createStorage();
-        return {
-          ...opened,
-          checkpointStore: {
-            ...opened.checkpointStore,
-            set: (name, position) =>
-              !keeping && name === FORGET_LEDGER_RESTORED
-                ? Promise.reject(new Error("the database takes no write"))
-                : opened.checkpointStore.set(name, position),
-          },
-        };
-      },
-    };
-    const logger = recordingLogger();
-    await expect(start({ adapter: refusing, runtime, logger })).rejects.toThrow(
-      ForgetLedgerUnreconciledError,
-    );
-    down = false;
     const row = () =>
-      store.db
-        .prepare(`SELECT "position" FROM "bounda_checkpoints" WHERE "subscriber" = ?`)
-        .get(FORGET_LEDGER_RESTORED);
-    return { store, ledgerAdapter, runtime, row, logger };
+      Number(
+        store.db
+          .prepare(`SELECT "position" FROM "bounda_checkpoints" WHERE "subscriber" = ?`)
+          .get(FORGET_LEDGER_RESTORED)?.position ?? 0,
+      );
+    const takeLedger = (away: boolean): void => {
+      down = away;
+    };
+    return { store, ledgerAdapter, runtime, row, takeLedger };
+  };
+
+  // Found by a start whose ledger reads fail.
+  const foundByAFailedStart = async () => {
+    const { takeLedger, ...restored } = await restoredWhileStopped();
+    takeLedger(true);
+    await expect(
+      start({ adapter: restored.store.adapter, runtime: restored.runtime }),
+    ).rejects.toThrow(ForgetLedgerUnreconciledError);
+    takeLedger(false);
+    return restored;
   };
 
   it("is reconciled as after a restore by the start after one that found it and could not read the ledger", async () => {
     const { store, ledgerAdapter, runtime, row } = await foundByAFailedStart();
-    expect(row()).toEqual({ position: 1 });
+    expect(row()).toBeGreaterThan(0);
     // An intention the copy lost the commit of, younger than the grace a forgetting still
     // committing is given: after a restore, nothing is committing it.
     await (await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
@@ -802,7 +874,7 @@ describe("a database restored while the app was stopped", () => {
       .filter((event) => event.type === "PersonalDataForgotten")
       .map((event) => event.aggregateId);
     expect(forgotten).toEqual(["c-1"]);
-    expect(row()).toBeUndefined();
+    expect(row()).toBe(0);
     expect((await after.app.status()).restoresFound).toBe(1);
   });
 
@@ -826,14 +898,14 @@ describe("a database restored while the app was stopped", () => {
       },
     ]);
     const { app } = await start({ adapter: store.adapter, runtime });
-    expect(row()).toEqual({ position: 1 });
+    expect(row()).toBeGreaterThan(0);
     await app.unfreezeTenant(DEFAULT_TENANT);
     await app.runUntilIdle();
     const forgotten = (await app.events.read({ limit: 100 }))
       .filter((event) => event.type === "PersonalDataForgotten")
       .map((event) => event.aggregateId);
     expect(forgotten).toEqual(["c-1"]);
-    expect(row()).toBeUndefined();
+    expect(row()).toBe(0);
   });
 
   it("keeps the row while the thaw cannot read the ledger, and gives a young entry its grace at a thaw no failed start preceded", async () => {
@@ -870,7 +942,7 @@ describe("a database restored while the app was stopped", () => {
     const { app: down } = await start({ adapter: store.adapter, runtime: failing, logger });
     await down.unfreezeTenant(DEFAULT_TENANT).catch(() => undefined);
     await down.runUntilIdle().catch(() => undefined);
-    expect(row()).toEqual({ position: 1 });
+    expect(row()).toBeGreaterThan(0);
     await down.stop();
 
     // Another database, frozen at a start no failed start preceded.
@@ -929,16 +1001,88 @@ describe("a database restored while the app was stopped", () => {
     expect(logger.logged.filter(({ level }) => level === "error")).toEqual([]);
   });
 
-  it("says so when the start that found a restore could not keep it for the next, and fails with the ledger", async () => {
-    const { row, logger } = await foundByAFailedStart({ keeping: false });
-    expect(row()).toBeUndefined();
-    expect(logger.logged).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        message: "the restore the start found could not be kept for the next start",
-        fields: expect.objectContaining({ errorName: "Error" }),
-      }),
-    );
+  it("is counted by no start that could not keep that it waits, and by the first check that can", async () => {
+    const { store, runtime, row } = await restoredWhileStopped();
+    const refused = new Error("the database takes no write");
+    let refusing = true;
+    const adapter: Adapter = {
+      ...store.adapter,
+      createStorage: async () => {
+        const opened = await store.adapter.createStorage();
+        return {
+          ...opened,
+          checkpointStore: {
+            ...opened.checkpointStore,
+            compareAndSet: (name, expected, position) =>
+              refusing && name === FORGET_LEDGER_RESTORED
+                ? Promise.reject(refused)
+                : opened.checkpointStore.compareAndSet(name, expected, position),
+          },
+        };
+      },
+    };
+    const logger = recordingLogger();
+    const { app, clock } = await start({ adapter, runtime, logger });
+    expect(restarts(logger)).toEqual([]);
+    expect((await app.status()).restoresFound).toBe(0);
+    refusing = false;
+    clock.advance(GENERATION_INTERVAL_MS);
+    await app.runUntilIdle();
+    expect(restarts(logger)).toHaveLength(1);
+    expect(row()).toBe(0);
+    expect((await app.status()).restoresFound).toBe(1);
+  });
+
+  it("found while running with the ledger away has the next start read the ledger whole, wherever the database says it was read to", async () => {
+    const paths = files();
+    const store = createNodeSqliteAdapter(paths.storage);
+    const ledgerAdapter = createNodeSqliteAdapter(paths.ledger).adapter;
+    let down = false;
+    const flaky = defineForgetLedger(async () => {
+      const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      const read = <Result>(run: () => Promise<Result>): Promise<Result> =>
+        down ? Promise.reject(new Error("ledger is down")) : run();
+      return {
+        ...inner,
+        read: (args) => read(() => inner.read(args)),
+        readLanded: (args) => read(() => inner.readLanded(args)),
+      };
+    });
+    const runtime: RuntimeConfig = { personalData: { forgetLedger: { store: flaky } } };
+    const before = await start({ adapter: store.adapter, runtime });
+    await register(before.app, "c-1");
+    await before.app.runUntilIdle();
+    const copy = copyOf(store.db);
+    await before.app.forget("c-1");
+    await before.app.runUntilIdle();
+    const ledger = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+    const last = (await ledger.readLanded({ limit: 100 })).at(-1)?.landed ?? 0;
+    expect(last).toBeGreaterThan(0);
+    restore(store.db, copy);
+    // What a reconciliation that had begun before the restore keeps once it ends, after it.
+    store.db
+      .prepare(
+        `UPDATE "bounda_checkpoints" SET "position" = ? WHERE "subscriber" LIKE 'forget-ledger:landed%'`,
+      )
+      .run(last);
+    down = true;
+    before.clock.advance(GENERATION_INTERVAL_MS);
+    await before.app.runUntilIdle();
+    const kept = () =>
+      Number(
+        store.db
+          .prepare(`SELECT "position" FROM "bounda_checkpoints" WHERE "subscriber" = ?`)
+          .get(FORGET_LEDGER_RESTORED)?.position ?? 0,
+      );
+    expect(kept()).toBeGreaterThan(0);
+    await before.app.stop();
+    down = false;
+    const after = await start({ adapter: store.adapter, runtime });
+    const forgotten = (await after.app.events.read({ limit: 100 }))
+      .filter((event) => event.type === "PersonalDataForgotten")
+      .map((event) => event.aggregateId);
+    expect(forgotten).toEqual(["c-1"]);
+    expect(kept()).toBe(0);
   });
 
   it("is found from a forgetting the ledger holds and the copy does not, though the mark reads stale", async () => {
@@ -1595,5 +1739,66 @@ describe("a copy restored by hand under a frozen tenant", () => {
     expect(raised(logger)).toHaveLength(1);
     expect((await after.app.status()).frozenTenant).toMatchObject({ frozenAt });
     await expect(register(after.app, "c-2")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
+  });
+});
+
+describe("a command's check for a restore", () => {
+  it("reads the forget ledger for one that concerns someone, and never for one that touches no personal data", async () => {
+    const ledgerAdapter = memory();
+    let calls = 0;
+    const counted = defineForgetLedger(async () => {
+      const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      return new Proxy(inner, {
+        get: (target, name, receiver) => {
+          calls += 1;
+          return Reflect.get(target, name, receiver);
+        },
+      });
+    });
+    const shop = {
+      state: { initialState: {} },
+      events: {
+        shopNamed: {
+          payload: ({ z, notPersonal }: EventPayloadArgs) =>
+            z.object({ name: notPersonal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+      commands: {
+        nameShop: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ shopId: notPersonal(z.string()), name: notPersonal(z.string()) }),
+            handler: ({
+              command,
+              events,
+            }: {
+              command: { payload: { name: string } };
+              events: Record<string, (payload?: unknown) => unknown>;
+            }) => [events.shopNamed?.({ name: command.payload.name })],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+    };
+    const { app } = await start({
+      adapter: createNodeSqliteAdapter().adapter,
+      runtime: { personalData: { forgetLedger: { store: counted } } },
+      registry: stamped({
+        aggregates: { ...registry.aggregates, shop },
+        readModels: {},
+      } as unknown as Registry),
+    });
+    await app.commands.nameShop?.({ shopId: "s-1", name: "one" });
+    calls = 0;
+    await app.commands.nameShop?.({ shopId: "s-1", name: "two" }, { idempotencyKey: "two" });
+    await app.commands.nameShop?.({ shopId: "s-1", name: "two" }, { idempotencyKey: "two" });
+    expect(calls).toBe(0);
+    await register(app, "c-1");
+    calls = 0;
+    await app.commands.registerCustomer?.({ customerId: "c-1", email: "new@example.com" });
+    expect(calls).toBeGreaterThan(0);
+    await app.stop();
   });
 });
