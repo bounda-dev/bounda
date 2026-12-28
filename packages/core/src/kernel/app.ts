@@ -181,7 +181,7 @@ import {
   openDroppedTables,
   strandedDatabasesOf,
 } from "./read-model/stranded-read-models.ts";
-import { emptyUnprojected } from "./read-model/unprojected-rows.ts";
+import { emptyUnprojected, settleNewerTables } from "./read-model/unprojected-rows.ts";
 import { buildRecipients, currentAddress } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
@@ -1581,9 +1581,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseKey,
       scheduler: written.scheduler,
     });
-    const emptyNewerTables = (): Promise<void> =>
-      emptyUnprojected({ readModels: Object.values(readModels.byName), logger });
-    await thaw.unlessFrozen(emptyNewerTables);
+    await thaw.unlessFrozen(() =>
+      emptyUnprojected({ readModels: Object.values(readModels.byName), logger }),
+    );
     await thaw.unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
@@ -2015,15 +2015,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       restores,
       restoring,
       onRestored: async (found) => {
-        // Left for the next pass when it fails, as while the tenant is frozen: the restore is
-        // handled once, whatever comes of it.
-        await emptyNewerTables().catch(() => thaw.defer(emptyNewerTables));
         dispatcher.restored();
         serving.restored();
         settledScrubs.restored();
         stranded.startOver();
         readModelDatabases.restored();
         restoring.restored(found);
+        const settleTables = (): Promise<void> =>
+          settleNewerTables({
+            readModels: Object.values(readModels.byName),
+            adapterOf: readModelAdapter,
+            logger,
+          });
+        // Left for the next pass when it fails, as while the tenant is frozen: the restore is
+        // handled once, whatever comes of it.
+        await settleTables().catch(() => thaw.defer(settleTables));
         await takeIn();
       },
       reactive: following.map((subscriber) => subscriber.name),

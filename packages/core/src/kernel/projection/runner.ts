@@ -386,6 +386,15 @@ export interface ProjectionSubscriberNameFunction {
 export const projectionSubscriberName: ProjectionSubscriberNameFunction = (readModel) =>
   `projection:${readModel}`;
 
+export interface IsProjectedFunction {
+  (readModel: Pick<ReadModelRuntime, "projectionsByEvent">): boolean;
+}
+
+// The rows of a read model without projections are the app's own to write: no stream fills them
+// again.
+export const isProjected: IsProjectedFunction = ({ projectionsByEvent }) =>
+  Object.keys(projectionsByEvent).length > 0;
+
 // Where the stream stood when the read model's table in place started to fill, from a fresh shadow
 // or by the projection from the start: every redaction committed by then reads as redacted in it.
 // A table without it counts as filled from the start of the stream.
@@ -476,7 +485,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         if (filledFrom !== null) {
           const { checkpointStore, table } = transaction;
           // A table newer than the copy its database went back to stays with its rows.
-          await table.delete({});
+          if (isProjected(readModel)) await table.delete({});
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }

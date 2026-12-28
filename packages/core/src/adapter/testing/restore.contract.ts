@@ -4118,37 +4118,40 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
-    // Restored in place, unless the engine's tools drop the table: then nothing newer is left.
-    const leftNewer = async (target: RestoreTarget, { app }: Started): Promise<boolean> => {
+    // Restored in place. An engine whose restore drops the table answers no query of it until a pass
+    // opens it again.
+    const restoredUnder = async (target: RestoreTarget, { app }: Started): Promise<void> => {
       const storage = openedAs(app.config.storage);
       await target.restore(storage);
-      return (await storage.inspect()).some(({ name }) => name.endsWith("rm_contacts"));
+      const left = (await storage.inspect()).some(({ name }) => name.endsWith("rm_contacts"));
+      if (!left) await app.runUntilIdle();
     };
-    const DROPPED = "the restore drops a table the copy does not hold";
 
-    it.skipIf(!hot).for(newer)(
+    it.skipIf(!hot).each(newer)(
       "leaves in a read model newer than a copy restored under the app only what the copy's stream projects (%s, holding %j)",
-      { timeout: RESTORE_CASE_TIMEOUT_MS },
-      async ([ledger, before], context) => {
+      async (ledger, before) => {
         const { target, first } = await newerThanTheCopy(before, ledger);
-        if (!(await leftNewer(target, first))) return context.skip(DROPPED);
+        await restoredUnder(target, first);
         if (ledger === "without one") {
           // A pass before anyone says so projects the copy's stream from the start.
           await first.app.runUntilIdle();
           await first.app.restored();
-        } else {
-          await expect(contactOf(first, "ana")).rejects.toBeInstanceOf(RestoreUnreconciledError);
         }
+        // Refused, or answered from the copy: never from what the restore undid.
+        expect(await contactOf(first, "ana").catch(() => null)).toBeNull();
         await first.app.runUntilIdle();
         await expectOnlyOfTheCopy(first, before);
+        await register(first, "eve");
+        await expectOnlyOfTheCopy(first, [...before, "eve"]);
       },
+      RESTORE_CASE_TIMEOUT_MS,
     );
 
     it.skipIf(!hot)(
       "empties a read model newer than a copy restored under a frozen tenant once it thaws",
-      async (context) => {
+      async () => {
         const { target, first } = await newerThanTheCopy([], "with a ledger");
-        if (!(await leftNewer(target, first))) return context.skip(DROPPED);
+        await restoredUnder(target, first);
         // The fence alone: freezing through the app finds the restore first.
         const storage = await openedAs(first.app.config.storage).createStorage();
         await storage.fence.set({

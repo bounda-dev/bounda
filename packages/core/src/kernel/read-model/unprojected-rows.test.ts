@@ -3,15 +3,19 @@ import type { Adapter, ReadModelStorage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { silentLogger } from "../../contracts/logger.ts";
+import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
+import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { projectionSubscriberName, tableMark } from "../projection/runner.ts";
 import { emptyUnprojected } from "./unprojected-rows.ts";
 
 const name = "orders";
 const subscriber = projectionSubscriberName(name);
+
+const projectionsByEvent = { "order.OrderPlaced": [] };
 
 const withRow = async (): Promise<ReadModelStorage> => {
   const storage = await createNodeSqliteAdapter().adapter.createReadModel<Record<string, unknown>>({
@@ -33,7 +37,7 @@ describe("emptyUnprojected", () => {
   it("empties a table whose projection stands at the start, and marks it as another table", async () => {
     const storage = await withRow();
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage }], logger });
+    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
     expect(await storage.table.findMany({})).toEqual([]);
     expect(await storage.checkpointStore.get(tableMark(name))).toBeGreaterThan(0);
     expect(warnings).toEqual([{ readModel: name }]);
@@ -43,7 +47,15 @@ describe("emptyUnprojected", () => {
     const storage = await withRow();
     await storage.checkpointStore.set(subscriber, 1);
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage }], logger });
+    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
+    expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("leaves the rows of a read model without projections, which the app writes itself", async () => {
+    const storage = await withRow();
+    const { logger, warnings } = told();
+    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent: {} }], logger });
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(warnings).toEqual([]);
   });
@@ -52,7 +64,7 @@ describe("emptyUnprojected", () => {
     const storage = await withRow();
     await storage.table.delete({});
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage }], logger });
+    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
     expect(await storage.checkpointStore.list()).toEqual([]);
     expect(warnings).toEqual([]);
   });
@@ -67,7 +79,7 @@ describe("emptyUnprojected", () => {
         return storage.transact(args);
       },
     };
-    await emptyUnprojected({ readModels: [{ name, storage: raced }], logger });
+    await emptyUnprojected({ readModels: [{ name, storage: raced, projectionsByEvent }], logger });
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(await storage.checkpointStore.get(tableMark(name))).toBe(0);
     expect(warnings).toEqual([]);
@@ -87,7 +99,10 @@ describe("emptyUnprojected", () => {
         }),
     };
     const empty = (over: ReadModelStorage) =>
-      emptyUnprojected({ readModels: [{ name, storage: over }], logger: silentLogger });
+      emptyUnprojected({
+        readModels: [{ name, storage: over, projectionsByEvent }],
+        logger: silentLogger,
+      });
     await expect(empty(dying)).rejects.toThrow("killed");
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(await storage.checkpointStore.list()).toEqual([]);
@@ -97,8 +112,21 @@ describe("emptyUnprojected", () => {
 });
 
 describe("an app told its database was restored", () => {
-  const registry = {
-    aggregates: {},
+  const registry = stamped({
+    aggregates: {
+      order: {
+        state: { initialState: {} },
+        events: {
+          orderPlaced: {
+            payload: ({ z }: EventPayloadArgs) => z.object({ total: z.number() }),
+            evolve: () => ({}),
+          },
+        },
+        commands: {},
+        policies: {},
+        processes: {},
+      },
+    },
     readModels: {
       [name]: {
         view: {
@@ -106,12 +134,24 @@ describe("an app told its database was restored", () => {
             orderId: field.string().primaryKey().notPersonal(),
           }),
         },
-        projections: {},
+        projections: { order: { orderPlaced: { project: () => undefined } } },
         queries: {},
         literals: {},
       },
     },
-  } as unknown as Registry;
+  } as unknown as Registry);
+
+  it("opens again a table the restore dropped", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const app = await createApp({ registry, config: { storage: adapter } });
+    try {
+      db.exec("DROP TABLE bounda_rm_orders");
+      await app.restored();
+      expect(db.prepare("SELECT * FROM bounda_rm_orders").all()).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
 
   it("empties what it could not empty then on its next pass", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
