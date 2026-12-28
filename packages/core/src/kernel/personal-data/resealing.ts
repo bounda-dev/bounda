@@ -837,6 +837,11 @@ export interface FieldToSeal {
    * it was written.
    */
   readonly split?: { readonly names: readonly string[]; readonly written: string };
+  /**
+   * For what a stored command holds sealed: the names it holds it under, that of the field or, in an
+   * older shape, others.
+   */
+  readonly stored?: readonly string[];
 }
 
 /**

@@ -68,6 +68,7 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
+      leaving: expect.any(Set),
       sealing: [{ field: "email", person: "c-1", category: "contact", from: [], sealedIn: [] }],
       current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
     });
@@ -97,6 +98,7 @@ describe("planCommandRewrite", () => {
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
           sealedIn: ["default"],
+          stored: ["mail"],
         },
       ],
       current: { customerId: "c-1", email: "ada@example.com" },
@@ -190,6 +192,41 @@ describe("planCommandRewrite", () => {
     }
   });
 
+  it("tells the keys the values that move leave, but one a field outside the marks is made of too", () => {
+    const sealed = sealedIn("cards", ADA);
+    const planOf = (upcast: (payload: { mail: string }) => object) =>
+      planCommandRewrite({
+        of: commandOf([upcast as never]),
+        stored,
+        payload: { customerId: "c-1", mail: sealed },
+        opened: opened(
+          { customerId: "c-1", mail: "ada@example.com" },
+          { mail: { person: "c-1", category: "cards" } },
+        ),
+      });
+    expect(planOf(({ mail, ...rest }) => ({ ...rest, email: mail }))).toMatchObject({
+      leaving: new Set([sealed.$personal.key]),
+    });
+    expect(
+      planOf(({ mail, ...rest }) => ({ ...rest, email: mail, link: `mailto:${mail}` })),
+    ).toMatchObject({ leaving: new Set() });
+  });
+
+  it("leaves in the clear an unmarked field that goes by a name every object has", () => {
+    expect(
+      planCommandRewrite({
+        of: renaming,
+        stored,
+        payload: { customerId: "c-1", constructor: "Ferrari", mail: "ada@example.com" },
+        opened: opened({ customerId: "c-1", constructor: "Ferrari", mail: "ada@example.com" }),
+      }),
+    ).toMatchObject({
+      renamed: {},
+      sealing: [{ field: "email" }],
+      current: { constructor: "Ferrari", email: "ada@example.com" },
+    });
+  });
+
   it("writes in the clear, as the command's code writes it now, a value made from a sealed one in a field the schema declares unmarked", () => {
     const labelled = commandOf([
       ({ mail }: { mail: string }) => ({
@@ -221,6 +258,7 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
+      leaving: expect.any(Set),
       sealing: [
         {
           field: "email",
@@ -228,6 +266,7 @@ describe("planCommandRewrite", () => {
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
           sealedIn: ["default"],
+          stored: ["mail"],
         },
       ],
       current: { customerId: "c-1", label: "C-1@EXAMPLE.COM", email: "c-1@example.com" },
@@ -280,6 +319,7 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
+      leaving: expect.any(Set),
       sealing: [
         {
           field: "email",
@@ -287,6 +327,7 @@ describe("planCommandRewrite", () => {
           category: "contact",
           from: [ADA.$personal.key],
           sealedIn: ["default"],
+          stored: ["mail"],
         },
       ],
       current: { customerId: "c-1", email: "ada@example.com" },
@@ -313,6 +354,7 @@ describe("planCommandRewrite", () => {
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
+      leaving: expect.any(Set),
       sealing: [
         {
           field: "email",
@@ -320,6 +362,7 @@ describe("planCommandRewrite", () => {
           category: "contact",
           from: [testSealedValue("c-9", "9").$personal.key],
           sealedIn: ["default"],
+          stored: ["mail"],
         },
       ],
       current: { email: "ada@example.com", name: undefined, note: "hi" },
@@ -395,6 +438,7 @@ describe("rewriteCommand", () => {
         schemaVersion: 2,
         places,
         renamed: {},
+        leaving: new Set(),
         sealing: [
           { field: "name", person: "c-1", category: "contact", from: [] },
           {
@@ -431,6 +475,7 @@ describe("rewriteCommand", () => {
         schemaVersion: 2,
         places,
         renamed: {},
+        leaving: new Set(),
         sealing: [],
         current: { old: ADA },
       },
@@ -470,6 +515,7 @@ describe("rewriteCommand", () => {
         places,
         sealing: [],
         current: { email: mail, phone: gone },
+        leaving: new Set(),
         renamed: { email: { sealed: mail, from: "mail" }, phone: { sealed: gone, from: "tel" } },
       },
       async () => {

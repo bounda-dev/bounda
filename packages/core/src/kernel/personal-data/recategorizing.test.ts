@@ -25,14 +25,22 @@ afterEach(() => {
 });
 
 // How the reminder takes the email: as `email` or `mail`; as `email`, which an upcast renames
-// `mail`; or as `email`, beside a `note` an upcast adds.
-type Reminder = "email" | "mail" | "renamed" | "noted";
+// `mail`; as `email`, beside a `note` an upcast adds; or as `email` or, in marketing, `mail`, which
+// an upcast merges into it.
+type Reminder = "email" | "mail" | "renamed" | "noted" | "paired" | "merged";
 
 const upcastsOf: Readonly<Record<Reminder, readonly ((payload: never) => unknown)[]>> = {
   email: [],
   mail: [],
   renamed: [({ mail, ...rest }: { readonly mail: unknown }) => ({ ...rest, email: mail })],
   noted: [(payload: object) => ({ ...payload, note: "hello" })],
+  paired: [],
+  merged: [
+    ({ mail, email, ...rest }: { readonly mail?: unknown; readonly email?: unknown }) => ({
+      ...rest,
+      email: email ?? mail,
+    }),
+  ],
 };
 
 // The email is in `category`; the default one when it is `undefined`.
@@ -73,9 +81,12 @@ const registryOf = (
                 z.object({
                   customerId: notPersonal(z.string()),
                   [reminder === "mail" ? "mail" : "email"]: personal(
-                    z.email(),
+                    reminder === "paired" ? z.email().optional() : z.email(),
                     category === undefined ? undefined : { category },
                   ),
+                  ...(reminder === "paired"
+                    ? { mail: personal(z.email().optional(), { category: "marketing" }) }
+                    : {}),
                   ...(reminder === "noted" ? { note: notPersonal(z.string()) } : {}),
                 }),
               handler: ({ command }: { command: { payload: unknown } }) => {
@@ -124,6 +135,8 @@ const start = async (
   adapter: Adapter,
   category: "marketing" | "billing" | undefined,
   reminder?: Reminder,
+  // The database of the ledger it takes.
+  ledgerOf = adapter,
 ) => {
   starts += 1;
   const clock = createFixedClock(new Date(START.getTime() + starts * 3_600_000));
@@ -131,7 +144,7 @@ const start = async (
     registry: registryOf(category, reminder),
     config: {
       storage: adapter,
-      runtime: { personalData: { forgetLedger: { store: ledgerFor(adapter) } } },
+      runtime: { personalData: { forgetLedger: { store: ledgerFor(ledgerOf) } } },
     },
     ids: createSequentialIdGenerator({ prefix: `app-${starts}` }),
     clock,
@@ -266,7 +279,7 @@ describe.each(adapters)("a field moved to another category, on %s", (_name, adap
       const remind = (delay: string) =>
         before.commands.remindCustomer?.(
           { customerId: "c-1", [first]: "ada@example.com" },
-          { delay },
+          { delay: delay as "1s" },
         );
       failing = true;
       await remind("1s");
@@ -325,5 +338,82 @@ describe.each(adapters)("a field moved to another category, on %s", (_name, adap
       expect(ran).toEqual([payload, payload]);
       await after.stop();
     });
+  });
+
+  it("runs a command whose value an upcast merges into a field its new category already had, forgotten there before the deploy", async () => {
+    const adapter = adapterOf();
+    const before = await start(adapter, "billing", "paired");
+    await before.commands.remindCustomer?.(
+      { customerId: "c-1", email: "old@example.com" },
+      { delay: "1d" },
+    );
+    await before.commands.remindCustomer?.(
+      { customerId: "c-1", mail: "ada@example.com" },
+      { delay: "1d" },
+    );
+    before.clock.advance(1_000);
+    await before.forget("c-1", { categories: ["billing"] });
+    await before.stop();
+
+    const after = await start(adapter, "billing", "merged");
+    await after.runUntilIdle();
+    const [scheduled] = await (await adapter.createStorage()).scheduler.list();
+    expect(scheduled?.command.payload).toMatchObject({
+      email: { $personal: { category: "billing", before: ["marketing"] } },
+    });
+    after.clock.advance(2 * 86_400_000);
+    await after.runUntilIdle();
+    expect(ran).toEqual([{ customerId: "c-1", email: "ada@example.com" }]);
+    await after.stop();
+  });
+
+  it("leaves a command in an older shape to newer code that starts beside with its field elsewhere", async () => {
+    const adapter = adapterOf();
+    const before = await start(adapter, "marketing", "email");
+    await before.commands.remindCustomer?.(
+      { customerId: "c-1", email: "ada@example.com" },
+      { delay: "1d" },
+    );
+    await before.stop();
+
+    // Newer code starts once the walk has read the scheduled command, before it writes it.
+    let read = false;
+    let newer: Promise<Awaited<ReturnType<typeof start>>> | undefined;
+    const raced: Adapter = {
+      ...adapter,
+      createStorage: async (...args) => {
+        const storage = await adapter.createStorage(...args);
+        return {
+          ...storage,
+          scheduler: {
+            ...storage.scheduler,
+            list: async (page) => {
+              const listed = await storage.scheduler.list(page);
+              read ||= listed.length > 0;
+              return listed;
+            },
+          },
+          transact: async (work) => {
+            if (read && newer === undefined) {
+              newer = start(adapter, undefined, "noted");
+              await newer;
+            }
+            return storage.transact(work);
+          },
+        };
+      },
+    };
+    const walking = await start(raced, "billing", "noted", adapter);
+    await walking.runUntilIdle();
+    expect(newer).toBeDefined();
+    expect((await sealedEmail(adapter)).scheduled?.category).toBe("marketing");
+    await walking.stop();
+    const after = await newer;
+    after?.clock.advance(3_600_000);
+    await after?.runUntilIdle();
+    const { scheduled } = await sealedEmail(adapter);
+    expect(scheduled).toMatchObject({ before: ["marketing"] });
+    expect(scheduled?.category).toBeUndefined();
+    await after?.stop();
   });
 });

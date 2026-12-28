@@ -49,6 +49,9 @@ export interface CommandRewrite {
     Record<string, { readonly sealed: SealedValue; readonly from: string }>
   >;
   readonly places: FieldPlaces;
+  // The fingerprints of the keys the values that move leave, but for one a field outside what the
+  // marks name is made of, as one in the clear: a forgetting of its category still reaches that one.
+  readonly leaving: ReadonlySet<string>;
 }
 
 /**
@@ -77,21 +80,21 @@ const passedAlong = (
   { of, stored, payload }: PlanCommandRewriteArgs,
   opened: Readonly<Record<string, unknown>>,
   current: Readonly<Record<string, unknown>>,
-): CommandRewrite["renamed"] => {
-  if (!isRecord(payload)) return {};
+): ReadonlyMap<string, CommandRewrite["renamed"][string]> => {
+  if (!isRecord(payload)) return new Map();
   let passed: unknown;
   try {
     passed = upcastCommand({ of, stored, payload });
   } catch {
-    return {};
+    return new Map();
   }
-  if (!isRecord(passed)) return {};
-  return Object.fromEntries(
+  if (!isRecord(passed)) return new Map();
+  return new Map(
     Object.entries(passed).flatMap(([field, sealed]) => {
       if (!isSealed(sealed)) return [];
       const from = holding(payload, sealed);
       return from !== undefined && textOf(opened[from]) === textOf(current[field])
-        ? [[field, { sealed, from }]]
+        ? [[field, { sealed, from }] as const]
         : [];
     }),
   );
@@ -139,7 +142,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     if (value === undefined) continue;
     const marked = marks.fields.includes(field);
     const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
-    const along = passed[field];
+    const along = passed.get(field);
     if (along !== undefined && (!marked || categoryOf(along.sealed) === category)) {
       kept[field] = along;
       continue;
@@ -148,20 +151,27 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     if (!marked && (fed === undefined || !undeclared.includes(field))) continue;
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
-    const made =
-      along === undefined
-        ? copiedFrom(value, feeding.get(field) ?? [], read).flatMap(sealedAs)
-        : [along.sealed];
+    const from =
+      along === undefined ? copiedFrom(value, feeding.get(field) ?? [], read) : [along.from];
+    const made = from.flatMap(sealedAs);
     sealing.push({
       field,
       person,
       category,
       from: [...new Set(made.map(({ $personal }) => $personal.key))],
       sealedIn: made.flatMap(categoriesSealedIn),
+      ...(from.length === 0 ? {} : { stored: from }),
     });
   }
   const [first] = sealing;
   if (first === undefined) return null;
+  const beside = new Set(
+    Object.keys(current)
+      .filter((field) => !marks.fields.includes(field))
+      .flatMap((field) => feeding.get(field) ?? [])
+      .flatMap(sealedAs)
+      .map(({ $personal }) => $personal.key),
+  );
   const persons = [...new Set(sealing.map(({ person }) => person))];
   return {
     person: named ?? first.person,
@@ -174,6 +184,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     },
     renamed: Object.fromEntries(Object.entries(kept).filter(([field, { from }]) => field !== from)),
     places: commandPlaces(stored),
+    leaving: new Set(sealing.flatMap(({ from }) => from).filter((key) => !beside.has(key))),
   };
 };
 

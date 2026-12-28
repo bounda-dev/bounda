@@ -52,6 +52,7 @@ import {
   type HeldMoves,
   type HoldingOpen,
   heldAt,
+  movesElsewhere,
   recordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
@@ -349,15 +350,13 @@ export const personsAfter: PersonsAfterFunction = (persons, person, payload, sea
 // The same for a payload written again in its current shape, whose every sealed value is told.
 const personsRewritten = (
   persons: readonly KeyedPerson[] | undefined,
-  { sealing }: CommandRewrite,
+  { leaving }: CommandRewrite,
   { sealedFor }: RewrittenCommand,
-): readonly KeyedPerson[] => {
-  const left = new Set<string | null>(sealing.flatMap(({ from }) => from));
-  return mergedPersons(
-    (persons ?? []).filter(({ fingerprint }) => !left.has(fingerprint)),
+): readonly KeyedPerson[] =>
+  mergedPersons(
+    (persons ?? []).filter(({ fingerprint }) => fingerprint === null || !leaving.has(fingerprint)),
     sealedFor,
   );
-};
 
 // What the event held as read: the store writes it again only while it still holds it.
 const fromOf = (event: StoredEvent): ResealedFrom => ({
@@ -434,6 +433,23 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const of = aggregates.commandLineage.get(type);
     return of === undefined ? null : commandOwner(of);
   };
+
+  // Whether a move the rewrite of a stored command would make waits, or is of a field the database
+  // has elsewhere.
+  const holdsRewrite = async (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    stored: StoredCommand,
+    payload: unknown,
+    { sealing }: CommandRewrite,
+  ): Promise<boolean> =>
+    (await rewriteWaitsFor(
+      transaction,
+      categories,
+      payload,
+      sealing.map(({ category }) => category),
+    )) !== null ||
+    (categories !== null &&
+      (await movesElsewhere(transaction, commandOwnerOf(stored), payload, sealing)));
 
   // Whether the event, as stored, holds a value its marks of today move to another category whose
   // move waits, as `holding` tells it.
@@ -860,12 +876,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const unwritten = new Set<string>();
       for (const { entry, rewrite: plan } of items) {
         if (
-          (await rewriteWaitsFor(
-            transaction,
-            categories,
-            entry.command.payload,
-            plan.sealing.map(({ category }) => category),
-          )) !== null
+          await holdsRewrite(transaction, scheduledCommandOf(entry), entry.command.payload, plan)
         ) {
           const at = await heldAt(transaction);
           held = addHeld(held, { position: STORES_ONLY, at, whole: STORES_ONLY });
@@ -1082,12 +1093,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&
-      (await rewriteWaitsFor(
-        transaction,
-        categories,
-        letter.payload,
-        rewrite.sealing.map(({ category }) => category),
-      )) === null;
+      !(await holdsRewrite(transaction, letterCommandOf(letter), letter.payload, rewrite));
     const whole = payloadAsRead && rewrite !== null && !rewriting;
     if (whole) held = true;
     if (rewriting) {
