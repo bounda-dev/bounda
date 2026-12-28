@@ -20,6 +20,7 @@ import { openLibsqlCopy } from "./copy.ts";
 import { createSqliteDatabase, type LibsqlConnection } from "./database.ts";
 import { fileEncryptionOf, prepareFile } from "./encryption.ts";
 import { resolveSqliteOptions, type SqliteOptions } from "./options.ts";
+import { settleAtExit } from "./settle.ts";
 
 /**
  * The adapter `sqlite(...)` returns: what `bounda.config.ts` holds under `storage` or
@@ -35,6 +36,8 @@ export interface SqliteFunction {
 
 interface Connection extends LibsqlConnection {
   readonly client: Client;
+  // Once it is closed, the process has nothing of it to settle as it exits.
+  readonly forgetExit: () => void;
   uses: number;
 }
 
@@ -57,7 +60,7 @@ const libsqlAdapter = (
   opening: string | undefined,
   keyed: Keyed | null = null,
 ): SqliteAdapter => {
-  let encryptionKey = opening;
+  const opens: { key: string | undefined } = { key: opening };
   let handed: Client | null = keyed?.client ?? null;
   const { url, authToken, tablePrefix, medium } = resolveSqliteOptions(options);
   if (medium !== "remote") closeConnectionsOnce();
@@ -72,14 +75,15 @@ const libsqlAdapter = (
           url,
           ...(authToken === undefined ? {} : { authToken }),
           ...(medium === "file" ? { timeout: SQLITE_BUSY_TIMEOUT_MS } : {}),
-          ...(encryptionKey === undefined ? {} : { encryptionKey }),
+          ...(opens.key === undefined ? {} : { encryptionKey: opens.key }),
         });
       handed = null;
       const opened = createSqliteDatabase(client, {
         local: medium !== "remote",
         wal: medium === "file",
       });
-      connection = { ...opened, client, uses: 0 };
+      const forgetExit = medium === "file" ? settleAtExit({ client, url, opens }) : () => undefined;
+      connection = { ...opened, client, forgetExit, uses: 0 };
     }
     connection.uses += 1;
     return connection;
@@ -92,8 +96,10 @@ const libsqlAdapter = (
     releasing.uses -= 1;
     if (releasing.uses > 0) return;
     await releasing.settled();
+    await releasing.settleWal();
     if (releasing.uses > 0 || connection !== releasing) return;
     releasing.client.close();
+    releasing.forgetExit();
     connection = null;
   };
 
@@ -149,7 +155,7 @@ const libsqlAdapter = (
               }
             },
             encrypted: (key) => {
-              encryptionKey = key;
+              opens.key = key;
             },
           }),
         }),

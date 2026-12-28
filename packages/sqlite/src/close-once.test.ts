@@ -1,13 +1,16 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { SQLITE_BUSY_TIMEOUT_MS } from "@bounda-dev/core/adapter/sqlite";
+import { createClient } from "@libsql/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CONNECTION_HOLDER,
@@ -16,6 +19,7 @@ import {
   type LibsqlNativeFromFunction,
   whereCodeRuns,
 } from "./close-once.ts";
+import { sqlite } from "./index.ts";
 
 const CLOSES = 20;
 
@@ -151,6 +155,173 @@ describe("closing a libSQL file", () => {
       ended: "exited",
       printed: "closed",
     });
+  });
+});
+
+describe("a libSQL file once closed", () => {
+  // Opens the file alone, as a copy that leaves the WAL behind would be, and counts its tables.
+  const tablesInFileAlone = async (path: string): Promise<number> => {
+    const copy = `${path}.copy`;
+    await copyFile(path, copy);
+    const database = new DatabaseSync(copy);
+    try {
+      return Number(database.prepare("SELECT count(*) AS n FROM sqlite_master").get()?.n);
+    } finally {
+      database.close();
+    }
+  };
+
+  it("holds everything itself as soon as its storage closes", async () => {
+    const path = join(directory, "whole.db");
+    const storage = await sqlite({ path }).createStorage();
+    expect(await tablesInFileAlone(path)).toBe(0);
+    await storage.close();
+    expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
+    expect((await stat(`${path}-wal`)).size).toBe(0);
+  });
+
+  it("holds everything itself once a process that left its storage open exits", async () => {
+    const path = join(directory, "left-whole.db");
+    const { ended } = await run(`import { sqlite } from "./index.ts";
+      await sqlite({ path: ${JSON.stringify(path)} }).createStorage();`);
+    expect(ended).toBe("exited");
+    expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["a path", (file: string) => ({ path: file }), "left-writing.db"],
+    ["a URL", (file: string) => ({ url: `file:${file}` }), "left-writing-url.db"],
+    [
+      "a URL with an escape",
+      (file: string) => ({ url: `file:${file.replaceAll(" ", "%20")}` }),
+      "left writing.db",
+    ],
+  ])(
+    "holds what was committed once a process exits in the middle of a write, opened by %s",
+    async (_, optionsOf, name) => {
+      const path = join(directory, name);
+      const { ended } = await run(`import { sqlite } from "./index.ts";
+        const storage = await sqlite(${JSON.stringify(optionsOf(path))}).createStorage();
+        await storage.transact(async () => process.exit(0));`);
+      expect(ended).toBe("exited");
+      expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
+    },
+  );
+
+  // Remembered for the exit, but not held: each dropped would keep its files open for good.
+  it.runIf(process.platform === "linux")(
+    "lets go of the files of a storage dropped without closing it",
+    async () => {
+      const path = join(directory, "dropped.db");
+      const { printed } = await run(`import { readdirSync, readlinkSync } from "node:fs";
+        import { setTimeout } from "node:timers/promises";
+        import { sqlite } from "./index.ts";
+        const opened = () =>
+          readdirSync("/proc/self/fd").filter((descriptor) => {
+            try {
+              return readlinkSync("/proc/self/fd/" + descriptor).startsWith(${JSON.stringify(path)});
+            } catch {
+              return false;
+            }
+          }).length;
+        const drop = async () => {
+          await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
+          return opened() > 0;
+        };
+        const wasOpen = await drop();
+        for (let round = 0; round < 10; round += 1) {
+          globalThis.gc();
+          await setTimeout(5);
+        }
+        console.log(wasOpen, opened());`);
+      expect(printed.trim()).toBe("true 0");
+    },
+  );
+
+  // One collection takes the client, and only a later one closes its connection, which deletes the
+  // WAL: so what the first change to it left tells which of the two settled it.
+  it("holds everything itself as soon as a storage dropped without closing it is collected", async () => {
+    const path = join(directory, "collected.db");
+    const { ended, printed } = await run(`import { statSync } from "node:fs";
+      import { setTimeout } from "node:timers/promises";
+      import { sqlite } from "./index.ts";
+      const drop = async () => {
+        await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
+      };
+      await drop();
+      const wal = () =>
+        statSync(${JSON.stringify(`${path}-wal`)}, { throwIfNoEntry: false })?.size ?? "deleted";
+      const before = wal();
+      for (let round = 0; round < 50 && wal() === before; round += 1) {
+        globalThis.gc();
+        await setTimeout(5);
+      }
+      console.log(before > 0, wal());`);
+    expect(ended).toBe("exited");
+    expect(printed.trim()).toBe("true 0");
+  });
+
+  // Settling it under the key of the file that was there would leave it unreadable. Windows lets
+  // nobody delete a file that is open.
+  it.skipIf(process.platform === "win32")(
+    "is left alone when another took its place, under another key",
+    async () => {
+      const path = join(directory, "replaced.db");
+      const { ended } = await run(`import { copyFileSync, rmSync } from "node:fs";
+        import { createClient } from "@libsql/client";
+        import { closeConnectionsOnce } from "./close-once.ts";
+        import { settleAtExit } from "./settle.ts";
+        closeConnectionsOnce();
+        const path = ${JSON.stringify(path)};
+        const written = async (path, encryptionKey) => {
+          const client = createClient({ url: "file:" + path, encryptionKey });
+          await client.execute("PRAGMA journal_mode = WAL");
+          await client.execute("CREATE TABLE kept (a)");
+          return client;
+        };
+        const client = await written(path, "its key");
+        settleAtExit({ client, url: "file:" + path, opens: { key: "its key" } });
+        await written(path + ".backup", "another key");
+        for (const end of ["", "-wal", "-shm"]) rmSync(path + end);
+        for (const end of ["", "-wal"]) copyFileSync(path + ".backup" + end, path + end);`);
+      expect(ended).toBe("exited");
+      const restored = createClient({ url: `file:${path}`, encryptionKey: "another key" });
+      try {
+        const { rows } = await restored.execute("SELECT name FROM sqlite_master");
+        expect(rows).toHaveLength(1);
+      } finally {
+        restored.close();
+      }
+    },
+  );
+
+  it("leaves alone the WAL of a connection that is not the adapter's own", async () => {
+    await (await sqlite({ path: join(directory, "own.db") }).createStorage()).close();
+    const path = join(directory, "foreign.db");
+    const client = createClient({ url: `file:${path}` });
+    await client.execute("PRAGMA journal_mode = WAL");
+    await client.execute("CREATE TABLE theirs (a)");
+    client.close();
+    expect((await stat(`${path}-wal`)).size).toBeGreaterThan(0);
+  });
+
+  it("closes at once while another connection reads it, and loses nothing", async () => {
+    const path = join(directory, "read.db");
+    const storage = await sqlite({ path }).createStorage();
+    const reader = new DatabaseSync(path);
+    reader.exec("BEGIN");
+    const tables = () => reader.prepare("SELECT count(*) AS n FROM sqlite_master").get()?.n;
+    const before = tables();
+    const other = createClient({ url: `file:${path}` });
+    await other.execute("CREATE TABLE written_since (a)");
+    other.close();
+    const started = performance.now();
+    await storage.close();
+    expect(performance.now() - started).toBeLessThan(SQLITE_BUSY_TIMEOUT_MS / 2);
+    expect(tables()).toBe(before);
+    reader.exec("COMMIT");
+    expect(tables()).toBe(Number(before) + 1);
+    reader.close();
   });
 });
 

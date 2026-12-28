@@ -1,6 +1,11 @@
 import type { SqlExecutor } from "@bounda-dev/core/adapter/sql";
-import { type SqliteConnection, switchToWal } from "@bounda-dev/core/adapter/sqlite";
+import {
+  SQLITE_BUSY_TIMEOUT_MS,
+  type SqliteConnection,
+  switchToWal,
+} from "@bounda-dev/core/adapter/sqlite";
 import type { Client, InValue, ResultSet, Transaction } from "@libsql/client";
+import { SETTLE_WAL } from "./settle.ts";
 
 export interface CreateSqliteDatabaseOptions {
   /**
@@ -28,6 +33,10 @@ export interface LibsqlConnection extends SqliteConnection<Client> {
    * never inside a transaction.
    */
   alone<T>(task: () => Promise<T>): Promise<T>;
+  /**
+   * Moves what a file's WAL holds into the file, for when it is about to close.
+   */
+  settleWal(): Promise<void>;
 }
 
 export interface CreateSqliteDatabaseFunction {
@@ -118,6 +127,22 @@ export const createSqliteDatabase: CreateSqliteDatabaseFunction = (client, { loc
     raw,
     isBusy,
     alone: (task) => tracked(prepared(() => (local ? serially(task) : task()))),
+    // Only once something used the file: before, there is nothing of this connection's to move.
+    settleWal: async () => {
+      if (!wal || ready === undefined) return;
+      await tracked(
+        serially(async () => {
+          try {
+            for (const statement of SETTLE_WAL) await client.execute(statement);
+          } finally {
+            // The connection may be handed out again before it closes.
+            await client.execute(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+          }
+        }),
+      ).catch(() => {
+        // The WAL keeps it, and whoever opens the file next reads it from there.
+      });
+    },
     settled: async () => {
       while (running.size > 0) await Promise.allSettled([...running]);
     },
