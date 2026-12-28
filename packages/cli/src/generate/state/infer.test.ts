@@ -715,6 +715,10 @@ export type PlainCreatedState = PlainState;`);
     it.each([
       ["is empty", ""],
       [
+        "references nothing it can name",
+        JSON.stringify({ compilerOptions: BUNDLER, references: [{}, null, { path: 1 }] }),
+      ],
+      [
         "is in UTF-16",
         Buffer.from(`\uFEFF${JSON.stringify({ compilerOptions: BUNDLER })}`, "utf16le"),
       ],

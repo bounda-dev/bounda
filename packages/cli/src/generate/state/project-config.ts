@@ -70,7 +70,7 @@ const TRAILING_COMMAS = /("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g;
 const referencesOf = async (path: string): Promise<readonly string[]> => {
   const keepStrings = (_: string, text: string | undefined): string => text ?? "";
   const text = await readFile(path, "utf8");
-  let references: readonly { readonly path: string }[];
+  let references: readonly string[];
   try {
     const config = JSON.parse(
       text
@@ -78,13 +78,17 @@ const referencesOf = async (path: string): Promise<readonly string[]> => {
         .replace(COMMENTS, keepStrings)
         .replace(TRAILING_COMMAS, keepStrings),
     );
-    references = config.references ?? [];
+    // Any other entry is malformed, which is TypeScript's to report.
+    references = [config.references ?? []]
+      .flat()
+      .map((reference) => reference?.path)
+      .filter((target) => typeof target === "string");
   } catch {
     return [];
   }
   return Promise.all(
     references.map(async (reference) => {
-      const target = resolve(dirname(path), reference.path);
+      const target = resolve(dirname(path), reference);
       return (await isDirectory(target)) ? join(target, "tsconfig.json") : target;
     }),
   );
