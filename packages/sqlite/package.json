@@ -1,7 +1,17 @@
 {
   "name": "@bounda-dev/sqlite",
   "version": "0.8.0",
-  "description": "SQLite and libSQL storage adapter for Bounda",
+  "description": "SQLite and libSQL event store and read models for Bounda, the event sourcing and CQRS framework for TypeScript",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "event-store",
+    "sqlite",
+    "libsql",
+    "turso"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

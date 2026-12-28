@@ -1,7 +1,17 @@
 {
   "name": "@bounda-dev/cloudflare",
   "version": "0.8.0",
-  "description": "Cloudflare Durable Objects storage adapter for Bounda",
+  "description": "Event sourcing and CQRS on Cloudflare Durable Objects: the storage adapter of Bounda, a framework for TypeScript",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "event-store",
+    "cloudflare",
+    "cloudflare-workers",
+    "durable-objects"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

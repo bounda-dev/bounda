@@ -1,7 +1,17 @@
 {
   "name": "@bounda-dev/react-router",
   "version": "0.8.0",
-  "description": "React Router framework-mode integration for Bounda",
+  "description": "Event sourcing and CQRS backend for React Router in framework mode: the integration of Bounda, a framework for TypeScript",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "react-router",
+    "vite-plugin",
+    "backend",
+    "full-stack"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
