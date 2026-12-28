@@ -8,6 +8,11 @@ export interface Needle {
   readonly value: string;
   readonly lower: string;
   readonly word: RegExp | null;
+  /**
+   * Whether it is a JSON document held as text, looked for whole. One without a text or a number in
+   * it is not: it says nothing of anyone, and turns up anywhere.
+   */
+  readonly document: boolean;
 }
 
 export interface NeedlesOfArgs {
@@ -35,7 +40,8 @@ const leavesOf = (value: unknown, into: string[]): void => {
 
 /**
  * The texts to look for: every string and number in `values`, however deep, once each whatever
- * its case. Object keys are a schema's, not a person's, so only values count.
+ * its case. Object keys are a schema's, not a person's, so only values count. A JSON document held
+ * as text is one text: a word in it, a country or a status, is not the value.
  */
 export const needlesOf: NeedlesOfFunction = ({ values, personId }) => {
   const leaves: string[] = [];
@@ -54,6 +60,7 @@ export const needlesOf: NeedlesOfFunction = ({ values, personId }) => {
         value.length < MIN_SUBSTRING_LENGTH
           ? new RegExp(`(?<![\\p{L}\\p{N}])${literal(value)}(?![\\p{L}\\p{N}])`, "iu")
           : null,
+      document: isDocument(value),
     });
   }
   return [...byLower.values()];
@@ -70,6 +77,10 @@ export interface Leaf {
    * Key material or ciphertext: compared whole, never searched inside.
    */
   readonly opaque: boolean;
+  /**
+   * Set on a whole JSON document held as text, whose parts are leaves of their own: compared whole.
+   */
+  readonly document?: true;
 }
 
 // What a sealed value holds besides the person's id: a fingerprint, a nonce and the ciphertext.
@@ -98,6 +109,20 @@ export const parsedJson: ParsedJsonFunction = (text) => {
   }
 };
 
+// Without recursion: a person's text may nest deeper than the stack.
+const isDocument = (text: string): boolean => {
+  const pending = [parsedJson(text)];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "number") return true;
+    if (typeof value === "string" && value.trim() !== "") return true;
+    if (typeof value === "object" && value !== null) {
+      for (const item of Object.values(value)) pending.push(item);
+    }
+  }
+  return false;
+};
+
 const walk = (
   value: unknown,
   path: readonly string[],
@@ -108,8 +133,13 @@ const walk = (
   if (value === null || value === undefined || typeof value === "boolean") return;
   if (typeof value === "string") {
     const parsed = opaque ? undefined : parsedJson(value);
-    if (parsed === undefined) into.push({ path, text: value, lower: value.toLowerCase(), opaque });
-    else walk(parsed, path, opaque, into, seen);
+    const leaf = { path, text: value, lower: value.toLowerCase(), opaque };
+    if (parsed === undefined) {
+      into.push(leaf);
+      return;
+    }
+    into.push({ ...leaf, document: true });
+    walk(parsed, path, opaque, into, seen);
     return;
   }
   if (typeof value === "number" || typeof value === "bigint") {
@@ -158,8 +188,8 @@ export interface LeavesInFunction {
 }
 
 /**
- * Every text in `value`, however deep, a JSON document held as text included. An object's keys
- * are texts too, since a map may be keyed by a person's value.
+ * Every text in `value`, however deep, a JSON document held as text included, whole and by its
+ * parts. An object's keys are texts too, since a map may be keyed by a person's value.
  */
 export const leavesIn: LeavesInFunction = (value, opaque = false) => {
   const into: Leaf[] = [];
@@ -171,7 +201,8 @@ export interface MatchesFunction {
   (needle: Needle, leaf: Leaf): boolean;
 }
 
-export const matches: MatchesFunction = (needle, { text, lower, opaque }) => {
+export const matches: MatchesFunction = (needle, { text, lower, opaque, document }) => {
+  if (document) return needle.document && lower === needle.lower;
   if (opaque) return lower === needle.lower;
   if (needle.word !== null) return needle.word.test(text);
   return lower.includes(needle.lower);

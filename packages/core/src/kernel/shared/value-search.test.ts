@@ -95,16 +95,51 @@ describe("matching", () => {
       { path: [], text: "", lower: "", opaque: false },
     ]);
     expect(leavesIn("true")).toEqual([{ path: [], text: "true", lower: "true", opaque: false }]);
-    expect(leavesIn('  ["ana@example.com"]').map(({ path }) => path)).toEqual([["[0]"]]);
+    expect(leavesIn('  ["ana@example.com"]').map(({ path }) => path)).toEqual([[], ["[0]"]]);
     expect(leavesIn('{"a":1} trailing').map(({ text }) => text)).toEqual(['{"a":1} trailing']);
     expect(leavesIn("plain [text").map(({ text }) => text)).toEqual(["plain [text"]);
     expect(found("42", [true, null, undefined, () => 42])).toBe(false);
+  });
+
+  it("finds a JSON document held as text whole, whatever its case and however deep, and not by a word in it", () => {
+    const text = '{"number":"J7654321","issued":"Spain"}';
+    for (const copy of [
+      text,
+      text.toUpperCase(),
+      { copies: [text] },
+      JSON.stringify({ copies: [text] }),
+      JSON.stringify({ outer: JSON.stringify([text]) }),
+      `Passport: ${text}`,
+    ]) {
+      expect(found(text, copy)).toBe(true);
+    }
+    for (const other of ["Spain", { country: "Spain" }, '{"issued":"Spain"}', '["number"]']) {
+      expect(found(text, other)).toBe(false);
+    }
+    expect(found('["ES"]', '{"langs":["ES"]}')).toBe(false);
+    expect(found('{"floor":3}', { copies: ['{"floor":3}'] })).toBe(true);
+  });
+
+  it("tells apart two documents JSON would read alike", () => {
+    expect(found('{"card":6304000000000000001}', '{"card":6304000000000000002}')).toBe(false);
+  });
+
+  it("takes a JSON document without a text or a number in it for no copy of another", () => {
+    for (const empty of ["{}", "[]", "[null]", '{"news":false}', '{"note":" "}', '{"a":[{}]}']) {
+      expect(found(empty, { tags: empty })).toBe(false);
+    }
+  });
+
+  it("looks for a JSON document nested deeper than the stack", () => {
+    const deep = `${"[".repeat(20_000)}1${"]".repeat(20_000)}`;
+    expect(needlesOf({ values: [deep], personId: "c-1" })).toHaveLength(1);
   });
 
   it("names the path to what it found", () => {
     const self: Record<string, unknown> = { to: "ana@example.com" };
     self.self = self;
     expect(leavesIn({ payload: '{"lines":[{"note":"x"}]}' }).map(({ path }) => path)).toEqual([
+      ["payload"],
       ["payload"],
       ["payload", "lines"],
       ["payload", "lines", "[0]", "note"],

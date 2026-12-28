@@ -120,6 +120,9 @@ All the expectations match alike.
 - Whatever its case, inside any longer text: an error message, a log line, a JSON column.
 - One shorter than `MIN_SUBSTRING_LENGTH` characters only as a whole word, since `Ana` turns up
   inside `Banana`.
+- A JSON document you keep as text is one value. A copy kept as the same text is found whole, however
+  deep in another document, and a word in it, such as a country, is not taken for it. A copy that was
+  parsed, or spaced in another way, is not found.
 - Key material, blind index columns and ciphertext are compared whole and never searched inside,
   since a short value turns up in random text by chance.
 - Numbers count as their digits. Booleans and `null` do not count.

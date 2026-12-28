@@ -575,6 +575,33 @@ describe.each(adapters)("redact, %s", (_, adapterOf) => {
     expect(await scheduled()).toHaveLength(1);
   });
 
+  it("reaches every copy of a JSON document kept as text that another value holds, and leaves what shares a word with it", async () => {
+    const { app, commands, queries, registered, scheduled } = await setUp(adapterOf());
+    const passport = JSON.stringify({ number: "J7654321", issued: "Spain" });
+    const registration = await registered("ana", passport);
+    const holding = JSON.stringify({ copies: [passport] });
+    const sharing = JSON.stringify({ country: "Spain" });
+    for (const [noteId, text] of Object.entries({ holding, sharing })) {
+      await commands.addNote?.({ customerId: "ana", noteId, text });
+      await commands.remindCustomer?.({ customerId: "ana", email: text }, { delay: "1d" });
+    }
+    await app.runUntilIdle();
+    expect(await scheduled()).toHaveLength(2);
+    await app.redact("ana", { events: [{ ...registration, fields: ["email"] }] });
+    await app.runUntilIdle();
+    expect(await queries.notesOf?.({ customerId: "ana" })).toMatchObject([
+      { noteId: "holding", text: null },
+      { noteId: "sharing", text: sharing },
+    ]);
+    expect(await scheduled()).toHaveLength(1);
+    // Neither the process's state, all of it the document, nor the note's own event was redacted.
+    const error = await expectRedacted(app, "ana").catch((caught: unknown) => caught);
+    expect((error as NotRedactedError).found).toMatchObject([
+      { value: passport, store: "bounda_events", field: "payload (sealed)" },
+      { value: passport, store: "bounda_events", field: "payload (sealed).copies[0]" },
+    ]);
+  });
+
   it("redacts while the person's processing is restricted", async () => {
     const { app, exported, registered } = await setUp(adapterOf());
     const registration = await registered("ana", "ana@old.example");
