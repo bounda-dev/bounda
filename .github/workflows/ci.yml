@@ -302,6 +302,38 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter create-bounda exec vitest run --exclude src/run.e2e.test.ts
 
+  # Apps run on Bun too, so the packages an app on it uses are tested there, by Vitest running on
+  # Bun, whenever one changes. The Cloudflare tests run in workerd, whatever runs Vitest.
+  bun:
+    name: Bun
+    needs: changes
+    if: needs.changes.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The version the deployment guide says is tested, and what it says of older ones.
+      # renovate: datasource=npm depName=bun
+      BUN_VERSION: 1.5.0
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: pnpm generate
+      # Outside the repository, where npm refuses to run.
+      - run: npm install --global "bun@$BUN_VERSION"
+        working-directory: ${{ runner.temp }}
+      - run: >-
+          bun --bun node_modules/vitest/vitest.mjs run
+          --project core --project sqlite --project postgresql --project cli
+          --project react-router --project create-bounda
+
   # Mutation testing of the packages the change reaches, held to each one's break threshold: only
   # what the change can have made worse is tested (mutation.yml, where the nightly and weekly runs
   # test the rest). The merge queue skips it: the pull request ran it on the same changes, and
@@ -325,7 +357,7 @@ jobs:
   # does not reach them.
   passed:
     name: CI passed
-    needs: [check, test, test-report, docs, version, changes, windows, mutation]
+    needs: [check, test, test-report, docs, version, changes, windows, bun, mutation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

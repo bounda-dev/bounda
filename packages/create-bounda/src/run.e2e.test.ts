@@ -25,6 +25,8 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 const templateRoot = resolve(import.meta.dirname, "../template");
 const run = promisify(execFile);
 const temporary: string[] = [];
+// Where a Cloudflare project is not developed: its `generate` runs `wrangler types`.
+const ON_BUN = process.versions.bun !== undefined;
 
 const packs = new Map<string, Promise<string>>();
 const packDirectory = mkdtemp(join(tmpdir(), "create-bounda-packs-")).then((directory) => {
@@ -813,7 +815,10 @@ describe("a project created by create-bounda", () => {
     }
   }, 300_000);
 
-  it("scaffolds a Cloudflare app that generates, type-checks, tests and serves its store", async () => {
+  it("scaffolds a Cloudflare app that generates, type-checks, tests and serves its store", async ({
+    skip,
+  }) => {
+    skip(ON_BUN, "wrangler types fails on Bun");
     const project = await scaffold(
       ["edge", "--runtime", "cloudflare", "--yes", "--no-git", "--no-install"],
       { runtime: "cloudflare", framework: "none" },
@@ -969,7 +974,10 @@ describe("a project created by create-bounda", () => {
     }
   }, 300_000);
 
-  it("scaffolds a React Router app on Cloudflare that generates, type-checks, tests, builds and serves", async () => {
+  it("scaffolds a React Router app on Cloudflare that generates, type-checks, tests, builds and serves", async ({
+    skip,
+  }) => {
+    skip(ON_BUN, "wrangler types fails on Bun");
     const project = await scaffold(
       [
         "web-edge",

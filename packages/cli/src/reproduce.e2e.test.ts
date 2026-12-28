@@ -268,7 +268,10 @@ describe("bounda reproduce", () => {
     expect(ran).toMatchObject({
       "order.greetOnOrderPlaced handles OrderPlaced": {
         status: "failed",
-        message: expect.stringContaining("TypeError: Cannot read properties of undefined"),
+        message: expect.stringMatching(
+          // As Node and Bun put it.
+          /TypeError: (?:Cannot read properties of undefined|undefined is not an object)/,
+        ),
       },
       "order.spotOnOrderPlaced handles OrderPlaced": { status: "passed" },
       "order.confirmOnOrderPlaced handles OrderPlaced": {

@@ -43,7 +43,11 @@ const helpers = readdirSync(here).filter(
 
 describe("the test helpers", () => {
   it("are read from every expect-*.ts, so a new one is checked too", () => {
-    expect(helpers).toEqual(["expect-forgotten.ts", "expect-redacted.ts", "expect-restricted.ts"]);
+    expect(helpers.toSorted()).toEqual([
+      "expect-forgotten.ts",
+      "expect-redacted.ts",
+      "expect-restricted.ts",
+    ]);
   });
 
   it.each([...helpers, "index.ts", "witness.ts"])(

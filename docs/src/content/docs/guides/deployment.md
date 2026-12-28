@@ -27,6 +27,18 @@ that yourself, as a script would.
 A secret such as an API key reaches the implementation that needs it through its `create`, whose
 `env` is `process.env` with `.env` already loaded ([Ports](/guides/ports/)).
 
+## On Bun
+
+An app runs on [Bun](https://bun.sh) as it does on Node, and Node need not be installed: a project
+from `bun create bounda@latest` installs, generates, passes its tests and starts there, on SQLite or
+PostgreSQL, with or without React Router. Bounda's tests run on Bun 1.5 with every change. An earlier
+version may work, but none is tested.
+
+- **A Cloudflare project needs Node to develop.** `wrangler types`, which its `generate` script runs,
+  fails on Bun.
+- **`bun build --compile` and `--bytecode` are not tested**, and neither is `bun test`: the projects
+  use Vitest.
+
 ## Tenants
 
 Every app serves one [tenant](/personal-data/keys/#tenants), whose key lives in the [tenant key

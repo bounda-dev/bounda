@@ -465,6 +465,8 @@ describe("libSQL's native module", () => {
   // each with the source of its `index.js`; resolves the URL of the app's own code.
   const appWith = async (packages: Readonly<Record<string, string>>): Promise<string> => {
     const app = await mkdtemp(join(directory, "app-"));
+    // Even with nothing in it: without one, Bun takes the packages from its own cache.
+    await mkdir(join(app, "node_modules"));
     for (const [name, source] of Object.entries(packages)) {
       const at = join(app, "node_modules", name);
       await mkdir(at, { recursive: true });
