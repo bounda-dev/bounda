@@ -140,13 +140,9 @@ describe("withStoredMarks", () => {
       { id: "4", customerId: "bo", city: "Lima", city__key: "bo-key" },
       { id: "5", ...over },
     ]);
-    const joined = { id: "4", ...copy, city__from: 'd-1 "dan"' };
-    const { id: _, ...unnamed } = joined;
-    expect(await marked([copy, over, joined, unnamed])).toEqual([
+    expect(await marked([copy, over])).toEqual([
       { ...copy, city__key: "bo-key" },
       { ...over, ...own("bo-key") },
-      { ...joined, city__key: "bo-key" },
-      { ...unnamed, city__key: "bo-key" },
     ]);
   });
 

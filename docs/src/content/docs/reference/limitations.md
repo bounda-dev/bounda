@@ -232,9 +232,10 @@ text, so it does not follow:
   person's alone.
 - **A boolean.** A yes says nothing of whose it is.
 - **What your own SQL copies or changes**: an `UPDATE … SELECT` through `client.raw`, or a column in
-  the clear answered under another name or without the field marked `.person()`, or read while the
-  read model is [rebuilt](/guides/rebuilding/), as your SQL then reads the table in use. In a
-  projection, read it through `table`.
+  the clear that a statement answers under another name, without the field marked `.person()`, or
+  beside columns of another row, as a join or an aggregate may. Nor what your SQL reads while the read
+  model is [rebuilt](/guides/rebuilding/), as it then reads the table in use. In a projection, read it
+  through `table`.
 - **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
   from somewhere other than its `table`, wrote it from nowhere the runtime saw.
 
