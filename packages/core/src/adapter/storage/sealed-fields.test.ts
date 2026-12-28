@@ -8,7 +8,7 @@ import {
 } from "./sealed-fields.ts";
 
 describe("storedFields", () => {
-  it("stores a sealed field as a string, moves its uniqueness or index to its blind index, and puts a key field after every personal one", () => {
+  it("stores a sealed field as a string, moves its uniqueness or index to its blind index, and puts the fields of its key and of whom else it comes from after every personal one", () => {
     const stored = storedFields({
       readModel: "customers",
       fields: {
@@ -28,11 +28,15 @@ describe("storedFields", () => {
       "phone",
       "plan",
       "email__key",
+      "email__from",
       "email__index",
       "born__key",
+      "born__from",
       "born__index",
       "note__key",
+      "note__from",
       "phone__key",
+      "phone__from",
     ]);
     expect(stored.email).toMatchObject({
       type: "string",
@@ -50,6 +54,12 @@ describe("storedFields", () => {
     });
     expect(stored.born__index).toMatchObject({ isUnique: false, isIndexed: true });
     expect(stored.note__key).toMatchObject({ type: "string", isOptional: true, mark: null });
+    expect(stored.note__from).toMatchObject({
+      type: "string",
+      isOptional: true,
+      isIndexed: true,
+      mark: null,
+    });
   });
 
   it("refuses a sealed primary key, and a field a hidden field is named like", () => {
@@ -67,7 +77,7 @@ describe("storedFields", () => {
         fields: { id: f.string().primaryKey(), email__key: f.string() },
       }),
     ).toThrow(
-      'Read model "customers": field "email__key" ends with "__key" or "__index", which the runtime keeps beside personal fields; rename it',
+      'Read model "customers": field "email__key" ends with "__key", "__index" or "__from", which the runtime keeps beside personal fields; rename it',
     );
     expect(() =>
       storedFields({
@@ -96,11 +106,12 @@ describe("storedPersonalFields", () => {
           .personal({ category: "profile" as never })
           .index(),
         phone: f.string().personal({ clear: true }).unique(),
-      }).map(({ field, category, sealed, keyField, indexField }) => ({
+      }).map(({ field, category, sealed, keyField, fromField, indexField }) => ({
         field,
         category,
         sealed,
         keyField,
+        fromField,
         indexField,
       })),
     ).toEqual([
@@ -109,6 +120,7 @@ describe("storedPersonalFields", () => {
         category: "profile",
         sealed: true,
         keyField: "email__key",
+        fromField: "email__from",
         indexField: "email__index",
       },
       {
@@ -116,6 +128,7 @@ describe("storedPersonalFields", () => {
         category: "default",
         sealed: false,
         keyField: "phone__key",
+        fromField: "phone__from",
         indexField: null,
       },
     ]);
@@ -129,6 +142,7 @@ describe("isSealedField and isHiddenField", () => {
     expect(isSealedField(f.string())).toBe(false);
     expect(isHiddenField("email__key")).toBe(true);
     expect(isHiddenField("email_address__index")).toBe(true);
+    expect(isHiddenField("email__from")).toBe(true);
     expect(isHiddenField("email")).toBe(false);
     expect(isHiddenField("key")).toBe(false);
   });

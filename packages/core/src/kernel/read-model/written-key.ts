@@ -2,6 +2,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { PersonalKey } from "../personal-data/crypto.ts";
 import { openedFieldsOf } from "../personal-data/event-store.ts";
 import { sameValueText } from "../shared/value-search.ts";
+import type { HeldSource } from "./copied-from.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 
 // A personal value a projection read of a row, with the key it was under.
@@ -12,6 +13,8 @@ export interface ReadValue {
   readonly key: ReadKey;
   // What it was ever sealed in, where that is more than its field's category.
   readonly sealedIn?: readonly string[];
+  // Whom else it comes from, where a projection copied it to the row.
+  readonly from?: readonly HeldSource[];
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a

@@ -705,7 +705,7 @@ describe("applyForgetting statements", () => {
     await applyForgetting({
       layout,
       table: none.table,
-      keys: { categoryOf: () => Promise.reject(new Error("not asked")) },
+      keys: { categoryOf: async () => "default" },
       event: event({ categories: ["default"], retained: [], fingerprints: ["f-1"] }),
     });
     expect(none.wheres).toHaveLength(layout.personal.length);

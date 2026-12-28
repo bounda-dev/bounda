@@ -1,3 +1,4 @@
+import { isInForceKey } from "../../adapter/storage/restricted-persons.ts";
 import { FORGOTTEN_KEY, RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -6,6 +7,7 @@ import {
   PERSONAL_DATA_FORGOTTEN_EVENT,
   type PersonalDataForgottenPayload,
 } from "../../modules/bounda-events.ts";
+import { fromText, SEVERAL_SOURCES, sourcesIn } from "./copied-from.ts";
 import type { SealedLayout } from "./sealed-rows.ts";
 import type { SealingKeys } from "./sealing-keys.ts";
 
@@ -31,6 +33,81 @@ export interface ApplyForgettingFunction {
   (args: ApplyForgettingArgs): Promise<void>;
 }
 
+const PAGE = 100;
+
+interface ForgetCopiesArgs extends Pick<ApplyForgettingArgs, "layout" | "table"> {
+  readonly personId: string;
+  // Of each of the person's keys the forgetting names, whether it kept it.
+  readonly keptBy: ReadonlyMap<string, boolean>;
+}
+
+// The rows that hold in the field a copy of what one of those keys opened, a page at a time by
+// their primary key, whoever they name, with whether every such key was kept.
+async function* copiesOf({
+  layout: { primaryKey },
+  table,
+  personId,
+  keptBy,
+  fromField,
+}: ForgetCopiesArgs & { readonly fromField: string }): AsyncGenerator<{
+  readonly row: Row;
+  readonly kept: boolean;
+}> {
+  const alone = [...keptBy.keys()].map((fingerprint) =>
+    fromText([{ person: personId, fingerprint }]),
+  );
+  for (const from of [{ in: alone }, SEVERAL_SOURCES]) {
+    for (let after: unknown; ; ) {
+      const rows = await table.findMany({
+        where: {
+          [fromField]: from,
+          ...(after === undefined ? {} : { [primaryKey]: { gt: after } }),
+        },
+        orderBy: { field: primaryKey, direction: "asc" },
+        limit: PAGE,
+      });
+      for (const row of rows) {
+        const named = sourcesIn(row[fromField]).flatMap(({ person, fingerprint }) =>
+          person === personId ? [keptBy.get(fingerprint)] : [],
+        );
+        if (named.some((kept) => kept !== undefined)) yield { row, kept: !named.includes(false) };
+      }
+      after = rows.at(-1)?.[primaryKey];
+      if (rows.length < PAGE) break;
+    }
+  }
+}
+
+// What was copied from the person into someone else's row goes as theirs does: kept, it is marked
+// under its own row's key, which that row's person's forgetting finds it by; destroyed, it loses its
+// index, and its value where it is in the clear, with the row when the field cannot do without one.
+const forgetCopies = async (args: ForgetCopiesArgs): Promise<void> => {
+  const { layout, table } = args;
+  if (args.keptBy.size === 0) return;
+  for (const { field, sealed, keyField, fromField, indexField, definition } of layout.personal) {
+    for await (const { row, kept } of copiesOf({ ...args, fromField })) {
+      const own = { [layout.primaryKey]: row[layout.primaryKey] };
+      const keyText = row[keyField];
+      if (kept) {
+        if (isInForceKey(keyText)) {
+          await table.update(own, { [keyField]: `${RETAINED_KEY_PREFIX}${String(keyText)}` });
+        }
+        continue;
+      }
+      if (!sealed && (!definition.isOptional || definition.isPrimaryKey)) {
+        await table.delete(own);
+        continue;
+      }
+      await table.update(own, {
+        [keyField]: FORGOTTEN_KEY,
+        [fromField]: null,
+        ...(sealed ? {} : { [field]: null }),
+        ...(indexField === null ? {} : { [indexField]: null }),
+      });
+    }
+  }
+};
+
 // What a forgetting changes in a read model before its own projection of it runs: the values under
 // a key it kept are marked, so queries leave their rows out until the key's retention ends; those
 // under a key it destroyed lose their blind index, which would otherwise still tell their value
@@ -53,6 +130,15 @@ export const applyForgetting: ApplyForgettingFunction = async ({ layout, table, 
       keptIn.set(category, [...(keptIn.get(category) ?? []), fingerprint]);
     }
   }
+  const keptBy = new Map<string, boolean>();
+  for (const fingerprint of fingerprints ?? []) {
+    const category = await keys.categoryOf(personId, fingerprint);
+    // One of neither is a key given since, which the forgetting names and left in force.
+    if (category === null || kept.has(category) || forgotten.has(category)) {
+      keptBy.set(fingerprint, category !== null && kept.has(category));
+    }
+  }
+  await forgetCopies({ layout, table, personId, keptBy });
   for (const field of layout.personal) {
     if (kept.has(field.category)) {
       for (const fingerprint of keptIn.get(field.category) ?? []) {

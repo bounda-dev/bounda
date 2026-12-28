@@ -16,7 +16,9 @@ import { type AdapterName, createWorld, type World } from "./world.ts";
 const BASES: readonly Basis[] = [null, "erasure-exemption", "legal-claims"];
 
 const PERSONS: readonly Person[] = ["ana", "bo"];
-const READ_MODELS: readonly ReadModel[] = ["entries", "accounts", "histories"];
+const READ_MODELS: readonly ReadModel[] = ["entries", "accounts", "histories", "mirrors"];
+// Those whose rows are each of one person alone, which a rebuild leaves as they were.
+const REBUILT_ALIKE = READ_MODELS.filter((readModel) => readModel !== "mirrors");
 
 // Every value written is its own, `<ana.taxId.12>`, so whatever is read says whose it is, and in
 // characters no sealed value or key has.
@@ -231,7 +233,7 @@ const checkRebuilt = async (world: World, expected: Expected, say: Say): Promise
   const { stale, regained, lost, short } = expected;
   const apart = new Set([...stale, ...regained, ...lost]);
   await checkSearches(world, expected, say);
-  for (const readModel of READ_MODELS) {
+  for (const readModel of REBUILT_ALIKE) {
     const read = () => Promise.all(BASES.map((basis) => world.rows(readModel, basis)));
     const id = readModel === "entries" ? "entryId" : "customerId";
     const live = await read();

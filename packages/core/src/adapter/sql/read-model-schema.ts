@@ -1,5 +1,6 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { FieldsRecord, FieldType } from "../../modules/view.ts";
+import { FROM_FIELD_SUFFIX } from "../storage/sealed-fields.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { assertIdentifier, quoteIdentifier, toSnakeCase } from "./identifiers.ts";
 
@@ -14,6 +15,8 @@ export interface ColumnDefinition {
   readonly primaryKey: boolean;
   readonly unique: boolean;
   readonly indexed: boolean;
+  // How the index is built, when not as the engine does by default.
+  readonly indexMethod?: "hash";
 }
 
 export interface ColumnsOfArgs {
@@ -46,6 +49,8 @@ export const columnsOf: ColumnsOfFunction = ({ readModel, fields, dialect }) => 
       primaryKey: definition.isPrimaryKey,
       unique: definition.isUnique,
       indexed: definition.isIndexed,
+      // It may name many persons: PostgreSQL refuses a B-tree entry over a third of a page.
+      ...(isFromField(field) && dialect.name === "postgresql" ? { indexMethod: "hash" } : {}),
     }),
   );
   const primaryKeys = columns.filter((column) => column.primaryKey);
@@ -70,6 +75,16 @@ export const columnsOf: ColumnsOfFunction = ({ readModel, fields, dialect }) => 
 
 const indexName = (table: string, column: ColumnDefinition): string =>
   quoteIdentifier(`${table}_${column.name}_idx`);
+
+const isFromField = (field: string): boolean => field.endsWith(FROM_FIELD_SUFFIX);
+
+// Few rows hold a value copied from someone else, so the index of that field leaves out the rest.
+const createIndex = (table: string, column: ColumnDefinition): string => {
+  const quoted = quoteIdentifier(column.name);
+  const some = isFromField(column.field) ? ` WHERE ${quoted} IS NOT NULL` : "";
+  const using = column.indexMethod === undefined ? "" : ` USING ${column.indexMethod}`;
+  return `CREATE INDEX IF NOT EXISTS ${indexName(table, column)} ON ${quoteIdentifier(table)}${using} (${quoted})${some}`;
+};
 
 const typeClause = (column: ColumnDefinition): string =>
   column.collation === null ? column.sqlType : `${column.sqlType} COLLATE "${column.collation}"`;
@@ -101,10 +116,7 @@ export const createTableStatements: CreateTableStatementsFunction = ({ table, co
   `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(table)} (${columns.map(columnClause).join(", ")})`,
   ...columns
     .filter((column) => column.indexed && !column.primaryKey && !column.unique)
-    .map(
-      (column) =>
-        `CREATE INDEX IF NOT EXISTS ${indexName(table, column)} ON ${quoteIdentifier(table)} (${quoteIdentifier(column.name)})`,
-    ),
+    .map((column) => createIndex(table, column)),
 ];
 
 /**
@@ -203,7 +215,7 @@ export const evolveTableStatements: EvolveTableStatementsFunction = ({
           ]
         : []),
       ...(column.indexed && !column.unique && !column.primaryKey && current?.indexed !== true
-        ? [`CREATE INDEX IF NOT EXISTS ${indexName(table, column)} ON ${quotedTable} (${quoted})`]
+        ? [createIndex(table, column)]
         : []),
     ];
   });
@@ -278,10 +290,7 @@ export const swapTableStatements: SwapTableStatementsFunction = ({ table, column
     `ALTER TABLE ${quoteIdentifier(shadow)} RENAME TO ${quoteIdentifier(table)}`,
     `DROP TABLE IF EXISTS ${quoteIdentifier(retired)}`,
     ...indexed.map((column) => `DROP INDEX IF EXISTS ${indexName(shadow, column)}`),
-    ...indexed.map(
-      (column) =>
-        `CREATE INDEX IF NOT EXISTS ${indexName(table, column)} ON ${quoteIdentifier(table)} (${quoteIdentifier(column.name)})`,
-    ),
+    ...indexed.map((column) => createIndex(table, column)),
   ];
 };
 

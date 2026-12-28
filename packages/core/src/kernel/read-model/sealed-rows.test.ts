@@ -132,7 +132,7 @@ describe("sealedValues and openRow", () => {
       person: "ana",
       whole: false,
     });
-    expect(Object.keys(dated)).toEqual(["born", "born__key"]);
+    expect(Object.keys(dated)).toEqual(["born", "born__key", "born__from"]);
     const patched = { id: "r-1", customerId: "ana", ...dated };
     expect((await openRow({ context, stored: patched, hideRetained: false })).row).toEqual({
       id: "r-1",

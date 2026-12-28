@@ -5,7 +5,7 @@ import { type Category, type Declaration, lawsLeft } from "./registry.ts";
 
 export type Person = "ana" | "bo";
 
-export type ReadModel = "entries" | "accounts" | "histories";
+export type ReadModel = "entries" | "accounts" | "histories" | "mirrors";
 
 // What a query names to read what is kept, or restricted as well; nothing for `null`.
 export type Basis = "erasure-exemption" | "legal-claims" | null;

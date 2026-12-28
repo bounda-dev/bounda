@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
+  copiedValuesContract,
   keptProcessStateContract,
   keptValuesContract,
   restrictedSqlContract,
@@ -36,6 +37,7 @@ describe("restricted data in a Durable Object's storage", () => {
       };
     },
   });
+  copiedValuesContract({ create: async () => (await fresh()).storage });
   keptValuesContract({ create: fresh });
   keptProcessStateContract({ create: async () => (await fresh()).storage });
 });

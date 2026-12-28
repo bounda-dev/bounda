@@ -84,6 +84,13 @@ interface HistoryRow {
   readonly taxIds: readonly string[] | null;
 }
 
+interface MirrorRow {
+  readonly mirrorId: string;
+  readonly customerId: string;
+  readonly taxId: string | null;
+  readonly told: string | null;
+}
+
 interface Folding {
   readonly state: { readonly read: readonly unknown[] };
   readonly event: { readonly payload: Readonly<Record<string, unknown>> };
@@ -430,6 +437,49 @@ export const registryOf = (
         },
         queries: {
           histories: { handler: ({ table }: Querying<HistoryRow>) => table.findMany() },
+        },
+      },
+      // A row per customer with the tax id of their last invoice, and one more that is the other
+      // customer's and holds the same value: as the invoice gives it, and as read of that row at a
+      // visit.
+      mirrors: {
+        view: {
+          fields: ({ f }: FieldsArgs) => ({
+            mirrorId: f.string().primaryKey().notPersonal(),
+            customerId: f.string().index().person(),
+            taxId: column(f, "invoices"),
+            told: column(f, "contact"),
+          }),
+        },
+        projections: {
+          customer: {
+            invoiceIssued: {
+              project: async ({ event, table }: Projecting<MirrorRow>) => {
+                const { aggregateId: customerId, payload } = event;
+                const { taxId = null } = payload;
+                await table.upsert({ mirrorId: `of ${customerId}`, customerId, taxId, told: null });
+                await table.upsert({
+                  mirrorId: `beside ${customerId}`,
+                  customerId: customerId === "ana" ? "bo" : "ana",
+                  taxId,
+                  told: null,
+                });
+              },
+            },
+            customerVisited: {
+              project: async ({ event, table }: Projecting<MirrorRow>) => {
+                const read = await table.findOne({ mirrorId: `of ${event.aggregateId}` });
+                if (read === null) return;
+                await table.update(
+                  { mirrorId: `beside ${event.aggregateId}` },
+                  { taxId: read.taxId, told: read.taxId === null ? null : `Told ${read.taxId}` },
+                );
+              },
+            },
+          },
+        },
+        queries: {
+          mirrors: { handler: ({ table }: Querying<MirrorRow>) => table.findMany() },
         },
       },
     },

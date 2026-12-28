@@ -6,6 +6,7 @@ import {
   REDACTION_SCRUB_COMMAND,
   type RedactionScrubPayload,
 } from "../kernel/personal-data/redaction.ts";
+import { openedForSources } from "../kernel/read-model/source-seal.ts";
 import { leavesIn, needlesOf } from "../kernel/shared/value-search.ts";
 import type { Witness } from "../kernel/witness.ts";
 import { openAnywhere } from "./open-anywhere.ts";
@@ -173,10 +174,18 @@ const openedNow = async (
   held: ReadonlySet<string>,
 ): Promise<unknown> => {
   const { person, key: fingerprint } = sealed.$personal;
-  const key = witness.keyOf(person, fingerprint);
-  if (key === null || !held.has(JSON.stringify([person, fingerprint]))) return undefined;
+  const heldKey = (of: string, named: string) =>
+    held.has(JSON.stringify([of, named])) ? witness.keyOf(of, named) : null;
+  const key = heldKey(person, fingerprint);
+  if (key === null) return undefined;
   const value = await openAnywhere(key, sealed);
-  return isSealed(value) ? openedNow(value, witness, held) : value;
+  if (isSealed(value)) return openedNow(value, witness, held);
+  const { value: opened, sources } = await openedForSources({
+    keys: { forOpen: async (of, named) => heldKey(of, named) },
+    open: (inner, under) => openAnywhere(under, inner),
+    opened: value,
+  });
+  return sources.some((source) => source.key === null) ? undefined : opened;
 };
 
 // The rows' sealed values the keys held now still open: a value sealed under a key the person

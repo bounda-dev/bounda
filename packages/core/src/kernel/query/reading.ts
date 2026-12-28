@@ -4,6 +4,7 @@ import type { ReadClient, Table } from "../../adapter/storage/table.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
 import type { ReturnedRead } from "../ports/returns.ts";
+import { sourcesIn } from "../read-model/copied-from.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import {
   envelopeIn,
@@ -92,16 +93,20 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
   };
   const open = (stored: Row, selected = false) =>
     openRow({ context, stored, hideRetained, selected });
-  // The persons whose keys the rows need, the row's own and those its envelopes name.
+  // The persons whose keys the rows need: the row's own, those its envelopes name, and those its
+  // values were copied from.
   const fetched = (rows: readonly Row[]) =>
     keys.fetch(
       rows.flatMap((row) => [
         ...(layout.person !== null && typeof row[layout.person] === "string"
           ? [row[layout.person] as string]
           : []),
-        ...layout.personal.flatMap(({ field, sealed }) => {
+        ...layout.personal.flatMap(({ field, fromField, sealed }) => {
           const envelope = sealed ? parseEnvelope(row[field]) : null;
-          return envelope === null ? [] : [envelope.$personal.person];
+          return [
+            ...(envelope === null ? [] : [envelope.$personal.person]),
+            ...sourcesIn(row[fromField]).map(({ person }) => person),
+          ];
         }),
       ]),
     );
@@ -195,9 +200,10 @@ export const reading: ReadingFunction = ({ storage, layout, keys, indexer, view,
   };
   // The names under which `openRow` opens what a statement selected, or leaves it out.
   const opening = new Set(
-    layout.personal.flatMap(({ field, sealed, keyField, indexField }) => [
+    layout.personal.flatMap(({ field, sealed, keyField, fromField, indexField }) => [
       ...(sealed ? [field] : []),
       keyField,
+      fromField,
       ...(indexField === null ? [] : [indexField]),
     ]),
   );

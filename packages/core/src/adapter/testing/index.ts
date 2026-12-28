@@ -10,6 +10,11 @@ export type {
 } from "./checkpoint-store.contract.ts";
 export { checkpointStoreContract } from "./checkpoint-store.contract.ts";
 export type {
+  CopiedValuesContractArgs,
+  CopiedValuesContractFunction,
+} from "./copied-values.contract.ts";
+export { copiedValuesContract } from "./copied-values.contract.ts";
+export type {
   DeadLetterRetentionContractArgs,
   DeadLetterRetentionContractFunction,
 } from "./dead-letter-retention.contract.ts";
