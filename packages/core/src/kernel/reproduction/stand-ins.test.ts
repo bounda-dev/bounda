@@ -182,7 +182,9 @@ describe("createStandIns", () => {
     standIns.copied("premium", anyField);
     const listed = shapeWith({ list: ["premium", "basic"] });
     expect(standIns.clean({ plan: "premium" }, "", listed)).toEqual({ plan: "premium" });
+    expect(standIns.holdsValue({ plan: ["premium"] }, listed)).toBe(false);
     expect(standIns.clean({ plan: "premium" })).not.toEqual({ plan: "premium" });
+    expect(standIns.holdsValue({ plan: ["premium"] })).toBe(true);
   });
 
   it("tells what holds a personal value from what quotes one or a person's id", () => {

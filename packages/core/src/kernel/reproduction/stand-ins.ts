@@ -113,9 +113,9 @@ export interface StandIns {
   clean(clear: unknown, key?: string, shape?: ValueShape): unknown;
   /**
    * Whether a value no mark tells is personal is one all the same, or holds one as an item, rather
-   * than quoting it in a longer text.
+   * than quoting it in a longer text. One `clean` leaves as it is for its `shape` is not.
    */
-  holdsValue(clear: unknown): boolean;
+  holdsValue(clear: unknown, shape?: ValueShape): boolean;
 }
 
 export interface CreateStandInsFunction {
@@ -384,13 +384,15 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
     );
   };
 
-  const holdsValue = (clear: unknown): boolean => {
+  const holdsValue = (clear: unknown, shape?: ValueShape): boolean => {
     if (typeof clear === "string" || typeof clear === "number") {
       const text = String(clear);
       const isValue = values.has(text) || [...listed.values()].some((given) => given.has(text));
-      return isValue && !persons.has(text) && clean(clear) !== clear;
+      return isValue && !persons.has(text) && clean(clear, "", shape) !== clear;
     }
-    return isRecord(clear) || Array.isArray(clear) ? Object.values(clear).some(holdsValue) : false;
+    if (Array.isArray(clear)) return clear.some((item, at) => holdsValue(item, shape?.item(at)));
+    if (!isRecord(clear)) return false;
+    return Object.entries(clear).some(([name, item]) => holdsValue(item, shape?.at(name)));
   };
 
   return {

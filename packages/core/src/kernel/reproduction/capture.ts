@@ -309,7 +309,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     held === null
       ? []
       : Object.entries(unmarkedOf(held) ?? {})
-          .filter(([, value]) => standIns.holdsValue(value))
+          .filter(([field, value]) => standIns.holdsValue(value, held.shape.at(field)))
           .map(([field]) => `${of}.${field}`);
 
   const unmarkedOf = ({ fields, personal: marked }: Held): unknown =>
