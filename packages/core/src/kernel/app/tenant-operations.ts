@@ -226,10 +226,9 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
     named("freezeTenant", name);
     // A copy restored under the app is settled while the tenant still takes what settles it.
     // A look leaves alone a ledger tried a moment ago.
-    const looked = await restoring.look();
-    // Frozen already, as by another instance, it takes nothing that settles one.
-    const already = (await fencedStores.storage.fence.read()).state === "frozen";
-    if ((looked || (restoring.behind() && !already)) && ledger !== null) await restoring.settle();
+    if (((await restoring.look()) || restoring.behind()) && ledger !== null) {
+      await restoring.settle();
+    }
     const frozen = await freezer.freeze(async () => {
       const forgotten = (await reconciliation?.drain(clock.now())) ?? 0;
       if (forgotten > 0)
@@ -237,7 +236,7 @@ export const createTenantOperations: CreateTenantOperationsFunction = ({
       const again = await restoring.declareUndone();
       // Frozen, no write forgets whom the copy brought back.
       if (typeof again !== "number") throw again.failed;
-      if (!already && restoring.behind()) throw new RestoreUnreconciledError();
+      if (restoring.behind()) throw new RestoreUnreconciledError();
     });
     freezeKeeper.recorded(frozen.frozenAt);
     await fences.check({ now: true });

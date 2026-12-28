@@ -58,9 +58,10 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   // A restore whose reconciliation failed is taken as found once it is kept for the next start, which
   // learns of it from `FORGET_LEDGER_RESTORED` alone and reconciles it again without counting it
   // twice. Not kept, it is left for that start to find.
-  const settleKept = async (): Promise<void> => {
+  const settleKept = async (): Promise<boolean> => {
     const kept = await written.checkpointStore.get(FORGET_LEDGER_RESTORED).catch(() => 0);
     if (kept > 0) await restores.settled();
+    return kept > 0;
   };
   // A frozen tenant compares its database with the ledger once it thaws, as a start does.
   if (frozenAtStart) {
@@ -71,8 +72,9 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
       const result = await reconciliation?.reconcile(clock.now());
-      if (typeof result === "object") await settleKept();
-      else await restores.settled();
+      if (typeof result !== "object") await restores.settled();
+      // Run again before the next pass.
+      else if (!(await settleKept())) throw result.failed;
       // A step of its own, right after this one, so a declaration that fails is made again
       // alone.
       thaw.deferNext(async () => {

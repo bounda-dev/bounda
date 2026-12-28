@@ -328,6 +328,12 @@ describe("a database restored while the app runs", () => {
     down = false;
     const { frozenAt } = await other.freezeTenant("default");
     expect(await waiting.freezeTenant("default")).toMatchObject({ frozenAt });
+    // Its own restore settled against the frozen database, which holds all the ledger tells.
+    const events: StoredEvent[] = [];
+    for await (const part of await waiting.exportTenant("default")) {
+      if (part.kind === "event") events.push(part.event as StoredEvent);
+    }
+    expect(events.map(({ type }) => type)).toContain("PersonalDataForgotten");
   });
 
   it("moves the generation after a pass that wrote no event, as a key rewrapped, and not while idle", async () => {

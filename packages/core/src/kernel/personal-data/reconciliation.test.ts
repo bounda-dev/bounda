@@ -8,6 +8,7 @@ import {
   type LedgerRestriction,
   type ReadLandedForgetLedgerArgs,
 } from "../../adapter/storage/forget-ledger.ts";
+import { fenceError } from "../../adapter/storage/tenant-fence.ts";
 import { pendingEvent, testPersonalKey } from "../../adapter/testing/fixtures.ts";
 import { DEFAULT_FORGET_LEDGER_RECONCILE_EVERY_MS } from "../../config/defaults.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
@@ -877,6 +878,39 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await copy.reconciliation.reconcile(NOW)).toBe(2);
     expect(copy.reconciliation.behindRestore()).toBe(false);
     expect(await copy.storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(moved);
+  });
+
+  it("reconciles a frozen tenant that holds all the ledger tells, and reads the ledger whole again once it thaws", async () => {
+    const { ledger, reads, append } = await landingLedger();
+    await append([entry("c-1", "e-1", at(1))]);
+    let frozen = false;
+    const taking = async <Result>(write: () => Promise<Result>): Promise<Result> => {
+      if (frozen) throw fenceError({ state: "frozen", tenant: DEFAULT_TENANT, since: at(0) });
+      return write();
+    };
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+      wrap: (storage) => ({
+        ...storage,
+        checkpointStore: {
+          ...storage.checkpointStore,
+          remove: (name) => taking(() => storage.checkpointStore.remove(name)),
+          compareAndSet: (name, expected, position) =>
+            taking(() => storage.checkpointStore.compareAndSet(name, expected, position)),
+        },
+      }),
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    frozen = true;
+    reconciliation.outdated();
+    const wholes: boolean[] = [];
+    for (const thawing of [false, true, false]) {
+      if (thawing) frozen = false;
+      reads.length = 0;
+      expect(await reconciliation.reconcile(NOW)).toBe(0);
+      expect(reconciliation.behindRestore()).toBe(false);
+      wholes.push(reads[0]?.after === undefined);
+    }
+    expect(wholes).toEqual([true, true, false]);
   });
 
   it("takes the restore it read of alone: one another instance keeps while it runs waits still", async () => {
