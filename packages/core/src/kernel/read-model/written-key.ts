@@ -113,7 +113,7 @@ const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
-  return [...own, ...theirs.filter(isKeptAsOne)];
+  return [...own, ...theirs].filter(isKeptAsOne);
 };
 
 export interface WrittenKeyArgs {
@@ -154,7 +154,9 @@ export const writtenKey: WrittenKeyFunction = async ({
   // What the last of them wrote, of several.
   const asEvent = () => keys.forWrite(person, category, handlings.at(-1)?.event ?? event, value);
   if (person === null) return asEvent();
-  const reads = handlings.flatMap((one) => one.reads.flatMap((read) => readsOf(read, person)));
+  // Of each value read, every key of the person's it was under.
+  const values = handlings.flatMap((one) => one.reads.map((read) => readsOf(read, person)));
+  const reads = values.flat();
   // Whether a kept value read in the category gives it too. Kept as the person's keys say it, for a
   // value in the clear: see below. Each key is asked for once, as a projection may read many rows.
   const here = reads.filter((read) => read.category === category);
@@ -199,11 +201,15 @@ export const writtenKey: WrittenKeyFunction = async ({
         );
   }
   if (kept.length === 0) return asEvent();
-  const [elsewhere] = equal;
-  if (elsewhere !== undefined) {
-    return equal.some(({ key }) => !key.retained)
+  // One value under keys of several categories takes them all to read, so it is kept once one is.
+  const elsewhere = values
+    .filter(([read]) => read !== undefined && sameValueText(read.value) === text)
+    .map((under) => under.find(({ key }) => key.retained));
+  const [copied] = elsewhere;
+  if (elsewhere.length > 0) {
+    return copied === undefined || elsewhere.includes(undefined)
       ? asEvent()
-      : keys.forCopy(person, category, elsewhere);
+      : keys.forCopy(person, category, copied);
   }
   const derived = kept.filter((read) => read.category === category);
   return derived.length === 0 ? asEvent() : keys.inPlaceOf(person, derived);
