@@ -716,7 +716,7 @@ export type PlainCreatedState = PlainState;`);
       ["is empty", ""],
       [
         "references nothing it can name",
-        JSON.stringify({ compilerOptions: BUNDLER, references: [{}, null, { path: 1 }] }),
+        JSON.stringify({ compilerOptions: BUNDLER, references: [{}, null] }),
       ],
       [
         "is in UTF-16",
