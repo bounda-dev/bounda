@@ -624,7 +624,6 @@ export type PlainCreatedState = PlainState;`);
         { extends: undefined, compilerOptions: { ...BUNDLER, ...options } },
       );
       expect((await generate({ root })).warnings).toEqual([]);
-      expect(await listFiles(root)).not.toContain("tsconfig.bounda-infer.json");
       const types = await readFile(join(root, ".bounda/types.ts"), "utf8");
       return /BoxCreatedState = \{\n([^}]*)\}/.exec(types)?.[1];
     };
@@ -647,13 +646,43 @@ export type PlainCreatedState = PlainState;`);
       );
     });
 
-    it("keeps what paths already says of every import, before baseUrl", async () => {
+    it("looks nowhere else for an import that paths already places", async () => {
       expect(
-        await inferred(installed("5.9.3"), {
-          baseUrl: "src",
-          paths: { "@/*": ["shop/*"], "*": ["elsewhere/*"] },
+        await inferred(installed("5.9.3"), { baseUrl: "src", paths: { "*": ["elsewhere/*"] } }),
+      ).toContain("readonly price?: any;");
+    });
+
+    it("keeps the comments, the includes and the references of a tsconfig.json", async () => {
+      const root = await syntheticProject({
+        ...installed("5.9.3"),
+        "lib/tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            ...BUNDLER,
+            noEmit: false,
+            composite: true,
+            rootDir: ".",
+            outDir: "dist",
+          },
+          include: ["index.ts"],
         }),
-      ).toContain(`readonly price: ${MONEY};`);
+        "lib/index.ts": "export const cents: number = 1;\n",
+        "app/domain/box/box-made.ts":
+          'import { cents } from "../../../lib/dist/index.js";\nexport const begin = () => ({ cents });\n',
+      });
+      await writeFile(
+        join(root, "tsconfig.json"),
+        `\uFEFF{
+          // The app "alone", /* its files */
+          "compilerOptions": ${JSON.stringify(BUNDLER)}, /* and
+          its library */
+          "include": ["app/**/*.ts", ".bounda/**/*",],
+          "references": [{ "path": "./lib" }], // built apart
+        }`,
+      );
+      expect((await generate({ root })).warnings).toEqual([]);
+      expect(await readFile(join(root, ".bounda/types.ts"), "utf8")).toContain(
+        "readonly cents: number;",
+      );
     });
 
     it("includes only the @types that types names", async () => {
