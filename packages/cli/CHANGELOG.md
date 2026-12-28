@@ -1,5 +1,52 @@
 # @bounda-dev/cli
 
+## 0.9.0
+
+### Minor Changes
+
+- 3cc4337: **A restored backup no longer brings back what was destroyed before you made its category last longer.** Someone asks to be forgotten and the database destroys their address, or its 30 days pass. If a later deploy kept that category for longer, or declared that the law keeps it through a forgetting, and you restored a backup from before, the copy judged the past by the new rule: it kept the address and gave it in `exportPersonalData`. The same happened after you raised or removed the app's own `retention`. Now the copy ends as the database did, and what a forgetting kept by law stays kept.
+  
+  - The forget ledger's entry of a forgetting says what it did in a new field, `outcome`: the names of the categories it forgot, and of those it left something kept of. `bounda migrate` adds its column. **A ledger of your own has to take the field from the entry that turns an intention committed, and keep it**, as [the entries of the ledger](https://docs.bounda.dev/personal-data/ledger-entries/) says.
+  - The database and the ledger also keep the rules each category had before, and since when. An adapter that stores the accepted declaration whole needs no change: `AcceptedCategory` has a new optional `before`.
+  
+  What was forgotten before this version has no `outcome`: a copy judges it as before, and in doubt keeps the data.
+
+### Patch Changes
+
+- e0988da: **The `bounda` command runs on Bun without Node installed.** `bounda` did not start there, so neither did `bun install` in a new project, which runs `bounda generate`. It now does, and infers the state of your aggregates as it does on Node.
+- 1aac004: Every package says on npm what it is: a description that names event sourcing and CQRS, and keywords to find it by.
+- 04d4fe8: **`bounda reproduce <id>` writes a test that fails as a dead letter did.** Point it at the store that holds the letter: it captures the history the handler read, with every value marked `personal` replaced, and writes a Vitest test beside it, ready to run. What you did not mark stays in that history as it is stored, except the copies of those values it can tell, so read it before you commit it. It says whether the failure repeats, and when it depends on what a port answered, it leaves a place in the test to write it.
+  
+  A test app given a `reproduction` has a double of every port you leave out of `ports`, the one the failure was captured with. So the test repeats what the command saw, and reaches no provider.
+  
+  [Reproducing a failure in a test](https://docs.bounda.dev/guides/reproducing-a-failure/) has the details.
+- 68b2f96: **A failure inside a Durable Object becomes a test too.** `captureReproduction(stub, letterId)` has the object capture a dead letter, with every value marked `personal` replaced. What you did not mark stays as it is stored, except the copies of those values it can tell. Read what it answers before you commit it. Save it, and `bounda reproduce --from <file>` writes the test that fails the same, with the Worker's `env` in it.
+  
+  [Reproducing a failure in a test](https://docs.bounda.dev/guides/reproducing-a-failure/#on-cloudflare) has the route to copy.
+- Updated dependencies [08d3b21]
+- Updated dependencies [ffe0143]
+- Updated dependencies [5da9ee3]
+- Updated dependencies [a125891]
+- Updated dependencies [be74f0b]
+- Updated dependencies [3cc4337]
+- Updated dependencies [cbe12ae]
+- Updated dependencies [22e5db7]
+- Updated dependencies [aafa63c]
+- Updated dependencies [1b4ea60]
+- Updated dependencies [f71e76e]
+- Updated dependencies [965a1ea]
+- Updated dependencies [026f637]
+- Updated dependencies [1aac004]
+- Updated dependencies [7adf0e3]
+- Updated dependencies [4f886ae]
+- Updated dependencies [cd5bb1c]
+- Updated dependencies [7661c35]
+- Updated dependencies [7538696]
+- Updated dependencies [04d4fe8]
+- Updated dependencies [3d1a20d]
+- Updated dependencies [8e419e5]
+  - @bounda-dev/core@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
