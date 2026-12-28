@@ -847,6 +847,11 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       return null;
     };
 
+  const tell = (declared: Declared): Declared => {
+    onFound?.(declared);
+    return declared;
+  };
+
   const declare = async ({
     reconciled = false,
     again = false,
@@ -857,15 +862,18 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       const declared = await checkpoints.get(RESTORE_DECLARING);
       const pending = declared > 0 && declared >= stored.restores;
       if (pending && (await current(stored))) {
-        return finish(stored, declared, await raiseFirst(stored, past));
+        // Counted by this instance and not settled: told already.
+        const told = handling && declared === stored.restores && declared === seen?.restores;
+        const finished = await finish(stored, declared, await raiseFirst(stored, past));
+        return told ? finished : tell(finished);
       }
-      // The restore this instance counted and has not settled: the one declared.
+      // The restore this instance counted and has not settled: the one declared, told already.
       if (handling) return { first: true, counted: true };
       if (reconciled) {
         // Another instance counted a restore since this one read: the one the entries tell.
         if (seen !== null && countedSince(stored, seen)) {
           seen = stored;
-          return { first: false, counted: true };
+          return tell({ first: false, counted: true });
         }
       } else if (!again && (await standsWhereHandled(stored))) {
         return { first: true, counted: false };
@@ -882,7 +890,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         await checkpoints.get(RESTORE_DECLARING_AT),
         clock.now().getTime(),
       );
-      return finish(stored, target, generation);
+      return tell(await finish(stored, target, generation));
     }
   };
 
@@ -977,11 +985,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     verify: async (now) => {
       await shared(now, false);
     },
-    declare: async (options = {}) => {
-      const declared = await turns.run(() => declare(options));
-      if (declared.counted) onFound?.(declared);
-      return declared;
-    },
+    declare: (options = {}) => turns.run(() => declare(options)),
     flush: () =>
       turns.run(async () => {
         if (seen === null) return;

@@ -51,6 +51,7 @@ const setUp = ({
       past: () => 0,
       declared: (count: number) => {
         undone -= count;
+        steps.push("declared");
         behindRestore = true;
       },
       outdated: () => {
@@ -78,6 +79,7 @@ const setUp = ({
       await worker();
       if (handled === found) return false;
       handled = found;
+      steps.push("restarted");
       restarts.push({ first: found.first, reconciled });
       behindRestore = true;
       settlement.restored(found);
@@ -300,12 +302,13 @@ describe("createRestoreSettlement, declaring", () => {
   });
 
   it("starts the jobs over once for a restore the ledger tells while another waits, the ledger read again", async () => {
-    const { settlement, restarts, tellRestore } = setUp();
+    const { settlement, restarts, steps, tellRestore } = setUp();
     tellRestore();
     settlement.found({ first: true });
     await settlement.declareUndone();
     await settlement.look();
     expect(restarts).toEqual([{ first: true, reconciled: false }]);
+    expect(steps).toEqual(["declared", "restarted", "reconcile"]);
   });
 
   it("does not have the ledger read again for a restore it told, with none waiting", async () => {

@@ -153,11 +153,12 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     const undone = reconciliation.undone();
     if (undone === 0) return 0;
     const declared = await restores.declare({ reconciled: true, past: reconciliation.past() });
+    // Before the jobs start over: a restart takes what is not declared yet for what no restore told.
+    reconciliation.declared(undone);
     // Found with another nobody handled yet, it is handled as one with it, as any other.
     if (outstanding !== null) {
       await restarted(outstanding, { reconciled: outstanding === declared });
     }
-    reconciliation.declared(undone);
     const result = (await reconcile()) ?? 0;
     await restores.settled();
     return result;
@@ -288,7 +289,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       // Counted nothing: the restore it would declare was handled already.
       if (declared.counted) {
         // As one with any found before it: handled apart, it would start the jobs over twice. None is
-        // left once a pass handled it.
+        // left once a pass took it.
         if (outstanding !== null) await restartFound(outstanding);
         // Settled before it resolves, as no read is under way that the restore could have fed.
         if (ledger !== null) await settleRestore();

@@ -990,9 +990,13 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             });
             settling = true;
             reconciliation.declared(undone);
-            // As one with another a caller's check found since the pass looked.
-            handled = restoring?.outstanding() ?? declared;
-            await restart(handled, handled === declared);
+            // As one with another a caller's check found since the pass looked. None is left of one
+            // whose handling is under way.
+            const found = restoring === undefined ? declared : restoring.outstanding();
+            if (found !== null) {
+              handled = found;
+              await restart(found, found === declared);
+            }
             reconciledAtOnce += (await reconciliation.sweep(clock.now())) ?? 0;
           } catch (error) {
             logger.error(

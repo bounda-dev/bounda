@@ -283,6 +283,47 @@ describe("scheduled command worker", () => {
     expect(steps).toEqual(["restored true"]);
   });
 
+  it("does not start the jobs over for the restore its reconciliation tells while its handling is under way", async () => {
+    const steps: string[] = [];
+    let undone = 1;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      restoring: { behind: () => false, during: (pass) => pass(), outstanding: () => null },
+      restores: {
+        start: async () => null,
+        verify: async () => undefined,
+        settled: async () => undefined,
+        check: async () => null,
+        declare: async () => ({ first: true, counted: true }),
+        flush: async () => undefined,
+        found: async () => 0,
+        reached: async () => ({ generation: 0, position: 0 }),
+        saw: () => undefined,
+      },
+      reconciliation: {
+        reconcile: async () => 0,
+        drain: async () => 0,
+        sweep: async () => 0,
+        nextDueAt: () => null,
+        reconciled: () => true,
+        status: async () => ({}) as never,
+        behindRestore: () => false,
+        outdated: () => undefined,
+        undone: () => undone,
+        past: () => 0,
+        declared: (count) => {
+          undone = 0;
+          steps.push(`declared ${count}`);
+        },
+        restored: async (first) => {
+          steps.push(`restored ${first}`);
+        },
+      },
+    });
+    await harness.worker.runOnce();
+    expect(steps).toEqual(["declared 1"]);
+  });
+
   it("declares nothing a reconciliation found without a restore watch to count it", async () => {
     const steps: string[] = [];
     const { logger, entries } = createRecordingLogger("omit");

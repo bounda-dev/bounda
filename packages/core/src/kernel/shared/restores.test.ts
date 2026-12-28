@@ -870,6 +870,10 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(found).toHaveLength(1);
     await watch.declare({ reconciled: true });
     expect(found).toHaveLength(2);
+    // The same one, until it is settled.
+    expect(await watch.declare()).toEqual({ first: true, counted: true });
+    expect(await watch.declare({ reconciled: true })).toEqual({ first: true, counted: true });
+    expect(found).toHaveLength(2);
   });
 
   it("rejects a check asked to vouch when the database cannot be read, and only logs the others", async () => {
