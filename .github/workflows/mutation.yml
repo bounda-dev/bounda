@@ -146,11 +146,13 @@ jobs:
           # or off it, where a shard cut short loses all it did and a longer one costs nobody a
           # wait.
           TIMEOUT_MINUTES: '{"regressions": 60, "incremental": 120, "full": 120}'
-          # The most shards a package takes, one unless named here.
+          # The most shards a package takes on the path of a merge, one unless named here.
           MAX_SHARDS: '{"core": 10, "cli": 2, "postgresql": 6}'
-          # The same for a run that tests every mutant: `full`, or any run of a package no
-          # earlier report knows.
-          MAX_SHARDS_FULL: '{"core": 12, "cli": 3, "postgresql": 6}'
+          # The same off it. For `core`, more than it needs, so that its minutes decide and no shard
+          # gets longer as the package grows: the slowest of GitHub's machines takes 1.7 times as
+          # long as the fastest, and a shard filled to near its timeout is cut there and loses all
+          # it did.
+          MAX_SHARDS_OFF_MERGE: '{"core": 48, "cli": 3, "postgresql": 6}'
           # The report of `core` is a hundred megabytes, and the plan may read four.
           NODE_OPTIONS: --max-old-space-size=8192
         run: |
@@ -185,12 +187,16 @@ jobs:
             if [ "$known" = false ]; then limits=full; fi
             # The minutes a shard should take. On the path of a merge a shard held is a runner
             # the repository's other jobs wait for, and a minute more is one every pull request
-            # waits; off it, fewer and longer shards cost nobody a wait.
+            # waits; off it, fewer and longer shards cost nobody a wait, as long as the slowest
+            # machine finishes them well within the timeout.
             case "$limits" in
-              regressions) target=8; max="$MAX_SHARDS" ;;
-              incremental) target=20; max="$MAX_SHARDS" ;;
-              *) target=30; max="$MAX_SHARDS_FULL" ;;
+              regressions) target=8 ;;
+              incremental) target=20 ;;
+              *) target=30 ;;
             esac
+            # By the mode alone: no earlier report makes a pull request's run a long one, and still
+            # leaves it on the path of a merge, where all its shards start at once.
+            if [ "$MODE" = regressions ]; then max="$MAX_SHARDS"; else max="$MAX_SHARDS_OFF_MERGE"; fi
             timeout=$(jq -r --arg limits "$limits" '.[$limits]' <<<"$TIMEOUT_MINUTES")
             fingerprint=$(tree "$package")
             MUTATION_MAX_SHARDS=$(jq -r --arg package "$package" '.[$package] // 1' <<<"$max") \
@@ -219,10 +225,10 @@ jobs:
           retention-days: 1
 
   # One shard of a package: Stryker on the files the plan gave it, from the plan's seed. It holds
-  # no threshold: its report counts the mutants the mask hid as killed, and only its own files
-  # are its to tell, so the report job holds the score. It starts alongside ci.yml's `check`
-  # rather than after it: mutation is the longest job, and waiting would add `check`'s whole run
-  # to every pull request's.
+  # no threshold: its report counts the mutants the mask hid as killed, and only its own files,
+  # or its part of one, are its to tell, so the report job holds the score. It starts alongside
+  # ci.yml's `check` rather than after it: mutation is the longest job, and waiting would add
+  # `check`'s whole run to every pull request's.
   run:
     name: Run (${{ matrix.package }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: plan

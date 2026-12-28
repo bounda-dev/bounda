@@ -1,6 +1,7 @@
 import { type Changes, changesBetween } from "./changes.ts";
 import type { SourceFile } from "./files.ts";
 import { DEFAULT_PACE, type Pace } from "./pace.ts";
+import type { Part, Parts } from "./part.ts";
 import type { FileResult, MutantResult, Report } from "./report.ts";
 import { neverRuns, type RunsAgainArgs, runsAgain } from "./rerun.ts";
 
@@ -15,6 +16,8 @@ export interface PlanShardsArgs extends RunsAgainArgs {
 
 export interface Shard {
   readonly files: readonly string[];
+  // Those of its files it holds a part of, the others of which other shards hold.
+  readonly parts: Parts;
   // The mutants it is predicted to run again.
   readonly mutants: number;
   // The mutants of all its files, which its initial test run instruments whether or not it runs
@@ -35,6 +38,9 @@ export interface PlanFewestShardsArgs extends Omit<PlanShardsArgs, "shards"> {
   readonly maxShards: number;
   // The most minutes a shard should take, which maxShards shards may not be enough for.
   readonly targetMinutes: number;
+  // Whether a file over the target may be shared out between shards, which takes the package's
+  // Stryker runner to leave a part's mutants to its shard (scripts/stryker/runner.ts).
+  readonly splits?: boolean;
 }
 
 export interface PlanFewestShardsFunction {
@@ -135,10 +141,19 @@ interface Cost {
   readonly instrumented: number;
 }
 
+interface Piece extends Cost {
+  readonly part?: Part;
+}
+
 const workOf = (ms: number): number => ms / 60_000 / RUNNER_PARALLELISM;
 
+const minutesOf = (ms: number, { setupMinutes, factor }: Pace): number =>
+  setupMinutes + workOf(ms) * factor;
+
+const heaviestFirst = (a: Cost, b: Cost): number => b.ms - a.ms || (a.path < b.path ? -1 : 1);
+
 interface Load {
-  readonly files: string[];
+  readonly files: Map<string, Part | undefined>;
   ms: number;
   mutants: number;
   instrumented: number;
@@ -267,44 +282,73 @@ const costsOf = ({
         instrumented: source.length * instrumentedPerCharacter,
       };
     }),
-  ].sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : 1));
+  ].sort(heaviestFirst);
 };
 
 // The files go to the shards heaviest first, each to the lightest shard, so a pull request's work
 // spreads out instead of landing wherever a file happens to hash. A shard whose initial test run
 // the file would take past INITIAL_RUN_MUTANTS is passed over while another has room for it, so
-// the files with nothing to run fill the shards as far as that and no further.
-const pack = (costs: readonly Cost[], shards: number, pace: Pace): readonly Shard[] => {
+// the files with nothing to run fill the shards as far as that and no further. The parts of a file
+// go each to a shard of its own.
+const pack = (pieces: readonly Piece[], shards: number, pace: Pace): readonly Shard[] => {
   const plan = Array.from(
     { length: shards },
-    (): Load => ({ files: [], ms: 0, mutants: 0, instrumented: 0 }),
+    (): Load => ({ files: new Map(), ms: 0, mutants: 0, instrumented: 0 }),
   );
-  for (const { path, ms, mutants, instrumented } of costs) {
-    const roomy = plan.filter((shard) => shard.instrumented + instrumented <= INITIAL_RUN_MUTANTS);
-    const lightest = (roomy.length === 0 ? plan : roomy).reduce((best, shard) =>
+  for (const { path, part, ms, mutants, instrumented } of pieces) {
+    const free = plan.filter(({ files }) => !files.has(path));
+    const roomy = free.filter((shard) => shard.instrumented + instrumented <= INITIAL_RUN_MUTANTS);
+    const lightest = (roomy.length === 0 ? free : roomy).reduce((best, shard) =>
       shard.ms < best.ms ? shard : best,
     );
-    lightest.files.push(path);
+    lightest.files.set(path, part);
     lightest.ms += ms;
     lightest.mutants += mutants;
     lightest.instrumented += instrumented;
   }
-  return plan.map(({ files: paths, ms, mutants, instrumented }) => ({
-    files: paths.sort(),
+  return plan.map(({ files, ms, mutants, instrumented }) => ({
+    files: [...files.keys()].sort(),
+    parts: Object.fromEntries(
+      [...files].flatMap(([path, part]) => (part === undefined ? [] : [[path, part]])),
+    ),
     mutants,
     instrumented,
     work: workOf(ms),
-    minutes: pace.setupMinutes + workOf(ms) * pace.factor,
+    minutes: minutesOf(ms, pace),
   }));
 };
 
 export const planShards: PlanShardsFunction = ({ shards, pace = DEFAULT_PACE, ...args }) =>
   pack(costsOf(args), shards, pace);
 
+// The fewest mutants a part is planned to run. Which part a mutant falls in is chance, and parts of
+// fewer would often come out with nothing to test and a whole setup paid for it.
+const PART_MUTANTS = 5;
+
+// How many parts bring a file under the target. Every part pays a shard's setup, its initial test
+// run instrumenting the whole file, so none is planned to work for less time than that takes.
+const partsOf = ({ ms, mutants }: Cost, targetMinutes: number, pace: Pace): number => {
+  const enough = Math.max(targetMinutes, 2 * pace.setupMinutes);
+  const most = Math.floor(mutants / PART_MUTANTS);
+  let parts = 1;
+  while (parts < most && minutesOf(ms / parts, pace) > enough) parts += 1;
+  return parts;
+};
+
+const cut = (cost: Cost, of: number): readonly Piece[] =>
+  of <= 1
+    ? [cost]
+    : Array.from({ length: of }, (_, index) => ({
+        ...cost,
+        ms: cost.ms / of,
+        mutants: cost.mutants / of,
+        part: { index, of },
+      }));
+
 // Every shard is a runner held, with its own setup, out of the few a repository runs at once: a
 // pull request takes as many as bring its shards under the target, so a small change leaves the
-// rest to the jobs of other pull requests. A file is the least a shard takes, so one over the
-// target stands alone and asks for no more. The shards beside it keep to the target all the same:
+// rest to the jobs of other pull requests. A file over the target is shared out between shards.
+// One that cannot be, or no further, stands alone and asks for no more. The shards beside it keep to the target all the same:
 // a prediction may be off several times over, which a shard at the target absorbs and one filled
 // as far as the slowest takes past its job's timeout. However little there is to run, it takes
 // enough shards that none holds more mutants than its initial test run fits
@@ -313,15 +357,25 @@ export const planShards: PlanShardsFunction = ({ shards, pace = DEFAULT_PACE, ..
 export const planFewestShards: PlanFewestShardsFunction = ({
   maxShards,
   targetMinutes,
+  splits = false,
   pace = DEFAULT_PACE,
   ...args
 }) => {
   const costs = costsOf(args);
   const running = new Set(costs.filter(({ mutants }) => mutants > 0).map(({ path }) => path));
-  const alone = ({ files }: Shard): boolean =>
-    files.filter((path) => running.has(path)).length <= 1;
+  const wanted = new Map(
+    costs.map((cost) => [cost.path, splits ? partsOf(cost, targetMinutes, pace) : 1]),
+  );
+  const alone = ({ files, parts }: Shard): boolean => {
+    const [path, ...others] = files.filter((file) => running.has(file));
+    if (path === undefined) return true;
+    return others.length === 0 && (parts[path]?.of ?? 1) === wanted.get(path);
+  };
   for (let shards = 1; ; shards += 1) {
-    const plan = pack(costs, shards, pace);
+    const pieces = costs
+      .flatMap((cost) => cut(cost, Math.min(shards, wanted.get(cost.path) ?? 1)))
+      .sort(heaviestFirst);
+    const plan = pack(pieces, shards, pace);
     if (
       shards >= maxShards ||
       plan.every(

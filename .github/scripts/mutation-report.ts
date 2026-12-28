@@ -17,6 +17,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { mutateFiles } from "./mutation/files.ts";
 import { undetectedBy } from "./mutation/found.ts";
 import {
@@ -27,7 +28,8 @@ import {
 } from "./mutation/mask.ts";
 import { mergeReports, type ShardReport } from "./mutation/merge.ts";
 import { measurePace, parsePace, type ShardTiming } from "./mutation/pace.ts";
-import { planDirectory, readPlanned } from "./mutation/planned.ts";
+import { ownResults } from "./mutation/part.ts";
+import { type Held, planDirectory, readPlanned } from "./mutation/planned.ts";
 import { type Report, scoreOf } from "./mutation/report.ts";
 import { reportHtml, viewOf } from "./mutation/view.ts";
 
@@ -43,28 +45,32 @@ const say = (line = ""): void => {
   process.stdout.write(`${line}\n`);
 };
 
-const { mode, tree, shards: plan, work } = readPlanned(name);
+const { mode, tree, shards: plan, parts: planParts, work } = readPlanned(name);
 const planned = plan.length;
 const seedPath = join(planDirectory(name), "seed.json");
 const seed = existsSync(seedPath) ? readJson<Report>(seedPath) : undefined;
 const shardDirectories = Array.from({ length: planned }, (_, index) =>
   join("shards", `mutation-${name}-${index + 1}-of-${planned}`),
 );
-const shards = shardDirectories
-  .filter((shard) => existsSync(join(shard, "mutation.json")))
-  .map((shard): ShardReport => {
-    const files = new Set(readJson<readonly string[]>(join(shard, "files.json")));
-    const whole = readJson<Report>(join(shard, "mutation.json"));
-    // A shard's report also carries the package's other files, as its incremental file handed
-    // them in: let go here, a package of many shards is not held in memory once for each.
-    const report: Report = {
-      ...whole,
-      files: Object.fromEntries(Object.entries(whole.files).filter(([path]) => files.has(path))),
-    };
-    const unmasked =
-      mode === "full" || seed === undefined ? report : unmaskVerdicts({ report, seed });
-    return { report: mode === "regressions" ? unmasked : settleSurvivors(unmasked), files };
+const shards = shardDirectories.flatMap((shard, index): readonly ShardReport[] => {
+  if (!existsSync(join(shard, "mutation.json"))) return [];
+  const held = readJson<Held>(join(shard, "files.json"));
+  const { parts } = held;
+  // Left by an earlier attempt of the run, whose plan shared the files out otherwise: its parts and
+  // those of the others may leave mutants out between them.
+  if (!isDeepStrictEqual(parts, planParts[index])) return [];
+  const files = new Set(held.files);
+  // What is not the shard's own is let go here: a package of many shards is not held in memory
+  // once for each.
+  const report = ownResults({
+    report: readJson<Report>(join(shard, "mutation.json")),
+    files,
+    parts,
   });
+  const unmasked =
+    mode === "full" || seed === undefined ? report : unmaskVerdicts({ report, seed });
+  return [{ report: mode === "regressions" ? unmasked : settleSurvivors(unmasked), files, parts }];
+});
 
 // Nothing to tell: a run stopped before any shard of a package no earlier run knows had ended.
 if (shards.length === 0 && seed === undefined) {

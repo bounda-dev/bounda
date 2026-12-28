@@ -14,10 +14,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Killers } from "./killers.ts";
 import { NOT_TESTED_AGAIN } from "./mask.ts";
 import type { Mode } from "./mode.ts";
 import type { Planned } from "./planned.ts";
-import type { MutantResult, Report } from "./report.ts";
+import { type MutantResult, mutantKey, type Report } from "./report.ts";
 
 // The plan, shard and report scripts as the mutation workflow runs them, on a package of two
 // functions and with Stryker itself in between. The mask stands on what Stryker's incremental
@@ -99,6 +100,10 @@ interface Round {
   readonly planned: string;
   // What Stryker itself reported, before the report script; none when the plan took no shard.
   readonly raw: Report | undefined;
+  // What it reported of each shard, for a plan that takes several.
+  readonly raws: readonly Report[];
+  // Which test file the shard told each mutant to meet first; none when the plan took no shard.
+  readonly killers: Killers | undefined;
   readonly report: Report;
   readonly summary: string;
   readonly code: number;
@@ -108,6 +113,9 @@ interface Round {
 }
 
 let root = "";
+// The most shards the round's plan takes. Of more than one, the target is too short for any, so the
+// plan shares the file out between them.
+let maxShards = 1;
 // When the job of the round's shard started, in seconds since the epoch.
 let started = "";
 const rounds: Record<string, Round> = {};
@@ -128,8 +136,8 @@ const run = (file: string, args: readonly string[], cwd: string): Promise<Exit> 
         cwd,
         env: {
           ...env,
-          MUTATION_MAX_SHARDS: "1",
-          MUTATION_TARGET_MINUTES: "8",
+          MUTATION_MAX_SHARDS: String(maxShards),
+          MUTATION_TARGET_MINUTES: maxShards === 1 ? "8" : "0.001",
           MUTATION_TIMEOUT_MINUTES: "60",
           MUTATION_STARTED: started,
           MUTATION_FINISHED: "true",
@@ -152,9 +160,14 @@ const succeed = async (file: string, args: readonly string[], cwd = root): Promi
   return stdout;
 };
 
-// One run of the workflow: the plan, the shard it takes if any, the report, and the report kept
+// One run of the workflow: the plan, the shards it takes if any, less one that left no report, the
+// report, and the report kept
 // where the next run looks for it, as the workflow's cache does.
-const round = async (mode: Mode, tree: string): Promise<Round> => {
+const round = async (
+  mode: Mode,
+  tree: string,
+  { lost, stale }: { readonly lost?: number; readonly stale?: number } = {},
+): Promise<Round> => {
   for (const left of ["plan", "shards", "mutation/out", "mutation/view"]) {
     rmSync(at(left), { recursive: true, force: true });
   }
@@ -165,10 +178,13 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
     "mutation/pr/fixture.json",
   ]);
   const { shards } = JSON.parse(readFileSync(at("plan/fixture/plan.json"), "utf8")) as Planned;
-  let raw: Report | undefined;
-  if (shards.length > 0) {
+  const raws: Report[] = [];
+  let killers: Killers | undefined;
+  for (const shard of shards.keys()) {
+    if (shard + 1 === lost) continue;
+    const left = `shards/mutation-fixture-${shard + 1}-of-${shards.length}`;
     started = String(Math.floor(Date.now() / 1000));
-    await succeed(join(scripts, "mutation-shard.ts"), ["fixture", "1"]);
+    await succeed(join(scripts, "mutation-shard.ts"), ["fixture", String(shard + 1)]);
     const log = await succeed(
       stryker,
       ["run", "reports/mutation/stryker.shard.json"],
@@ -176,10 +192,20 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
     );
     write("packages/fixture/reports/mutation/stryker.log", log);
     await succeed(join(scripts, "mutation-timing.ts"), ["fixture"]);
-    cpSync(at("packages/fixture/reports/mutation"), at("shards/mutation-fixture-1-of-1"), {
+    cpSync(at("packages/fixture/reports/mutation"), at(left), {
       recursive: true,
     });
-    raw = readReport(at("shards/mutation-fixture-1-of-1/mutation.json"));
+    raws.push(readReport(at(left, "mutation.json")));
+    // As an earlier attempt that shared the file out between three may have left it.
+    if (shard + 1 === stale) {
+      write(
+        `${left}/files.json`,
+        JSON.stringify({ files: shards[shard], parts: { "src/math.ts": { index: 0, of: 3 } } }),
+      );
+    }
+    killers = JSON.parse(
+      readFileSync(at("packages/fixture/reports/mutation/killers.json"), "utf8"),
+    ) as Killers;
   }
   const { stdout: summary, code } = await run(
     join(scripts, "mutation-report.ts"),
@@ -189,7 +215,9 @@ const round = async (mode: Mode, tree: string): Promise<Round> => {
   cpSync(at("mutation/out"), at("mutation/pr"), { recursive: true });
   return {
     planned,
-    raw,
+    raw: raws[0],
+    raws,
+    killers,
     report: readReport(at("mutation/out/fixture.json")),
     summary,
     code,
@@ -255,6 +283,8 @@ export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
       incremental: true,
       incrementalFile: ".stryker-tmp/incremental.json",
       tempDirName: ".stryker-tmp",
+      // As the packages: the runner names a file by its path from where the tests run.
+      inPlace: true,
       concurrency: 2,
       timeoutMS: 3000,
       thresholds: { high: 90, low: 80, break: 78 },
@@ -276,6 +306,14 @@ export default defineConfig({ test: { include: ["test/*.spec.ts"] } });
 
   write("packages/fixture/src/math.ts", SOURCE_APPENDED);
   rounds.appended = await round("regressions", "tree-4");
+  maxShards = 2;
+  // Under the setup these runs measured, so short a file is not worth a second shard.
+  write("mutation/pr/fixture.pace.json", JSON.stringify({ setupMinutes: 0, factor: 1 }));
+  rounds.shared = await round("full", "tree-4");
+  write("mutation/pr/fixture.pace.json", JSON.stringify({ setupMinutes: 0, factor: 1 }));
+  rounds.short = await round("full", "tree-4", { lost: 2 });
+  write("mutation/pr/fixture.pace.json", JSON.stringify({ setupMinutes: 0, factor: 1 }));
+  rounds.stale = await round("full", "tree-4", { stale: 2 });
 }, 300_000);
 
 afterAll(() => {
@@ -395,6 +433,20 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(code).toBe(2);
   });
 
+  it("tells each mutant the test file that killed it in the run before", () => {
+    const { killers } = rounds.exact ?? ({} as Round);
+    const survivor = mutantsOf(rounds.changed?.report)[SUBTRACTS];
+    const killed = mutantsOf(rounds.changed?.report)["ConditionalExpression false"];
+    expect(rounds.first?.killers).toEqual({});
+    expect(killed?.status).toBe("Killed");
+    expect(killers?.["src/math.ts"]).toMatchObject({
+      [mutantKey(killed as MutantResult)]: expect.stringMatching(
+        /^test\/(positive|count)\.spec\.ts$/,
+      ),
+    });
+    expect(killers?.["src/math.ts"]).not.toHaveProperty([mutantKey(survivor as MutantResult)]);
+  });
+
   it("tests the survivors owed, and only those, in an incremental run of the same tree", () => {
     const { planned, raw, report, summary, code } = rounds.exact ?? ({} as Round);
     expect(planned).not.toContain("nothing to test");
@@ -449,5 +501,52 @@ describe("the mutation pipeline, on Stryker", () => {
     expect(survivor).toMatchObject({ status: "Survived" });
     expect(survivor?.statusReason).toBeUndefined();
     expect(summary).not.toContain("The score is a floor");
+  });
+
+  // Each mutant of `src/math.ts` and what became of it.
+  const verdicts = (report: Report | undefined): readonly string[] =>
+    (report?.files["src/math.ts"]?.mutants ?? [])
+      .map((mutant) => `${mutantKey(mutant)}: ${mutant.status}`)
+      .sort();
+  // A timeout comes without the tests it completed, and a mutant left to the other shard with none.
+  const isTested = ({ status, testsCompleted }: MutantResult): boolean =>
+    status !== "NoCoverage" && testsCompleted !== 0;
+
+  it("shares a file out between two shards, each mutant tested by one of them", () => {
+    const { planned, raws, report, summary, tree } = rounds.shared ?? ({} as Round);
+    expect(planned).toContain("part 1 of 2 of src/math.ts");
+    expect(planned).toContain("part 2 of 2 of src/math.ts");
+    expect(raws).toHaveLength(2);
+    const [one = [], other = []] = raws.map((raw) =>
+      (raw.files["src/math.ts"]?.mutants ?? []).filter(isTested).map(mutantKey),
+    );
+    expect(one.length).toBeGreaterThan(0);
+    expect(other.length).toBeGreaterThan(0);
+    const covered = (report.files["src/math.ts"]?.mutants ?? []).filter(
+      ({ status }) => status !== "NoCoverage",
+    );
+    expect([...one, ...other].sort()).toEqual(covered.map(mutantKey).sort());
+    // A full run finds by itself what the runs before it left in the report.
+    expect(verdicts(report)).toEqual(verdicts(rounds.appended?.report));
+    const found = covered.filter(({ status }) => status === "Survived").length;
+    const uncovered = (report.files["src/math.ts"]?.mutants ?? []).length - covered.length;
+    expect(found).toBeGreaterThan(0);
+    expect(summary).toContain(`${found} survived, ${uncovered} without coverage`);
+    expect(tree).toBe("tree-4");
+  });
+
+  it("keeps the earlier verdicts of the part whose shard left no report", () => {
+    const { raws, report, summary, tree } = rounds.short ?? ({} as Round);
+    expect(raws).toHaveLength(1);
+    expect(verdicts(report)).toEqual(verdicts(rounds.shared?.report));
+    expect(summary).toContain("1 of 2 shards left no report");
+    expect(tree).toBe("");
+  });
+
+  it("takes for no report one whose parts are not the plan's", () => {
+    const { report, summary, tree } = rounds.stale ?? ({} as Round);
+    expect(verdicts(report)).toEqual(verdicts(rounds.shared?.report));
+    expect(summary).toContain("1 of 2 shards left no report");
+    expect(tree).toBe("");
   });
 });

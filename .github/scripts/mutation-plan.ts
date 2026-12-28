@@ -1,5 +1,5 @@
 // Plans a package's mutation run and writes it under `plan/<package>/`: `plan.json`, the mode,
-// the tree and the files of each shard, and `seed.json`, the report the shards start from, when
+// the tree and the files of each shard, with the part it takes of those it shares, and `seed.json`, the report the shards start from, when
 // an earlier run left one:
 // `node .github/scripts/mutation-plan.ts <package> <mode> <tree> <report.json>...`, with the
 // most shards the package may take in MUTATION_MAX_SHARDS, the minutes its slowest should take
@@ -13,15 +13,15 @@
 // where the report of this run reads it to measure its own. A report of this very tree leaves
 // nothing to test, so the plan takes no shard and the report stands as the run's own;
 // under `incremental` only once no survivor in it awaits a test. Every shard reads the same plan,
-// made once, so no file is mutated twice or never. It prints what it planned, each shard with
+// made once, so no mutant is tested twice or never. It prints what it planned, each shard with
 // the time its job should take.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mutateFiles } from "./mutation/files.ts";
+import { mutateFiles, sharesFiles } from "./mutation/files.ts";
 import { owesSurvivors } from "./mutation/mask.ts";
 import { parseMode } from "./mutation/mode.ts";
 import { DEFAULT_PACE, parsePace } from "./mutation/pace.ts";
-import { INITIAL_RUN_MUTANTS, planFewestShards } from "./mutation/plan.ts";
+import { INITIAL_RUN_MUTANTS, planFewestShards, type Shard } from "./mutation/plan.ts";
 import { type Planned, planDirectory } from "./mutation/planned.ts";
 import type { Report } from "./mutation/report.ts";
 import { seedReport } from "./mutation/seed.ts";
@@ -57,8 +57,14 @@ const readReport = (path: string): Report => {
   parsed.set(path, report);
   return report;
 };
-const writePlan = (shards: Planned["shards"], work: Planned["work"] = []): void => {
-  const planned: Planned = { mode, tree, shards, work };
+const writePlan = (shards: readonly Shard[]): void => {
+  const planned: Planned = {
+    mode,
+    tree,
+    shards: shards.map(({ files }) => files),
+    parts: shards.map(({ parts }) => parts),
+    work: shards.map(({ work }) => work),
+  };
   writeFileSync(join(output, "plan.json"), `${JSON.stringify(planned)}\n`);
 };
 const treeOf = (report: string): string | undefined =>
@@ -109,12 +115,10 @@ if (whole !== undefined) {
     mode,
     maxShards,
     targetMinutes,
+    splits: sharesFiles(directory),
     pace,
   });
-  writePlan(
-    plan.map((shard) => shard.files),
-    plan.map((shard) => shard.work),
-  );
+  writePlan(plan);
   say(
     found.length === 0
       ? `${name}: no earlier report, every mutant is tested`
@@ -123,9 +127,12 @@ if (whole !== undefined) {
   say(
     `${name}: ${pace.setupMinutes} minutes of setup a shard, ${pace.factor} minutes a minute of work${measured === undefined ? " (no run has measured it yet)" : ""}`,
   );
-  for (const [index, { files: paths, mutants, instrumented, minutes }] of plan.entries()) {
+  for (const [index, { files: paths, parts, mutants, instrumented, minutes }] of plan.entries()) {
+    const shared = Object.entries(parts).map(
+      ([path, { index: part, of }]) => `, part ${part + 1} of ${of} of ${path}`,
+    );
     say(
-      `${name} ${index + 1}/${plan.length}: ${paths.length} files holding ${Math.round(instrumented)} mutants, ${Math.round(mutants)} to run, about ${Math.ceil(minutes)} minutes`,
+      `${name} ${index + 1}/${plan.length}: ${paths.length} files holding ${Math.round(instrumented)} mutants, ${Math.round(mutants)} to run, about ${Math.ceil(minutes)} minutes${shared.join("")}`,
     );
     // The most shards allowed were not enough to keep its initial test run within the heap.
     if (instrumented > INITIAL_RUN_MUTANTS && paths.length > 1) {
@@ -133,8 +140,8 @@ if (whole !== undefined) {
         `::warning::Shard ${index + 1}/${plan.length} of ${name} holds ${Math.round(instrumented)} mutants, past the ${INITIAL_RUN_MUTANTS} its initial test run fits: raise the package's most shards`,
       );
     }
-    // A file is the smallest unit a shard takes: one whose mutants alone near the mutation job's
-    // timeout needs splitting in the source, not more shards.
+    // Every file that could be shared out was: the package needs more shards, or fewer minutes a
+    // mutant.
     if (minutes > timeoutMinutes * NEAR_TIMEOUT) {
       say(
         `::warning::Shard ${index + 1}/${plan.length} of ${name} is predicted to take ${Math.ceil(minutes)} of its ${timeoutMinutes} minutes`,

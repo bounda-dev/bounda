@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { existsSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Adapter } from "../adapter.ts";
 import type { SqlDatabase } from "../sql/database.ts";
@@ -40,6 +40,21 @@ export interface CreateNodeSqliteAdapterFunction {
  */
 export const createNodeSqliteAdapter: CreateNodeSqliteAdapterFunction = (path = ":memory:") => {
   const db = new DatabaseSync(path, { timeout: SQLITE_BUSY_TIMEOUT_MS });
+  // No test needs its database to survive a power cut. Waiting for the disk, and compiling each
+  // statement anew, was much of what a test of a whole app took, and Stryker runs such a test for
+  // each mutant it covers.
+  db.exec("PRAGMA synchronous = OFF");
+  const statements = new Map<string, StatementSync>();
+  const prepare = (sql: string): StatementSync => {
+    // Kept, a `*` would answer once more with the columns its table had before a migration:
+    // node:sqlite counts them before SQLite compiles the statement again.
+    if (sql.includes("*")) return db.prepare(sql);
+    const known = statements.get(sql);
+    if (known !== undefined) return known;
+    const statement = db.prepare(sql);
+    statements.set(sql, statement);
+    return statement;
+  };
   const ready =
     path === ":memory:"
       ? Promise.resolve()
@@ -49,9 +64,9 @@ export const createNodeSqliteAdapter: CreateNodeSqliteAdapterFunction = (path = 
   let opened = 0;
   const executor: SqlExecutor = {
     run: async (sql, params) => {
-      db.prepare(sql).run(...bind(params));
+      prepare(sql).run(...bind(params));
     },
-    all: async (sql, params) => db.prepare(sql).all(...bind(params)) as Record<string, unknown>[],
+    all: async (sql, params) => prepare(sql).all(...bind(params)) as Record<string, unknown>[],
   };
   let queue: Promise<unknown> = ready;
   const database: SqlDatabase = {
