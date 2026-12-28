@@ -28,7 +28,7 @@ import {
   type ReproducedLetter,
   type Reproduction,
 } from "./format.ts";
-import { createStandIns } from "./stand-ins.ts";
+import { createStandIns, namesId } from "./stand-ins.ts";
 import { type ValueShape, valueShapeOf } from "./value-shape.ts";
 
 export interface ReproducibleLetter extends StoredDeadLetter {
@@ -99,17 +99,19 @@ interface PickedEvent {
   readonly held: Held | null;
 }
 
-const isText = (value: unknown): value is string => typeof value === "string";
+const DIGITS = /^\d+$/;
 
-// Every text and number in a value, as text.
-const textsIn = (value: unknown, into: Set<string>): Set<string> => {
-  if (isText(value)) into.add(value);
-  else if (typeof value === "number") into.add(String(value));
-  else if (Array.isArray(value)) for (const item of value) textsIn(item, into);
+// Every text in a value that may be a person's id. Digits are one only under a key that names an
+// id: anywhere else they are a quantity, which some person's id is by chance.
+const idsIn = (value: unknown, isId: boolean, into: Set<string>): Set<string> => {
+  if (typeof value === "string" || typeof value === "number") {
+    const text = String(value);
+    if (text !== "" && (isId || !DIGITS.test(text))) into.add(text);
+  } else if (Array.isArray(value)) for (const item of value) idsIn(item, isId, into);
   else if (isRecord(value)) {
     for (const [key, item] of Object.entries(value)) {
-      into.add(key);
-      textsIn(item, into);
+      idsIn(key, false, into);
+      idsIn(item, namesId(key), into);
     }
   }
   return into;
@@ -166,15 +168,19 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
       ? Object.fromEntries(
           Object.entries(fields).map(([field, value]) => {
             if (!marked.has(field)) return [field, standIns.clean(value, field)];
-            return [field, withheld.has(field) ? null : standIns.value(value, shape)];
+            return [
+              field,
+              withheld.has(field) ? null : standIns.value(value, shape.at(field), field),
+            ];
           }),
         )
       : standIns.clean(fields);
 
   // A record names persons no mark tells of, such as who referred a customer.
-  const findPersons = async (records: readonly unknown[]): Promise<void> => {
-    const texts = records.reduce<Set<string>>((into, record) => textsIn(record, into), new Set());
-    const fresh = [...texts].filter((text) => text !== "" && !looked.has(text));
+  const findPersons = async (records: readonly unknown[], areIds = false): Promise<void> => {
+    const texts = new Set<string>();
+    for (const record of records) idsIn(record, areIds, texts);
+    const fresh = [...texts].filter((text) => !looked.has(text));
     for (const text of fresh) looked.add(text);
     if (fresh.length === 0) return;
     for (const person of await known(fresh)) standIns.person(person);
@@ -208,12 +214,12 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     };
     // Every value is given what stands in for it before any record is written out, so the copies an
     // earlier record holds are found too.
-    const unmarked: unknown[] = isRecord(fields) ? [] : [fields];
+    const unmarked: Record<string, unknown> = {};
     for (const [field, value] of isRecord(fields) ? Object.entries(fields) : []) {
-      if (marked.has(field)) standIns.value(value, held.shape);
-      else unmarked.push(value);
+      if (marked.has(field)) standIns.value(value, held.shape.at(field), field);
+      else unmarked[field] = value;
     }
-    await findPersons(unmarked);
+    await findPersons([isRecord(fields) ? unmarked : fields]);
     return held;
   };
 
@@ -221,7 +227,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     const { actor } = event.metadata;
     if (actor !== undefined) standIns.person(actor);
     const { correlationId, causationId } = event.metadata;
-    await findPersons([event.aggregateId, correlationId, causationId]);
+    await findPersons([event.aggregateId, correlationId, causationId], true);
     const type = storedTypeOf(event);
     const fields = holderOf(event);
     if (fields === null) {
@@ -297,7 +303,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     persons.add(person);
     standIns.person(person);
   }
-  await findPersons([letter.aggregateId, letter.instanceId]);
+  await findPersons([letter.aggregateId, letter.instanceId], true);
   if (processStream !== null) await take(processStream);
   await take(letter);
 

@@ -9,6 +9,7 @@ export interface PortDoubles {
    * of, `order.notifier`, which a test has to give all the same.
    */
   used(): readonly string[];
+  wasCalled(): boolean;
 }
 
 export interface CreatePortDoublesFunction {
@@ -22,7 +23,7 @@ export interface CreatePortDoublesFunction {
 }
 
 // A handler that asks again until it hears what no double says would never end.
-const CALLS_ANSWERED = 1_000;
+const CALLS_ANSWERED = 100_000;
 
 const ignored = (): void => undefined;
 
@@ -79,6 +80,7 @@ export const createPortDoubles: CreatePortDoublesFunction = ({ registry, answer 
   );
   return {
     ports,
+    wasCalled: () => called.size > 0,
     used: () => [
       ...called,
       ...[...read].filter(

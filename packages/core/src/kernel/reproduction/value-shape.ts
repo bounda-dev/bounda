@@ -7,53 +7,99 @@ import { isRecord } from "../shared/merge-fields.ts";
 export interface ValueShape {
   isField(key: string): boolean;
   /**
-   * The closed list `value` is one of, as an enum's; `null` when it is of none.
+   * The closed list a text there is one of, as an enum's; `null` where any other may be.
    */
-  listOf(value: string): readonly string[] | null;
+  readonly list: readonly string[] | null;
+  /**
+   * The shape of what an object holds under `key`.
+   */
+  at(key: string): ValueShape;
+  /**
+   * The shape of what a list holds.
+   */
+  readonly item: ValueShape;
 }
 
-const NO_SHAPE: ValueShape = { isField: () => false, listOf: () => null };
+type Node = Readonly<Record<string, unknown>>;
+
+const NO_SHAPE: ValueShape = {
+  isField: () => false,
+  list: null,
+  at: () => NO_SHAPE,
+  get item() {
+    return NO_SHAPE;
+  },
+};
 
 const isText = (value: unknown): value is string => typeof value === "string";
 
-// Every field a schema names, however deep, and every closed list of texts in it.
-const gather = (schema: unknown, fields: Set<string>, lists: (readonly string[])[]): void => {
-  if (Array.isArray(schema)) {
-    const constants = schema.map((item) => (isRecord(item) ? item.const : undefined));
-    if (constants.length > 0 && constants.every(isText)) lists.push(constants);
-    for (const item of schema) gather(item, fields, lists);
-    return;
-  }
-  if (!isRecord(schema)) return;
-  if (isRecord(schema.properties)) {
-    for (const name of Object.keys(schema.properties)) fields.add(name);
-  }
-  if (Array.isArray(schema.enum)) lists.push(schema.enum.filter(isText));
-  if (isText(schema.const)) lists.push([schema.const]);
-  if (isRecord(schema.propertyNames) && Array.isArray(schema.propertyNames.enum)) {
-    for (const name of schema.propertyNames.enum.filter(isText)) fields.add(name);
-  }
-  for (const item of Object.values(schema)) gather(item, fields, lists);
+const listIn = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+// The branches of a schema, each a schema of one form.
+const branchesOf = (root: Node, schemas: readonly unknown[]): readonly Node[] => {
+  const branches = new Set<Node>();
+  const visit = (schema: unknown): void => {
+    if (!isRecord(schema) || branches.has(schema)) return;
+    branches.add(schema);
+    for (const key of ["anyOf", "oneOf", "allOf"]) listIn(schema[key]).forEach(visit);
+    if (schema.$ref === "#") visit(root);
+    else if (isText(schema.$ref) && isRecord(root.$defs)) {
+      visit(root.$defs[schema.$ref.replace("#/$defs/", "")]);
+    }
+  };
+  schemas.forEach(visit);
+  return [...branches];
 };
 
-const shapeOf = (schema: z.ZodType): ValueShape => {
-  const fields = new Set<string>();
-  const lists: (readonly string[])[] = [];
-  try {
-    gather(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }), fields, lists);
-  } catch {
-    return NO_SHAPE;
-  }
+// What a branch says a text is one of; `null` for any text, and none when it takes no text.
+const textsOf = (branch: Node): readonly string[] | null => {
+  if (isText(branch.const)) return [branch.const];
+  if (Array.isArray(branch.enum)) return branch.enum.filter(isText);
+  return branch.type === "string" ? null : [];
+};
+
+const listOf = (branches: readonly Node[]): readonly string[] | null => {
+  const texts = branches.map(textsOf);
+  const list = [...new Set(texts.flatMap((each) => each ?? []))];
+  // One of a list of one could only be given itself.
+  return texts.includes(null) || list.length < 2 ? null : list;
+};
+
+const shapeOf = (root: Node, schemas: readonly unknown[]): ValueShape => {
+  const branches = branchesOf(root, schemas);
+  const fields = new Set(
+    branches.flatMap(({ properties, propertyNames }) => [
+      ...(isRecord(properties) ? Object.keys(properties) : []),
+      ...(isRecord(propertyNames) ? listIn(propertyNames.enum).filter(isText) : []),
+    ]),
+  );
+  const within = new Map<string, ValueShape>();
+  let item: ValueShape | undefined;
   return {
     isField: (key) => fields.has(key),
-    // The longest, since the parts of a list are lists too.
-    listOf: (value) =>
-      lists
-        .filter((list) => list.includes(value))
-        .reduce<readonly string[] | null>(
-          (longest, list) => (longest !== null && longest.length >= list.length ? longest : list),
-          null,
+    list: listOf(branches),
+    at: (key) => {
+      const known = within.get(key);
+      if (known !== undefined) return known;
+      const shape = shapeOf(
+        root,
+        branches.map(({ properties, additionalProperties }) =>
+          isRecord(properties) && Object.hasOwn(properties, key)
+            ? properties[key]
+            : additionalProperties,
         ),
+      );
+      // The keys of a map are as many as its entries, and all share one shape.
+      if (fields.has(key)) within.set(key, shape);
+      return shape;
+    },
+    get item() {
+      item ??= shapeOf(
+        root,
+        branches.flatMap(({ items, prefixItems }) => [items, ...listIn(prefixItems)]),
+      );
+      return item;
+    },
   };
 };
 
@@ -71,7 +117,13 @@ export const valueShapeOf: ValueShapeOfFunction = (schema) => {
   if (schema === null) return NO_SHAPE;
   const known = shapes.get(schema);
   if (known !== undefined) return known;
-  const shape = shapeOf(schema);
+  let shape = NO_SHAPE;
+  try {
+    const root: Node = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+    shape = shapeOf(root, [root]);
+  } catch {
+    // A schema with no JSON form tells nothing.
+  }
   shapes.set(schema, shape);
   return shape;
 };

@@ -33,6 +33,10 @@ export interface Replayed {
    * The ports it used, as `PortDoubles` names them.
    */
   readonly ports: readonly string[];
+  /**
+   * Whether it called any of them, so what it did may be for what they answered.
+   */
+  readonly called: boolean;
 }
 
 export interface ReplayFunction {
@@ -93,7 +97,7 @@ const within = async <T>(milliseconds: number, work: Promise<T>): Promise<T | nu
  */
 export const replay: ReplayFunction = async ({ registry, env, tenant, reproduction, answer }) => {
   const read = new Map<string, StreamIdentity>();
-  const { ports, used } = createPortDoubles({ registry, answer });
+  const { ports, used, wasCalled } = createPortDoubles({ registry, answer });
   const { app, clock } = await createTestApp<Registry>({
     registry,
     env,
@@ -113,7 +117,8 @@ export const replay: ReplayFunction = async ({ registry, env, tenant, reproducti
     );
     for (;;) {
       const settled = await within(REPLAY_LIMIT_MS, retried);
-      if (settled !== null) return { ...settled, read: [...read.values()], ports: used() };
+      if (settled !== null)
+        return { ...settled, read: [...read.values()], ports: used(), called: wasCalled() };
       // Its time-outs are on the test app's clock, which nothing else moves.
       clock.advance(LONGEST_TIMEOUT_MS);
     }

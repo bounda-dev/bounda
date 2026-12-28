@@ -68,6 +68,9 @@ With `ports`, pass doubles for them in the test, as `when` says:
   that failed so is the likely cause, but one whose answer made the handler throw looks alike.
 - `null`: it depends on an answer, or on one that never came. Write it in the double.
 
+`unconfirmed` and `differs` bring `ports` too: those the handler read and never called, which the test
+has to give all the same.
+
 With `differs`, look first at the fields in `personal`: the failure may depend on the exact value of
 one, which the file does not hold. It may also depend on something no event tells, such as a
 variable of the environment or the time of day of the machine.
@@ -86,7 +89,7 @@ of Bounda's own events, such as `PersonalDataForgotten`.
   up to five digits is replaced only in ids and in fields named as one, such as `customerId`: anywhere
   else, `5` is a quantity.
 - **Copies of them** in other fields are replaced too, inside a longer text as well, unless they are
-  too short to tell from any other word.
+  too short to tell from any other word. A copy of an enum's member inside an id stays.
 - **A value with no other form to take**, such as a boolean, is `null`. So is one the handler could not
   read, because its person was forgotten or their processing is
   [restricted](/personal-data/restricting/).

@@ -4,7 +4,19 @@ import { createStandIns } from "./stand-ins.ts";
 import type { ValueShape } from "./value-shape.ts";
 
 const now = new Date("2026-05-04T10:00:00.000Z");
-const anyField: ValueShape = { isField: () => true, listOf: () => null };
+const shapeWith = (shape: Pick<Partial<ValueShape>, "isField" | "list">): ValueShape => {
+  const whole: ValueShape = {
+    isField: () => true,
+    list: null,
+    at: () => whole,
+    get item() {
+      return whole;
+    },
+    ...shape,
+  };
+  return whole;
+};
+const anyField = shapeWith({});
 
 describe("createStandIns", () => {
   it.each([
@@ -71,10 +83,7 @@ describe("createStandIns", () => {
 
   it("draws one of a closed list by the order alone, a different one for each value", () => {
     const list = ["male", "female", "other"];
-    const shape: ValueShape = {
-      ...anyField,
-      listOf: (text) => (list.includes(text) ? list : null),
-    };
+    const shape = shapeWith({ list });
     const drawn = list.map((value) => createStandIns({ now }).value(value, shape));
     expect(new Set(drawn).size).toBe(1);
     expect(list).toContain(drawn[0]);
@@ -83,6 +92,7 @@ describe("createStandIns", () => {
     expect([...given].sort()).toEqual([...list].sort());
     expect(list.map((value) => standIns.value(value, shape))).toEqual(given);
     expect(standIns.clean("she is female")).toBe(`she is ${given[1]}`);
+    expect(standIns.text("list-female")).toBe("list-female");
   });
 
   it("takes a few digits for a person's id only where an id is named", () => {
@@ -106,6 +116,8 @@ describe("createStandIns", () => {
       IDs: [person],
     });
     expect(standIns.original(`order-${person}`)).toBe("order-10");
+    expect(standIns.value(10, anyField, "age")).toBeLessThan(100);
+    expect(standIns.value({ customerId: 10 }, anyField)).toEqual({ customerId: Number(person) });
   });
 
   it("finds a long number behind letters or a prefix, and a copy written in another way", () => {
@@ -122,9 +134,11 @@ describe("createStandIns", () => {
       JSON.stringify({ to: name }),
     );
     const email = standIns.value("ana@example.com", anyField);
-    expect(standIns.text("/u?to=ana%40example.com")).toBe(
-      `/u?to=${encodeURIComponent(String(email))}`,
-    );
+    const link = standIns.text("/u?to=ana%40example.com");
+    expect(link).toBe(`/u?to=${encodeURIComponent(String(email))}`);
+    expect(standIns.original(link)).toBe("/u?to=ana%40example.com");
+    const person = standIns.person("bo@example.com");
+    expect(standIns.clean("/u?to=bo%40example.com")).toBe(`/u?to=${encodeURIComponent(person)}`);
   });
 
   it("keeps the tag of an id, and not what looks like one at the head of a value", () => {
@@ -137,7 +151,7 @@ describe("createStandIns", () => {
   it("replaces a key that is no field's name", () => {
     const standIn = createStandIns({ now }).value(
       { city: "Oslo", "ana@example.com": "x" },
-      { ...anyField, isField: (key) => key === "city" },
+      shapeWith({ isField: (key) => key === "city" }),
     );
     expect(Object.keys(standIn as object)).toEqual([
       "city",

@@ -76,11 +76,13 @@ export interface StandIns {
    * What stands in for a personal value: of the same form where it has one, `null` where none can
    * be made up without telling it, as for a boolean. One of a closed list gets any of the list,
    * drawn without looking at it, so it may get itself. A key that is no field's name is a value too.
+   * One of a few digits is a person's id only under a `key` that names an id, as for `clean`.
    */
-  value(personal: unknown, shape: ValueShape): unknown;
+  value(personal: unknown, shape: ValueShape, key?: string): unknown;
   /**
    * Text no mark tells is personal, with every person's id and personal value given so far, the
-   * copies it quotes included, replaced by what stands in for it.
+   * copies it quotes included, replaced by what stands in for it. For an id: one of a closed list
+   * stays in it, since what stands in for it is as likely in another id of the file.
    */
   text(clear: string): string;
   /**
@@ -111,6 +113,15 @@ const DIGITS = /^\d+$/;
 const MIN_DIGITS_ANYWHERE = 9;
 
 const ID_KEY = /(?:^|[_-])ids?$|I[dD]s?$/;
+
+export interface NamesIdFunction {
+  (key: string): boolean;
+}
+
+/**
+ * Whether a field of that name holds an id: `customerId`, `order_id`, `ids`.
+ */
+export const namesId: NamesIdFunction = (key) => ID_KEY.test(key);
 
 type Form = (text: string) => string;
 
@@ -242,9 +253,10 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
     return standIn;
   };
 
-  const ofText = (text: string): string | null => {
+  const ofText = (text: string, key: string): string | null => {
     if (text === "") return text;
-    const known = persons.get(text) ?? values.get(text);
+    const isPerson = !FEW_DIGITS.test(text) || namesId(key);
+    const known = (isPerson ? persons.get(text) : undefined) ?? values.get(text);
     if (known !== undefined) return known;
     const standIn = made(text, false);
     values.set(text, standIn);
@@ -267,21 +279,22 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
     return standIn;
   };
 
-  const value = (personal: unknown, shape: ValueShape): unknown => {
+  const value = (personal: unknown, shape: ValueShape, key = ""): unknown => {
     if (typeof personal === "string") {
-      const list = shape.listOf(personal);
-      return list === null ? ofText(personal) : ofList(personal, list);
+      return shape.list?.includes(personal) === true
+        ? ofList(personal, shape.list)
+        : ofText(personal, key);
     }
     if (typeof personal === "number") {
-      const standIn = ofText(String(personal));
+      const standIn = ofText(String(personal), key);
       return standIn === null || !isNumeric(standIn) ? null : Number(standIn);
     }
-    if (Array.isArray(personal)) return personal.map((item) => value(item, shape));
+    if (Array.isArray(personal)) return personal.map((item) => value(item, shape.item, key));
     if (!isRecord(personal)) return null;
     return Object.fromEntries(
-      Object.entries(personal).map(([key, item], index) => [
-        shape.isField(key) ? key : (ofText(key) ?? `key-${index + 1}`),
-        value(item, shape),
+      Object.entries(personal).map(([name, item], index) => [
+        shape.isField(name) ? name : (ofText(name, "") ?? `key-${index + 1}`),
+        value(item, shape.at(name), name),
       ]),
     );
   };
@@ -289,21 +302,19 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
   const replacer = (): NonNullable<typeof replacers> => {
     if (replacers !== undefined) return replacers;
     // Nothing stands in for a copy of what has no other form to take: it goes.
-    const everyValue = [
-      ...[...listed.values()].flatMap((given) => [...given]),
-      ...[...values].map(([from, to]): Pair => [from, to ?? ""]),
-    ];
-    const copied = inEveryForm(everyValue.filter(([from]) => from.length >= MIN_COPY_LENGTH));
-    const ids: readonly Pair[] = [...persons];
+    const drawn: readonly Pair[] = [...listed.values()].flatMap((given) => [...given]);
+    const made = [...values].map(([from, to]): Pair => [from, to ?? ""]);
+    const isCopied = ([from]: Pair): boolean => from.length >= MIN_COPY_LENGTH;
+    const short = [...persons].filter(([id]) => FEW_DIGITS.test(id));
+    const long = [...persons].filter(([id]) => !FEW_DIGITS.test(id));
+    const inIds = [...inEveryForm([...made.filter(isCopied), ...long]), ...short];
     replacers = {
-      text: replacing([...copied, ...ids]),
-      beside: replacing([...copied, ...ids.filter(([id]) => !FEW_DIGITS.test(id))]),
-      message: replacing([...everyValue, ...ids]),
-      original: replacing(
-        [...values, ...ids].flatMap(([from, to]) =>
-          to === null || (from.length < MIN_COPY_LENGTH && !persons.has(from)) ? [] : [[to, from]],
-        ),
+      text: replacing(inIds),
+      beside: replacing(
+        inEveryForm([...drawn.filter(isCopied), ...made.filter(isCopied), ...long]),
       ),
+      message: replacing([...drawn, ...made, ...persons]),
+      original: replacing(inIds.flatMap(([from, to]) => (to === "" ? [] : [[to, from]]))),
     };
     return replacers;
   };
@@ -311,7 +322,7 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
   const text = (clear: string): string => replacer().text(clear);
 
   const clean = (clear: unknown, key = ""): unknown => {
-    const isId = ID_KEY.test(key);
+    const isId = namesId(key);
     if (typeof clear === "string") return isId ? text(clear) : replacer().beside(clear);
     if (typeof clear === "number") {
       const digits = String(clear);

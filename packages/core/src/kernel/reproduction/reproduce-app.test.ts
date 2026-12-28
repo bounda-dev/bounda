@@ -453,7 +453,7 @@ describe("captureReproduction", () => {
     await app.runUntilIdle();
     const blocked = (await app.deadLetters.list()).find(({ errorName }) => errorName === "Refused");
     const other = await app.captureReproduction(blocked?.id ?? "");
-    expect(other.outcome).toEqual({ status: "differs", error: null });
+    expect(other.outcome).toEqual({ status: "differs", error: null, ports: [] });
     expect(other.personal).toEqual(["customer.CustomerRegistered.email"]);
   });
 
@@ -548,6 +548,18 @@ describe("captureReproduction", () => {
       ports: ["customer.mailer"],
       when: "resolve",
     });
+
+    const other = await production();
+    onRegistered = async ({ mailer, event }) => {
+      if (event.payload.email === EMAIL) throw new Refused("blocked");
+      if (event.payload.email === null) await mailer.send("nobody");
+    };
+    await other.run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    expect((await other.captured()).outcome).toEqual({
+      status: "differs",
+      error: null,
+      ports: ["customer.mailer"],
+    });
   });
 
   it("outlives what a handler does with an answer and never awaits", async () => {
@@ -584,11 +596,12 @@ describe("captureReproduction", () => {
     onRegistered = handler;
     await run("registerCustomer", { customerId: PERSON, email: EMAIL });
     const idle = app.runUntilIdle();
-    for (let turn = 0; turn < 20; turn += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
+    const isIdle = vi.fn();
+    void idle.then(isIdle);
+    await vi.waitFor(() => {
       clock.advance(10_000);
-    }
-    await idle;
+      expect(isIdle).toHaveBeenCalled();
+    });
     const id = await letter();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
@@ -744,7 +757,7 @@ describe("captureReproduction", () => {
     const forgotten = await app.captureReproduction(id);
     expect(forgotten.reproduction.events[0]?.payload).toMatchObject({ email: null });
     // The message is unreadable, so another error of its class would look the same.
-    expect(forgotten.outcome).toEqual({ status: "unconfirmed" });
+    expect(forgotten.outcome).toEqual({ status: "unconfirmed", ports: [] });
   });
 
   it("replaces what is still in the clear under a former name and shape, and keeps the shape for the upcasts", async () => {

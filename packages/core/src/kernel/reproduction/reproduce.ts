@@ -28,23 +28,27 @@ import { type Replayed, replay } from "./replay.ts";
  * - `repeats`: the retry fails with the same error, class, code and message.
  * - `unconfirmed`: it fails with an error of the same class and code, but the letter's message can no
  *   longer be read, so it may be another failure: one of the values that are now `null` for the same
- *   reason.
+ *   reason. `ports` are those it read and never called, which the test has to give all the same.
  * - `ports`: the handler used the ports in `ports`, and Bounda does not store what they did. `when`
  *   says what of them makes it fail the same: `resolve`, with a promise of nothing, or `reject`, with
  *   the error the letter keeps; `null` when neither is known to, so it depends on an answer only you
  *   can write, or on one that never came.
- * - `differs`: it fails with `error` instead, or goes through when that is `null`. It may depend on
+ * - `differs`: it calls no port, though it may read those in `ports`, and fails with `error` instead, or goes through when that is `null`. It may depend on
  *   the exact value of a field in `personal`, or on what no event holds.
  */
 export type ReproductionOutcome =
   | { readonly status: "repeats" }
-  | { readonly status: "unconfirmed" }
+  | { readonly status: "unconfirmed"; readonly ports: readonly string[] }
   | {
       readonly status: "ports";
       readonly ports: readonly string[];
       readonly when: "resolve" | "reject" | null;
     }
-  | { readonly status: "differs"; readonly error: ErrorIdentity | null };
+  | {
+      readonly status: "differs";
+      readonly error: ErrorIdentity | null;
+      readonly ports: readonly string[];
+    };
 
 /**
  * What `app.captureReproduction` returns.
@@ -112,7 +116,7 @@ type Likeness = "same" | "unconfirmed" | "other";
 
 const likenessOf = (
   { errorName, errorCode, message }: Failure,
-  { failure }: Replayed,
+  { failure }: Pick<Replayed, "failure">,
   capture: ReproductionCapture,
 ): Likeness => {
   if (failure === null) return "other";
@@ -196,30 +200,31 @@ export const reproduce: ReproduceFunction = async ({
     });
 
   const outcomeOf = async (): Promise<ReproductionOutcome> => {
-    const answered = await replayed(async () => undefined);
+    const { ports, called, ...answered } = await replayed(async () => undefined);
     const likeness = likenessOf(failed, answered, capture);
-    if (answered.ports.length > 0) {
-      if (likeness === "same") {
-        return { status: "ports", ports: answered.ports, when: "resolve" };
-      }
-      // An error of Bounda's own is no provider's: it came of what the port answered.
-      if (failed.errorCode !== undefined) {
-        return { status: "ports", ports: answered.ports, when: null };
-      }
-      const rejected = await replayed(async () => {
-        throw thrown();
-      });
+    if (likeness === "same") {
+      return ports.length === 0
+        ? { status: "repeats" }
+        : { status: "ports", ports, when: "resolve" };
+    }
+    if (!called) {
+      if (likeness === "unconfirmed") return { status: "unconfirmed", ports };
+      const { failure } = answered;
       return {
-        status: "ports",
-        ports: [...new Set([...answered.ports, ...rejected.ports])],
-        when: likenessOf(failed, rejected, capture) === "same" ? "reject" : null,
+        status: "differs",
+        error: failure === null ? null : errorIdentity(failure.error),
+        ports,
       };
     }
-    if (likeness === "same") return { status: "repeats" };
-    if (likeness === "unconfirmed") return { status: "unconfirmed" };
+    // An error of Bounda's own is no provider's: it came of what the port answered.
+    if (failed.errorCode !== undefined) return { status: "ports", ports, when: null };
+    const rejected = await replayed(async () => {
+      throw thrown();
+    });
     return {
-      status: "differs",
-      error: answered.failure === null ? null : errorIdentity(answered.failure.error),
+      status: "ports",
+      ports: [...new Set([...ports, ...rejected.ports])],
+      when: likenessOf(failed, rejected, capture) === "same" ? "reject" : null,
     };
   };
   const outcome = await outcomeOf();
