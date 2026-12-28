@@ -34,6 +34,7 @@ import {
   type CommandRewritePlan,
   type LeftCommand,
   planCommandRewrite,
+  type RewrittenCommand,
   rewriteCommand,
 } from "./command-rewrite.ts";
 import { type KeyOfFunction, openCommandPayload, sealedKeys } from "./commands.ts";
@@ -51,6 +52,7 @@ import {
   type HeldMoves,
   type HoldingOpen,
   heldAt,
+  movesElsewhere,
   recordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
@@ -170,10 +172,12 @@ export interface ResealBatches {
    * The same for the payloads of scheduled commands; with `rewrite`, first writes in its current
    * shape, sealed, each one of a marked command stored in an older one, as `planCommandRewrite`
    * says, and leaves it, counted as left, when it says the command stays as stored. Without it, and for one
-   * newer code stored, an entry in another shape than its command's is left as it is.
+   * newer code stored, an entry in another shape than its command's is left as it is. `started` is
+   * when the first pass under these marks ran, in milliseconds.
    */
   commands(
     entries: readonly ScheduledCommand[],
+    started: number,
     rewrite: boolean,
     clear?: ClearPlaces,
   ): Promise<Sealed>;
@@ -345,6 +349,17 @@ export const personsAfter: PersonsAfterFunction = (persons, person, payload, sea
   );
 };
 
+// The same for a payload written again in its current shape, whose every sealed value is told.
+const personsRewritten = (
+  persons: readonly KeyedPerson[] | undefined,
+  { leaving }: CommandRewrite,
+  { sealedFor }: RewrittenCommand,
+): readonly KeyedPerson[] =>
+  mergedPersons(
+    (persons ?? []).filter(({ fingerprint }) => fingerprint === null || !leaving.has(fingerprint)),
+    sealedFor,
+  );
+
 // What the event held as read: the store writes it again only while it still holds it.
 const fromOf = (event: StoredEvent): ResealedFrom => ({
   payload: event.payload,
@@ -420,6 +435,23 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const of = aggregates.commandLineage.get(type);
     return of === undefined ? null : commandOwner(of);
   };
+
+  // Whether a move the rewrite of a stored command would make waits, or is of a field the database
+  // has elsewhere.
+  const holdsRewrite = async (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    stored: StoredCommand,
+    payload: unknown,
+    { sealing }: CommandRewrite,
+  ): Promise<boolean> =>
+    (await rewriteWaitsFor(
+      transaction,
+      categories,
+      payload,
+      sealing.map(({ category }) => category),
+    )) !== null ||
+    (categories !== null &&
+      (await movesElsewhere(transaction, commandOwnerOf(stored), payload, sealing)));
 
   // Whether the event, as stored, holds a value its marks of today move to another category whose
   // move waits, as `holding` tells it.
@@ -756,6 +788,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
 
   const commands = async (
     entries: readonly ScheduledCommand[],
+    started: number,
     rewrite: boolean,
     clear?: ClearPlaces,
   ): Promise<Sealed> => {
@@ -846,12 +879,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const unwritten = new Set<string>();
       for (const { entry, rewrite: plan } of items) {
         if (
-          (await rewriteWaitsFor(
-            transaction,
-            categories,
-            entry.command.payload,
-            plan.sealing.map(({ category }) => category),
-          )) !== null
+          await holdsRewrite(transaction, scheduledCommandOf(entry), entry.command.payload, plan)
         ) {
           const at = await heldAt(transaction);
           held = addHeld(held, { position: STORES_ONLY, at, whole: STORES_ONLY });
@@ -862,6 +890,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           transaction,
           () => commandOwnerOf(scheduledCommandOf(entry)),
           commandAt(scheduledCommandOf(entry)),
+          started,
         );
         const written = await rewriteCommand(
           plan,
@@ -879,7 +908,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           dedupeKey: entry.dedupeKey,
           from: entry.command.payload,
           payload: written.payload,
-          persons: mergedPersons(entry.persons ?? [], written.sealedFor),
+          persons: personsRewritten(entry.persons, plan, written),
           schemaVersion: { from: entry.schemaVersion, to: plan.schemaVersion },
         });
         if (
@@ -1043,6 +1072,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // the letter is gone, or neither its payload nor its text is as the plan read them.
   const resealLetter = async (
     { letter, person: named, payload, rewrite, text, statePerson }: LetterPlan,
+    started: number,
     transaction: StorageTransaction,
     keys: ResealKeys,
     onHeld: (held: HeldMoves) => void,
@@ -1064,16 +1094,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       transaction,
       () => commandOwnerOf(letterCommandOf(letter)),
       commandAt(letterCommandOf(letter)),
+      started,
     );
     const rewriting =
       payloadAsRead &&
       rewrite !== null &&
-      (await rewriteWaitsFor(
-        transaction,
-        categories,
-        letter.payload,
-        rewrite.sealing.map(({ category }) => category),
-      )) === null;
+      !(await holdsRewrite(transaction, letterCommandOf(letter), letter.payload, rewrite));
     const whole = payloadAsRead && rewrite !== null && !rewriting;
     if (whole) held = true;
     if (rewriting) {
@@ -1086,7 +1112,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       );
       discarded ||= written.discarded;
       stored = written.payload;
-      persons = mergedPersons(persons ?? [], written.sealedFor);
+      persons = personsRewritten(persons, rewrite, written);
     }
     if (payloadAsRead && payload !== null) {
       const holding = createHoldingOpen({
@@ -1201,7 +1227,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       let kept = 0;
       let held: HeldMoves | null = null;
       for (const plan of items) {
-        const written = await resealLetter(plan, transaction, keys, (more) => {
+        const written = await resealLetter(plan, started, transaction, keys, (more) => {
           held = addHeld(held, more);
         });
         if (written === null) unwritten += 1;

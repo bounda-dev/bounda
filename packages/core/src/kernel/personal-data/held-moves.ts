@@ -176,6 +176,8 @@ export interface SealedBeforeInFunction {
     transaction: Accepting,
     owner: () => string | null,
     record: RecordAt,
+    // When the first walk of what the code declares ran, in milliseconds; left out where none does.
+    started?: number,
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
@@ -221,21 +223,44 @@ const wasIn = (
   };
 };
 
+// Whether the value, stored under other names, went to a field the code had already as it was
+// written: when the database accepted that field says nothing of when it took this value, which the
+// first walk of the code that has it take it tells.
+const joined = (
+  declaration: AcceptedDeclaration | null,
+  owner: string,
+  field: string,
+  stored: readonly string[],
+  { written }: RecordAt,
+): boolean => {
+  const accepted = acceptedFieldOf(declaration, `${owner}:${field}`);
+  return (
+    accepted !== undefined &&
+    !stored.includes(field) &&
+    accepted.acceptedAt <= written &&
+    placesOf(accepted).every(({ renamed }) => renamed === undefined)
+  );
+};
+
 // What each value to seal again was sealed under, `undefined` for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
-  (transaction, owner, record) =>
-  async ({ field, category, from, split }) => {
+  (transaction, owner, record, started) =>
+  async ({ field, category, from, split, stored }) => {
     if (from.length === 0) return undefined;
     const of = owner();
     const declaration = await declarationOf(transaction);
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
+    const merged =
+      of !== null && stored !== undefined && joined(declaration, of, field, stored, record);
+    const mergedAt = started === undefined ? null : new Date(started).toISOString();
     return {
-      record: record.id,
+      // No move the database accepted tells what a merge ended.
+      ...(merged ? {} : { record: record.id }),
       ...(of === null || split !== undefined
         ? {}
         : {
@@ -251,7 +276,12 @@ export const sealedBeforeIn: SealedBeforeInFunction =
               }),
           }),
       from,
-      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
+      acceptedAt:
+        of === null
+          ? null
+          : merged
+            ? mergedAt
+            : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
@@ -340,6 +370,38 @@ export const rewriteWaitsFor: RewriteWaitsForFunction = async (
     if (waiting !== undefined) return { from, into: waiting };
   }
   return null;
+};
+
+export interface MovesElsewhereFunction {
+  (
+    transaction: Accepting,
+    owner: string | null,
+    payload: unknown,
+    sealing: readonly FieldToSeal[],
+  ): Promise<boolean>;
+}
+
+// Whether rewriting a payload would move a value to another category than the database has its
+// field in, as once newer code runs beside, whose own walk moves it.
+export const movesElsewhere: MovesElsewhereFunction = async (
+  transaction,
+  owner,
+  payload,
+  sealing,
+) => {
+  if (owner === null || !isRecord(payload)) return false;
+  const declaration = await declarationOf(transaction);
+  return sealing.some(({ field, category, stored = [] }) => {
+    const accepted = acceptedFieldOf(declaration, `${owner}:${field}`);
+    return (
+      accepted !== undefined &&
+      markedIn(accepted) !== category &&
+      stored.some((name) => {
+        const value = payload[name];
+        return isSealed(value) && categoryOf(value) !== category;
+      })
+    );
+  });
 };
 
 export interface HeldAtFunction {
