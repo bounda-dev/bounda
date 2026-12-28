@@ -1916,9 +1916,6 @@ describe("a Durable Object whose keys and ledger the keeper holds", () => {
   it("forgets again at the next start whoever was forgotten after its storage was copied", async () => {
     const tenant = `${fresh()}restored`;
     const stub = env.KEPT_STORE.get(env.KEPT_STORE.idFromName(tenant));
-    // Its alarm would run beside the test, whose clock would then fire the object's timers from
-    // outside the object.
-    await runInDurableObject(stub, (_object, state) => holdAlarm(state.storage));
     const store = connect<typeof quietRegistry>(stub);
     await store.commands.placeOrder({ orderId: "o-1", total: 7, customer: "ada", note: "bell" });
     await store.commands.placeOrder({ orderId: "o-2", total: 9, customer: "bob", note: "door" });
