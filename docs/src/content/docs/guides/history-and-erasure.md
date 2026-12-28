@@ -209,11 +209,11 @@ npm install -D @bounda-dev/cli typescript@~7.0
 ```
 
 Bounda's files live in `app/`, beside your routes. A folder without a `page` or a `route` file is not a
-route, so Next.js serves none of them. The types come from `bounda generate`: run it after the install
-and before every build, with a script in `package.json`:
+route, so Next.js serves none of them. The types come from `bounda generate`, which goes before every
+build, in `package.json`:
 
 ```json
-"prepare": "bounda generate"
+"build": "bounda generate && next build"
 ```
 
 With your routes in `src/app`, it is `bounda generate --app-dir src/app`, Bounda's files go there, and
@@ -238,7 +238,11 @@ import { connection } from "next/server";
 import { registry } from "../.bounda/registry";
 
 const start = async () => {
-  const app = await boot({ registry, importConfig: () => import("../bounda.config") });
+  const app = await boot({
+    registry,
+    importConfig: () => import("../bounda.config"),
+    signals: false, // Next.js finishes its requests before it exits, and they need the app
+  });
   app.start();
   return readYourWrites(app);
 };
@@ -365,11 +369,13 @@ export default function CustomerPage(props: Props) {
 Register a customer, move them to `team`, then delete their data. Both rows are still there, with their
 dates, their plans and who made each change, and the email of both reads `forgotten`.
 
-Three things to know before you deploy it:
+Four things to know before you deploy it:
 
 - **It needs a process that stays up**, such as `next start` in a container. On serverless functions,
   leave out `app.start()` and [run the background work from a
   timer](/guides/serving-requests/#where-the-background-work-runs).
+- **Next.js ends the process** once its requests are done. Background work it cuts short runs again at the
+  next start, as [after a crash](/concepts/delivery-guarantees/).
 - **Next.js logs the message and stack of what your code throws**, and a message can quote personal
   data. Catch it and log [`errorFields`](/guides/serving-requests/#a-whole-host) instead.
 - **In development**, run `npx bounda generate --watch` beside `next dev`, and restart `next dev` after
@@ -384,8 +390,10 @@ for you. A new project comes with it, and with `bounda.config.ts` and `.env`:
 npm create bounda@latest shop -- --framework react-router --database postgresql
 ```
 
-To add it to an app you have, [set it up](/guides/react-router/#set-it-up) first. Then the files of the
-first two sections go in `app/`, and two routes use them:
+To add it to an app you have, [set it up](/guides/react-router/#set-it-up) first, with
+`@bounda-dev/postgresql` in place of `@bounda-dev/sqlite`, and the `bounda.config.ts` and `.env` above.
+
+Then the files of the first two sections go in `app/`, and two routes use them:
 
 ```ts
 // app/routes.ts
@@ -510,7 +518,7 @@ then on:
 | Where the data was | What is left |
 | --- | --- |
 | The events, however old | The event, its date and its other fields. The personal ones read as `null` |
-| The history table, and any other read model | The same, with nothing for you to write |
+| The history table, and any other column marked `personal()` | The same, with nothing for you to write. A column you keep [in the clear](/personal-data/read-models/#in-the-clear), to sort by it, is yours to empty, and stays in old backups |
 | A backup taken before | The key is in it, so it can still be opened with your other keys until you delete it. Restored, the app [deletes the person again](/personal-data/restores/) before it serves anything |
 | What a law has you keep, such as invoices | It stays until its time is up, if you [declare it](/personal-data/categories/) |
 
