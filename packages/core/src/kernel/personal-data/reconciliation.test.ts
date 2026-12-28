@@ -28,6 +28,7 @@ import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import {
   called,
   createRecordingLogger,
+  NEVER_DUE,
   unrecordedCategories,
   withoutLedger,
 } from "../test-support.ts";
@@ -63,7 +64,6 @@ import {
   FORGET_LEDGER_LAST_RUN,
   type ForgetAgainEntry,
   forgetAgain,
-  NEVER_DUE,
   restrictedSince,
 } from "./reconciliation.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
@@ -2865,10 +2865,6 @@ describe("forgetAgain", () => {
     });
     expect(await reconciliation.reconcile(NOW)).toBe(1);
     expect(recorded).toEqual([]);
-  });
-
-  it("never commits again a forgetting the retention made without a retention", async () => {
-    expect(await NEVER_DUE(await memory().createStorage(), "c-1", NOW, null)).toBe(false);
   });
 
   it("forgets nobody whose key went between its check and its transaction", async () => {

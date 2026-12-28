@@ -28,6 +28,7 @@ import {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
@@ -732,6 +733,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       migrate: async (tx) => {
         if ((await columnsOf(tx, table)).has("waits_for_lift")) return;
         await tx.run(forgetLedgerWaitsForLiftStatement(table, sqliteDialect), []);
+      },
+    },
+    {
+      version: 23,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("outcome")) return;
+        await tx.run(forgetLedgerOutcomeStatement(table, sqliteDialect), []);
       },
     },
   ],

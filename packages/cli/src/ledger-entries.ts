@@ -11,6 +11,7 @@ import {
   type ForgetLedgerAppliedAgain,
   type ForgetLedgerEntry,
   type LedgerDisclosure,
+  type LedgerOutcome,
   type LedgerRedaction,
   type LedgerRestriction,
   ledgerDisclosureOf,
@@ -170,6 +171,13 @@ const isAppliedAgain = (value: unknown): value is ForgetLedgerAppliedAgain => {
   );
 };
 
+export interface IsOutcomeFunction {
+  (value: unknown): value is LedgerOutcome;
+}
+
+export const isOutcome: IsOutcomeFunction = (value): value is LedgerOutcome =>
+  isNames(fieldOf(value, "forgotten")) && isNames(fieldOf(value, "retained"));
+
 export interface CheckKnownLineFunction {
   (parsed: unknown, number: number): void;
 }
@@ -212,6 +220,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
   const named = fieldOf(parsed, "endedMoves");
   const endedMoves = endedMovesOf(named);
   const waitsForLift = fieldOf(parsed, "waitsForLift");
+  const outcome = fieldOf(parsed, "outcome");
   if (
     !isName(personId) ||
     !isName(eventId) ||
@@ -224,10 +233,11 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (reached !== undefined && !isReached(reached)) ||
     (appliedAgain !== undefined && !isAppliedAgain(appliedAgain)) ||
     (named !== undefined && endedMoves === null) ||
-    (waitsForLift !== undefined && waitsForLift !== true)
+    (waitsForLift !== undefined && waitsForLift !== true) ||
+    (outcome !== undefined && !isOutcome(outcome))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, and "waitsForLift" only as true`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -279,6 +289,9 @@ const lineOf = (line: string, number: number): LedgerLine => {
         }),
     ...(endedMoves === null ? {} : { endedMoves }),
     ...(waitsForLift === undefined ? {} : { waitsForLift: true as const }),
+    ...(outcome === undefined
+      ? {}
+      : { outcome: { forgotten: outcome.forgotten, retained: outcome.retained } }),
   };
   return { line: number, tenant, entry };
 };

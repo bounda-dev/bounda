@@ -453,6 +453,32 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "ends in a copy restored what a forgetting destroyed before its category was kept through one",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, records: { exempt: false, retention: "30d" } },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      forget(),
+      deploy({ records: { exempt: true, retention: "6y" } }),
+      { do: "restore" },
+      by("file"),
+    ],
+  },
+  {
+    name: "ends in a copy restored what a retention ended before it was longer",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, records: { exempt: false, retention: "30d" } },
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      wait(31),
+      deploy({ records: { exempt: false, retention: "6y" } }),
+      { do: "restore" },
+      by("file"),
+    ],
+  },
+  {
     name: "ends again in a copy from before a law was accepted what that law ended",
     adapters: ["sqlite"],
     steps: [

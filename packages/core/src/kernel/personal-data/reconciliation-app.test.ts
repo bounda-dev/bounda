@@ -600,6 +600,7 @@ describe("the forget ledger", () => {
       events.map((event) => ({
         ...entry(event.aggregateId, event.id, new Date(event.timestamp)),
         fingerprints: [],
+        outcome: { forgotten: ["default"], retained: [] },
         // The intention kept where the database stood: c-0's forgetting before it.
         ...(event.aggregateId === "c-1" ? { reached: { position: 1, generation: 1 } } : {}),
       })),
@@ -1110,6 +1111,7 @@ describe("the forget ledger", () => {
       {
         ...entry("c-1", forgetting?.id ?? "", START),
         fingerprints: [expect.any(String)],
+        outcome: { forgotten: ["default"], retained: [] },
         reached: { position: 1, generation: 1 },
       },
     ];
@@ -1131,6 +1133,7 @@ describe("the forget ledger", () => {
       {
         ...entry("c-1", forgetting?.id ?? "", START, ["default"]),
         fingerprints: [expect.any(String)],
+        outcome: { forgotten: ["default"], retained: [] },
         reached: { position: 1, generation: 1 },
       },
     ]);
@@ -1165,7 +1168,11 @@ describe("the forget ledger", () => {
     await app.forgetAgain([elsewhere]);
     const held = await (await opened(ledgerAdapter)).read({ limit: 10 });
     // The stream's copy, under its own id and time.
-    expect(held).toContainEqual({ ...elsewhere, fingerprints: expect.any(Array) });
+    expect(held).toContainEqual({
+      ...elsewhere,
+      fingerprints: expect.any(Array),
+      outcome: { forgotten: ["default"], retained: [] },
+    });
     // The record of its application, now, where the database stood then.
     expect(held).toContainEqual({
       ...elsewhere,
@@ -1864,7 +1871,7 @@ describe("the intention a forgetting records first", () => {
     ]);
   });
 
-  it("commits again a forgetting the retention made only while the retention would have forgotten the person when it was made", async () => {
+  it("commits again a forgetting the retention made by the retention the database accepted then, whatever the app declares since", async () => {
     const forgottenWith = async (retention?: "1h" | "2h") => {
       const storage = memory();
       const ledgerAdapter = memory();
@@ -1899,12 +1906,13 @@ describe("the intention a forgetting records first", () => {
         .filter((event) => event.type === "PersonalDataForgotten")
         .map((event) => [event.id, (event.payload as PersonalDataForgottenPayload).reason]);
     };
-    expect(await forgottenWith("2h")).toEqual([]);
-    expect(await forgottenWith()).toEqual([]);
-    expect(await forgottenWith("1h")).toEqual([
+    const both = [
       ["retained-c-1", "retention"],
       ["retained-c-2", "retention"],
-    ]);
+    ];
+    expect(await forgottenWith("1h")).toEqual(both);
+    expect(await forgottenWith("2h")).toEqual(both);
+    expect(await forgottenWith()).toEqual(both);
   });
 
   it("leaves to the retention's own sweep, by all the activity the database holds, a person idle past it only since a forgetting it made", async () => {

@@ -188,10 +188,17 @@ export interface Place {
   readonly since: number;
 }
 
+export interface Ruled {
+  readonly rule: Rule;
+  readonly since: number;
+}
+
 export interface Accepted {
   readonly rules: Rules;
   // Since when each category has its rule.
   readonly ruled: Readonly<Record<Category, number>>;
+  // The rules each had before, oldest first, each with when it was accepted.
+  readonly ruledBefore: Readonly<Record<Category, readonly Ruled[]>>;
   // The categories the address may be in, its own last; `null` before any deploy marked it.
   readonly address: readonly Category[] | null;
   // Since when it is there.

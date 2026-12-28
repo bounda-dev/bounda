@@ -21,7 +21,7 @@ bounda forgotten --since 18250 > forgotten.jsonl
 Each line is the entry a ledger would hold:
 
 ```
-{"personId":…,"eventId":…,"forgottenAt":…,"reason":…,"fingerprints":[…],"actor":…,"categories":…}
+{"personId":…,"eventId":…,"forgottenAt":…,"reason":…,"fingerprints":[…],"actor":…,"categories":…,"outcome":…}
 ```
 
 | Field | Note |
@@ -29,6 +29,7 @@ Each line is the entry a ledger would hold:
 | `categories` | The categories the forgetting asked for, or `null` for a person forgotten as a whole |
 | `fingerprints` | Missing for a forgetting recorded before Bounda 0.4.0 |
 | `actor` | Missing for a forgetting asked by nobody named |
+| `outcome` | The categories it forgot and those it left something kept of, which `bounda forget --from` does again. Missing for a forgetting recorded before the two were told apart |
 
 The count goes to standard error, so standard output is the list alone.
 

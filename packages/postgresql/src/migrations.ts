@@ -25,6 +25,7 @@ import {
   forgetLedgerMarkEndedStatements,
   forgetLedgerMarksStatement,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
   forgetLedgerReasonStatements,
@@ -750,6 +751,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 22,
       migrate: (tx) => tx.run(forgetLedgerWaitsForLiftStatement(table, postgresqlDialect), []),
+    },
+    {
+      version: 23,
+      migrate: (tx) => tx.run(forgetLedgerOutcomeStatement(table, postgresqlDialect), []),
     },
   ],
 });
