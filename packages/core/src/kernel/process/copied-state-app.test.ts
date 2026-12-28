@@ -182,7 +182,10 @@ const worldOf = () => {
       }),
       config: {
         storage,
-        runtime: { personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } } },
+        runtime: {
+          personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } },
+          processes: { handlerTimeout: "1h", retry: { strategy: "none" } },
+        },
       },
       ids: createSequentialIdGenerator({ prefix: `copied-${deploys}` }),
       clock,
@@ -192,7 +195,9 @@ const worldOf = () => {
       await app.runUntilIdle();
       clock.advance(60_000);
       await app.runUntilIdle();
-      expect(await app.deadLetters.list()).toEqual([]);
+      expect((await app.deadLetters.list()).filter(({ status }) => status === "failed")).toEqual(
+        [],
+      );
     };
     const run = async (command: string, payload: object = {}) => {
       await app.commands[command]?.({ customerId: "ana", ...payload } as never);
@@ -361,15 +366,12 @@ describe("a value a process copies into a field of another category", () => {
     expect(await world.visit()).toEqual([]);
   });
 
-  it("is taken though a reseal destroys the keys of its event while the step runs", async () => {
-    const { adapter, clock, deploy } = worldOf();
-    const other = await deploy();
-    await other.bill("1 High Street");
-    let ran = 0;
-    const world = await deploy({
-      meanwhile: async () => {
-        ran += 1;
-        if (ran > 1) return;
+  it.each(["delivered", "retried", "parked"])(
+    "is taken though a reseal destroys the keys of its event while the step runs, %s",
+    async (how) => {
+      const { adapter, clock, deploy } = worldOf();
+      const other = await deploy();
+      const reseal = async () => {
         await other.app.rotateTenantKey({ reseal: true });
         for (let pass = 0; pass < 30; pass += 1) {
           clock.advance(60_000);
@@ -377,14 +379,38 @@ describe("a value a process copies into a field of another category", () => {
         }
         const { personalKeys } = await adapter.createStorage();
         expect(await personalKeys.countSuperseded()).toBe(0);
-      },
-    });
-    await world.mail(ADDRESS);
-    expect(ran).toBeGreaterThan(1);
-    expect(await world.visit()).toEqual([ADDRESS]);
-    await world.forget(["contact"]);
-    expect(await world.visit()).toEqual([]);
-  });
+      };
+      // What each run of the step does before it takes the copy.
+      const runs =
+        {
+          delivered: [reseal],
+          retried: ["fails" as const, reseal],
+          parked: ["fails" as const, "takes" as const, reseal],
+        }[how] ?? [];
+      let ran = 0;
+      const world = await deploy({
+        meanwhile: async () => {
+          const run = runs[ran];
+          ran += 1;
+          if (run === "fails") throw new Error("not now");
+          if (typeof run === "function") await run();
+        },
+      });
+      const mail = async (address: string) => {
+        await world.app.commands.mail?.({ customerId: "ana", mail: address } as never);
+        await world.app.runUntilIdle();
+      };
+      await mail(how === "parked" ? "old@example.com" : ADDRESS);
+      if (how === "parked") await mail(ADDRESS);
+      const [letter] = await world.app.deadLetters.list();
+      expect(letter === undefined).toBe(how === "delivered");
+      if (letter !== undefined) await world.app.deadLetters.retry(letter.id);
+      expect(ran).toBeGreaterThan(runs.length);
+      expect(await world.visit()).toEqual([ADDRESS]);
+      await world.forget(["contact"]);
+      expect(await world.visit()).toEqual([]);
+    },
+  );
 
   it("is not taken once its own category is forgotten while the step runs", async () => {
     const { deploy } = worldOf();

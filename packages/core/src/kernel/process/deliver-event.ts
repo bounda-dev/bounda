@@ -7,13 +7,14 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
-import { readOrThrow, unreadOf } from "../aggregate/unread.ts";
+import { readOrThrow } from "../aggregate/unread.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
 import { runAttempt } from "../shared/reaction-attempt.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
+import { eventReadings } from "./event-readings.ts";
 import type { ProcessFailures } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -209,21 +210,13 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     return letter;
   };
 
-  const readAgain = ({ id, type, aggregateType, aggregateId }: StoredEvent): Promise<StoredEvent> =>
-    units.live.parkedEvent({
-      eventId: id,
-      eventType: type,
-      aggregateType: storedAggregateType(aggregates, aggregateType),
-      aggregateId,
-    });
-
   const handle = async (
     process: ProcessRuntime,
     event: StoredEvent,
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
-    let ran = false;
+    const reading = eventReadings({ aggregates, live: units.live, event });
     let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,
@@ -235,11 +228,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        // A run again may follow one refused because a key the event opened under is gone: it would
-        // be refused each time, were the event not read anew.
-        const read = ran && unreadOf(event) === undefined ? await readAgain(event) : event;
-        ran = true;
-        parked = (await step(unit, process, read, instanceId, attempt)) === "parked";
+        parked = (await step(unit, process, await reading(), instanceId, attempt)) === "parked";
       },
       giveUp: async (unit, error, attempts, errorType) => {
         // A give-up commits no park, whatever a run that rolled back staged.
