@@ -10,7 +10,8 @@ import { fieldBuilder as f } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { projectionSubscriberName, tableMark } from "../projection/runner.ts";
-import { emptyUnprojected } from "./unprojected-rows.ts";
+import { openedMark } from "./newer-table.ts";
+import { takeTables } from "./newer-tables.ts";
 
 const name = "orders";
 const subscriber = projectionSubscriberName(name);
@@ -33,11 +34,11 @@ const told = () => {
   return { logger, warnings };
 };
 
-describe("emptyUnprojected", () => {
-  it("empties a table whose projection stands at the start, and marks it as another table", async () => {
+describe("takeTables", () => {
+  it("empties a table its database says was never opened, and marks it as another table", async () => {
     const storage = await withRow();
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
+    await takeTables({ readModels: [{ name, storage, projectionsByEvent }], logger });
     expect(await storage.table.findMany({})).toEqual([]);
     expect(await storage.checkpointStore.get(tableMark(name))).toBeGreaterThan(0);
     expect(warnings).toEqual([{ readModel: name }]);
@@ -47,7 +48,7 @@ describe("emptyUnprojected", () => {
     const storage = await withRow();
     await storage.checkpointStore.set(subscriber, 1);
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
+    await takeTables({ readModels: [{ name, storage, projectionsByEvent }], logger });
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(warnings).toEqual([]);
   });
@@ -55,17 +56,28 @@ describe("emptyUnprojected", () => {
   it("leaves the rows of a read model without projections, which the app writes itself", async () => {
     const storage = await withRow();
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent: {} }], logger });
+    await takeTables({ readModels: [{ name, storage, projectionsByEvent: {} }], logger });
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(warnings).toEqual([]);
   });
 
-  it("writes nothing for an empty table at the start", async () => {
+  it("leaves rows of a table opened before, though its projection stands at the start", async () => {
+    const storage = await withRow();
+    await storage.checkpointStore.set(openedMark(name), 1);
+    const { logger, warnings } = told();
+    await takeTables({ readModels: [{ name, storage, projectionsByEvent }], logger });
+    expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("only marks an empty table as opened", async () => {
     const storage = await withRow();
     await storage.table.delete({});
     const { logger, warnings } = told();
-    await emptyUnprojected({ readModels: [{ name, storage, projectionsByEvent }], logger });
-    expect(await storage.checkpointStore.list()).toEqual([]);
+    await takeTables({ readModels: [{ name, storage, projectionsByEvent }], logger });
+    expect(await storage.checkpointStore.list()).toEqual([
+      { subscriber: openedMark(name), position: 1 },
+    ]);
     expect(warnings).toEqual([]);
   });
 
@@ -79,7 +91,7 @@ describe("emptyUnprojected", () => {
         return storage.transact(args);
       },
     };
-    await emptyUnprojected({ readModels: [{ name, storage: raced, projectionsByEvent }], logger });
+    await takeTables({ readModels: [{ name, storage: raced, projectionsByEvent }], logger });
     expect(await storage.table.findMany({})).toEqual([{ orderId: "o-1" }]);
     expect(await storage.checkpointStore.get(tableMark(name))).toBe(0);
     expect(warnings).toEqual([]);
@@ -99,7 +111,7 @@ describe("emptyUnprojected", () => {
         }),
     };
     const empty = (over: ReadModelStorage) =>
-      emptyUnprojected({
+      takeTables({
         readModels: [{ name, storage: over, projectionsByEvent }],
         logger: silentLogger,
       });
@@ -141,6 +153,26 @@ describe("an app told its database was restored", () => {
     },
   } as unknown as Registry);
 
+  // As a copy from before the table has it.
+  const forgetOpened = async (adapter: Adapter): Promise<void> => {
+    const storage = await adapter.createStorage();
+    await storage.checkpointStore.remove(openedMark(name));
+    await storage.close();
+  };
+
+  it("leaves what the app's own SQL wrote before the projection had anything to take, never restored", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const held = () => db.prepare("SELECT * FROM bounda_rm_orders").all();
+    const first = await createApp({ registry, config: { storage: adapter } });
+    db.exec("INSERT INTO bounda_rm_orders (order_id) VALUES ('o-1')");
+    await first.runUntilIdle();
+    await first.stop();
+    const again = await createApp({ registry, config: { storage: adapter } });
+    await again.runUntilIdle();
+    await again.stop();
+    expect(held()).toEqual([{ order_id: "o-1" }]);
+  });
+
   it("opens again a table the restore dropped", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
     const app = await createApp({ registry, config: { storage: adapter } });
@@ -178,6 +210,7 @@ describe("an app told its database was restored", () => {
     const held = () => db.prepare("SELECT * FROM bounda_rm_orders").all();
     try {
       db.exec("INSERT INTO bounda_rm_orders (order_id) VALUES ('o-1')");
+      await forgetOpened(adapter);
       failures = 1;
       await app.restored();
       expect(failures).toBe(0);

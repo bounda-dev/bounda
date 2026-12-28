@@ -165,6 +165,7 @@ import {
   readModelsMarkPersonalData,
   readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
+import { settleNewerTables, takeTables } from "./read-model/newer-tables.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
 import {
   REDACTION_REBUILD_BATCHES,
@@ -181,7 +182,6 @@ import {
   openDroppedTables,
   strandedDatabasesOf,
 } from "./read-model/stranded-read-models.ts";
-import { emptyUnprojected, settleNewerTables } from "./read-model/unprojected-rows.ts";
 import { buildRecipients, currentAddress } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
@@ -1582,7 +1582,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       scheduler: written.scheduler,
     });
     await thaw.unlessFrozen(() =>
-      emptyUnprojected({ readModels: Object.values(readModels.byName), logger }),
+      takeTables({ readModels: Object.values(readModels.byName), logger }),
     );
     await thaw.unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),

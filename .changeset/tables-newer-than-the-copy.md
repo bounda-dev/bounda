@@ -6,4 +6,6 @@
 
 On SQLite, `bounda restore` under a running app drops that table instead, and queries of the read model failed until you restarted the app. Now it opens the table again when it finds the restore.
 
-The rows of a read model without projections, which your own code writes, stay as they are. So does the table of a read model your code no longer declares: [Restoring PostgreSQL](https://docs.bounda.dev/guides/backups/#postgresql) says how to leave none.
+The table of a read model your code no longer declares stays as it is: [Restoring PostgreSQL](https://docs.bounda.dev/guides/backups/#postgresql) says how to leave none.
+
+**If your own SQL fills a read model whose projections have not had an event yet**, the first start on this version empties it, once: fill it again. A read model without projections keeps its rows.

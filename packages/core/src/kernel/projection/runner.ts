@@ -23,6 +23,7 @@ import type { BlindIndexer, DatabaseIndexer } from "../personal-data/blind-index
 import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
+import { takeTable } from "../read-model/newer-table.ts";
 import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.ts";
@@ -386,15 +387,6 @@ export interface ProjectionSubscriberNameFunction {
 export const projectionSubscriberName: ProjectionSubscriberNameFunction = (readModel) =>
   `projection:${readModel}`;
 
-export interface IsProjectedFunction {
-  (readModel: Pick<ReadModelRuntime, "projectionsByEvent">): boolean;
-}
-
-// The rows of a read model without projections are the app's own to write: no stream fills them
-// again.
-export const isProjected: IsProjectedFunction = ({ projectionsByEvent }) =>
-  Object.keys(projectionsByEvent).length > 0;
-
 // Where the stream stood when the read model's table in place started to fill, from a fresh shadow
 // or by the projection from the start: every redaction committed by then reads as redacted in it.
 // A table without it counts as filled from the start of the stream.
@@ -483,9 +475,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         // The checkpoint stands at the start: the batch is the first the table holds.
         const filledFrom = startedAt();
         if (filledFrom !== null) {
-          const { checkpointStore, table } = transaction;
-          // A table newer than the copy its database went back to stays with its rows.
-          if (isProjected(readModel)) await table.delete({});
+          const { checkpointStore } = transaction;
+          await takeTable({ readModel, transaction, position: 0 });
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }
