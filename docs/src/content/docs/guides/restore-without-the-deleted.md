@@ -171,14 +171,17 @@ node src/customers.ts
 ```
 
 Her row is still there, with `null` for an email: the key that opened it is gone. Now put the backup back,
-with nothing of the app running:
+with nothing of the app running, in a database created anew:
 
 ```bash
-pg_restore --clean --if-exists --single-transaction \
-  --dbname postgres://user:password@localhost:5432/shop shop.dump
+dropdb shop && createdb shop
+pg_restore --single-transaction --dbname postgres://user:password@localhost:5432/shop shop.dump
 ```
 
-The database is again the one from before she asked, with the key that opens her email. Start the app on it:
+A new database matters: restored over the old one, a table you added since the backup would stay, with
+rows from after it.
+
+The data is again as it was before she asked, with the key that opens her email. Start the app on it:
 
 ```bash
 node src/customers.ts
