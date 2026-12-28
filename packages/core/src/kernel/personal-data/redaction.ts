@@ -1579,7 +1579,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     return { held: parts.held };
   }
   await transaction.eventStore.reseal(resealed.map(({ done }) => done.written));
-  await resealKeys.noteEnded();
+  await resealKeys.noteMoves();
   const events = resealed.map(({ target, done }) => redactedEventOf(args, target, done));
   // A snapshot folded from the old value would hand it to the next command. A process keeps none.
   const streams = new Map(

@@ -12,6 +12,7 @@ import {
 import type { RecipientLaws } from "../../modules/recipient.ts";
 import { codePointOrder } from "../sql/order.ts";
 import type { EndedMove } from "./ended-moves.ts";
+import type { KeyOrigin } from "./key-origins.ts";
 import { storedRecipientLawsOf } from "./recipient-laws.ts";
 import type { TenantFenceStore } from "./tenant-fence.ts";
 
@@ -165,6 +166,13 @@ export interface ForgetLedgerEntry {
    * applied to what its keys seal where their fields were at `forgottenAt`, and to nothing else.
    */
   readonly endedMoves?: readonly EndedMove[];
+  /**
+   * Present on a forgetting of keys that sealed values another key had sealed before, or none: when
+   * a field moves to another category, its values are sealed under a key of that one. A database
+   * restored from before the move holds them where they were, and does to them there what the
+   * forgetting did. An entry without it reaches them only where the declaration tells they went.
+   */
+  readonly origins?: readonly KeyOrigin[];
   /**
    * `true` on a forgetting a policy or a process asked for on no basis that opens a restriction. It
    * is read on an intention alone: the reconciliation does not commit it while a restriction the

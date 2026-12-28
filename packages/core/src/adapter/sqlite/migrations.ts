@@ -28,6 +28,7 @@ import {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOriginsStatement,
   forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
@@ -53,7 +54,11 @@ import {
   fillPersonalCategoriesStatement,
   personalCategoriesTableStatement,
 } from "../sql/personal-categories.ts";
-import { endedMovesStatement, supersededKeysTableStatements } from "../sql/personal-key-store.ts";
+import {
+  endedMovesStatement,
+  keyOriginsStatement,
+  supersededKeysTableStatements,
+} from "../sql/personal-key-store.ts";
 import {
   disclosuresTableStatement,
   forgottenRecipientsTableStatement,
@@ -531,6 +536,13 @@ export const sqliteStorageScope: SqliteStorageScopeFunction = (tables) => ({
         await tx.run(endedMovesStatement(tables.personalKeys, sqliteDialect), []);
       },
     },
+    {
+      version: 25,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, tables.personalKeys)).has("origins")) return;
+        await tx.run(keyOriginsStatement(tables.personalKeys, sqliteDialect), []);
+      },
+    },
   ],
 });
 
@@ -740,6 +752,13 @@ export const sqliteForgetLedgerScope: SqliteForgetLedgerScopeFunction = (table) 
       migrate: async (tx) => {
         if ((await columnsOf(tx, table)).has("outcome")) return;
         await tx.run(forgetLedgerOutcomeStatement(table, sqliteDialect), []);
+      },
+    },
+    {
+      version: 24,
+      migrate: async (tx) => {
+        if ((await columnsOf(tx, table)).has("origins")) return;
+        await tx.run(forgetLedgerOriginsStatement(table, sqliteDialect), []);
       },
     },
   ],

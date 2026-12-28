@@ -203,6 +203,7 @@ describe("what a value was sealed under before", () => {
     const ruleOf = expect.any(Function);
     const made = expect.any(Function);
     expect(await of(address)).toEqual({
+      into: { field: FIELD, record: "e-1" },
       record: "e-1",
       field: FIELD,
       made,
@@ -252,10 +253,15 @@ describe("what a value was sealed under before", () => {
     );
   });
 
-  it("tells nothing of one written in the clear", async () => {
-    const { of, reads } = sealedIn("event:customer.Ordered");
-    expect(await of({ field: "address", category: "contact", from: [] })).toBeUndefined();
-    expect(reads()).toBe(0);
+  it("tells only the field of one written in the clear, where the database accepted one", async () => {
+    const clear = { field: "address", category: "contact", from: [] };
+    const none = { from: [], acceptedAt: null };
+    expect(await sealedIn("event:customer.Ordered").of(clear)).toEqual({
+      ...none,
+      into: { field: FIELD, record: "e-1" },
+    });
+    expect(await sealedIn("event:customer.Ordered").of({ ...clear, field: "note" })).toEqual(none);
+    expect(await sealedIn(null).of(clear)).toEqual(none);
   });
 });
 

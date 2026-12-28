@@ -252,6 +252,10 @@ const trackedPersonalKeys = (
       tracked(entries, id(person, fingerprint), () =>
         personalKeys.noteEnded(person, fingerprint, endedMoves),
       ),
+    noteOrigins: (person, fingerprint, origins) =>
+      tracked(entries, id(person, fingerprint), () =>
+        personalKeys.noteOrigins(person, fingerprint, origins),
+      ),
     listDue: (args) => personalKeys.listDue(args),
     holdDue: (person, fingerprint, lastActiveAt, hold) =>
       tracked(entries, id(person, fingerprint), () =>

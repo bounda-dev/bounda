@@ -383,11 +383,16 @@ describe("a copy that holds in the clear what the database marked since, on SQLi
       await live.forget("c-1");
       await live.app.stop();
       const on = path.length === 1 ? adapter : before;
+      const { events, states } = await holding(adapter);
       for (const category of deploys) {
         const { limited, written } = writingLetters(on, 9);
         const next = await deploy(limited, everywhere(category));
         await next.pass(0.01);
-        expect(await holding(on)).toEqual(all("gone"));
+        // A copy keeps what the forgetting kept in the database.
+        expect(await holding(on)).toEqual({
+          ...all("gone"),
+          ...(path.length === 1 ? {} : { events, states }),
+        });
         expect(written()).toBeLessThan(9);
         await next.app.stop();
       }

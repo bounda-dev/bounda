@@ -2173,9 +2173,10 @@ describe("dueKeysOf", () => {
         now: async () => {},
         bring: async () => {},
         unwrap: async () => {},
+        marks: "",
         asOf: async (_, { endedAlone }) => {
           alone.push(endedAlone);
-          return { keys: [], own: [], committed: () => {} };
+          return { keys: [], own: [], ended: [], kept: [], committed: () => {} };
         },
       };
       return {

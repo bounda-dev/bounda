@@ -454,6 +454,7 @@ export const createPersonalKeyWrapping: CreatePersonalKeyWrappingFunction = ({
       touch: (person, lastActiveAt) => keys.touch(person, lastActiveAt),
       noteEnded: (person, fingerprint, endedMoves) =>
         keys.noteEnded(person, fingerprint, endedMoves),
+      noteOrigins: (person, fingerprint, origins) => keys.noteOrigins(person, fingerprint, origins),
       listDue: (args) => keys.listDue(args),
       holdDue: (person, fingerprint, lastActiveAt, hold) =>
         keys.holdDue(person, fingerprint, lastActiveAt, hold),

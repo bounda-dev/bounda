@@ -389,6 +389,7 @@ export const personalKeysTableStatement: PersonalKeysTableStatementFunction = (t
     "forget_held_until" TEXT,
     "forget_attempts" INTEGER NOT NULL DEFAULT 0,
     "ended_moves" TEXT,
+    "origins" TEXT,
     PRIMARY KEY ("person", "fingerprint")
   )`;
 

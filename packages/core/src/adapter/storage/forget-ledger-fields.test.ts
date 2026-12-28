@@ -37,6 +37,7 @@ const whole: Required<LandedForgetLedgerEntry> = {
   reached: { position: 1, generation: 0 },
   appliedAgain: { eventId: "e-0", forgottenAt: AT, committed: true },
   endedMoves: [{ acceptedAt: AT, category: "contact", records: ["e-1"] }],
+  origins: [{ category: "contact", field: "event:order.Placed:address", from: [null, "k-0"] }],
   waitsForLift: true,
   outcome: { forgotten: ["contact"], retained: ["orders"] },
   landed: 1,
