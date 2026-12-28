@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { PersonalDataInventory } from "@bounda-dev/core";
 import { afterAll, describe, expect, it } from "vitest";
@@ -63,6 +63,45 @@ describe("bounda binary end to end", () => {
         cwd: root,
       },
     );
+  }, 60_000);
+
+  // The oldest the docs promise, which `create-next-app` installs. Against the `dist` of core, as in
+  // an app: its sources are for the TypeScript of this repository.
+  it("writes types that a project on TypeScript 5.9 compiles", async () => {
+    const root = await project();
+    await writeFile(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "es2022",
+          lib: ["dom", "esnext"],
+          module: "esnext",
+          moduleResolution: "bundler",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+          types: [],
+          paths: {
+            "@bounda-dev/core": [join(repoRoot, "packages/core/dist/index.d.ts")],
+            "@bounda-dev/core/register": [join(repoRoot, "packages/core/dist/register/index.d.ts")],
+          },
+        },
+        include: [".", ".bounda/**/*"],
+      }),
+    );
+    await run(process.execPath, [join(repoRoot, "packages/cli/src/cli.ts"), "generate"], {
+      cwd: root,
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+    });
+    expect(await readFile(join(root, ".bounda/types.ts"), "utf8")).toContain(
+      "readonly placedAt: Date;",
+    );
+    const tsc = fileURLToPath(import.meta.resolve("typescript-5/bin/tsc"));
+    const { stdout } = await run(process.execPath, [tsc, "-p", root]).catch(
+      (error: { readonly stdout: string }) => error,
+    );
+    expect(stdout).toBe("");
   }, 60_000);
 
   it("ends a reproduction once it is answered, though the handler left something running", async () => {

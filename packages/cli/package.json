@@ -47,16 +47,11 @@
     "bounda": "./dist/cli.js"
   },
   "dependencies": {
-    "commander": "catalog:"
+    "commander": "catalog:",
+    "typescript": "catalog:"
   },
   "peerDependencies": {
-    "@bounda-dev/core": "workspace:*",
-    "typescript": ">=7.0.0"
-  },
-  "peerDependenciesMeta": {
-    "typescript": {
-      "optional": true
-    }
+    "@bounda-dev/core": "workspace:*"
   },
   "devDependencies": {
     "@bounda-dev/cloudflare": "workspace:*",
@@ -65,7 +60,7 @@
     "@stryker-mutator/vitest-runner": "catalog:",
     "@types/node": "catalog:",
     "tsdown": "catalog:",
-    "typescript": "catalog:",
+    "typescript-5": "catalog:",
     "vitest": "catalog:"
   }
 }

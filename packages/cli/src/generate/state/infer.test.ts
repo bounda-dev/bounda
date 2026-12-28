@@ -600,6 +600,76 @@ export type PlainCreatedState = PlainState;`);
 };`);
   });
 
+  describe("under an older TypeScript in the project", () => {
+    const files = {
+      "node_modules/@types/thing/index.d.ts": "declare const thingSize: number;\n",
+      "src/shop/money.ts": "export interface Money { readonly cents: number }\n",
+      "src/shop/price.ts":
+        'import type { Money } from "./money.ts";\nexport const price: Money = { cents: 1 };\n',
+      "app/domain/box/box-made.ts": [
+        'import { price } from "shop/price";',
+        'import { price as aliased } from "@/price";',
+        "export const begin = () => ({ size: thingSize, price, aliased });",
+      ].join("\n"),
+    };
+    const installed = (version: string): Readonly<Record<string, string>> => ({
+      "node_modules/typescript/package.json": JSON.stringify({ name: "typescript", version }),
+    });
+    const inferred = async (
+      typescript: Readonly<Record<string, string>>,
+      options: Readonly<Record<string, unknown>>,
+    ): Promise<string | undefined> => {
+      const root = await syntheticProject(
+        { ...files, ...typescript },
+        { extends: undefined, compilerOptions: { ...BUNDLER, ...options } },
+      );
+      expect((await generate({ root })).warnings).toEqual([]);
+      expect(await listFiles(root)).not.toContain("tsconfig.bounda-infer.json");
+      const types = await readFile(join(root, ".bounda/types.ts"), "utf8");
+      return /BoxCreatedState = \{\n([^}]*)\}/.exec(types)?.[1];
+    };
+    const BUNDLER = {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      target: "es2024",
+      module: "esnext",
+      moduleResolution: "bundler",
+    };
+    const MONEY = 'import("../src/shop/money.ts").Money';
+
+    it("reads what its tsconfig.json leaves to baseUrl and to the installed @types", async () => {
+      expect(
+        await inferred(installed("5.9.3"), { baseUrl: "src", paths: { "@/*": ["shop/*"] } }),
+      ).toBe(
+        `  readonly aliased: ${MONEY};\n  readonly price: ${MONEY};\n  readonly size: number;\n`,
+      );
+    });
+
+    it("keeps what paths already says of every import, before baseUrl", async () => {
+      expect(
+        await inferred(installed("5.9.3"), {
+          baseUrl: "src",
+          paths: { "@/*": ["shop/*"], "*": ["elsewhere/*"] },
+        }),
+      ).toContain(`readonly price: ${MONEY};`);
+    });
+
+    it("includes only the @types that types names", async () => {
+      expect(await inferred(installed("5.9.3"), { baseUrl: "src", types: [] })).toContain(
+        "readonly size?: any;",
+      );
+    });
+
+    it.each([
+      ["TypeScript 6", installed("6.0.3")],
+      ["no TypeScript", {}],
+    ])("includes no @types unasked with %s in the project", async (_, typescript) => {
+      expect(await inferred(typescript, { baseUrl: "src" })).toContain("readonly size?: any;");
+    });
+  });
+
   it("explains when the generated types are not part of the TypeScript project", async () => {
     const root = await syntheticProject(
       { "app/domain/solo/solo-made.ts": "export const evolve = () => ({ done: true });\n" },
