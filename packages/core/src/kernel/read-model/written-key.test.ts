@@ -283,6 +283,12 @@ describe("writtenKey", () => {
     expect(await written("the address", [both as ReadValue])).toBe(
       await written("the address", [read("the address", KEPT)]),
     );
+    const other = { ...theirs, category: "contact", fingerprint: "g" };
+    const apart = {
+      ...copied,
+      from: [other, { ...theirs, fingerprint: "f", key: IN_FORCE }],
+    };
+    expect(await written("the address", [apart as ReadValue])).toBe("invoices in force");
     const gone = { ...copied, from: copied.from.map((source) => ({ ...source, key: null })) };
     const whose = { ...read("the address", KEPT), whoseOnly: true as const };
     for (const one of [gone, whose]) {

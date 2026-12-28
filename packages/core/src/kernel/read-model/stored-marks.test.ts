@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
@@ -12,22 +13,34 @@ const layout = sealedLayoutOf({
     customerId: f.string().person(),
     note: f.string().optional().personal(),
     city: f.string().optional().personal({ clear: true }),
+    tags: f.json().optional().personal({ clear: true }),
   },
 });
 
-const setUp = async () => {
+type Stored = Readonly<Record<string, unknown>>;
+
+const setUp = async (more: readonly Stored[] = []) => {
   const { table } = await memory().createReadModel<Record<string, unknown>>({
     name: "cards",
     fields: layout.stored,
     logger: silentLogger,
   });
-  const row = (id: string, customerId: string, city: string, from?: string) =>
-    table.insert({ id, customerId, city, city__key: `${customerId}-key`, city__from: from });
-  await row("1", "bo", "Lima", 'a-1 "ana"');
-  await row("2", "bo", "Quito");
-  await row("3", "cy", "Lima");
+  const row = (id: string, customerId: string, city: string, marks: Stored = {}) => ({
+    id,
+    customerId,
+    city,
+    city__key: `${customerId}-key`,
+    ...marks,
+  });
+  const all = [
+    row("1", "bo", "Lima", { city__from: 'a-1 "ana"' }),
+    row("2", "bo", "Quito"),
+    row("3", "cy", "Lima"),
+    ...more,
+  ];
+  for (const one of all) await table.insert(one);
   const asked: unknown[] = [];
-  const marked = (rows: readonly Record<string, unknown>[]) =>
+  const marked = (rows: readonly Stored[]) =>
     withStoredMarks({
       layout,
       table: {
@@ -41,46 +54,114 @@ const setUp = async () => {
   return { asked, marked };
 };
 
+const own = (key: string) => ({ city__key: key, city__from: null });
+const COPY = { city__key: "bo-key", city__from: 'a-1 "ana"' };
+
 describe("withStoredMarks", () => {
   it("gives a value in the clear the key and the source its row has, by its primary key or by what it shows", async () => {
     const { marked } = await setUp();
-    const copy = { city__key: "bo-key", city__from: 'a-1 "ana"' };
     const rows = [
       { id: "1", customerId: "bo", city: "Lima" },
       { id: "2", customerId: "bo", city: "Quito", city__key: "bo-key" },
       { customerId: "bo", city: "Lima" },
       { id: null, customerId: "cy", city: "Lima" },
     ];
-    const own = (key: string) => ({ city__key: key, city__from: null });
     expect(await marked(rows)).toEqual([
-      { ...rows[0], ...copy },
+      { ...rows[0], ...COPY },
       { ...rows[1], ...own("bo-key") },
-      { ...rows[2], ...copy },
+      { ...rows[2], ...COPY },
       { ...rows[3], ...own("cy-key") },
     ]);
+  });
+
+  it("finds a JSON value by itself", async () => {
+    const { marked } = await setUp([
+      { id: "4", customerId: "bo", tags: { a: 1, b: [2] }, tags__key: "k", tags__from: 'c-1 "cy"' },
+    ]);
+    const row = { customerId: "bo", tags: { a: 1, b: [2] } };
+    expect(await marked([row])).toEqual([{ ...row, tags__key: "k", tags__from: 'c-1 "cy"' }]);
+  });
+
+  it("takes nothing of a row that holds something else than what is shown beside its primary key", async () => {
+    const { marked } = await setUp();
+    const shown = { id: "2", customerId: "bo", city: "Lima" };
+    const made = { id: "2", customerId: "bo", city: "QUITO" };
+    const joined = { id: "2", customerId: "cy", city: "Quito" };
+    expect(await marked([shown, made, joined])).toEqual([{ ...shown, ...COPY }, made, joined]);
+  });
+
+  it("puts together what alike rows say: nobody else's once one is the person's own, and in force once one is", async () => {
+    const { marked } = await setUp();
+    const row = { customerId: "bo", city: "Lima" };
+    const alike = async (...more: readonly Stored[]) => {
+      const { marked: of } = await setUp(
+        more.map((marks, index) => ({
+          id: `${index + 4}`,
+          customerId: "bo",
+          city: "Lima",
+          city__key: "bo-key",
+          ...marks,
+        })),
+      );
+      const [found] = await of([row]);
+      return [found?.city__key, found?.city__from];
+    };
+    expect(await marked([row])).toEqual([{ ...row, ...COPY }]);
+    const both =
+      'several:[{"person":"ana","fingerprint":"a-1"},{"person":"cy","fingerprint":"c-1"}]';
+    expect(await alike({ city__from: 'c-1 "cy"' }, { city__from: 'a-1 "ana"' })).toEqual([
+      "bo-key",
+      both,
+    ]);
+    expect(await alike({})).toEqual(["bo-key", null]);
+    expect(await alike({ city__key: undefined, city__from: 'c-1 "cy"' })).toEqual([
+      "bo-key",
+      'a-1 "ana"',
+    ]);
+    const kept = `${RETAINED_KEY_PREFIX}old`;
+    expect(await alike({ city__key: kept, city__from: 'a-1 "ana"' })).toEqual([
+      "bo-key",
+      'a-1 "ana"',
+    ]);
+  });
+
+  it("reads every alike row, a page at a time", async () => {
+    const many = Array.from({ length: 1_001 }, (_, index) => ({
+      id: `x-${String(index).padStart(4, "0")}`,
+      customerId: "dan",
+      city: "Lima",
+      city__key: "dan-key",
+      city__from: index === 1_000 ? 'c-1 "cy"' : 'a-1 "ana"',
+    }));
+    const { asked, marked } = await setUp(many);
+    const [found] = await marked([{ customerId: "dan", city: "Lima" }]);
+    expect(found?.city__from).toContain("cy");
+    expect(asked).toHaveLength(2);
   });
 
   it("asks nothing for what a statement marked itself or shows no value in the clear, and leaves what is in no row", async () => {
     const { asked, marked } = await setUp();
     const rows = [
-      { id: "1", customerId: "bo", city: "Lima", city__key: "k", city__from: null },
+      { id: "1", customerId: "bo", city: "Lima", ...COPY },
       { id: "1", customerId: "bo", city: null, note: "sealed" },
       { id: "1", city: "Lima" },
       { total: 3 },
     ];
     expect(await marked(rows)).toEqual(rows);
     expect(asked).toEqual([]);
-    const strange = [{ id: "9", customerId: "bo", city: "Lima" }];
+    const strange = [{ id: "9", customerId: "bo", city: "Lugo" }];
     expect(await marked(strange)).toEqual(strange);
-    expect(asked).toEqual([{ id: { in: ["9"] } }]);
   });
 
   it("asks for many rows a statement at a time, and once for each", async () => {
     const { asked, marked } = await setUp();
-    const ids = Array.from({ length: 95 }, (_, index) => `x-${index}`);
+    const ids = Array.from({ length: 50 }, (_, index) => `x-${index}`);
     await marked([...ids, ...ids].map((id) => ({ id, customerId: "bo", city: "Lima" })));
-    expect(asked.map((where) => (where as { id: { in: unknown[] } }).id.in.length)).toEqual([
-      90, 5,
-    ]);
+    expect(
+      asked.flatMap((where) => {
+        const { id } = where as { id?: { in: unknown[] } };
+        return id === undefined ? [] : [id.in.length];
+      }),
+    ).toEqual([45, 5]);
   });
 });

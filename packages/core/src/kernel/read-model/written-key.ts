@@ -18,9 +18,9 @@ export interface ReadValue {
   // Says whose the value is, for a copy to follow, and no key to write it under: the row names none
   // yet, or one that is gone.
   readonly whoseOnly?: true;
-  // Of a row the driver wrote and nothing has settled yet: when it is, what it says of itself does
-  // not count.
-  readonly unsettled?: true;
+  // Of a row the driver wrote and nothing has settled yet, or of a value the projection's SQL made:
+  // that its row names the person does not say it is no copy.
+  readonly unsure?: true;
 }
 
 // One projection handling one event: what it has read of its read model so far. Or one step of a
@@ -93,8 +93,14 @@ const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
-  // One value under several of their keys is kept as soon as one of them is.
-  return [theirs.find(({ key }) => key.retained) ?? theirs[0] ?? []].flat();
+  // One value under several of their keys in a category is kept as soon as one of them is.
+  return theirs.filter(
+    (one) =>
+      one ===
+      theirs
+        .filter(({ category }) => category === one.category)
+        .reduce((first, next) => (!first.key.retained && next.key.retained ? next : first)),
+  );
 };
 
 export interface WrittenKeyArgs {

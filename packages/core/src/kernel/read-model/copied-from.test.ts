@@ -146,6 +146,14 @@ describe("copiedFrom", () => {
     ).toEqual([]);
   });
 
+  it("takes for a copy what a row of theirs may have been copied only when someone else gives it", async () => {
+    const unsure = read("bo", "Lima", { unsure: true });
+    expect(await from("Lima", [read("ana", "Lima"), unsure])).toEqual(["ana ana-key"]);
+    expect(await from("Lima", [unsure])).toEqual([]);
+    const longer = read("bo", "Lima centro", { unsure: true });
+    expect(await from("Lima centro", [read("ana", "Lima"), longer])).toEqual(["ana ana-key"]);
+  });
+
   it("takes no id of the row's person for a copy", async () => {
     expect(await from("bo", [read("ana", "BO")])).toEqual([]);
     expect(await from({ of: "bo" }, [read("ana", { friend: "bo" })])).toEqual([]);

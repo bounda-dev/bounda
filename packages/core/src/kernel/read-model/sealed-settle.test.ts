@@ -635,7 +635,7 @@ describe("settling at its edges", () => {
     const [ana, bo] = [await keyOf("ana"), await keyOf("bo")];
     const same = { category: "default", value: "555" };
     const reads = [
-      { ...same, person: "bo", key: bo, whoseOnly: true as const, unsettled: true as const },
+      { ...same, person: "bo", key: bo, whoseOnly: true as const, unsure: true as const },
       { ...same, person: "ana", key: ana },
     ];
     expect(

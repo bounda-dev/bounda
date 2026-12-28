@@ -563,7 +563,7 @@ describe("sealedValues and openRow", () => {
     expect(looked).toEqual(["bo", "bo"]);
   });
 
-  it("tells of a value in the clear whose row's person has no key whoever it was copied from, each beside the others, and that it is not settled where its row names no key", async () => {
+  it("tells of a value in the clear whose row's person has no key whoever it was copied from, each beside the others, and that it may be a copy where nothing says it is not", async () => {
     const { keys, keyOf } = keysOf();
     const from = await Promise.all(
       ["ana", "cy"].map(async (person) => ({
@@ -585,10 +585,10 @@ describe("sealedValues and openRow", () => {
         hideRetained: false,
         selected,
       });
-      return reads.map(({ person, whoseOnly, unsettled, from: others }) => [
+      return reads.map(({ person, whoseOnly, unsure, from: others }) => [
         person,
         whoseOnly,
-        unsettled,
+        unsure,
         others?.map((other) => other.person),
       ]);
     };
@@ -603,10 +603,11 @@ describe("sealedValues and openRow", () => {
     expect(await read({ phone__key: null, phone__from: fromText(from) })).toEqual([
       ["bo", true, true, undefined],
     ]);
-    expect(await read({}, true)).toEqual([["bo", true, undefined, undefined]]);
+    expect(await read({}, true)).toEqual([["bo", true, true, undefined]]);
     expect(await read({ phone__from: fromText(from) }, true)).toEqual([
-      ["bo", true, undefined, ["ana", "cy"]],
+      ["bo", true, true, ["ana", "cy"]],
     ]);
+    expect(await read({ phone__key: "k" }, true)).toEqual([["bo", undefined, true, undefined]]);
     expect(await read({ phone__key: "k", phone__from: null }, true)).toEqual([
       ["bo", undefined, undefined, undefined],
     ]);

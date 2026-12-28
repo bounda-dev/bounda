@@ -519,6 +519,7 @@ export const openRow: OpenRowFunction = async ({
       onOpen?.({ person, fingerprint, ...(key.retained ? { retained: true as const } : {}) });
     }
   };
+  // Its key field is told and empty, which a statement that did not select it leaves untold.
   const isUnsettled = ({ keyField }: SealedLayout["personal"][number]): boolean =>
     (stored[keyField] ?? null) === null && (!selected || keyField in stored);
   const keptAmong = (sources: readonly HeldSource[]): boolean => {
@@ -572,6 +573,8 @@ export const openRow: OpenRowFunction = async ({
         );
       }
       if (onRead !== undefined && typeof own === "string") {
+        const unsure =
+          typeof keyText !== "string" || (selected && stored[field.fromField] === undefined);
         for (const read of await clearReads({
           keys,
           field,
@@ -581,7 +584,7 @@ export const openRow: OpenRowFunction = async ({
           from,
           handlings: unsettled?.() ?? [],
         })) {
-          onRead(isUnsettled(field) ? { ...read, unsettled: true } : read);
+          onRead(unsure ? { ...read, unsure: true } : read);
         }
       }
       continue;

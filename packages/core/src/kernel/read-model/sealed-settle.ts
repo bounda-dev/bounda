@@ -78,27 +78,14 @@ export interface SettledPatchFunction {
 // clear in a sealed field is sealed; an envelope in a field now kept in the clear is opened, unless
 // its key is gone from a field that needs a value; a missing key field or blind index is filled.
 export const settledPatch: SettledPatchFunction = async ({
-  context: given,
+  context,
   stored,
   reindex = false,
   onElsewhere,
 }) => {
-  const { layout, keys } = given;
+  const { layout, keys } = context;
   const person = layout.person === null ? null : stored[layout.person];
   const owner = typeof person === "string" ? person : null;
-  const { handlings } = given;
-  // What was read of the row before this says nothing of where it came from.
-  const context: SealingContext =
-    handlings === undefined
-      ? given
-      : {
-          ...given,
-          handlings: () =>
-            handlings().map(({ event, reads }) => ({
-              event,
-              reads: reads.filter((read) => !(read.unsettled === true && read.person === owner)),
-            })),
-        };
   const rowKey = stored[layout.primaryKey];
   const places = placesOfRow({ layout, key: rowKey, person: owner });
   const patch: Row = {};

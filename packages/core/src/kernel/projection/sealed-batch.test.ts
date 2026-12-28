@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { silentLogger } from "../../contracts/logger.ts";
@@ -319,6 +320,85 @@ describe("projectBatch with a raw write", () => {
     expect(await fromOf("bo")).toBe(`${ana} "ana"`);
     expect(await fromOf("cy")).toContain(`"person":"ana","fingerprint":"${ana}"`);
     expect(await fromOf("cy")).toContain('"person":"bo"');
+  });
+
+  it.each([
+    [
+      "with its primary key",
+      "SELECT id, customer_id, city, tags FROM bounda_rm_cards WHERE id = ?",
+    ],
+    ["without it", "SELECT customer_id, city, tags FROM bounda_rm_cards WHERE id = ?"],
+    ["with every column", "SELECT * FROM bounda_rm_cards WHERE id = ?"],
+  ])("follows a copy of a copy that the projection's own SQL read %s", async (_, sql) => {
+    const layout = sealedLayoutOf({
+      readModel: "cards",
+      fields: {
+        id: f.string().primaryKey(),
+        customerId: f.string().person(),
+        city: f.string().optional().personal({ clear: true }),
+        tags: f.json().optional().personal({ clear: true }),
+      },
+    });
+    const storage = await createNodeSqliteAdapter().adapter.createReadModel<
+      Record<string, unknown>
+    >({ name: "cards", fields: layout.stored, logger: silentLogger });
+    const [ana, bo, cy] = [
+      await createDisposableKey(),
+      await createDisposableKey(),
+      await createDisposableKey(),
+    ];
+    const keyOf = async (person: string | null) =>
+      person === "bo" ? bo : person === "cy" ? cy : ana;
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    const from = `${ana.fingerprint} "ana"`;
+    await storage.table.insert({
+      id: "copy",
+      customerId: "bo",
+      city: "Lima",
+      city__key: bo.fingerprint,
+      city__from: from,
+      tags: { b: 1, a: ["x"] },
+      tags__key: bo.fingerprint,
+    });
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: {
+            ...projecting(async ({ table, client }) => {
+              const row = await (
+                client as { get(sql: string, params: unknown[]): Promise<Record<string, unknown>> }
+              ).get(sql, ["copy"]);
+              await (table as unknown as typeof storage.table).insert({
+                id: "next",
+                customerId: "cy",
+                city: row.city,
+                tags: row.tags,
+              });
+            }),
+            name: "cards",
+          },
+          events: [event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+        }),
+    });
+    const next = await storage.table.findOne({ id: "next" });
+    expect(next?.city__from).toContain(`"person":"ana","fingerprint":"${ana.fingerprint}"`);
+    expect(next?.city__from).toContain(`"person":"bo","fingerprint":"${bo.fingerprint}"`);
+    expect(next?.tags__from).toBe(`${bo.fingerprint} "bo"`);
   });
 
   it("clears what the driver copied of a person to someone else's row before their forgetting in the same batch", async () => {
