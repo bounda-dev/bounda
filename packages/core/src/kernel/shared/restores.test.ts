@@ -20,6 +20,7 @@ import {
   RESTORE_RECOUNTED_MARK,
   RESTORE_UNCLAIMED,
   RESTORES_FOUND,
+  type Restored,
 } from "./restores.ts";
 
 const at = (ms: number) => new Date(Date.parse("2026-01-01T00:00:00.000Z") + ms);
@@ -683,16 +684,41 @@ const rewritable = () => {
 
 const watchingEvents = async () => {
   const { checkpointStore } = await memory().createStorage();
+  let held: Promise<void> = Promise.resolve();
+  const found: Restored[] = [];
   const stream = rewritable();
   const { logger } = createRecordingLogger("omit");
   const watch = createRestoreWatch({
     checkpoints: checkpointStore,
-    events: stream.events,
+    events: {
+      ...stream.events,
+      lastPosition: async () => {
+        const last = await stream.events.lastPosition();
+        await held;
+        return last;
+      },
+      readAll: async (page) => {
+        const read = await stream.events.readAll(page);
+        await held;
+        return read;
+      },
+    },
     marks: null,
     clock: { now: () => at(0) },
     logger,
+    onFound: (restore) => {
+      found.push(restore);
+    },
   });
-  return { checkpointStore, stream, watch };
+  // Holds back what the checks read from now on until released.
+  const hold = (): (() => void) => {
+    let release: () => void = () => undefined;
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  };
+  return { checkpointStore, stream, watch, hold, found };
 };
 
 describe("createRestoreWatch, watching the newest event", () => {
@@ -808,24 +834,78 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(stream.reads() - before).toBe(3);
   });
 
-  it("moves the generation at the next check for an active caller that joined one under way", async () => {
+  it("moves the generation for an active caller that finds a check under way", async () => {
     const { checkpointStore, stream, watch } = await watchingEvents();
     stream.append("e-1");
     await watch.start();
     await Promise.all([watch.check(at(0)), watch.check(at(0), { active: true })]);
-    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(0);
-    await watch.check(at(1));
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
   });
 
-  it("shares one check between callers that overlap, and checks again after", async () => {
-    const { checkpointStore, stream, watch } = await watchingEvents();
+  it("finds nothing when an event is committed while it checks, and watches that event from then on", async () => {
+    const { stream, watch, hold, found } = await watchingEvents();
+    stream.append("e-1");
+    await watch.start();
+    const release = hold();
+    const under = watch.check(at(0));
+    await new Promise(setImmediate);
+    stream.append("e-2", "e-3");
+    watch.saw({ id: "e-3", position: 3 });
+    release();
+    expect(await under).toBeNull();
+    expect(found).toEqual([]);
+    stream.restore(2);
+    expect(await watch.check(at(1))).toEqual({ first: true });
+    expect(found).toEqual([{ first: true }]);
+  });
+
+  it("tells of the restore a declaration counts, and not of one that counts nothing or was reconciled", async () => {
+    const { stream, watch, found } = await watchingEvents();
+    stream.append("e-1");
+    await watch.start();
+    await watch.declare();
+    expect(found).toEqual([{ first: true, counted: true }]);
+    await watch.settled();
+    expect(await watch.declare()).toEqual({ first: true, counted: false });
+    await watch.declare({ reconciled: true });
+    expect(found).toHaveLength(1);
+  });
+
+  it("rejects a check asked to vouch when the database cannot be read, and only logs the others", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const down = new Error("the database is down");
+    const { checkpointStore } = await memory().createStorage();
+    const watch = createRestoreWatch({
+      checkpoints: checkpointStore,
+      events: { lastPosition: () => Promise.reject(down), readAll: async () => [] },
+      marks: null,
+      clock: { now: () => at(0) },
+      logger,
+    });
+    await expect(watch.verify(at(0))).rejects.toBe(down);
+    expect(entries).toEqual([]);
+    // One that shares the check with it fails apart from it.
+    const [shared, vouched] = await Promise.allSettled([watch.check(at(0)), watch.verify(at(0))]);
+    expect(shared).toEqual({ status: "fulfilled", value: null });
+    expect(vouched).toEqual({ status: "rejected", reason: down });
+    expect(entries).toHaveLength(1);
+  });
+
+  it("shares, between the callers that find a check under way, the one after it", async () => {
+    const { checkpointStore, stream, watch, hold } = await watchingEvents();
     stream.append("e-1", "e-2");
     await watch.start();
+    const release = hold();
+    const under = watch.check(at(0));
+    await new Promise(setImmediate);
+    // It read the database before the restore whose copy the others read.
     stream.restore(1);
-    const found = await Promise.all([watch.check(at(0)), watch.check(at(0), { active: true })]);
-    expect(found[0]).toEqual({ first: true });
-    expect(found[1]).toBe(found[0]);
+    const after = [watch.check(at(0)), watch.check(at(0), { active: true })];
+    release();
+    expect(await under).toBeNull();
+    const [found, shared] = await Promise.all(after);
+    expect(found).toEqual({ first: true });
+    expect(shared).toBe(found);
     expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
     expect(await watch.check(at(1))).toBeNull();
   });

@@ -19,7 +19,7 @@ import {
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
 import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
-import { ForgetLedgerUnreconciledError } from "../../contracts/errors.ts";
+import { ForgetLedgerUnreconciledError, RestoreUnreconciledError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { type LogFields, type Logger, silentLogger } from "../../contracts/logger.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
@@ -1252,6 +1252,31 @@ const createWorld = (
     }
   };
 
+  // A command looks for a restore once it loaded its aggregate, as a pass does, and handles one it
+  // finds before it stores anything. It stores nothing while the ledger cannot be reconciled with
+  // one, and is refused.
+  const register = async (live: Live, instance: Instance, person: string): Promise<void> => {
+    const proof = await proofFor(instance, "pass");
+    const stored = await live.app.commands
+      .registerCustomer?.({ customerId: person, email: `${person}@example.com` })
+      .catch((error: unknown) => {
+        if (!(error instanceof RestoreUnreconciledError)) refusedCommit(error);
+        return null;
+      });
+    looked(proof);
+    if (settledAfter) {
+      const own = new Set(stored?.scheduled === false ? stored.eventIds : []);
+      const handling = snapshotOf(db).events.filter(({ id }) => !own.has(id));
+      lineage = {
+        ...lineage,
+        handled: { head: handling.at(-1) ?? null, counts: lineage.counts },
+      };
+    }
+    settledAfter = false;
+    live.memory = memoryOf();
+    committedBy(live);
+  };
+
   const beside = (action: Beside): Promise<void> =>
     action.kind === "prune" ? prune() : instanceAction(action);
 
@@ -1282,11 +1307,7 @@ const createWorld = (
       case "write": {
         if (live === null || live === undefined) return;
         persons += 1;
-        await live.app.commands
-          .registerCustomer?.({ customerId: `p${persons}`, email: `p${persons}@example.com` })
-          .catch(refusedCommit);
-        committedBy(live);
-        return;
+        return register(live, action.instance, `p${persons}`);
       }
       case "forget":
       case "forgetUncommitted":
@@ -1355,11 +1376,7 @@ const createWorld = (
         const holding = holdingNow();
         const person = holding[action.person % Math.max(1, holding.length)];
         if (person === undefined) return;
-        await live.app.commands
-          .registerCustomer?.({ customerId: person, email: `${person}@example.com` })
-          .catch(refusedCommit);
-        committedBy(live);
-        return;
+        return register(live, action.instance, person);
       }
       case "applyStranded": {
         if (live === null || live === undefined) return;
@@ -2189,7 +2206,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 3,
   },
   {
-    name: "proves nothing by what a stop raised past a generation a later copy holds again",
+    name: "counts a restore a start finds by the mark a command's look and a stop raised past the copy",
     actions: [
       { kind: "backUp", slot: 0 },
       { kind: "start", instance: 1 },
@@ -2200,7 +2217,7 @@ const COUNTEREXAMPLES: readonly {
       { kind: "restore", slot: 1, round: ["pass", "pass"] },
       { kind: "start", instance: 0 },
     ] as Action[],
-    counted: 1,
+    counted: 2,
   },
   {
     name: "proves nothing by an event the instance neither read nor committed",
@@ -2449,7 +2466,7 @@ const COUNTEREXAMPLES: readonly {
     counted: 1,
   },
   {
-    name: "proves nothing by a redaction's entry its own reconciliation committed, read as the intention it was",
+    name: "counts a restore of a copy from before a command whose look moved the generation, a redaction's intention written beside it",
     actions: [
       { kind: "write", instance: 0 },
       { kind: "declare", instance: 1 },
@@ -2461,7 +2478,7 @@ const COUNTEREXAMPLES: readonly {
       },
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
     ] as Action[],
-    counted: 1,
+    counted: 2,
   },
   {
     name: "applies, once the ledger takes it again, a forgetting a prune let go of before a restore lost it",
@@ -2508,7 +2525,10 @@ const COUNTEREXAMPLES: readonly {
       { kind: "write", instance: 0 },
       { kind: "restore", slot: 0, round: ["pass", "pass"] },
       { kind: "backUp", slot: 0 },
+      // A command stores nothing until the ledger is reconciled with the restore.
+      { kind: "ledger", mode: "up" },
       { kind: "write", instance: 1 },
+      { kind: "ledger", mode: "dropping" },
       { kind: "restore", slot: 0, round: ["pass", "stop"] },
       { kind: "crash", instance: 1 },
     ] as Action[],
@@ -2969,6 +2989,8 @@ const COUNTEREXAMPLES: readonly {
       by("write", 0),
       by("redactRetried", 0, 0),
       by("touch", 0, 0),
+      // The command moved the generation, which the application by hand moves again only then.
+      { kind: "tick" },
       { kind: "backUpThenApply", slot: 0, instance: 0 },
       restore(0, ["pass", "pass"]),
       { kind: "declare", instance: 0 },

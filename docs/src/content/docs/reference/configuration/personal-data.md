@@ -138,6 +138,9 @@ What the app does with it:
   [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled).
 - **In the background**, it copies every `PersonalDataForgotten` of the stream to it again, which
   marks each intention committed.
+- **When a command or a handler concerns a person**, a mark is read there, which tells a database
+  [restored under the app](/guides/after-a-restore/#commands-and-pending-work). A ledger that cannot
+  be read refuses nothing unless a restore was found.
 - A command that touches no personal data never calls it. [`bounda
   forgotten`](/reference/cli/forget-ledger/#bounda-forgotten) does not need it.
 

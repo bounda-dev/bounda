@@ -22,6 +22,7 @@ import { actedBy, causedBy } from "../shared/causation.ts";
 import { deriveIdempotencyKey } from "../shared/idempotency-key.ts";
 import { withTimeout } from "../shared/timeout.ts";
 import { withPorts } from "../shared/with-ports.ts";
+import { concernsSomeone, type WorkVouch } from "../shared/work-vouch.ts";
 import { ATTRIBUTES, actorAttribute, type TracerFunction, traced } from "../telemetry.ts";
 import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
 import type { PolicyRuntime } from "./build-policies.ts";
@@ -74,6 +75,7 @@ export interface CreatePolicyExecutorArgs {
   readonly recordAccess: RecordAccess;
   readonly disclosures?: Disclosures | undefined;
   readonly returns?: PortReturns | undefined;
+  readonly vouch?: Pick<WorkVouch, "work"> | undefined;
 }
 
 export interface CreatePolicyExecutorFunction {
@@ -95,6 +97,7 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
   recordAccess,
   disclosures,
   returns,
+  vouch,
 }) => ({
   run: async ({ policy, event: delivered, attempt, retryId, actor, within }) => {
     // What a forgetting kept reads as `null` to a policy that declares no basis for it.
@@ -104,15 +107,16 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
     // of a restriction or a forgetting is what a policy on them is for.
     const person = personTouchedByEvent({ aggregates, event });
     // The restricted persons `basis` let the run read, its ports' answers included.
+    const reads = { opened: openedUnder(event), touches: person === null ? [] : [person] };
     const letThrough = new Set(
       await refuseRestrictedRead({
         persons: within.persons,
         keys,
-        opened: openedUnder(event),
-        touches: person === null ? [] : [person],
+        ...reads,
         basis: policy.restricted ?? undefined,
       }),
     );
+    if (concernsSomeone(reads)) await vouch?.work();
     const idempotencyKey = deriveIdempotencyKey({
       kind: "policy",
       handler: policy.identity,

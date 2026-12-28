@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { createFixedClock } from "../../contracts/clock.ts";
 import { type CreatePassesArgs, createPasses } from "./passes.ts";
 
 // Passes over parts that only tell what was asked of them.
@@ -19,10 +18,8 @@ const passes = (frozen: boolean) => {
     pendingWriters: { settlePending: telling("writers", undefined) },
     fileEncryptions: { settle: telling("files", undefined) },
     copies: { retry: telling("copies", undefined) },
-    restores: { check: telling("restores", null) },
-    restoring: {},
+    restoring: { look: telling("restores", false) },
     readModelDatabases: { check: telling("read models", true) },
-    clock: createFixedClock(),
   } as unknown as CreatePassesArgs);
   return { beforePass, asked };
 };

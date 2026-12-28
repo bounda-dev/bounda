@@ -5,7 +5,11 @@ import type { ClaimedCommand } from "../../adapter/storage/scheduler.ts";
 import { pendingEvent, testContext, testMetadata } from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { RuntimeConfig } from "../../config/types.ts";
-import { ConcurrencyError, ValidationError } from "../../contracts/errors.ts";
+import {
+  ConcurrencyError,
+  RestoreUnreconciledError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import {
   BOUNDA_AGGREGATE,
@@ -85,6 +89,7 @@ describe("scheduled command worker", () => {
       logger,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => undefined,
         check: async () => {
           const result = finds;
@@ -114,6 +119,7 @@ describe("scheduled command worker", () => {
       logger,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => {
           steps.push("settled");
         },
@@ -139,6 +145,7 @@ describe("scheduled command worker", () => {
         nextDueAt: () => null,
         reconciled: () => true,
         status: async () => ({}) as never,
+        behindRestore: () => false,
         undone: () => 0,
         past: () => 0,
         declared: () => undefined,
@@ -186,6 +193,7 @@ describe("scheduled command worker", () => {
       registry: orderRegistry,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => {
           steps.push("settled");
         },
@@ -209,6 +217,7 @@ describe("scheduled command worker", () => {
         nextDueAt: () => null,
         reconciled: () => true,
         status: async () => ({}) as never,
+        behindRestore: () => false,
         undone: () => undone,
         past: () => 0,
         declared: () => {
@@ -240,6 +249,7 @@ describe("scheduled command worker", () => {
         nextDueAt: () => null,
         reconciled: () => true,
         status: async () => ({}) as never,
+        behindRestore: () => false,
         undone: () => 2,
         past: () => 0,
         declared: (count) => {
@@ -265,6 +275,7 @@ describe("scheduled command worker", () => {
       logger,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => {
           steps.push("settled");
         },
@@ -287,6 +298,7 @@ describe("scheduled command worker", () => {
         nextDueAt: () => null,
         reconciled: () => true,
         status: async () => ({}) as never,
+        behindRestore: () => false,
         undone: () => undone,
         past: () => 0,
         declared: (count) => {
@@ -316,6 +328,64 @@ describe("scheduled command worker", () => {
     );
   });
 
+  it("claims nothing while a restore waits for the forget ledger, and handles one another check of the instance found", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    let behind = true;
+    let outstanding: { first: boolean } | null = { first: false };
+    let during = 0;
+    const harness = await createReactiveHarness({
+      registry: orderRegistry,
+      logger,
+      restoring: {
+        behind: () => behind,
+        during: (pass) => {
+          during += 1;
+          return pass();
+        },
+        outstanding: () => outstanding,
+      },
+    });
+    await harness.pipeline.dispatch({
+      type: "PlaceOrder",
+      payload: { orderId: "o-1", total: 10 },
+      options: { delay: "1m" },
+    });
+    harness.clock.advance(60_000);
+    await harness.worker.runOnce();
+    outstanding = null;
+    await harness.worker.runOnce();
+    expect(entries.filter(({ level }) => level === "warn")).toHaveLength(1);
+    expect(await harness.storage.scheduler.list()).toMatchObject([{ attempts: 0 }]);
+    behind = false;
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+    expect(during).toBe(3);
+  });
+
+  it("has a command that met a restored database wait, spending no attempt and filing no letter", async () => {
+    const { logger, entries } = createRecordingLogger("omit");
+    const harness = await createReactiveHarness({ registry: orderRegistry, logger });
+    await harness.pipeline.dispatch({
+      type: "PlaceOrder",
+      payload: { orderId: "o-1", total: 10 },
+      options: { delay: "1m" },
+    });
+    harness.clock.advance(60_000);
+    vi.spyOn(harness.storage, "transact").mockRejectedValueOnce(new RestoreUnreconciledError());
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.scheduler.list()).toMatchObject([{ attempts: 0 }]);
+    expect(await harness.storage.deadLetterStore.count()).toBe(0);
+    expect(entries.at(-1)).toMatchObject({
+      level: "warn",
+      message:
+        "scheduled command waits for the forget ledger to be reconciled with the restored database",
+      fields: { errorCode: "RESTORE_UNRECONCILED" },
+    });
+    harness.clock.advance(60_000);
+    expect(await harness.worker.runOnce()).toBe(1);
+    expect(await harness.storage.scheduler.list()).toEqual([]);
+  });
+
   it("does nothing in a run that finds it paused, not even the restore check", async () => {
     let paused = true;
     let checks = 0;
@@ -324,6 +394,7 @@ describe("scheduled command worker", () => {
       paused: () => paused,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => undefined,
         check: async () => {
           checks += 1;
@@ -1315,6 +1386,7 @@ describe("a pass of the worker's look for a restore", () => {
       registry: orderRegistry,
       restores: {
         start: async () => null,
+        verify: async () => undefined,
         settled: async () => undefined,
         check: async (_, options) => {
           looks.push(options?.active);

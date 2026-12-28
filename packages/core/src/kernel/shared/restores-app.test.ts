@@ -1597,3 +1597,64 @@ describe("a copy restored by hand under a frozen tenant", () => {
     await expect(register(after.app, "c-2")).rejects.toMatchObject({ code: "TENANT_FROZEN" });
   });
 });
+
+describe("a command's check for a restore", () => {
+  it("reads the forget ledger for one that concerns someone, and never for one that touches no personal data", async () => {
+    const ledgerAdapter = memory();
+    let calls = 0;
+    const counted = defineForgetLedger(async () => {
+      const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+      return new Proxy(inner, {
+        get: (target, name, receiver) => {
+          calls += 1;
+          return Reflect.get(target, name, receiver);
+        },
+      });
+    });
+    const shop = {
+      state: { initialState: {} },
+      events: {
+        shopNamed: {
+          payload: ({ z, notPersonal }: EventPayloadArgs) =>
+            z.object({ name: notPersonal(z.string()) }),
+          evolve: () => ({}),
+        },
+      },
+      commands: {
+        nameShop: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ shopId: notPersonal(z.string()), name: notPersonal(z.string()) }),
+            handler: ({
+              command,
+              events,
+            }: {
+              command: { payload: { name: string } };
+              events: Record<string, (payload?: unknown) => unknown>;
+            }) => [events.shopNamed?.({ name: command.payload.name })],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+    };
+    const { app } = await start({
+      adapter: createNodeSqliteAdapter().adapter,
+      runtime: { personalData: { forgetLedger: { store: counted } } },
+      registry: stamped({
+        aggregates: { ...registry.aggregates, shop },
+        readModels: {},
+      } as unknown as Registry),
+    });
+    await app.commands.nameShop?.({ shopId: "s-1", name: "one" });
+    calls = 0;
+    await app.commands.nameShop?.({ shopId: "s-1", name: "two" }, { idempotencyKey: "two" });
+    await app.commands.nameShop?.({ shopId: "s-1", name: "two" }, { idempotencyKey: "two" });
+    expect(calls).toBe(0);
+    await register(app, "c-1");
+    calls = 0;
+    await app.commands.registerCustomer?.({ customerId: "c-1", email: "new@example.com" });
+    expect(calls).toBeGreaterThan(0);
+    await app.stop();
+  });
+});

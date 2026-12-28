@@ -195,6 +195,7 @@ import { guardedLogger } from "./shared/guarded-logger.ts";
 import { ignoredRetries, type PendingRetries } from "./shared/pending-retries.ts";
 import { createRestoreWatch } from "./shared/restores.ts";
 import type { UnreadableStatus } from "./shared/retention-status.ts";
+import type { WorkVouch } from "./shared/work-vouch.ts";
 import { teedTracer } from "./span-recorder.ts";
 import { type AppStatus, readAppStatus } from "./status.ts";
 import { type TracerFunction, tracer } from "./telemetry.ts";
@@ -1246,6 +1247,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       marks: restoreMarksOf({ ledgerStore, tenantForgotten }),
       clock,
       logger,
+      // The settlement is built further down; nothing looks for a restore before.
+      onFound: (found) => restoring.found(found),
     });
     const copies =
       ledgerStore === undefined
@@ -1562,7 +1565,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       logger,
     });
     const disclosures = createDisclosures({ recipients, storage, intentions, recordAccess, clock });
+    // The settlement is built further down; nothing runs before the app is assembled.
+    const workVouch: WorkVouch = {
+      command: () => restoring.vouch.command(),
+      work: () => restoring.vouch.work(),
+    };
     const { marks, earlierAnswers, pipeline } = createCommands({
+      vouch: workVouch,
       aggregates,
       processes: processDefinitions,
       loader,
@@ -1593,6 +1602,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       vouch: { before: (readModel) => readVouch.before(readModel) },
     });
     const { processes, policies, policyExecutor, following } = createReactions({
+      vouch: workVouch,
       registry,
       aggregates,
       processes: processDefinitions,
@@ -1865,14 +1875,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingWriters,
       fileEncryptions,
       copies,
-      restores,
       restoring,
       reconciliation,
       readModelDatabases,
       written,
       subscribers,
       positionOf: (subscriber) => dispatcher.positionOf(subscriber),
-      clock,
     });
     const failureRetention = createSubscriberFailureRetention({
       store: written.subscriberFailures,
@@ -1904,6 +1912,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       beforePass: passes.beforePass,
       afterPass: passes.afterPass,
       paused: fences.frozen,
+      restoring,
       refused: fences.refused,
       clock,
       logger,
@@ -1945,13 +1954,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       redactionScrubs,
       restores,
-      onRestored: async () => {
+      restoring,
+      onRestored: async (found) => {
         dispatcher.restored();
         serving.restored();
         settledScrubs.restored();
         earlierAnswers.reset();
         readModelDatabases.restored();
-        restoring.restored();
+        restoring.restored(found);
         // A copy from before a reseal holds the database's keys of then, not those this instance
         // read since.
         await databaseKey?.refresh().catch((error: unknown) => {
@@ -1988,6 +1998,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       reseal,
       reconciliation,
       backfill,
+      restoring,
       clock,
     });
 
@@ -2072,7 +2083,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         thaw,
         pendingWriters,
         copies,
-        restores,
         restoring,
         projected,
         readModelDatabases,
@@ -2120,7 +2130,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingDeclarations,
       pendingWriters,
       ledger,
-      restores,
       restoring,
       reconciliation,
       reseal,
@@ -2193,7 +2202,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       }),
       tenantOperations,
       forgettingRecord,
-      vouch: restoring.vouch,
+      restoring,
       liveness,
       lifecycle,
       recordAccess,

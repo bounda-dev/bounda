@@ -3572,6 +3572,36 @@ describe("the reconciliation's status and restores", () => {
     expect(reconciliation.reconciled()).toBe(true);
   });
 
+  it("stays behind a restore told while it ran, which it may have read from before, until the next run", async () => {
+    let during: (() => Promise<void>) | undefined;
+    const { reconciliation } = await setUp({
+      entries: [],
+      wrap: (storage) => ({
+        ...storage,
+        checkpointStore: {
+          ...storage.checkpointStore,
+          get: async (name) => {
+            const run = during;
+            during = undefined;
+            await run?.();
+            return storage.checkpointStore.get(name);
+          },
+        },
+      }),
+    });
+    expect(reconciliation.behindRestore()).toBe(false);
+    await reconciliation.restored(false);
+    expect(reconciliation.behindRestore()).toBe(true);
+    during = () => reconciliation.restored(false);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(during).toBeUndefined();
+    expect(reconciliation.behindRestore()).toBe(true);
+    expect(reconciliation.reconciled()).toBe(false);
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(reconciliation.behindRestore()).toBe(false);
+    expect(reconciliation.reconciled()).toBe(true);
+  });
+
   it("logs a hold it could not clear after a restore, and is due all the same", async () => {
     const storage = await memory().createStorage();
     const logged: unknown[][] = [];

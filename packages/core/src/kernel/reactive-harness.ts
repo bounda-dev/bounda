@@ -45,6 +45,7 @@ import { sealedForGood } from "./read-model/settled-scrubs.ts";
 import { buildRecipients, currentAddress, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
 import {
+  type CreateScheduledCommandWorkerArgs,
   createScheduledCommandWorker,
   type RedactionScrubs,
   type ScheduledCommandWorker,
@@ -85,6 +86,7 @@ export interface CreateReactiveHarnessArgs {
   readonly adapter?: Adapter;
   readonly restores?: RestoreWatch;
   readonly reconciliation?: ForgetLedgerReconciliation;
+  readonly restoring?: CreateScheduledCommandWorkerArgs["restoring"];
   readonly redactionScrubs?: RedactionScrubs;
   readonly paused?: () => boolean;
 }
@@ -104,6 +106,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
   adapter = memory(),
   restores,
   reconciliation,
+  restoring,
   redactionScrubs,
   paused,
 }) => {
@@ -255,6 +258,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     restrictedRetries: createRestrictedRetries({ storage, retries, clock, logger }),
     restores,
     reconciliation,
+    restoring,
     redactionScrubs,
     ...(paused === undefined ? {} : { paused }),
     intentions,

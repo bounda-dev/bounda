@@ -87,6 +87,40 @@ describe("createDispatcher", () => {
     expect(steps.at(-1)).toBe("before");
   });
 
+  it("delivers to no policy or process while a restore waits for the forget ledger, and to every other subscriber", async () => {
+    const { eventStore, checkpointStore } = await storage();
+    await appendMany(eventStore, 1);
+    const kinds = ["projection", "policy", "process"] as const;
+    const subscribers = kinds.map((kind) => recorder(kind, kind));
+    let behind = true;
+    let during = 0;
+    const dispatcher = createDispatcher({
+      tracer,
+      clock: createFixedClock(),
+      eventStore: readingAll(eventStore),
+      checkpointStore,
+      subscribers,
+      batchSize: 2,
+      pollIntervalMs: 1_000,
+      restoring: {
+        behind: () => behind,
+        during: (pass) => {
+          during += 1;
+          return pass();
+        },
+      },
+      logger: silentLogger,
+      errorText: "omit",
+    });
+    expect(await dispatcher.processOnce()).toBe(true);
+    expect(subscribers.map(({ seen }) => seen)).toEqual([[[1]], [], []]);
+    expect(await dispatcher.processOnce()).toBe(false);
+    behind = false;
+    expect(await dispatcher.processOnce()).toBe(true);
+    expect(subscribers.map(({ seen }) => seen)).toEqual([[[1]], [[1]], [[1]]]);
+    expect(during).toBe(3);
+  });
+
   it("delivers batches per subscriber in order and checkpoints after each", async () => {
     const { eventStore, checkpointStore } = await storage();
     await appendMany(eventStore, 5);

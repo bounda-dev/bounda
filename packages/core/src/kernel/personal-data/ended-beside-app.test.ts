@@ -196,8 +196,8 @@ describe("a database that goes on beside an older backup of it, on SQLite (node:
     await live.app.stop();
     stopped(10);
     live = await deploy(stoppingPast(adapter, 0), address("census"));
-    expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
     await live.order();
+    expect(await rehearse(deploy, backup, "census", ledger.store)).toEqual([["gone"]]);
     await live.app.stop();
     expect((await ordersOf(adapter))[0]).toEqual(["offers"]);
     live = await deploy(adapter, address("census"));

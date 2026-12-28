@@ -1033,6 +1033,8 @@ export interface ForgetLedgerReconciliation {
    * and after one that failed.
    */
   reconciled(): boolean;
+  // Whether the database went back to a copy that no reconciliation has read the ledger through for.
+  behindRestore(): boolean;
   status(): Promise<ForgetLedgerReconciliationStatus>;
   /**
    * After the database went back to a copy: due at once, since the copy may hold persons
@@ -1197,6 +1199,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   let done = false;
   // A restore was found since the last reconciliation that read the ledger through.
   let restoredSince = false;
+  // How many restores it was told of: a run that began before the last one tells nothing of it.
+  let restores = 0;
   // When the last run that read the ledger through ran, unless it left a redaction for being young
   // or an entry waiting, which a run once what it waits for ends applies.
   let settledAt: number | null = null;
@@ -1760,6 +1764,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
 
   const reconciled = async (now: Date): Promise<PassResult | ReconciliationFailed> => {
     const at = now.getTime();
+    const told = restores;
     let result: PassResult;
     try {
       result = await run(at);
@@ -1789,6 +1794,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         intentions: result.intended,
       });
     }
+    // It read the database before it went back: the reconciliation due since is still to come.
+    if (told !== restores) return result;
     done = true;
     restoredSince = false;
     settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
@@ -1908,6 +1915,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     },
     nextDueAt: () => (dueAt === null ? null : new Date(dueAt)),
     reconciled: () => done,
+    behindRestore: () => restoredSince,
     status: async () => {
       const [cursor, lastRun, held] = await Promise.all([
         checkpointStore.get(FORGET_LEDGER_CURSOR),
@@ -1937,6 +1945,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     restored: async (first) => {
       done = false;
       restoredSince = true;
+      restores += 1;
       settledAt = null;
       undone = 0;
       past = 0;

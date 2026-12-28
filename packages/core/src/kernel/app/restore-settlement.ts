@@ -8,10 +8,14 @@ import {
 import type { BoundaApp, RestoreDeclaration } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import type { CommittedCopies } from "../personal-data/committed-copies.ts";
-import type { ForgetLedgerReconciliation } from "../personal-data/reconciliation.ts";
+import type {
+  ForgetLedgerReconciliation,
+  ReconciliationFailed,
+} from "../personal-data/reconciliation.ts";
 import type { ReadModelDatabases } from "../read-model/read-model-databases.ts";
 import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
-import type { Restored, RestoreWatch } from "../shared/restores.ts";
+import { GENERATION_INTERVAL_MS, type Restored, type RestoreWatch } from "../shared/restores.ts";
+import type { ReadStands, WorkByHand, WorkVouch, WorkWaits } from "../shared/work-vouch.ts";
 
 export interface CreateRestoreSettlementArgs {
   readonly restores: RestoreWatch;
@@ -40,8 +44,17 @@ export interface RestoreVouch {
 
 // What this instance does about a database restored under it, and whether what it reads meanwhile
 // can be handed out.
-export interface RestoreSettlement {
-  readonly vouch: RestoreVouch;
+export interface RestoreSettlement extends WorkWaits, WorkByHand {
+  readonly vouch: RestoreVouch & WorkVouch;
+  // A pass's look: checks for a restore and handles one found, or, while one waits for the ledger,
+  // tries it again, at most once every `GENERATION_INTERVAL_MS`. Resolves whether it did either.
+  look(): Promise<boolean>;
+  // When a pass tries the ledger again; `null` while no restore waits for it.
+  retryAt(): Date | null;
+  // The restore found and not handled yet, whoever's check found it.
+  outstanding(): Restored | null;
+  // Told of a restore as soon as it is found, before it is handled.
+  found(restore: Restored): void;
   // Resolves to how many persons the reconciliation it ran forgot again.
   restart(found: Restored): Promise<number>;
   readonly declare: BoundaApp["restored"];
@@ -51,8 +64,12 @@ export interface RestoreSettlement {
   settle(): Promise<void>;
   // Whether a restore this instance found waits for the forget ledger to be reconciled with it.
   unreconciled(): boolean;
-  restored(): void;
-  reconciled(): void;
+  // Told of a restore as the worker handles it.
+  restored(restore: Restored): void;
+  // How many restores this instance learnt of.
+  learnt(): number;
+  // Settles the restores up to `through`, unless one learnt of since or not reconciled is left.
+  reconciled(through: number): void;
 }
 
 export interface CreateRestoreSettlementFunction {
@@ -70,19 +87,61 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   projected,
   clock,
 }) => {
+  // A restore this instance found, until the forget ledger is reconciled with it: an app with a
+  // ledger hands out nothing it reads meanwhile.
+  let unreconciled: { readonly cause?: unknown } | null = null;
+  let settling: Promise<unknown> | null = null;
+  let restoresLearnt = 0;
+  let outstanding: Restored | null = null;
+  // When a pass, a read or a command last tried the ledger for a restore.
+  let triedAt = Number.NEGATIVE_INFINITY;
+  // How many restores each pass under way knew of when it began.
+  const passes = new Set<{ readonly learnt: number }>();
+
+  const behind = (): boolean =>
+    ledger !== null && (outstanding !== null || reconciliation?.behindRestore() === true);
+
+  const learn = (): void => {
+    unreconciled = {};
+    restoresLearnt += 1;
+  };
+
+  const reconciledThrough = (through: number): void => {
+    if (through === restoresLearnt && !behind()) unreconciled = null;
+  };
+
+  const reconcile = async (): Promise<number | ReconciliationFailed | undefined> => {
+    triedAt = clock.now().getTime();
+    return reconciliation?.reconcile(clock.now());
+  };
+
   // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled
   // at once, unless this instance's worker handled it already. Resolves how many it forgot. It
   // reads the worker, built after the dispatcher, only when called: no pass runs before.
-  const restartFound = async (found: Restored): Promise<number> => {
+  const handle = async (found: Restored): Promise<number | ReconciliationFailed> => {
     if (!(await restarted(found))) return 0;
     // Without a ledger, the disclosures the copy lost are gone: every recipient may hold what
     // existed up to now, and is told as such.
     if (ledger === null) {
       await written.recipients.presumeThrough(await written.eventStore.lastPosition());
     }
-    const forgotten = await reconciliation?.reconcile(clock.now());
+    const forgotten = await reconcile();
     await restores.settled();
+    return forgotten ?? 0;
+  };
+  const restartFound = async (found: Restored): Promise<number> => {
+    const forgotten = await handle(found);
     return typeof forgotten === "number" ? forgotten : 0;
+  };
+  const look = async (): Promise<boolean> => {
+    await restores.check(clock.now());
+    if (outstanding !== null) {
+      await restartFound(outstanding);
+      return true;
+    }
+    if (!behind() || clock.now().getTime() - triedAt < GENERATION_INTERVAL_MS) return false;
+    await reconcile();
+    return true;
   };
   // Committed entries the ledger holds and the database lost, which a reconciliation applied
   // again while no restore was known: the database went back unseen, a restore counted once.
@@ -102,27 +161,23 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   const reconcileFirst = async (): Promise<void> => {
     if (reconciliation === undefined) return;
     await copies?.retry();
-    const found = await restores.check(clock.now());
-    if (found !== null) await restartFound(found);
+    await restores.check(clock.now());
+    if (outstanding !== null) await restartFound(outstanding);
     const result = await reconciliation.reconcile(clock.now());
     if (typeof result !== "number") {
       throw new ForgetLedgerUnavailableError(result.failed, "by hand");
     }
     await declareUndone();
   };
-  // A restore this instance found, until the forget ledger is reconciled with it: an app with a
-  // ledger hands out nothing it reads meanwhile.
-  let unreconciled: { readonly cause?: unknown } | null = null;
-  let settling: Promise<unknown> | null = null;
-  let restoresLearnt = 0;
   // A restore is settled once the ledger is reconciled with it and the read models projected
   // what that committed again; what was read before then is refused.
   const settleRestore = async (): Promise<void> => {
+    const through = restoresLearnt;
     // Called only in an app with a ledger.
-    const result = await (reconciliation as ForgetLedgerReconciliation).reconcile(clock.now());
+    const result = (await reconcile()) as number | ReconciliationFailed;
     if (typeof result === "number") {
       await projected();
-      unreconciled = null;
+      reconciledThrough(through);
     } else unreconciled = { cause: result.failed };
   };
   // What a read hands out is vouched for: a read model of a database not back where it stood is
@@ -138,9 +193,9 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     const setbacksAt = names.map((name) => readModelDatabases.setbacks(name));
     return async () => {
       if (ledger === null) return;
-      const found = await restores.check(clock.now());
+      await restores.check(clock.now());
       // Finding it marks it unreconciled, as every restore this instance learns of.
-      if (found !== null) await restartFound(found);
+      if (outstanding !== null) await restartFound(outstanding);
       if (unreconciled !== null) {
         settling ??= settleRestore().finally(() => {
           settling = null;
@@ -157,8 +212,64 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       }
     };
   };
+  // The ledger alone: a command reads no read model, and projecting would wait for the pass that
+  // may be waiting for the command. Commands that meet the restore together wait for one.
+  let catchingUp: Promise<void> | null = null;
+  const reconcileFound = async (): Promise<void> => {
+    let result = outstanding === null ? undefined : await handle(outstanding);
+    // The worker handled it first, or another command's try failed: its own reconciliation tells.
+    if (behind() && typeof result !== "object") result = await reconcile();
+    if (typeof result === "object") throw new RestoreUnreconciledError(result.failed);
+    if (behind()) throw new RestoreUnreconciledError();
+  };
+  const commandReads = (): ReadStands => {
+    const learntAt = behind() ? null : restoresLearnt;
+    return async () => {
+      if (ledger === null) return true;
+      await restores.verify(clock.now());
+      if (behind()) {
+        catchingUp ??= reconcileFound().finally(() => {
+          catchingUp = null;
+        });
+        await catchingUp;
+      }
+      return learntAt === restoresLearnt;
+    };
+  };
+  const vouchWork = async (): Promise<void> => {
+    if (ledger === null) return;
+    await restores.verify(clock.now());
+    if (behind() || [...passes].some(({ learnt }) => learnt !== restoresLearnt)) {
+      throw new RestoreUnreconciledError(unreconciled?.cause);
+    }
+  };
   return {
-    vouch: { before: vouchBefore },
+    vouch: { before: vouchBefore, command: commandReads, work: vouchWork },
+    behind,
+    ready: async () => {
+      await commandReads()();
+    },
+    during: async (pass) => {
+      const under = { learnt: restoresLearnt };
+      passes.add(under);
+      try {
+        return await pass();
+      } finally {
+        passes.delete(under);
+      }
+    },
+    look,
+    retryAt: () => {
+      if (!behind()) return null;
+      const now = clock.now().getTime();
+      return new Date(outstanding === null ? Math.max(now, triedAt + GENERATION_INTERVAL_MS) : now);
+    },
+    outstanding: () => outstanding,
+    found: (restore) => {
+      // Two found before either was handled are handled as one, by whichever clears the holds.
+      outstanding = outstanding === null ? restore : { first: outstanding.first || restore.first };
+      learn();
+    },
     restart: restartFound,
     declare: async ({ again = false } = {}): Promise<RestoreDeclaration> => {
       const declared = await restores.declare({ again });
@@ -174,12 +285,11 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     reconcileFirst,
     settle: settleRestore,
     unreconciled: () => unreconciled !== null,
-    restored: () => {
-      unreconciled = {};
-      restoresLearnt += 1;
+    restored: (restore) => {
+      if (outstanding === restore) outstanding = null;
+      learn();
     },
-    reconciled: () => {
-      unreconciled = null;
-    },
+    learnt: () => restoresLearnt,
+    reconciled: reconciledThrough,
   };
 };

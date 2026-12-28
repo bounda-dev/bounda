@@ -14,6 +14,7 @@ import type { GuardedEventStore, ReadableEvents } from "../aggregate/upcasting.t
 import { createMutex } from "../shared/mutex.ts";
 import { qualifiedEventType } from "../shared/qualified-event.ts";
 import type { UnreadableStatus } from "../shared/retention-status.ts";
+import type { WorkWaits } from "../shared/work-vouch.ts";
 import type { TracerFunction } from "../telemetry.ts";
 import {
   type CheckpointedSubscriber,
@@ -26,6 +27,9 @@ import {
   type SubscriberKind,
 } from "./delivery.ts";
 import type { LastFailures } from "./last-failures.ts";
+
+// The subscribers that hand what they read to the app's own work.
+const REACTIONS: ReadonlySet<SubscriberKind> = new Set(["policy", "process"]);
 
 const untilNothingMoves = async (pass: () => Promise<boolean>): Promise<void> => {
   for (;;) {
@@ -176,6 +180,9 @@ export interface CreateDispatcherArgs {
   readonly afterPass?: () => Promise<unknown>;
   // Whether the passes wait, read after `beforePass`: a pass that finds it so delivers nothing.
   readonly paused?: () => boolean;
+  // Whether the reactions wait, asked before each, and what runs the deliveries of a pass, as what
+  // they read is held to how the database stood then.
+  readonly restoring?: WorkWaits;
   // Told of a delivery the tenant's fence refused, which counts as no failure.
   readonly refused?: (error: unknown) => void;
   readonly clock: Clock;
@@ -221,6 +228,7 @@ export const createDispatcher: CreateDispatcherFunction = ({
   beforePass,
   afterPass,
   paused,
+  restoring = { behind: () => false, during: (run) => run() },
   refused = () => undefined,
   clock,
   logger,
@@ -400,17 +408,27 @@ export const createDispatcher: CreateDispatcherFunction = ({
     }
   };
 
-  const pass = async (wait: boolean, patient: boolean, only?: SubscriberKind): Promise<boolean> => {
-    await beforePass?.();
-    if (paused?.() === true) return false;
+  const deliverAll = async (
+    wait: boolean,
+    patient: boolean,
+    only: SubscriberKind | undefined,
+  ): Promise<boolean> => {
     let advanced = false;
     for (const subscriber of delivering) {
       if (only !== undefined && subscriber.kind !== only) continue;
+      if (REACTIONS.has(subscriber.kind) && restoring.behind()) continue;
       if (patient && backingOff(subscriber.name)) continue;
       const delivery = await subscriber.deliver({ read, batchSize, wait });
       await record(subscriber.name, delivery);
       advanced = moving.has(delivery.outcome) || advanced;
     }
+    return advanced;
+  };
+
+  const pass = async (wait: boolean, patient: boolean, only?: SubscriberKind): Promise<boolean> => {
+    await beforePass?.();
+    if (paused?.() === true) return false;
+    const advanced = await restoring.during(() => deliverAll(wait, patient, only));
     if (only === undefined || only === "projection") await afterPass?.();
     return advanced;
   };

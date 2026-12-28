@@ -4,7 +4,12 @@ import type { DeadLetterErrorType } from "../../adapter/storage/dead-letter-stor
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { ResolvedRetryConfig } from "../../config/types.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { CategoryAheadError, SchemaAheadError, ValidationError } from "../../contracts/errors.ts";
+import {
+  CategoryAheadError,
+  RestoreUnreconciledError,
+  SchemaAheadError,
+  ValidationError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import { runAttempt } from "./reaction-attempt.ts";
@@ -177,6 +182,25 @@ describe("runAttempt", () => {
     clock.advance(1_000);
     expect(await attempt({ retry: none })).toBe("done");
     expect(await storage.inboxLedger.get(key)).toMatchObject({ status: "succeeded", attempts: 1 });
+  });
+
+  it("holds a reaction that met a restored database, counting no attempt, and runs it again as soon as it is delivered", async () => {
+    const { storage, runs, gaveUp, attempt, failing } = await setUp();
+    const none: ResolvedRetryConfig = { ...exponential, strategy: "none", maxAttempts: 1 };
+    const run = failing(() => new RestoreUnreconciledError());
+    for (let round = 0; round < 3; round += 1) {
+      expect(await attempt({ retry: none, run })).toBe("hold");
+    }
+    expect(await storage.inboxLedger.get(key)).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      lastError: "RestoreUnreconciledError (RESTORE_UNRECONCILED)",
+    });
+    expect(await storage.eventStore.lastPosition()).toBe(0);
+    expect(await attempt({ retry: none })).toBe("done");
+    expect(runs).toEqual([1, 1, 1, 1]);
+    expect(gaveUp).toEqual([]);
+    expect(await storage.deadLetterStore.count()).toBe(0);
   });
 
   it("gives the first failure of its own after an event newer code wrote every attempt its retry allows", async () => {

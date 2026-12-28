@@ -71,6 +71,8 @@ import {
   thrownValue,
 } from "../shared/retry.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
+import { metRestore } from "../shared/uncounted.ts";
+import type { WorkWaits } from "../shared/work-vouch.ts";
 import { appendSystemEvent, type ScheduledCommandFailedPayload } from "../system-events.ts";
 import {
   ATTRIBUTES,
@@ -178,9 +180,14 @@ export interface CreateScheduledCommandWorkerArgs {
    */
   readonly restores?: RestoreWatch | undefined;
   /**
-   * Called once a pass finds a restore, for what else counted attempts in this instance.
+   * Called as a restore is handled, for what else counted attempts in this instance.
    */
-  readonly onRestored?: (() => Promise<void>) | undefined;
+  readonly onRestored?: ((found: Restored) => Promise<void>) | undefined;
+  /**
+   * What the work of a pass waits for, and the restore any check of this instance found that is not
+   * handled yet.
+   */
+  readonly restoring?: (WorkWaits & { outstanding(): Restored | null }) | undefined;
   /**
    * The reactive subscribers the dispatcher runs, by name: what a deadline and a restricted
    * retry wait for before they run.
@@ -297,6 +304,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   redactionScrubs,
   restores,
   onRestored,
+  restoring,
   reactive,
   standing,
   config,
@@ -776,6 +784,14 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         );
         return false;
       }
+      if (metRestore(error)) {
+        await waitUncounted(
+          entry,
+          "scheduled command waits for the forget ledger to be reconciled with the restored database",
+          error,
+        );
+        return false;
+      }
       // A lift waits so for the forget ledger's stores: one that does not answer may hold a change
       // of the person to commit first, as of any person, and a lift given up is redone only by hand.
       const thrown = thrownValue(error);
@@ -857,7 +873,8 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   // The jobs' holds the copy brought back count failures it undid: the instance that found the
   // restore first clears them, and every one forgets what it knew of the jobs. Each never rejects.
   // `reconciled` when the reconciliation that just ran is what found the restore.
-  const restart = async (first: boolean, reconciled = false): Promise<void> => {
+  const restart = async (found: Restored, reconciled = false): Promise<void> => {
+    const { first } = found;
     logger.warn("the database went back to an earlier copy; background jobs start over", {
       first,
     });
@@ -865,7 +882,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     waits.clear();
     // Before the app hears of it: nothing reads the ledger reconciled with what the copy undid.
     const reconciling = reconciled ? undefined : reconciliation?.restored(first);
-    await onRestored?.();
+    await onRestored?.(found);
     letterRetention?.restored();
     failureRetention?.restored();
     await Promise.all([
@@ -877,6 +894,57 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     ]);
   };
 
+  const inPass: WorkWaits["during"] = (pass) =>
+    restoring === undefined ? pass() : restoring.during(pass);
+
+  // Claims what is due and runs it; none while a restore waits for the ledger.
+  const runDue = async (
+    claimedAt: Date,
+  ): Promise<{
+    readonly claimed: number;
+    readonly unreadable: { readonly error: unknown } | undefined;
+  }> => {
+    const due = restoring?.behind() === true ? [] : await claimDue(claimedAt);
+    // The batch is claimed already: an error escaping here would leave every entry to lapse, and
+    // each would be charged an attempt it never made. Deadlines wait for the next round instead,
+    // and the error ends this one once the rest has run.
+    let unreadable: { readonly error: unknown } | undefined;
+    const ready = await isDeadlineReady(due).catch((error: unknown) => {
+      unreadable = { error };
+      return (entry: ClaimedCommand) => runnersOf(entry).length === 0;
+    });
+    // Once a lift's read of the forget ledger ran out of time, the other lifts of the pass, which
+    // read the same stores, wait with it unrun, each read taking that long. A read refused may
+    // be one person's alone, so each lift reads its own.
+    let unanswered = false;
+    for (const entry of due) {
+      try {
+        const late = clock.now().getTime() - claimedAt.getTime() > startWithinMs;
+        if (isRedactionScrub(entry)) await settleScrub(entry);
+        else if (unanswered && isRestrictionLift(entry)) await deferUncounted(entry);
+        else if (!late && ready(entry)) unanswered = (await execute(entry)) || unanswered;
+        else await deferToItsTime(entry, storage);
+      } catch (error) {
+        if (error instanceof ScheduledClaimLostError) {
+          logger.warn("scheduled command no longer holds its claim; this run wrote nothing", {
+            command: entry.command.type,
+            dedupeKey: entry.dedupeKey,
+          });
+          continue;
+        }
+        logger.error("scheduled command could not be settled; its lease will lapse", {
+          command: entry.command.type,
+          dedupeKey: entry.dedupeKey,
+          error: error instanceof RenewFailed ? error.cause : error,
+        });
+      }
+    }
+    for (const key of waits.keys()) {
+      if (!due.some((entry) => entry.dedupeKey === key)) waits.delete(key);
+    }
+    return { claimed: due.length, unreadable };
+  };
+
   // Whether the last pass did anything, which may have written no event: a key rewrapped, a hold, a
   // slice of a rebuild.
   let worked = false;
@@ -884,14 +952,15 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
   const runOnce = (): Promise<number> =>
     mutex.run(async () => {
       if (paused?.() === true) return 0;
-      const restored = await restores?.check(clock.now(), { active: worked });
+      const checked = await restores?.check(clock.now(), { active: worked });
+      const restored = restoring?.outstanding() ?? checked;
       let reconciledAtOnce = 0;
       // Whether this pass declared a restore the ledger tells, which it then settles: one a caller
       // outside the pass declared is settled by that caller once handled.
       let settling = false;
       if (restored !== undefined && restored !== null && restored !== handled) {
         handled = restored;
-        await restart(restored.first);
+        await restart(restored);
         // Before anything is claimed: the scheduled commands of whom the copy brought back go
         // with their forgetting.
         reconciledAtOnce = (await reconciliation?.sweep(clock.now())) ?? 0;
@@ -912,7 +981,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             handled = await restores.declare({ reconciled: true });
             settling = true;
             reconciliation.declared(undone);
-            await restart(handled.first, true);
+            await restart(handled, true);
           } catch (error) {
             logger.error(
               "the restore the forget ledger tells could not be declared; it is tried again",
@@ -924,44 +993,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       if (settling) await restores?.settled();
       const rebuilt = (await redactionScrubs?.serve()) ?? false;
       const claimedAt = clock.now();
-      const due = await claimDue(claimedAt);
-      // The batch is claimed already: an error escaping here would leave every entry to lapse, and
-      // each would be charged an attempt it never made. Deadlines wait for the next round instead,
-      // and the error ends this one once the rest has run.
-      let unreadable: { readonly error: unknown } | undefined;
-      const ready = await isDeadlineReady(due).catch((error: unknown) => {
-        unreadable = { error };
-        return (entry: ClaimedCommand) => runnersOf(entry).length === 0;
-      });
-      // Once a lift's read of the forget ledger ran out of time, the other lifts of the pass, which
-      // read the same stores, wait with it unrun, each read taking that long. A read refused may
-      // be one person's alone, so each lift reads its own.
-      let unanswered = false;
-      for (const entry of due) {
-        try {
-          const late = clock.now().getTime() - claimedAt.getTime() > startWithinMs;
-          if (isRedactionScrub(entry)) await settleScrub(entry);
-          else if (unanswered && isRestrictionLift(entry)) await deferUncounted(entry);
-          else if (!late && ready(entry)) unanswered = (await execute(entry)) || unanswered;
-          else await deferToItsTime(entry, storage);
-        } catch (error) {
-          if (error instanceof ScheduledClaimLostError) {
-            logger.warn("scheduled command no longer holds its claim; this run wrote nothing", {
-              command: entry.command.type,
-              dedupeKey: entry.dedupeKey,
-            });
-            continue;
-          }
-          logger.error("scheduled command could not be settled; its lease will lapse", {
-            command: entry.command.type,
-            dedupeKey: entry.dedupeKey,
-            error: error instanceof RenewFailed ? error.cause : error,
-          });
-        }
-      }
-      for (const key of waits.keys()) {
-        if (!due.some((entry) => entry.dedupeKey === key)) waits.delete(key);
-      }
+      const { claimed, unreadable } = await inPass(() => runDue(claimedAt));
       await purgeExpiredKeys(claimedAt);
       const forgotten = (await retention?.sweep(claimedAt)) ?? 0;
       const rewrapped = (await rotation?.sweep(claimedAt)) ?? 0;
@@ -973,7 +1005,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       if (unreadable !== undefined) throw unreadable.error;
       const done =
         reconciledAtOnce +
-        due.length +
+        claimed +
         forgotten +
         rewrapped +
         resealed +
@@ -1021,7 +1053,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       mutex.run(async () => {
         if (found === handled) return false;
         handled = found;
-        await restart(found.first, reconciled);
+        await restart(found, reconciled);
         return true;
       }),
   };

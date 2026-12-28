@@ -300,8 +300,10 @@ export class ForgetLedgerUnreconciledError extends BoundaError {
 
 /**
  * Thrown, in an app with a forget ledger, by a read that found the database restored from an
- * earlier copy, or that ran while the forget ledger was not yet reconciled with such a copy: what it read may hold a person forgotten or restricted since, so nothing is handed
- * out. Transient: the same read succeeds once the ledger is reconciled. `cause` is why the ledger
+ * earlier copy, or that ran while the forget ledger was not yet reconciled with such a copy, and by
+ * a command, or a retry of a dead letter, while the ledger cannot be reconciled with it: what it
+ * read may hold a person forgotten or restricted since, so nothing is handed out and no handler
+ * runs. Transient: the same call succeeds once the ledger is reconciled. `cause` is why the ledger
  * failed, when it did.
  */
 export class RestoreUnreconciledError extends BoundaError {

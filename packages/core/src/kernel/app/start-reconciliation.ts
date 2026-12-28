@@ -16,7 +16,7 @@ export interface ReconcileAtStartArgs {
   readonly frozenAtStart: boolean;
   readonly thaw: Pick<Thaw, "defer" | "deferNext">;
   readonly restores: RestoreWatch;
-  readonly restoring: Pick<RestoreSettlement, "declareUndone" | "reconciled">;
+  readonly restoring: Pick<RestoreSettlement, "declareUndone" | "learnt" | "reconciled">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly checkUnreadAgain: () => Promise<void>;
   readonly written: Pick<GuardedStorage, "checkpointStore">;
@@ -103,7 +103,7 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
     // had gone further than it stands: a restore, whatever the mark said.
     await declareUndone();
     if (forgotten > 0) await projected();
-    restoring.reconciled();
+    restoring.reconciled(restoring.learnt());
   }
   // Nor before a read model whose database of its own was restored apart from the stream is back
   // where it stood, or projected again from the start when it holds what another stream wrote.
