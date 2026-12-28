@@ -94,7 +94,7 @@ statuses but for these:
 | Code | `createWorker` | `failure()` |
 | --- | --- | --- |
 | `IDEMPOTENCY_KEY_CONFLICT`, `IDEMPOTENT_ANSWER_ERASED` | 500, code `INTERNAL`, logged | 422 and 410, as above |
-| `NOT_FOUND`, `CONCURRENCY_CONFLICT`, `CHAIN_DEPTH_EXCEEDED`, `READ_MODEL_RESTORING`, `RESTORE_UNRECONCILED`, `HANDLER_TIMEOUT` | As above | Rethrown |
+| `NOT_FOUND`, `CONCURRENCY_CONFLICT`, `CHAIN_DEPTH_EXCEEDED`, `READ_MODEL_RESTORING`, `HANDLER_TIMEOUT` | As above | Rethrown |
 | Anything else | 500, code `INTERNAL`, logged | Rethrown |
 | `INVALID_JSON`, a body it cannot parse | 400 | — |
 | `PAYLOAD_TOO_LARGE`, a body over `maxPayloadBytes` | 413 | — |

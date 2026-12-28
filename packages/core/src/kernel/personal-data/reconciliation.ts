@@ -1035,6 +1035,9 @@ export interface ForgetLedgerReconciliation {
   reconciled(): boolean;
   // Whether the database went back to a copy that no reconciliation has read the ledger through for.
   behindRestore(): boolean;
+  // Told as soon as a restore is found, before it is handled: a run that began before counts for
+  // nothing, and the next reads the ledger from the start.
+  outdated(): void;
   status(): Promise<ForgetLedgerReconciliationStatus>;
   /**
    * After the database went back to a copy: due at once, since the copy may hold persons
@@ -1503,6 +1506,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       let row: string | null = null;
       if (own !== null) {
         const before = rowsRead.get(own);
+        // A run under way as the database went back moved the copy's row past what it applied to the
+        // database before: after a restore the row says nothing.
+        if (before === undefined && restoredSince) await checkpointStore.remove(own);
         from = before ?? (await checkpointStore.get(own));
         rowsRead.set(own, from);
         row = before === undefined ? own : null;
@@ -1879,6 +1885,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return taken;
   };
 
+  const outdated = (): void => {
+    done = false;
+    restoredSince = true;
+    restores += 1;
+    settledAt = null;
+  };
+
   const forgottenBy = (result: number | ReconciliationFailed): number =>
     typeof result === "number" ? result : 0;
 
@@ -1942,11 +1955,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone = Math.max(0, undone - count);
       if (undone === 0) past = 0;
     },
+    outdated,
     restored: async (first) => {
-      done = false;
-      restoredSince = true;
-      restores += 1;
-      settledAt = null;
+      outdated();
       undone = 0;
       past = 0;
       dueAt = clock.now().getTime();

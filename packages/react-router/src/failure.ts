@@ -23,9 +23,10 @@ export interface FailureFunction {
  * reuses for another command, a 422, an `IdempotentAnswerErasedError`, a key whose command's answer
  * was erased with a person's data, a 410, a `TenantForgottenError`, the request's tenant
  * forgotten, a 410 too, a `TenantFrozenError`, the request's tenant frozen, a 423, which the
- * same request gets past once the freeze is lifted, and a `SchemaAheadError`, an event written by
+ * same request gets past once the freeze is lifted, a `SchemaAheadError`, an event written by
  * newer code than this instance runs, a 503, which the same request gets past on an instance that
- * runs that code. It goes by the error's `code`, so the same refusals that come back from a
+ * runs that code, and a `RestoreUnreconciledError`, a database restored while the forget ledger
+ * cannot be read, a 503 too, which the same request gets past once it can. It goes by the error's `code`, so the same refusals that come back from a
  * Durable Object count too. Anything else is rethrown, for the route's `ErrorBoundary`.
  *
  * ```ts
@@ -59,7 +60,7 @@ export const failure: FailureFunction = (error) => {
   if (code === "TENANT_FROZEN") {
     return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 423 });
   }
-  if (code === "SCHEMA_AHEAD") {
+  if (code === "SCHEMA_AHEAD" || code === "RESTORE_UNRECONCILED") {
     return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 503 });
   }
   throw error;

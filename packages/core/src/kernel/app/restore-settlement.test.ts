@@ -5,10 +5,18 @@ import { GENERATION_INTERVAL_MS, type Restored } from "../shared/restores.ts";
 import { type CreateRestoreSettlementArgs, createRestoreSettlement } from "./restore-settlement.ts";
 
 // A settlement over a database a test restores and a ledger it takes down.
-const setUp = ({ ledger = true }: { readonly ledger?: boolean } = {}) => {
+const setUp = ({
+  ledger = true,
+  worker = async () => undefined,
+}: {
+  readonly ledger?: boolean;
+  // What handling a restore waits for: the worker's pass under way.
+  readonly worker?: () => Promise<void>;
+} = {}) => {
   const clock = createFixedClock();
   const failure = new Error("the ledger is down");
   let down = false;
+  let duringReconcile: (() => Promise<void>) | undefined;
   let restore: Restored | null = null;
   let checked = true;
   let behindRestore = false;
@@ -27,10 +35,16 @@ const setUp = ({ ledger = true }: { readonly ledger?: boolean } = {}) => {
     restores: { check: verify, verify, settled: async () => undefined },
     reconciliation: {
       behindRestore: () => behindRestore,
+      outdated: () => {
+        behindRestore = true;
+      },
       reconcile: async (now: Date) => {
         reconciliations.push(now.getTime());
         if (down) return { failed: failure };
         behindRestore = false;
+        const run = duringReconcile;
+        duringReconcile = undefined;
+        await run?.();
         return 0;
       },
     },
@@ -42,6 +56,7 @@ const setUp = ({ ledger = true }: { readonly ledger?: boolean } = {}) => {
     ledger: ledger ? {} : null,
     readModelDatabases: {},
     restarted: async (found: Restored) => {
+      await worker();
       if (handled === found) return false;
       handled = found;
       behindRestore = true;
@@ -59,6 +74,9 @@ const setUp = ({ ledger = true }: { readonly ledger?: boolean } = {}) => {
     verified,
     takeLedger: (away: boolean) => {
       down = away;
+    },
+    whileReconciling: (run: () => Promise<void>) => {
+      duringReconcile = run;
     },
     loseDatabase: () => {
       checked = false;
@@ -104,6 +122,25 @@ describe("createRestoreSettlement, vouching for a command", () => {
     takeLedger(false);
     // What it read before the ledger was reconciled is read again.
     expect(await settlement.vouch.command()()).toBe(false);
+    expect(await settlement.vouch.command()()).toBe(true);
+  });
+
+  it("waits for no pass of the worker, which may be waiting for the command", async () => {
+    const { settlement, restore } = setUp({ worker: () => new Promise<never>(() => undefined) });
+    const stands = settlement.vouch.command();
+    restore();
+    expect(await stands()).toBe(false);
+    expect(await settlement.vouch.command()()).toBe(true);
+    // Left for the next pass.
+    expect(settlement.outstanding()).toEqual({ first: true });
+  });
+
+  it("reconciles again for a restore found while it did", async () => {
+    const { settlement, restore, whileReconciling, reconciliations } = setUp();
+    restore();
+    whileReconciling(async () => settlement.found({ first: true }));
+    expect(await settlement.vouch.command()()).toBe(false);
+    expect(reconciliations).toHaveLength(2);
     expect(await settlement.vouch.command()()).toBe(true);
   });
 

@@ -847,7 +847,7 @@ describe("the forget ledger's reconciliation, by landing", () => {
     expect(await storage.checkpointStore.get("null")).toBe(0);
   });
 
-  it("keeps the store's row after a restore found, and reads past it", async () => {
+  it("reads the store from the start after a restore found, whose copy a run under way may have moved the row of, and past it again then", async () => {
     const { ledger, reads, append } = await landingLedger();
     const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { landing: landingAt(5) });
     await append([entry("c-1", "e-1", at(1))]);
@@ -856,7 +856,25 @@ describe("the forget ledger's reconciliation, by landing", () => {
     await reconciliation.restored(true);
     reads.length = 0;
     await reconciliation.reconcile(NOW);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
     expect(reads[0]).toEqual({ after: { landed: first?.landed, eventId: "" }, limit: 2 });
+  });
+
+  it("forgets again whom a restore brought back while a run read, though that run moved the copy's row past their entry", async () => {
+    const { ledger, append } = await landingLedger();
+    await append([entry("c-1", "e-1", at(1)), entry("c-2", "e-2", at(2))]);
+    const before = await reconcilingOn(ledger, ["c-1", "c-2"]);
+    expect(await before.reconciliation.reconcile(NOW)).toBe(2);
+    const moved = await before.storage.checkpointStore.get(FORGET_LEDGER_LANDED);
+    // The copy, which holds both again, once the run wrote into it.
+    const copy = await reconcilingOn(ledger, ["c-1", "c-2"]);
+    await copy.storage.checkpointStore.set(FORGET_LEDGER_LANDED, moved);
+    copy.reconciliation.outdated();
+    expect(await copy.reconciliation.reconcile(NOW)).toBe(2);
+    expect(copy.reconciliation.behindRestore()).toBe(false);
+    expect(await copy.storage.checkpointStore.get(FORGET_LEDGER_LANDED)).toBe(moved);
   });
 
   it("reads an entry that lands after the cursor passed its time, however old, from where the last write it read landed", async () => {

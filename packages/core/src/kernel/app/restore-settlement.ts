@@ -118,7 +118,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled
   // at once, unless this instance's worker handled it already. Resolves how many it forgot. It
   // reads the worker, built after the dispatcher, only when called: no pass runs before.
-  const handle = async (found: Restored): Promise<number | ReconciliationFailed> => {
+  const restartFound = async (found: Restored): Promise<number> => {
     if (!(await restarted(found))) return 0;
     // Without a ledger, the disclosures the copy lost are gone: every recipient may hold what
     // existed up to now, and is told as such.
@@ -127,10 +127,6 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     }
     const forgotten = await reconcile();
     await restores.settled();
-    return forgotten ?? 0;
-  };
-  const restartFound = async (found: Restored): Promise<number> => {
-    const forgotten = await handle(found);
     return typeof forgotten === "number" ? forgotten : 0;
   };
   const look = async (): Promise<boolean> => {
@@ -212,22 +208,24 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       }
     };
   };
-  // The ledger alone: a command reads no read model, and projecting would wait for the pass that
-  // may be waiting for the command. Commands that meet the restore together wait for one.
+  // The ledger alone: a command reads no read model, and handling the restore whole, as projecting,
+  // would wait for the pass that may be waiting for the command. The next pass or look handles it.
+  // Commands that meet the restore together wait for one.
   let catchingUp: Promise<void> | null = null;
+  const ledgerBehind = (): boolean => reconciliation?.behindRestore() === true;
   const reconcileFound = async (): Promise<void> => {
-    let result = outstanding === null ? undefined : await handle(outstanding);
-    // The worker handled it first, or another command's try failed: its own reconciliation tells.
-    if (behind() && typeof result !== "object") result = await reconcile();
-    if (typeof result === "object") throw new RestoreUnreconciledError(result.failed);
-    if (behind()) throw new RestoreUnreconciledError();
+    // Again when another restore was found while it ran.
+    while (ledgerBehind()) {
+      const result = await reconcile();
+      if (typeof result === "object") throw new RestoreUnreconciledError(result.failed);
+    }
   };
   const commandReads = (): ReadStands => {
-    const learntAt = behind() ? null : restoresLearnt;
+    const learntAt = ledgerBehind() ? null : restoresLearnt;
     return async () => {
       if (ledger === null) return true;
       await restores.verify(clock.now());
-      if (behind()) {
+      if (ledgerBehind()) {
         catchingUp ??= reconcileFound().finally(() => {
           catchingUp = null;
         });
@@ -248,6 +246,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     behind,
     ready: async () => {
       await commandReads()();
+      if (outstanding !== null) await restartFound(outstanding);
     },
     during: async (pass) => {
       const under = { learnt: restoresLearnt };
@@ -268,6 +267,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     found: (restore) => {
       // Two found before either was handled are handled as one, by whichever clears the holds.
       outstanding = outstanding === null ? restore : { first: outstanding.first || restore.first };
+      reconciliation?.outdated();
       learn();
     },
     restart: restartFound,
