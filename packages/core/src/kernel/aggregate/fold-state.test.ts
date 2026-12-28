@@ -159,6 +159,48 @@ describe("foldState over a retired event type", () => {
   });
 });
 
+describe("foldState over events with begin, evolve, or both", () => {
+  const basket = buildAggregates({
+    registry: {
+      aggregates: {
+        basket: {
+          state: { initialState: { log: "" } },
+          events: {
+            basketOpened: { begin: () => ({ log: "opened" }) },
+            basketFilled: {
+              begin: () => ({ log: "begun by filling" }),
+              evolve: ({ state }: { state: { log: string } }) => ({ log: `${state.log}, filled` }),
+            },
+            basketSeen: { evolve: () => undefined },
+          },
+          commands: {},
+          policies: {},
+          processes: {},
+        },
+      },
+      readModels: {},
+    } as unknown as Registry,
+    ports: {},
+  }).byName.basket as AggregateRuntime;
+  const folded = (...types: readonly string[]) =>
+    foldState({
+      storedMarks: NO_STORED_MARKS,
+      aggregate: basket,
+      events: types.map((type, index) => stored(index + 1, type, {})),
+    }).state;
+
+  it("opens with begin where it has one, and goes on with evolve where it has one", () => {
+    expect(folded("BasketFilled", "BasketFilled")).toEqual({ log: "begun by filling, filled" });
+    expect(folded("BasketOpened", "BasketFilled", "BasketOpened")).toEqual({ log: "opened" });
+    // With no begin, its evolve opens it.
+    expect(folded("BasketSeen", "BasketFilled")).toEqual({ log: ", filled" });
+  });
+
+  it("leaves the state as it was for a fold that returns nothing", () => {
+    expect(folded("BasketOpened", "BasketSeen")).toEqual({ log: "opened" });
+  });
+});
+
 describe("foldState from a snapshot", () => {
   it("folds the events after it over its state, keeping how the aggregate opened", () => {
     const from = {

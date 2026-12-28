@@ -190,7 +190,10 @@ describe("checkRedactionTargets", () => {
 
   it("takes any field of a retired type, which the stored event's envelopes decide, and refuses one another aggregate retired", () => {
     const noted = { ...registered, type: "CustomerNoted", fields: ["text", "anything"] };
-    expect(checkRedactionTargets({ aggregates, processes, events: [noted] })).toEqual([noted]);
+    // With no schema version, which no module of this code gives it.
+    expect(checkRedactionTargets({ aggregates, processes, events: [noted] })).toStrictEqual([
+      noted,
+    ]);
     expect(refusal([{ ...noted, aggregateType: "member" }]).message).toBe(
       "redact cannot reach member.CustomerNoted: the app has no such event type",
     );
@@ -982,6 +985,24 @@ describe("handedOutPayload", () => {
       cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
       removedDeadLetters: [{ id: "l-1", commandType: "PayOrder" }],
     });
+  });
+
+  it("reads targets only in a redaction the runtime wrote, not in another event of its own or an app's event of that type", () => {
+    const renamed = buildAggregates({ registry: renamedCommandRegistry, ports: {} });
+    const forgotten = {
+      ...redacted([registered]),
+      type: "PersonalDataForgotten",
+      payload: {
+        personId: "c-1",
+        cancelledCommands: [{ commandId: "k-1", type: "SettleOrder" }],
+        removedDeadLetters: [],
+      },
+    } as unknown as StoredEvent;
+    expect(handedOutPayload(forgotten, { aggregates: renamed })).toMatchObject({
+      cancelledCommands: [{ commandId: "k-1", type: "PayOrder" }],
+    });
+    const ofTheApp = { ...redacted([addressSet]), aggregateType: "customer" };
+    expect(handedOutPayload(ofTheApp, { aggregates: contactNow })).toBe(ofTheApp.payload);
   });
 
   it("names any other event of the runtime's as the lineage does", () => {
