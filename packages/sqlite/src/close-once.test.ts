@@ -188,14 +188,55 @@ describe("a libSQL file once closed", () => {
     expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
   });
 
-  it("holds what was committed once a process exits in the middle of a write", async () => {
-    const path = join(directory, "left-writing.db");
-    const { ended } = await run(`import { sqlite } from "./index.ts";
-      const storage = await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
-      await storage.transact(async () => process.exit(0));`);
-    expect(ended).toBe("exited");
-    expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
-  });
+  it.each([
+    ["a path", (file: string) => ({ path: file }), "left-writing.db"],
+    ["a URL", (file: string) => ({ url: `file:${file}` }), "left-writing-url.db"],
+    [
+      "a URL with an escape",
+      (file: string) => ({ url: `file://${file.replace(" ", "%20")}` }),
+      "left writing.db",
+    ],
+  ])(
+    "holds what was committed once a process exits in the middle of a write, opened by %s",
+    async (_, optionsOf, name) => {
+      const path = join(directory, name);
+      const { ended } = await run(`import { sqlite } from "./index.ts";
+        const storage = await sqlite(${JSON.stringify(optionsOf(path))}).createStorage();
+        await storage.transact(async () => process.exit(0));`);
+      expect(ended).toBe("exited");
+      expect(await tablesInFileAlone(path)).toBeGreaterThan(0);
+    },
+  );
+
+  // Remembered for the exit, but not held: each dropped would keep its files open for good.
+  it.runIf(process.platform === "linux")(
+    "lets go of the files of a storage dropped without closing it",
+    async () => {
+      const path = join(directory, "dropped.db");
+      const { printed } = await run(`import { readdirSync, readlinkSync } from "node:fs";
+        import { setTimeout } from "node:timers/promises";
+        import { sqlite } from "./index.ts";
+        const opened = () =>
+          readdirSync("/proc/self/fd").filter((descriptor) => {
+            try {
+              return readlinkSync("/proc/self/fd/" + descriptor).startsWith(${JSON.stringify(path)});
+            } catch {
+              return false;
+            }
+          }).length;
+        const drop = async () => {
+          await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
+          return opened() > 0;
+        };
+        const wasOpen = await drop();
+        for (let round = 0; round < 10; round += 1) {
+          globalThis.gc();
+          await setTimeout(5);
+        }
+        console.log(wasOpen, opened());`);
+      expect(printed.trim()).toBe("true 0");
+    },
+  );
 
   it("leaves alone the WAL of a connection that is not the adapter's own", async () => {
     await (await sqlite({ path: join(directory, "own.db") }).createStorage()).close();

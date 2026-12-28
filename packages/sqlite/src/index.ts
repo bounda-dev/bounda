@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import {
   type Adapter,
   type BringsForgetLedger,
@@ -60,7 +60,7 @@ const libsqlAdapter = (
   opening: string | undefined,
   keyed: Keyed | null = null,
 ): SqliteAdapter => {
-  let encryptionKey = opening;
+  const opens: { key: string | undefined } = { key: opening };
   let handed: Client | null = keyed?.client ?? null;
   const { url, authToken, tablePrefix, medium } = resolveSqliteOptions(options);
   if (medium !== "remote") closeConnectionsOnce();
@@ -75,17 +75,14 @@ const libsqlAdapter = (
           url,
           ...(authToken === undefined ? {} : { authToken }),
           ...(medium === "file" ? { timeout: SQLITE_BUSY_TIMEOUT_MS } : {}),
-          ...(encryptionKey === undefined ? {} : { encryptionKey }),
+          ...(opens.key === undefined ? {} : { encryptionKey: opens.key }),
         });
       handed = null;
       const opened = createSqliteDatabase(client, {
         local: medium !== "remote",
         wal: medium === "file",
       });
-      const forgetExit =
-        "path" in options
-          ? settleAtExit({ client, path: resolve(options.path), key: () => encryptionKey })
-          : () => undefined;
+      const forgetExit = medium === "file" ? settleAtExit({ client, url, opens }) : () => undefined;
       connection = { ...opened, client, forgetExit, uses: 0 };
     }
     connection.uses += 1;
@@ -158,7 +155,7 @@ const libsqlAdapter = (
               }
             },
             encrypted: (key) => {
-              encryptionKey = key;
+              opens.key = key;
             },
           }),
         }),
