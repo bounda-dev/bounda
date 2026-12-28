@@ -80,6 +80,12 @@ export interface StandIns {
    */
   value(personal: unknown, shape: ValueShape, key?: string): unknown;
   /**
+   * The same for a personal value that is not in the file, so that its copies there are replaced.
+   * One that others share by chance is left alone: one of a closed list, of a few digits or of
+   * signs alone.
+   */
+  copied(personal: unknown, shape: ValueShape): void;
+  /**
    * Text no mark tells is personal, with every person's id and personal value given so far, the
    * copies it quotes included, replaced by what stands in for it. For an id: one of a closed list
    * stays in it, since what stands in for it is as likely in another id of the file.
@@ -101,9 +107,15 @@ export interface StandIns {
   /**
    * A value no mark tells is personal, with `text` in every string and key of it, and every number
    * that is a person's id, or a personal one too long to be there by chance, replaced. A person's
-   * id of a few digits is one only under a `key` that names an id: elsewhere it is a quantity.
+   * id of a few digits is one only under a `key` that names an id: elsewhere it is a quantity. A key
+   * that `shape` names as a field stays, and so does one of a closed list: they are code.
    */
-  clean(clear: unknown, key?: string): unknown;
+  clean(clear: unknown, key?: string, shape?: ValueShape): unknown;
+  /**
+   * Whether a value no mark tells is personal is one all the same, or holds one as an item, rather
+   * than quoting it in a longer text. One `clean` leaves as it is for its `shape` is not.
+   */
+  holdsValue(clear: unknown, shape?: ValueShape): boolean;
 }
 
 export interface CreateStandInsFunction {
@@ -114,6 +126,7 @@ type Pair = readonly [from: string, to: string];
 
 const FEW_DIGITS = /^\d{1,5}$/;
 const DIGITS = /^\d+$/;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 // From here on, digits inside longer ones are a copy with a prefix, and not another number.
 const MIN_DIGITS_ANYWHERE = 9;
 
@@ -305,6 +318,22 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
     );
   };
 
+  const copied = (personal: unknown, shape: ValueShape): void => {
+    if (typeof personal === "string" || typeof personal === "number") {
+      const text = String(personal);
+      const isShared =
+        text.length < MIN_COPY_LENGTH || FEW_DIGITS.test(text) || !LETTER_OR_DIGIT.test(text);
+      if (!isShared && shape.list?.includes(text) !== true) ofText(text, "");
+    } else if (Array.isArray(personal)) {
+      for (const [index, item] of personal.entries()) copied(item, shape.item(index));
+    } else if (isRecord(personal)) {
+      for (const [name, item] of Object.entries(personal)) {
+        if (!shape.isField(name)) copied(name, shape.at(name));
+        copied(item, shape.at(name));
+      }
+    }
+  };
+
   const replacer = (): NonNullable<typeof replacers> => {
     if (replacers !== undefined) return replacers;
     // Nothing stands in for a copy of what has no other form to take: it goes.
@@ -333,8 +362,9 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
 
   const text = (clear: string): string => replacer().text(clear);
 
-  const clean = (clear: unknown, key = ""): unknown => {
+  const clean = (clear: unknown, key = "", shape?: ValueShape): unknown => {
     const isId = namesId(key);
+    if (typeof clear === "string" && shape?.list?.includes(clear) === true) return clear;
     if (typeof clear === "string") return isId ? text(clear) : replacer().beside(clear);
     if (typeof clear === "number") {
       const digits = String(clear);
@@ -343,20 +373,37 @@ export const createStandIns: CreateStandInsFunction = ({ now }) => {
         (digits.length >= MIN_SUBSTRING_LENGTH ? values.get(digits) : undefined);
       return typeof standIn === "string" && isNumeric(standIn) ? Number(standIn) : clear;
     }
-    if (Array.isArray(clear)) return clear.map((item) => clean(item, key));
+    if (Array.isArray(clear))
+      return clear.map((item, index) => clean(item, key, shape?.item(index)));
     if (!isRecord(clear)) return clear;
     return Object.fromEntries(
-      Object.entries(clear).map(([name, item]) => [replacer().beside(name), clean(item, name)]),
+      Object.entries(clear).map(([name, item]) => [
+        shape?.isField(name) === true ? name : replacer().beside(name),
+        clean(item, name, shape?.at(name)),
+      ]),
     );
+  };
+
+  const holdsValue = (clear: unknown, shape?: ValueShape): boolean => {
+    if (typeof clear === "string" || typeof clear === "number") {
+      const text = String(clear);
+      const isValue = values.has(text) || [...listed.values()].some((given) => given.has(text));
+      return isValue && !persons.has(text) && clean(clear, "", shape) !== clear;
+    }
+    if (Array.isArray(clear)) return clear.some((item, at) => holdsValue(item, shape?.item(at)));
+    if (!isRecord(clear)) return false;
+    return Object.entries(clear).some(([name, item]) => holdsValue(item, shape?.at(name)));
   };
 
   return {
     person,
     value,
+    copied,
     text,
     message: (clear) => replacer().message(clear),
     otherMessage: (clear) => replacer().otherMessage(clear),
     original: (standIn) => replacer().original(standIn),
     clean,
+    holdsValue,
   };
 };

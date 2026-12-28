@@ -16,6 +16,7 @@ import { type ErrorIdentity, errorDetails, errorIdentity } from "../shared/retry
 import { runtimeText } from "../shared/runtime-text.ts";
 import {
   createReproductionCapture,
+  type KnownPersonsFunction,
   type ReproducibleLetter,
   type ReproductionCapture,
 } from "./capture.ts";
@@ -62,8 +63,8 @@ export interface CapturedFailure {
   readonly reproduction: Reproduction;
   readonly outcome: ReproductionOutcome;
   /**
-   * The fields marked personal whose value the file replaces, or holds as `null` where it cannot be
-   * read or made up, `customer.CustomerRegistered.email`.
+   * The fields whose value the file replaces, or holds as `null` where it cannot be read or made up,
+   * `customer.CustomerRegistered.email`: those marked personal, and any that holds the same as one.
    */
   readonly personal: readonly string[];
 }
@@ -73,10 +74,10 @@ export interface ReproduceArgs {
   readonly registry: Registry;
   readonly env: AppEnv;
   readonly tenant: string;
-  readonly eventStore: Pick<EventStore, "load">;
+  readonly eventStore: Pick<EventStore, "load" | "readByPerson" | "firstPositions">;
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
-  readonly persons: Pick<PersonStore, "get" | "restrictions">;
+  readonly persons: Pick<PersonStore, "restrictions">;
   /**
    * The basis the failed handler processes restricted data on.
    */
@@ -129,15 +130,19 @@ const likenessOf = (
   return capture.messages(message).map(worded).includes(replayed) ? "same" : "other";
 };
 
-// `listMany` takes them all at once; a person without a key has a row of their own at most.
+interface KnownPersonsFromArgs {
+  readonly keys: Pick<PersonalKeys, "listMany">;
+  readonly eventStore: Pick<EventStore, "firstPositions">;
+}
+
+// A person without a key, as nothing about them is personal or it was forgotten, has an event about
+// them, as a restriction leaves one too.
 const knownPersons =
-  (keys: Pick<PersonalKeys, "listMany">, persons: Pick<PersonStore, "get">) =>
-  async (texts: readonly string[]): Promise<ReadonlySet<string>> => {
+  ({ keys, eventStore }: KnownPersonsFromArgs): KnownPersonsFunction =>
+  async (texts) => {
     const keyed = await keys.listMany(texts);
-    const rows = await Promise.all(
-      texts.map(async (text) => (keyed.has(text) ? null : (await persons.get(text)) && text)),
-    );
-    return new Set([...keyed.keys(), ...rows.filter((text) => text !== null)]);
+    const met = await eventStore.firstPositions(texts.filter((text) => !keyed.has(text)));
+    return new Set([...keyed.keys(), ...met.keys()]);
   };
 
 /**
@@ -165,7 +170,7 @@ export const reproduce: ReproduceFunction = async ({
     keys,
     restricted,
     basis,
-    known: knownPersons(keys, persons),
+    known: knownPersons({ keys, eventStore }),
     persons: read,
   });
 

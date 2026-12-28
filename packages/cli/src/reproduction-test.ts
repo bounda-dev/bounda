@@ -68,9 +68,11 @@ export const formatOutcome: FormatOutcomeFunction = ({ outcome, personal, reprod
               `It may depend on a value of these ports, which no double has: ${listed(outcome.ports)}.`,
             ]),
         ...(personal.length === 0
-          ? ["It may depend on something no event holds."]
+          ? [
+              "It may depend on something no event holds, or on a personal value quoted in another field, which the file replaces.",
+            ]
           : [
-              `It may depend on the exact value of a personal field, which the file does not hold: ${listed(personal)}.`,
+              `It may depend on the exact value of a field the file replaces: ${listed(personal)}.`,
             ]),
       ];
   }

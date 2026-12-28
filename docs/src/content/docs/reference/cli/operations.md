@@ -270,9 +270,10 @@ its access log record name.
 
 ## `bounda reproduce`
 
-Writes a test that fails as the handler of a dead letter did, with the history it read and no personal
-data in it. [Reproducing a failure in a test](/guides/reproducing-a-failure/) says what the test does
-and what is in its files.
+Writes a test that fails as the handler of a dead letter did, with the history it read and every value
+you marked `personal` replaced. What you did not mark stays as it is stored, but for the copies it can tell, so read the files before
+you commit them: [Reproducing a failure in a test](/guides/reproducing-a-failure/) says what the test
+does and [what is in its files](/guides/reproducing-a-failure/#what-is-in-the-file).
 
 ```bash
 bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70
@@ -297,7 +298,7 @@ It fails as the handler did, SmtpError, when these ports fail with it: order.not
 | Flag | What it does |
 | --- | --- |
 | `--from <file>` | In place of the id: write the test of a failure captured already, [on Cloudflare](/guides/reproducing-a-failure/#on-cloudflare) or by a script of yours, from the JSON of what `captureReproduction` returned. It opens no store |
-| `--output <file>` | The test to write, under the root, ending in `.ts`; its history goes in a `.json` beside it. `tests/reproduce-<id>.test.ts` by default |
+| `--output <file>` | The test to write, relative to the root, ending in `.ts`; its history goes in a `.json` beside it. `tests/reproduce-<id>.test.ts` by default |
 
 Takes the [project flags](/reference/cli/shared/#project-flags).
 

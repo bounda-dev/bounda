@@ -6,6 +6,7 @@ import type { RestrictionBasis } from "../../modules/personal-data.ts";
 import { storedTypeOf } from "../aggregate/as-stored.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf, shapeRuntimeOf, withHolder } from "../aggregate/stored-types.ts";
+import { keepingUnread, unreadOf } from "../aggregate/unread.ts";
 import { letterCommandOf } from "../command/stored-commands.ts";
 import { olderCommandShapeOf } from "../personal-data/command-shapes.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
@@ -31,6 +32,13 @@ import {
 import { createStandIns, namesId } from "./stand-ins.ts";
 import { type ValueShape, valueShapeOf } from "./value-shape.ts";
 
+export interface KnownPersonsFunction {
+  /**
+   * Which of `texts`, thousands in a long history, are the id of a person the store knows.
+   */
+  (texts: readonly string[]): Promise<ReadonlySet<string>>;
+}
+
 export interface ReproducibleLetter extends StoredDeadLetter {
   readonly kind: ReproducedLetter["kind"];
 }
@@ -40,7 +48,7 @@ export interface CreateReproductionCaptureArgs {
   /**
    * The events as stored, under their current names, with their personal fields opened.
    */
-  readonly eventStore: Pick<EventStore, "load">;
+  readonly eventStore: Pick<EventStore, "load" | "readByPerson">;
   readonly aggregates: AggregatesRuntime;
   readonly keys: PersonalKeys;
   readonly restricted: (person: string) => Promise<boolean>;
@@ -48,10 +56,7 @@ export interface CreateReproductionCaptureArgs {
    * The basis the failed handler processes restricted data on, which it read all the same.
    */
   readonly basis: RestrictionBasis | undefined;
-  /**
-   * Which of `texts` are the id of a person the store knows.
-   */
-  readonly known: (texts: readonly string[]) => Promise<ReadonlySet<string>>;
+  readonly known: KnownPersonsFunction;
   /**
    * Given each person whose data is read, as it is read.
    */
@@ -61,7 +66,8 @@ export interface CreateReproductionCaptureArgs {
 export interface CapturedReproduction {
   readonly reproduction: Reproduction;
   /**
-   * The personal fields whose value is another in the file, `customer.CustomerRegistered.email`.
+   * The fields whose value is another in the file, `customer.CustomerRegistered.email`: the personal
+   * ones, and any that holds the same as one.
    */
   readonly personal: readonly string[];
 }
@@ -91,6 +97,7 @@ interface Held {
   // Those that read as `null`, as what the app keeps from a handler does.
   readonly withheld: ReadonlySet<string>;
   readonly shape: ValueShape;
+  readonly persons: readonly string[];
 }
 
 interface PickedEvent {
@@ -119,7 +126,56 @@ const idsIn = (value: unknown, isId: boolean, into: Set<string>): Set<string> =>
   return into;
 };
 
+// A UUID is one part of an id, however many hyphens it has, and Latin letters are apart from those
+// of a script written without spaces.
+const PARTS =
+  /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[\p{Script=Latin}\p{M}\d]+|(?:(?!\p{Script=Latin}|\d)[\p{L}\p{M}\p{N}])+/giu;
+// An id of more is looked for whole alone: every stretch of a long text would be too many.
+const MOST_PARTS = 12;
+const MOST_SPACED_PARTS = 5;
+const SPACE = /\s/;
+
+// Sign by sign, since a text that quotes a URL may hold a `%` of its own.
+const decoded = (text: string): string =>
+  text.replace(/(?:%[0-9a-f]{2})+/gi, (signs) => {
+    try {
+      return decodeURIComponent(signs);
+    } catch {
+      return signs;
+    }
+  });
+
+// Every stretch of a text that may be an id written in it, whatever is around it: an id may hold
+// any sign itself, so none tells where it ends.
+const stretchesOf = (text: string): readonly string[] => {
+  const parts = [...text.matchAll(PARTS)].map(({ 0: part, index }) => ({
+    from: index,
+    to: index + part.length,
+  }));
+  return parts.flatMap(({ from }, first) =>
+    parts
+      .slice(first, first + MOST_PARTS)
+      .map(({ to }) => text.slice(from, to))
+      .filter((stretch, index) => index < MOST_SPACED_PARTS || !SPACE.test(stretch)),
+  );
+};
+
+// An accent is written composed or apart, as a file's name has it.
+const wordsIn = (text: string): readonly string[] =>
+  [...new Set([text, decoded(text)])]
+    .flatMap((written) => [written, ...stretchesOf(written)])
+    .flatMap((word) => [word, word.toLowerCase()])
+    .flatMap((word) => [word, word.normalize("NFC"), word.normalize("NFD")])
+    .filter((word) => word !== text && !FEW_DIGITS.test(word));
+
+// How many of a person's events are read at once.
+const PERSON_BATCH = 500;
+
 interface HeldArgs {
+  /**
+   * Whether only its copies matter, as it is not itself in the file.
+   */
+  readonly isApart?: boolean;
   readonly fields: unknown;
   readonly sealed: readonly string[];
   readonly marks: PersonalMarks | null;
@@ -160,16 +216,25 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
 }) => {
   const standIns = createStandIns({ now: new Date(letter.lastFailedAt) });
   const looked = new Set<string>();
+  const lookedWords = new Set<string>();
+  // Whoever the capture names, and those of them whose events it went through.
+  const named = new Set<string>();
+  const searched = new Set<string>();
   const personal = new Set<string>();
   const taken = new Set<string>();
   const picked: PickedEvent[] = [];
   const failedAt = Date.parse(letter.lastFailedAt);
 
+  const name = (person: string): void => {
+    named.add(person);
+    standIns.person(person);
+  };
+
   const fieldsOf = ({ fields, personal: marked, withheld, shape }: Held): unknown =>
     isRecord(fields)
       ? Object.fromEntries(
           Object.entries(fields).map(([field, value]) => {
-            if (!marked.has(field)) return [field, standIns.clean(value, field)];
+            if (!marked.has(field)) return [field, standIns.clean(value, field, shape.at(field))];
             return [
               field,
               withheld.has(field) ? null : standIns.value(value, shape.at(field), field),
@@ -184,8 +249,12 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     for (const record of records) idsIn(record, areIds, texts);
     const fresh = [...texts].filter((text) => !looked.has(text));
     for (const text of fresh) looked.add(text);
+    const words = [...new Set(fresh.flatMap(wordsIn))].filter(
+      (word) => !looked.has(word) && !lookedWords.has(word),
+    );
+    for (const word of words) lookedWords.add(word);
     if (fresh.length === 0) return;
-    for (const person of await known(fresh)) standIns.person(person);
+    for (const person of await known([...fresh, ...words])) name(person);
   };
 
   const heldOf = async (args: HeldArgs): Promise<Held> => {
@@ -198,8 +267,10 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
         )
       : [];
     let isRestricted = false;
-    for (const person of [...args.named, ...backfilled.persons]) {
-      if (person === null || person === undefined) continue;
+    const of = [...args.named, ...backfilled.persons].filter(
+      (person) => person !== null && person !== undefined,
+    );
+    for (const person of of) {
       persons.add(person);
       standIns.person(person);
       isRestricted ||= await restricted(person);
@@ -213,33 +284,39 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
           ? marked
           : new Set(basis === undefined ? args.retained : []),
       shape: valueShapeOf(args.schema),
+      persons: of,
     };
     // Every value is given what stands in for it before any record is written out, so the copies an
     // earlier record holds are found too.
-    const unmarked: Record<string, unknown> = {};
     for (const [field, value] of isRecord(fields) ? Object.entries(fields) : []) {
-      if (marked.has(field)) standIns.value(value, held.shape.at(field), field);
-      else unmarked[field] = value;
+      if (!marked.has(field)) continue;
+      if (args.isApart === true) standIns.copied(value, held.shape.at(field));
+      else standIns.value(value, held.shape.at(field), field);
     }
-    await findPersons([isRecord(fields) ? unmarked : fields]);
     return held;
   };
 
-  const pick = async (event: StoredEvent): Promise<PickedEvent> => {
-    const { actor } = event.metadata;
-    if (actor !== undefined) standIns.person(actor);
-    const { correlationId, causationId } = event.metadata;
-    await findPersons([event.aggregateId, correlationId, causationId], true);
-    const type = storedTypeOf(event);
+  // Those no mark makes personal whose value is one all the same, and so is another in the file.
+  const equalIn = (held: Held | null, of: string): readonly string[] =>
+    held === null
+      ? []
+      : Object.entries(unmarkedOf(held) ?? {})
+          .filter(([field, value]) => standIns.holdsValue(value, held.shape.at(field)))
+          .map(([field]) => `${of}.${field}`);
+
+  const unmarkedOf = ({ fields, personal: marked }: Held): unknown =>
+    isRecord(fields)
+      ? Object.fromEntries(Object.entries(fields).filter(([field]) => !marked.has(field)))
+      : fields;
+
+  const heldInEvent = async (event: StoredEvent, isApart = false): Promise<Held | null> => {
     const fields = holderOf(event);
-    if (fields === null) {
-      await findPersons([event.payload]);
-      return { event, type, held: null };
-    }
+    if (fields === null) return null;
     const runtime = shapeRuntimeOf({ aggregates, event });
     const envelopes = envelopesIn(event);
     const readable = holderOf(withoutRetained(event));
-    const held = await heldOf({
+    return heldOf({
+      isApart,
       fields,
       sealed: Object.keys(envelopes),
       retained: Object.keys(envelopes).filter(
@@ -254,6 +331,43 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
       schema: runtime?.schema ?? null,
       named: [event.person, ...Object.values(envelopes).map(({ person }) => person)],
     });
+  };
+
+  // What was captured may quote a value whose marked original is in a stream the handler never
+  // read: only the person's own events tell it is personal. The persons those name in turn are not
+  // gone through, or it would read the whole store.
+  const searchNamed = async (): Promise<boolean> => {
+    const fresh = [...named].filter((person) => !searched.has(person));
+    for (const person of fresh) {
+      searched.add(person);
+      let afterPosition = 0;
+      for (;;) {
+        const events = await eventStore.readByPerson(
+          keepingUnread({ person, afterPosition, limit: PERSON_BATCH }),
+        );
+        if (events.some((event) => Object.keys(envelopesIn(event)).length > 0)) persons.add(person);
+        // One that cannot be read is no reason to refuse a capture whose handler did not read it.
+        for (const event of events) {
+          if (unreadOf(event) === undefined) await heldInEvent(event, true);
+        }
+        const last = events.at(-1);
+        if (last === undefined) break;
+        afterPosition = last.position;
+      }
+    }
+    return fresh.length > 0;
+  };
+
+  const pick = async (event: StoredEvent): Promise<PickedEvent> => {
+    const { actor } = event.metadata;
+    if (actor !== undefined) name(actor);
+    const { correlationId, causationId } = event.metadata;
+    await findPersons([event.aggregateId, correlationId, causationId], true);
+    const type = storedTypeOf(event);
+    const held = await heldInEvent(event);
+    await findPersons([held === null ? event.payload : unmarkedOf(held)]);
+    if (held === null) return { event, type, held };
+    held.persons.forEach(name);
     for (const field of held.personal) {
       personal.add(`${event.aggregateType}.${event.type}.${field}`);
     }
@@ -295,7 +409,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
         (failedPosition === null ? Date.parse(timestamp) <= failedAt : position <= failedPosition),
     );
     // Whom the stream names only later is as much a person in what it held by then.
-    for (const { person } of events) if (typeof person === "string") standIns.person(person);
+    for (const { person } of events) if (typeof person === "string") name(person);
     for (const event of by) picked.push(await pick(event));
     return by.length > 0;
   };
@@ -303,7 +417,7 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
   for (const person of [letter.person, letter.statePerson, ...(letter.readPersons ?? [])]) {
     if (person === null || person === undefined) continue;
     persons.add(person);
-    standIns.person(person);
+    name(person);
   }
   await findPersons([letter.aggregateId, letter.instanceId], true);
   if (processStream !== null) await take(processStream);
@@ -329,10 +443,13 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
       schema: of?.command.schema ?? null,
       named: (letter.persons ?? []).map(({ person }) => person),
     });
+    await findPersons([unmarkedOf(held)]);
+    held.persons.forEach(name);
     for (const field of held.personal) personal.add(`${stored.type}.${field}`);
     return held;
   };
   const payload = await command();
+  await searchNamed();
 
   const reproduction = (ports: Reproduction["ports"]): CapturedReproduction => {
     const inOrder = picked.toSorted((a, b) => a.event.position - b.event.position);
@@ -406,15 +523,28 @@ export const createReproductionCapture: CreateReproductionCaptureFunction = asyn
     return {
       // As it is written to a file: what is `undefined` is not there.
       reproduction: JSON.parse(JSON.stringify(reproduced)) as Reproduction,
-      personal: [...personal].sort(),
+      personal: [
+        ...new Set([
+          ...personal,
+          ...picked.flatMap(({ event, held }) =>
+            equalIn(held, `${event.aggregateType}.${event.type}`),
+          ),
+          ...equalIn(payload, letterCommandOf(letter).type),
+        ]),
+      ].sort(),
     };
   };
 
   return {
-    add: ({ aggregateType, aggregateId }) =>
-      take({ aggregateType, aggregateId: standIns.original(aggregateId) }),
+    add: async ({ aggregateType, aggregateId }) => {
+      const isTaken = await take({ aggregateType, aggregateId: standIns.original(aggregateId) });
+      // What a new person's values replace changes the file, so it is replayed again.
+      return (await searchNamed()) || isTaken;
+    },
     reproduction,
     messages: (production) => [
+      // Its own words may be a personal value by chance.
+      production,
       standIns.message(production),
       standIns.otherMessage(production),
       standIns.text(production),

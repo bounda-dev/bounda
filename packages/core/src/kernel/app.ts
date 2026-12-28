@@ -608,10 +608,13 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    *
    * Every personal value and every person's id is replaced by one of the same form, the same wherever
    * it appears, and by `null` where the handler could not read it or it has no other form to take,
-   * as a boolean. What cannot be told stays: a copy of a value a forgetting destroyed, or of one too
-   * short to be more than a coincidence. The error's message is left out, since it may quote one. The
-   * form stays, its length and its signs, and so does every value no mark makes personal. The call
-   * opens personal data, so it is recorded in the access log, and rejects with what its hook throws.
+   * as a boolean. Its copies in other fields are told by the events about each person the captured
+   * ones name, read by the handler or not. A copy that cannot be told stays: one written another way,
+   * of a value of someone nothing captured names, of one a forgetting destroyed or this code cannot
+   * read, or of one too common to be more than a coincidence. The error's message is left out, since
+   * it may quote one. The form stays, its length and its signs, and so does every value no mark makes
+   * personal. The call opens personal data, so it is recorded in the access log, and rejects with
+   * what its hook throws.
    *
    * Rejects with `NotFoundError` when there is no such letter, and with
    * `DeadLetterNotRetriableError` for a recipient's or one of an event of Bounda's own.

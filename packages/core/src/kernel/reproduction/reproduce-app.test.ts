@@ -149,6 +149,27 @@ const registry = stamped({
       },
       ports: { mailer: { smtp: { default: {} } } },
     },
+    visit: {
+      events: {
+        visitBooked: {
+          payload: ({ z, person }: EventPayloadArgs) => z.object({ guest: person(z.string()) }),
+          evolve,
+        },
+      },
+      commands: {
+        bookVisit: {
+          module: {
+            payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+              z.object({ visitId: notPersonal(z.string()), guest: notPersonal(z.string()) }),
+            handler: ({ command, events }: Handling) => [
+              events.visitBooked?.({ guest: command.payload.guest }),
+            ],
+          },
+        },
+      },
+      policies: {},
+      processes: {},
+    },
     account: {
       events: {
         accountOpened: {
@@ -809,6 +830,207 @@ describe("captureReproduction", () => {
 
     expect(failure.outcome).toEqual({ status: "repeats" });
     expect(textOf(failure)).not.toContain("customer-bo-2");
+  });
+
+  it("replaces a personal value copied where no mark tells of it, though its marked original is in a stream the handler never read", async () => {
+    const { run, letter, app, adapter, accesses } = await production();
+    const [first, last] = ["bo.first@example.com", "bo.last@example.com"];
+    await run("registerCustomer", {
+      customerId: "customer-bo-2",
+      email: first,
+      phones: ["+34 600 123 123"],
+    });
+    await run("renameCustomer", { customerId: "customer-bo-2", email: last });
+    await run("openAccount", { accountId: `account-of-${first}`, limit: 10 });
+    onRegistered = ({ commands, event }) =>
+      Array.isArray(event.payload.guestIds)
+        ? commands.debitAccount?.({ accountId: event.payload.guestIds[0], amount: 50 })
+        : undefined;
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      guestIds: [`account-of-${first}`],
+      note: `Call +34 600 123 123, write to ${last} (ref:customer-bo-2).`,
+    });
+    const id = await letter();
+    accesses.length = 0;
+    // As if they were more than are read at once.
+    const { eventStore } = await adapter.createStorage();
+    const readByPerson = eventStore.readByPerson.bind(eventStore);
+    vi.spyOn(eventStore, "readByPerson").mockImplementation((args) =>
+      readByPerson({ ...args, limit: 1 }),
+    );
+
+    const failure = await app.captureReproduction(id);
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toMatch(/bo\.first|bo\.last|600 123 123|customer-bo-2/);
+    expect(failure.personal).toEqual(["customer.CustomerRegistered.email"]);
+    expect(accesses).toEqual([
+      expect.objectContaining({ persons: [PERSON, "customer-bo-2"], outcome: "ok" }),
+    ]);
+    await expect(retried(failure)).rejects.toMatchObject({ name: "Refused" });
+  });
+
+  it.each([
+    "«usr:bo:77»",
+    "“usr:bo:77”",
+    "usr:bo:77’s file",
+    "see—usr:bo:77—now",
+    "*usr:bo:77*",
+    "@usr:bo:77",
+    "usr:bo:77@h.example",
+    "a+usr:bo:77",
+    "https://h.example/u/usr:bo:77/x",
+    "x%2Fusr%3Abo%3A77",
+    "100% sure, x%2Fusr%3Abo%3A77",
+    "患者usr:bo:77です",
+    "Íñigo usr:bo:77 Ñ",
+    "by USR:BO:77 now",
+  ])("finds the person of %s, and the copies of their values", async (written) => {
+    const { run, letter, app } = await production();
+    await run("registerCustomer", { customerId: "usr:bo:77", email: "bo@example.com" });
+    await app.runUntilIdle();
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      note: `${written} or bo@example.com`,
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(textOf(failure)).not.toMatch(/usr(:|%3A)bo|bo@example/i);
+  });
+
+  it("names a field no mark makes personal when it holds a personal value and is replaced", async () => {
+    const { run, letter, app } = await production();
+    await run("registerCustomer", {
+      customerId: "customer-bo-2",
+      email: "bo@example.com",
+      address: { city: "Bilbao", tags: {} },
+    });
+    await app.runUntilIdle();
+    onRegistered = ({ event }) => {
+      if (event.payload.referrerId === "Bilbao") throw new Refused("no room");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      referrerId: "Bilbao",
+      note: "customer-bo-2",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(failure.outcome).toMatchObject({ status: "differs", error: null });
+    expect(failure.personal).toEqual([
+      "customer.CustomerRegistered.email",
+      "customer.CustomerRegistered.referrerId",
+    ]);
+  });
+
+  it("replaces the id of a person nothing personal is stored of, one forgotten included", async () => {
+    const { run, letter, app } = await production();
+    await run("bookVisit", { visitId: "visit-1", guest: "guest-7" });
+    await run("bookVisit", { visitId: "visit-2", guest: "acme/ana lópez".normalize("NFD") });
+    await run("registerCustomer", { customerId: "eva-garcia", email: "eva@example.com" });
+    await app.runUntilIdle();
+    await app.forget("eva-garcia");
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      referrerId: "guest-7",
+      note: "sent by guest-7, acme/ana lópez and eva-garcia.",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toMatch(/guest-7|acme|eva-garcia/);
+  });
+
+  it("replaces the id of someone only a restriction is stored of", async () => {
+    const { run, letter, app } = await production();
+    await app.restrict("guest-8", { ground: "objection-pending" });
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      referrerId: "guest-8",
+      note: "at 50%, %E0%A4%A",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toContain("guest-8");
+    expect(textOf(failure)).toContain("at 50%, %E0%A4%A");
+  });
+
+  it("repeats a failure whose message has a word that is also someone's name", async () => {
+    const { run, letter, app } = await production();
+    await run("registerCustomer", {
+      customerId: "customer-bo-2",
+      email: "bo@example.com",
+      address: { city: "Will", tags: {} },
+    });
+    await app.runUntilIdle();
+    onRegistered = () => {
+      throw new Refused("it will be refused");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL, note: "customer-bo-2" });
+
+    const { outcome } = await app.captureReproduction(await letter());
+
+    expect(outcome).toEqual({ status: "repeats" });
+  });
+
+  it("finds a person's id joined to other words", async () => {
+    const { run, letter, app } = await production();
+    await run("registerCustomer", { customerId: "customer-bo-2", email: "bo@example.com" });
+    await app.runUntilIdle();
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", {
+      customerId: PERSON,
+      email: EMAIL,
+      guestIds: ["account-of-customer-bo-2_main"],
+      note: "sent to bo@example.com",
+    });
+
+    const failure = await app.captureReproduction(await letter());
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(textOf(failure)).not.toMatch(/customer-bo-2|bo@example/);
+    expect(textOf(failure)).toContain("account-of-");
+  });
+
+  it("captures a failure though an event its handler did not read cannot be read", async () => {
+    const { run, letter, app, adapter } = await production();
+    onRegistered = () => {
+      throw new Refused("stop");
+    };
+    await run("registerCustomer", { customerId: PERSON, email: EMAIL });
+    const id = await letter();
+    const { eventStore } = await adapter.createStorage();
+    const readByPerson = eventStore.readByPerson.bind(eventStore);
+    vi.spyOn(eventStore, "readByPerson").mockImplementation(async (args) =>
+      (await readByPerson(args)).map((event) => ({ ...event, schemaVersion: 99 })),
+    );
+
+    const failure = await app.captureReproduction(id);
+
+    expect(failure.outcome).toEqual({ status: "repeats" });
+    expect(eventStore.readByPerson).toHaveBeenCalled();
   });
 
   it("gives a handler that reads restricted data on a basis what stands in for it", async () => {
