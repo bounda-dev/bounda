@@ -1216,6 +1216,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // the start after each restore, and one written by a clock that runs ahead reads as later than the
   // restore it told: it tells it once.
   const toldBack = new Set<string>();
+  // Of those, the ones whose restore is not declared yet.
+  const undeclared = new Set<string>();
   let dueAt: number | null = null;
   // When this instance next looks whether the periodic reconciliation is due.
   let periodicAt: number = clock.now().getTime() + reconcileEveryMs;
@@ -1513,8 +1515,14 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         const before = rowsRead.get(own);
         // A run under way as the database went back moved the copy's row past what it applied to the
         // database before: after a restore the row says nothing.
-        if (before === undefined && restoredSince) await checkpointStore.remove(own);
-        from = before ?? (await checkpointStore.get(own));
+        const whole = before === undefined && restoredSince;
+        if (whole) {
+          // A frozen tenant's takes no removal, and what the ledger tells it is only compared.
+          await checkpointStore.remove(own).catch((error: unknown) => {
+            if (!isFenceError(error)) throw error;
+          });
+        }
+        from = before ?? (whole ? 0 : await checkpointStore.get(own));
         rowsRead.set(own, from);
         row = before === undefined ? own : null;
       }
@@ -1629,7 +1637,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           if (pageWentBack && !met) {
             wentBack = true;
             reachedPast = Math.max(reachedPast, pageReachedPast);
-            for (const eventId of pageTold) toldBack.add(eventId);
+            for (const eventId of pageTold) {
+              toldBack.add(eventId);
+              undeclared.add(eventId);
+            }
           }
           const next = nextAfter(page);
           if (next === null) return;
@@ -1985,6 +1996,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     declared: (count) => {
       undone = Math.max(0, undone - count);
       if (undone === 0) past = 0;
+      undeclared.clear();
       // The run that told it had begun before the database went back, perhaps: what it found held
       // then may be back.
       outdated();
@@ -1995,6 +2007,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       outdated();
       undone = 0;
       past = 0;
+      // Told of another restore than the one found, perhaps: they tell it again if they still do.
+      for (const eventId of undeclared) toldBack.delete(eventId);
+      undeclared.clear();
       dueAt = clock.now().getTime();
       // A hold the copy brought back is not waited for: what it held was failing before the copy.
       local = null;

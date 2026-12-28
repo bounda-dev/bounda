@@ -295,6 +295,41 @@ describe("a database restored while the app runs", () => {
     expect(events.map(({ type }) => type)).toContain("PersonalDataForgotten");
   });
 
+  it("leaves a freeze another instance made as it is, though it waits for the ledger itself", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const ledgerAdapter = memory();
+    let down = false;
+    const storeOf = (failing: boolean) =>
+      defineForgetLedger(async () => {
+        const inner = await ledgerAdapter.createForgetLedger({ tenant: DEFAULT_TENANT });
+        const read = <Result>(run: () => Promise<Result>): Promise<Result> =>
+          failing && down ? Promise.reject(new Error("ledger is down")) : run();
+        return {
+          ...inner,
+          read: (args) => read(() => inner.read(args)),
+          readLanded: (args) => read(() => inner.readLanded(args)),
+        };
+      });
+    const on = (failing: boolean) =>
+      start({
+        adapter,
+        runtime: { personalData: { forgetLedger: { store: storeOf(failing) } } },
+      });
+    const { app: waiting } = await on(true);
+    const { app: other } = await on(false);
+    await register(waiting, "c-1");
+    await waiting.runUntilIdle();
+    const copy = copyOf(db);
+    await waiting.forget("c-1");
+    await waiting.runUntilIdle();
+    restore(db, copy);
+    down = true;
+    await expect(waiting.freezeTenant("default")).rejects.toThrow();
+    down = false;
+    const { frozenAt } = await other.freezeTenant("default");
+    expect(await waiting.freezeTenant("default")).toMatchObject({ frozenAt });
+  });
+
   it("moves the generation after a pass that wrote no event, as a key rewrapped, and not while idle", async () => {
     const { adapter, db } = createNodeSqliteAdapter();
     const before = await start({ adapter });

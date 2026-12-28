@@ -1814,6 +1814,12 @@ describe("what the reconciliation commits again", () => {
     await reconciliation.reconcile(NOW);
     expect(reconciliation.undone()).toBe(1);
     expect(reconciliation.past()).toBe(7);
+    // Another restore handled before it was declared leaves it to be told again.
+    await reconciliation.restored(false);
+    expect(reconciliation.undone()).toBe(0);
+    await reconciliation.reconcile(NOW);
+    expect(reconciliation.undone()).toBe(1);
+    expect(reconciliation.past()).toBe(7);
     await reconciliation.restored(false);
     expect(reconciliation.past()).toBe(0);
   });

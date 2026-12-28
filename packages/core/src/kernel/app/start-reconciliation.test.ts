@@ -64,6 +64,7 @@ const startTold = async (
     written: {
       checkpointStore: {
         get: async () => {
+          if (started && Number.isNaN(kept)) throw new Error("the database is down");
           if (started) return kept;
           started = true;
           return 0;
@@ -104,6 +105,10 @@ describe("reconcileAtStart", () => {
     const failed = { failed: new Error("the ledger is down") };
     expect((await startTold(failed, 0)).settled).toBe(1);
     expect((await startTold(failed, 0, undefined, 0)).settled).toBe(0);
+    // A database that cannot say has not kept it, and the start fails with the ledger all the same.
+    const { settled, failed: error } = await startTold(failed, 0, undefined, Number.NaN);
+    expect(settled).toBe(0);
+    expect(error).toBeInstanceOf(ForgetLedgerUnreconciledError);
   });
 
   it("catches up a read model's database that is not back before the start resolves", async () => {

@@ -55,6 +55,13 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
     foundAtStart = found !== null;
     if (found !== null) await restarted(found);
   };
+  // A restore whose reconciliation failed is taken as found once it is kept for the next start, which
+  // learns of it from `FORGET_LEDGER_RESTORED` alone and reconciles it again without counting it
+  // twice. Not kept, it is left for that start to find.
+  const settleKept = async (): Promise<void> => {
+    const kept = await written.checkpointStore.get(FORGET_LEDGER_RESTORED).catch(() => 0);
+    if (kept > 0) await restores.settled();
+  };
   // A frozen tenant compares its database with the ledger once it thaws, as a start does.
   if (frozenAtStart) {
     // Run before a pass of the dispatcher, which then projects what it committed again.
@@ -63,8 +70,9 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       await startRestores();
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
-      await reconciliation?.reconcile(clock.now());
-      await restores.settled();
+      const result = await reconciliation?.reconcile(clock.now());
+      if (typeof result === "object") await settleKept();
+      else await restores.settled();
       // A step of its own, right after this one, so a declaration that fails is made again
       // alone.
       thaw.deferNext(async () => {
@@ -84,10 +92,7 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
         forgotten += result;
         return;
       }
-      // A restore the start counted is taken as found: the next start, which learns of it from
-      // `FORGET_LEDGER_RESTORED` alone, reconciles it again without counting it twice. Not kept
-      // there, it is left for the next start to find.
-      if ((await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0) await restores.settled();
+      await settleKept();
       // A store the configuration cannot open as it stands, which no retry opens.
       if (result.failed instanceof ConfigurationError) throw result.failed;
       throw new ForgetLedgerUnreconciledError(result.failed);
