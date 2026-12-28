@@ -112,7 +112,7 @@ background work here too:
 
 | For | What |
 | --- | --- |
-| Read models | Where a paused rebuild stands, and where the stream stood when each table started to fill |
+| Read models | Which tables were opened, where a paused rebuild stands, and where the stream stood when each table started to fill |
 | A read model in a database of its own | In that database, the event each of its checkpoints stands at; in the storage's, how far it reached |
 | [Redactions](/personal-data/correcting/) | Those whose old values were removed, by event type |
 | The forget ledger | The time of the last entry the database applied, when the last reconciliation ran, and the wait of one that failed |
