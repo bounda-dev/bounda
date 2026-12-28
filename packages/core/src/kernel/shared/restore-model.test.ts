@@ -1994,6 +1994,11 @@ const COUNTEREXAMPLES: readonly {
   readonly counted: number;
 }[] = [
   {
+    name: "counts a declaration once on an instance whose command found, unhandled yet, the one another instance declared",
+    actions: [{ kind: "declare", instance: 1 }, by("write", 0), { kind: "declare", instance: 0 }],
+    counted: 2,
+  },
+  {
     name: "applies again to a copy a forgetting written in a store the ledger moved to without its entries, by an instance whose clock runs behind where the copy read",
     actions: [
       by("write", 0),

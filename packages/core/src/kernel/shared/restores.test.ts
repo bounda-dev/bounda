@@ -859,7 +859,7 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(found).toEqual([{ first: true }]);
   });
 
-  it("tells of the restore a declaration counts, and not of one that counts nothing or was reconciled", async () => {
+  it("tells of the restore a declaration counts, one reconciled already too, and not of one that counts nothing", async () => {
     const { stream, watch, found } = await watchingEvents();
     stream.append("e-1");
     await watch.start();
@@ -867,8 +867,9 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(found).toEqual([{ first: true, counted: true }]);
     await watch.settled();
     expect(await watch.declare()).toEqual({ first: true, counted: false });
-    await watch.declare({ reconciled: true });
     expect(found).toHaveLength(1);
+    await watch.declare({ reconciled: true });
+    expect(found).toHaveLength(2);
   });
 
   it("rejects a check asked to vouch when the database cannot be read, and only logs the others", async () => {

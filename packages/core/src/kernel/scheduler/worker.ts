@@ -959,7 +959,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     mutex.run(async () => {
       if (paused?.() === true) return 0;
       const checked = await restores?.check(clock.now(), { active: worked });
-      const restored = restoring?.outstanding() ?? checked;
+      const restored = restoring === undefined ? checked : restoring.outstanding();
       let reconciledAtOnce = 0;
       // Whether this pass declared a restore the ledger tells, which it then settles: one a caller
       // outside the pass declared is settled by that caller once handled.
@@ -984,10 +984,15 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         const undone = reconciliation.undone();
         if (undone > 0) {
           try {
-            handled = await restores.declare({ reconciled: true, past: reconciliation.past() });
+            const declared = await restores.declare({
+              reconciled: true,
+              past: reconciliation.past(),
+            });
             settling = true;
             reconciliation.declared(undone);
-            await restart(handled, true);
+            // As one with another a caller's check found since the pass looked.
+            handled = restoring?.outstanding() ?? declared;
+            await restart(handled, handled === declared);
             reconciledAtOnce += (await reconciliation.sweep(clock.now())) ?? 0;
           } catch (error) {
             logger.error(

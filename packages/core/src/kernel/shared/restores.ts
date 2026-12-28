@@ -979,8 +979,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     },
     declare: async (options = {}) => {
       const declared = await turns.run(() => declare(options));
-      // One the ledger told was reconciled before it was declared.
-      if (declared.counted && options.reconciled !== true) onFound?.(declared);
+      if (declared.counted) onFound?.(declared);
       return declared;
     },
     flush: () =>
