@@ -79,6 +79,7 @@ import {
   type PersonalDataExportRecord,
 } from "./export.ts";
 import { storesUnder } from "./export-laws.ts";
+import { withCopiesOfKept } from "./export-restricted.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { createHeldValues } from "./held-values.ts";
 import { personalDataInformation } from "./information.ts";
@@ -464,7 +465,7 @@ export const streamPersonalData: StreamPersonalDataFunction = async ({
   // came back is not.
   const eventRestricted = (event: StoredEvent, of: ExportedCategories): ExportedRestricted =>
     openedUnder(event).some(({ retained }) => retained === true)
-      ? restrictedFields(of)
+      ? withCopiesOfKept({ event, of, restricted: restrictedFields(of) })
       : requestedFields(of);
   const undisclosed = undisclosedUnder({ categories, laws, recorded: declaration?.kinds });
   // Whether the person has data of a category never disclosed, which text may then quote: by their

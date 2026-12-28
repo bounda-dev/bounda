@@ -282,6 +282,19 @@ export const openedFieldsOf: OpenedFieldsOfFunction = (event) => {
   });
 };
 
+export interface CopiesOfKeptFunction {
+  (event: StoredEvent): readonly string[];
+}
+
+// The fields of `event` that hold a copy of what a forgetting kept in another category.
+export const copiesOfKept: CopiesOfKeptFunction = (event) => [
+  ...new Set(
+    openedFieldsOf(event)
+      .filter(({ from = [] }) => from.some(({ key }) => key?.retained === true))
+      .map(({ field }) => field),
+  ),
+];
+
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
 const hiddenRetained = new WeakMap<StoredEvent, StoredEvent>();
@@ -652,8 +665,10 @@ export const withPersonalData: WithPersonalDataFunction = ({
         seals.set(keyedPersonId(held), held);
         return personal;
       };
+      // One read in force stays so for the append to check, though a forgetting has kept it since.
       const onHeld = (held: KeyedPerson): void => {
-        persons.set(keyedPersonId(held), held);
+        const id = keyedPersonId(held);
+        if (!persons.has(id)) persons.set(id, held);
       };
       const events = await Promise.all(
         args.events.map((event) => sealed(event, key, touched, onHeld, moved)),

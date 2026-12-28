@@ -47,6 +47,11 @@ interface Handling {
   readonly events: Readonly<Record<string, (payload: unknown) => unknown>>;
 }
 
+interface Told {
+  readonly aggregateType: string;
+  readonly restricted: readonly string[];
+}
+
 const registryFor = (deploy: Deploy, handed: (state: Step["state"]) => void): Registry => {
   const to = deploy.renamed ? "payer" : "billTo";
   const appending = (event: string, field: string) => ({
@@ -249,6 +254,29 @@ describe("a value a process copies into a field of another category", () => {
     expect(await world.visit()).toEqual([ADDRESS]);
     const none = await deploy({ copy: "offers", contactKept: true, exempt: false });
     expect(await none.visit()).toEqual([]);
+  });
+
+  it("is told restricted by the exports while its own category is kept", async () => {
+    const { deploy } = worldOf();
+    const world = await deploy({ copy: "offers", contactKept: true });
+    await world.mail(ADDRESS);
+    const told = (events: readonly Told[]) => [
+      ...new Set(
+        events
+          .filter(({ aggregateType }) => aggregateType.startsWith("process:"))
+          .flatMap(({ restricted }) => restricted),
+      ),
+    ];
+    const person = async () => told((await world.app.exportPersonalData("ana")).events);
+    expect(await person()).toEqual([]);
+    await world.forget(["contact"]);
+    expect(await person()).toEqual(["billTo"]);
+    await world.app.freezeTenant("default");
+    const events: Told[] = [];
+    for await (const part of await world.app.exportTenant("default")) {
+      if (part.kind === "event") events.push(part.event);
+    }
+    expect(told(events)).toEqual(["billTo"]);
   });
 
   it("goes in a copy of the database restored", async () => {

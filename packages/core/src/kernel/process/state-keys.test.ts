@@ -13,6 +13,7 @@ import {
   carryOpening,
   type EnvelopedField,
   envelopesIn,
+  openedUnder,
   retainedHidden,
   withPersonalData,
 } from "../personal-data/event-store.ts";
@@ -79,6 +80,7 @@ const setUp = async () => {
     aggregateId: string,
     type: string,
     payload: unknown,
+    persons?: readonly KeyedPerson[],
   ): Promise<string> => {
     const stream = { aggregateType, aggregateId };
     const { events } = await storage.eventStore.load(stream);
@@ -87,6 +89,7 @@ const setUp = async () => {
       ...stream,
       expectedVersion: events.length,
       events: [event],
+      ...(persons === undefined ? {} : { persons }),
     });
     return event.id;
   };
@@ -105,8 +108,8 @@ const setUp = async () => {
     read,
     give: (payload: object, person = "ana") => append("customer", person, "Given", payload),
     // What a step decided to hold.
-    hold: (state: object, on: DecidedOn) =>
-      append(FOLLOWING, "ana", "ProcessHandled", { state: decided(state, on) }),
+    hold: (state: object, on: DecidedOn, persons?: readonly KeyedPerson[]) =>
+      append(FOLLOWING, "ana", "ProcessHandled", { state: decided(state, on) }, persons),
     forget: async ({ kept = [], forgot = [] }: Partial<Record<"kept" | "forgot", string[]>>) => {
       const since = new Date(Date.UTC(2026, 0, 1 + names.size)).toISOString();
       const fingerprints: string[] = [];
@@ -432,6 +435,17 @@ describe("stateKeys", () => {
       const carrier = await world.read(world.held);
       world.endRetentionBeforeNextWrite();
       await expect(world.hold({ first: "a@x" }, { carrier, event: null })).rejects.toThrow(
+        ForgottenSinceLoadError,
+      );
+    });
+
+    it("has the append refused once a category read in force is kept meanwhile", async () => {
+      const world = await copiedState();
+      await world.forget({ kept: ["invoices"] });
+      const carrier = await world.read(world.held);
+      const read = openedUnder(carrier);
+      await world.forget({ kept: ["contact"] });
+      await expect(world.hold({ first: "a@x" }, { carrier, event: null }, read)).rejects.toThrow(
         ForgottenSinceLoadError,
       );
     });
