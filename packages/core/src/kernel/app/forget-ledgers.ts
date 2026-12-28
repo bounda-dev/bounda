@@ -13,7 +13,7 @@ import {
   physicalStoreOf,
 } from "../personal-data/forget-ledger.ts";
 import { createFormerLedgers, type FormerLedgers } from "../personal-data/former-ledgers.ts";
-import { type Landing, landingLedger } from "../personal-data/landing.ts";
+import { type Landing, landingLedger, landingOf } from "../personal-data/landing.ts";
 import { unreadLedgerCategories } from "../personal-data/ledger-categories.ts";
 import { expiringLedger } from "../personal-data/ledger-expiry.ts";
 import type { CreateRestoreWatchArgs } from "../shared/restores.ts";
@@ -73,6 +73,7 @@ export const openLedgerInForce: OpenLedgerInForceFunction = async ({
     });
     watching?.onForgetLedger(ledger);
     if (ledger.close !== undefined) closing(ledger.close.bind(ledger));
+    const raises = (): boolean => !tenantForgotten();
     // Read when a write is appended, by then the caller's checkpoints exist.
     const landed = landingLedger({
       // A ledger that erases its entries on its own is recorded as it takes them.
@@ -87,16 +88,18 @@ export const openLedgerInForce: OpenLedgerInForceFunction = async ({
             }),
       checkpoints: () => watchedCheckpoints(),
       clock,
-      raises: () => !tenantForgotten(),
+      raises,
+    });
+    const store = boundForgetLedger({
+      ledger: landed.ledger,
+      timeoutMs: ledgerConfig.timeoutMs,
+      clock,
     });
     forgetLedger = {
       config: ledgerConfig,
-      store: boundForgetLedger({
-        ledger: landed.ledger,
-        timeoutMs: ledgerConfig.timeoutMs,
-        clock,
-      }),
-      landing: landed.landing,
+      store,
+      // Over the bounded store: a ledger that hangs would hold for good whoever waits for the row.
+      landing: landingOf({ ledger: store, clock, raises }),
     };
   }
   return forgetLedger;

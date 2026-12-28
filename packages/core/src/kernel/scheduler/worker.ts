@@ -982,6 +982,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
             settling = true;
             reconciliation.declared(undone);
             await restart(handled, true);
+            reconciledAtOnce += (await reconciliation.sweep(clock.now())) ?? 0;
           } catch (error) {
             logger.error(
               "the restore the forget ledger tells could not be declared; it is tried again",

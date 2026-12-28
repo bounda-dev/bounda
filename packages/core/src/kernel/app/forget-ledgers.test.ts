@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { systemClock } from "../../contracts/clock.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
-import { boundForgetLedger } from "../personal-data/forget-ledger.ts";
-import { restoreMarksOf } from "./forget-ledgers.ts";
+import { boundForgetLedger, defineForgetLedger } from "../personal-data/forget-ledger.ts";
+import { type OpenLedgerInForceArgs, openLedgerInForce, restoreMarksOf } from "./forget-ledgers.ts";
 
 const RAISED = "2026-11-01T00:00:00.000Z";
 const LATER = "2026-12-01T00:00:00.000Z";
@@ -55,5 +55,37 @@ describe("restoreMarksOf", () => {
 
   it("prunes nothing over a ledger that cannot", () => {
     expect(Object.hasOwn(marksOver({ prunes: false }).marks, "pruneMarks")).toBe(false);
+  });
+});
+
+describe("openLedgerInForce", () => {
+  it("gives up telling where a ledger that hangs is read from, as any other call to it", async () => {
+    const inner = createMemoryForgetLedgers().ledgerOf("acme");
+    const opened = await openLedgerInForce({
+      config: {
+        runtime: {
+          personalData: {
+            forgetLedger: {
+              store: defineForgetLedger(async () => ({
+                ...inner,
+                readMark: () => new Promise<never>(() => undefined),
+              })),
+              timeoutMs: 10,
+              keepForMs: null,
+              reconcileEveryMs: null,
+            },
+          },
+        },
+      },
+      env: {},
+      tenant: "acme",
+      tenantForgotten: () => false,
+      closing: () => undefined,
+      clock: systemClock,
+    } as unknown as OpenLedgerInForceArgs);
+    await expect(opened?.landing.row()).rejects.toMatchObject({
+      code: "FORGET_LEDGER_TIMEOUT",
+      operation: "readMark",
+    });
   });
 });

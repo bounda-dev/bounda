@@ -28,6 +28,9 @@ export interface CreateRestoreSettlementArgs {
   readonly restarted: ScheduledCommandWorker["restored"];
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
+  // Takes into the database a copy left what a reconciliation goes by: the key it is read with,
+  // and what was accepted of the personal data declaration since.
+  readonly takeIn: () => Promise<void>;
   readonly clock: Clock;
 }
 
@@ -85,6 +88,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   readModelDatabases,
   restarted,
   projected,
+  takeIn,
   clock,
 }) => {
   // A restore this instance found, until the forget ledger is reconciled with it: an app with a
@@ -150,6 +154,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       reconciled: true,
     });
     reconciliation.declared(undone);
+    await reconcile();
     await restores.settled();
   };
   // What the reconciliation applies of the ledger, and the restore that tells, comes before what
@@ -216,6 +221,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
   const reconcileFound = async (): Promise<void> => {
     // Again when another restore was found while it ran.
     while (ledgerBehind()) {
+      await takeIn();
       const result = await reconcile();
       if (typeof result === "object") throw new RestoreUnreconciledError(result.failed);
     }

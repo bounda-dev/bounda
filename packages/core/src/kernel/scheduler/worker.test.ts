@@ -235,7 +235,7 @@ describe("scheduled command worker", () => {
       return nextDueAt(args);
     });
     await harness.worker.runOnce();
-    expect(steps).toEqual(["sweep", "declare", "settled", "claim"]);
+    expect(steps).toEqual(["sweep", "declare", "sweep", "settled", "claim"]);
   });
 
   it("declares nothing a reconciliation found without a restore watch to count it", async () => {

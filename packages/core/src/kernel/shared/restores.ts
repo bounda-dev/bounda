@@ -203,6 +203,11 @@ export interface CreateRestoreWatchArgs {
    * reads the database as already known.
    */
   readonly onFound?: ((found: Restored) => void) | undefined;
+  /**
+   * Keeps in the database that a restore waits to be handled, before it is counted: once counted,
+   * no later start finds it. A rejection leaves it uncounted, for the next check.
+   */
+  readonly keepFound?: (() => Promise<void>) | undefined;
 }
 
 export interface CreateRestoreWatchFunction {
@@ -279,6 +284,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   clock,
   logger,
   onFound,
+  keepFound = async () => undefined,
 }) => {
   let seen: Seen | null = null;
   let movedAt = Number.NEGATIVE_INFINITY;
@@ -401,6 +407,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // Counts the restore unless another instance did first, past every restore the ledger counted,
   // and moves the generation past `floor`, so the copy's own value never reads as current again.
   const count = async (stored: Seen, past: number, floor: number): Promise<Restored> => {
+    await keepFound();
     const counted = Math.max(past, countMark) + 1;
     const first = await checkpoints.compareAndSet(RESTORES_FOUND, stored.restores, counted);
     const restores = first ? counted : await checkpoints.get(RESTORES_FOUND);
@@ -435,6 +442,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // Whether this instance takes the restore counted in place, whose count the database holds.
   const take = async (stored: Seen): Promise<boolean> => {
     const unclaimed = await checkpoints.get(RESTORE_UNCLAIMED);
+    if (unclaimed === stored.restores) await keepFound();
     // A count moved it since this instance read, so it is never 0 here.
     const taken =
       unclaimed === stored.restores &&
@@ -529,6 +537,7 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   // generation past the mark.
   const finish = async (stored: Seen, target: number, raised?: number): Promise<Declared> => {
     const generation = raised ?? (await raiseFirst(stored));
+    await keepFound();
     await checkpoints.compareAndSet(RESTORES_FOUND, stored.restores, target);
     await cover();
     const countedAt = await checkpoints.get(RESTORE_DECLARING_AT);
@@ -724,19 +733,12 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     return true;
   };
 
-  // A frozen tenant's database takes no write, and answers what needs none.
-  const moved = (from: number, to: number): Promise<boolean> =>
-    checkpoints.compareAndSet(RESTORE_GENERATION, from, to).catch((error: unknown) => {
-      if (isFenceError(error)) return false;
-      throw error;
-    });
-
   // Moves the generation past what this instance read, and the mark with it: a copy taken before
   // holds less than both from then on.
   const move = async (from: Seen, at: number): Promise<void> => {
     const next = from.generation + 1;
     seen = from;
-    if (await moved(from.generation, next)) {
+    if (await checkpoints.compareAndSet(RESTORE_GENERATION, from.generation, next)) {
       seen = { ...from, generation: next };
       await raise(next);
     }
@@ -826,7 +828,14 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       if (left) {
         movedAt = at;
         pending = false;
-      } else await move(current, at);
+      } else {
+        // A frozen tenant's database takes no write, and answers what needs none: the move stays due.
+        // Logged all the same, which is how this instance learns of the freeze.
+        await move(current, at).catch((error: unknown) => {
+          if (!isFenceError(error)) throw error;
+          logger.error("the database could not be checked for a restore", { error });
+        });
+      }
     }
     return restored;
   };

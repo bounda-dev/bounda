@@ -2559,7 +2559,8 @@ describe.each([
         expect((await app.status()).frozenTenant).toEqual({ frozenAt, whole: true });
         expect(
           recording.entries.filter((entry) => entry.level === "warn" && entry.message === BLOCKED),
-        ).toHaveLength(2);
+          // At the start twice, as the later entry tells a restore, and before the freeze.
+        ).toHaveLength(3);
       }
     });
   },

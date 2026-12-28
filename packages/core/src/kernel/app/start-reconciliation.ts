@@ -1,6 +1,5 @@
 import type { Clock } from "../../contracts/clock.ts";
 import { ConfigurationError, ForgetLedgerUnreconciledError } from "../../contracts/errors.ts";
-import type { Logger } from "../../contracts/logger.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
 import {
   FORGET_LEDGER_RESTORED,
@@ -26,7 +25,6 @@ export interface ReconcileAtStartArgs {
   // Runs the projections until every read model reflects the events stored.
   readonly projected: () => Promise<void>;
   readonly clock: Clock;
-  readonly logger: Logger;
 }
 
 export interface ReconcileAtStartFunction {
@@ -45,7 +43,6 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   restarted,
   projected,
   clock,
-  logger,
 }) => {
   const { declareUndone } = restoring;
   // A copy restored while the app was stopped holds less than the forget ledger's mark: the
@@ -65,10 +62,7 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       await startRestores();
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
-      const thawed = await reconciliation?.reconcile(clock.now());
-      if (unsettled && typeof thawed === "number") {
-        await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
-      }
+      await reconciliation?.reconcile(clock.now());
       await restores.settled();
       // A step of its own, right after this one, so a declaration that fails is made again
       // alone.
@@ -83,25 +77,21 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
     if (unsettled && !foundAtStart) await reconciliation.restored(false);
     const forgotten = await reconciliation.reconcile(clock.now());
     if (typeof forgotten !== "number") {
-      // A restore the start counted is taken as found, so the next start, which learns of it
-      // from the row alone, reconciles it again without counting it twice.
-      if (foundAtStart) {
-        await written.checkpointStore.set(FORGET_LEDGER_RESTORED, 1).catch((error: unknown) => {
-          logger.error("the restore the start found could not be kept for the next start", {
-            error,
-          });
-        });
-      }
+      // A restore the start counted is taken as found: the next start, which learns of it from
+      // `FORGET_LEDGER_RESTORED` alone, reconciles it again without counting it twice.
       await restores.settled();
       // A store the configuration cannot open as it stands, which no retry opens.
       if (forgotten.failed instanceof ConfigurationError) throw forgotten.failed;
       throw new ForgetLedgerUnreconciledError(forgotten.failed);
     }
-    if (unsettled) await written.checkpointStore.remove(FORGET_LEDGER_RESTORED);
     await checkUnreadAgain();
     // The ledger held a committed entry the database lacks, or one written where the database
     // had gone further than it stands: a restore, whatever the mark said.
     await declareUndone();
+    if (reconciliation.behindRestore()) {
+      const again = await reconciliation.reconcile(clock.now());
+      if (typeof again !== "number") throw new ForgetLedgerUnreconciledError(again.failed);
+    }
     if (forgotten > 0) await projected();
     restoring.reconciled(restoring.learnt());
   }

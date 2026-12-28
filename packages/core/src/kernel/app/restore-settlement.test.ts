@@ -22,6 +22,7 @@ const setUp = ({
   let behindRestore = false;
   let handled: Restored | null = null;
   const reconciliations: number[] = [];
+  const steps: string[] = [];
   const verified: number[] = [];
   const verify = async (now: Date): Promise<void> => {
     if (!checked) throw new Error("the database is down");
@@ -40,6 +41,7 @@ const setUp = ({
       },
       reconcile: async (now: Date) => {
         reconciliations.push(now.getTime());
+        steps.push("reconcile");
         if (down) return { failed: failure };
         behindRestore = false;
         const run = duringReconcile;
@@ -64,6 +66,9 @@ const setUp = ({
       return true;
     },
     projected: async () => undefined,
+    takeIn: async () => {
+      steps.push("take in");
+    },
     clock,
   } as unknown as CreateRestoreSettlementArgs);
   return {
@@ -71,6 +76,7 @@ const setUp = ({
     clock,
     failure,
     reconciliations,
+    steps,
     verified,
     takeLedger: (away: boolean) => {
       down = away;
@@ -97,6 +103,14 @@ describe("createRestoreSettlement, vouching for a command", () => {
     expect(reconciliations).toHaveLength(1);
     expect(await settlement.vouch.command()()).toBe(true);
     expect(reconciliations).toHaveLength(1);
+  });
+
+  it("takes in the keys and the declaration the copy left before it reconciles", async () => {
+    const { settlement, restore, steps } = setUp();
+    const stands = settlement.vouch.command();
+    restore();
+    await stands();
+    expect(steps).toEqual(["take in", "reconcile"]);
   });
 
   it("reconciles once for the commands that meet the restore together", async () => {

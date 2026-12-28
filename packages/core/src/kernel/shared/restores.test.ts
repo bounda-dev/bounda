@@ -961,6 +961,67 @@ describe("createRestoreWatch, watching the newest event", () => {
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(0);
   });
 
+  it("logs that a frozen tenant's database took no move of the generation, and makes it once it thaws", async () => {
+    let frozen = true;
+    const refusal = fenceError({
+      state: "frozen",
+      tenant: DEFAULT_TENANT,
+      since: at(0).toISOString(),
+    });
+    const { checkpointStore, entries, watchOver } = await setUp({
+      marks: false,
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: (name, expected, position) =>
+          frozen ? Promise.reject(refusal) : store.compareAndSet(name, expected, position),
+      }),
+    });
+    const watch = watchOver();
+    await watch.check(at(0), { active: true });
+    expect(entries).toEqual([
+      {
+        level: "error",
+        message: "the database could not be checked for a restore",
+        fields: { errorName: "TenantFrozenError", errorCode: "TENANT_FROZEN" },
+      },
+    ]);
+    frozen = false;
+    // Due still, though nothing was active since.
+    await watch.check(at(GENERATION_INTERVAL_MS));
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(1);
+  });
+
+  it("keeps that a restore waits before it counts it, and counts none it could not keep", async () => {
+    const { checkpointStore } = await memory().createStorage();
+    const counts: number[] = [];
+    let refused = true;
+    let head = 2;
+    const watch = createRestoreWatch({
+      checkpoints: checkpointStore,
+      events: {
+        lastPosition: async () => head,
+        readAll: async () => [],
+      },
+      marks: null,
+      clock: { now: () => at(0) },
+      logger: silentLogger,
+      keepFound: async () => {
+        counts.push(await checkpointStore.get(RESTORES_FOUND));
+        if (refused) throw new Error("no write");
+      },
+    });
+    await watch.start();
+    await watch.check(at(0), { active: true });
+    await checkpointStore.set(RESTORE_GENERATION, 0);
+    head = 1;
+    expect(await watch.check(at(1)).catch(() => "failed")).not.toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(0);
+    refused = false;
+    expect(await watch.check(at(2))).toEqual({ first: true });
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    expect(counts).toEqual([0, 0]);
+  });
+
   it("shares, between the callers that find a check under way, the one after it", async () => {
     const { checkpointStore, stream, watch, hold } = await watchingEvents();
     stream.append("e-1", "e-2");

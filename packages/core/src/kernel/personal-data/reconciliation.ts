@@ -1773,6 +1773,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const told = restores;
     let result: PassResult;
     try {
+      if (restoredSince) await keepRestored();
       result = await run(at);
     } catch (error) {
       done = false;
@@ -1803,6 +1804,19 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // It read the database before it went back: the reconciliation due since is still to come.
     if (told !== restores) return result;
     done = true;
+    if (restoredSince) {
+      await checkpointStore.remove(FORGET_LEDGER_RESTORED).catch((error: unknown) =>
+        logger.error("the restore reconciled could not be taken; the next start reconciles again", {
+          error,
+        }),
+      );
+      // Another was found meanwhile, kept in the row this may have removed.
+      if (told !== restores) {
+        await keepRestored();
+        done = false;
+        return result;
+      }
+    }
     restoredSince = false;
     settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
     dueAt = result.young;
@@ -1885,6 +1899,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     return taken;
   };
 
+  const keepRestored = async (): Promise<void> => {
+    await checkpointStore.compareAndSet(FORGET_LEDGER_RESTORED, 0, 1);
+  };
+
   const outdated = (): void => {
     done = false;
     restoredSince = true;
@@ -1954,6 +1972,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     declared: (count) => {
       undone = Math.max(0, undone - count);
       if (undone === 0) past = 0;
+      // The run that told it had begun before the database went back, perhaps: what it found held
+      // then may be back.
+      outdated();
+      dueAt = clock.now().getTime();
     },
     outdated,
     restored: async (first) => {
