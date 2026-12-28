@@ -367,6 +367,30 @@ describe.each(adapters)("a field moved to another category, on %s", (_name, adap
     await after.stop();
   });
 
+  it("ends that value when its new category is forgotten after the deploy, before the walk reaches the command", async () => {
+    const adapter = adapterOf();
+    const before = await start(adapter, "billing", "paired");
+    await before.commands.remindCustomer?.(
+      { customerId: "c-1", mail: "ada@example.com" },
+      { delay: "1d" },
+    );
+    await before.runUntilIdle();
+    // The code before still runs, so nothing stored in an older shape is written yet.
+    const after = await start(adapter, "billing", "merged");
+    before.clock.set(after.clock.now());
+    await before.runUntilIdle();
+    await after.runUntilIdle();
+    after.clock.advance(1_000);
+    await after.forget("c-1", { categories: ["billing"] });
+    await before.stop();
+    after.clock.advance(3_600_000);
+    await after.runUntilIdle();
+    after.clock.advance(2 * 86_400_000);
+    await after.runUntilIdle();
+    expect(ran).toEqual([]);
+    await after.stop();
+  });
+
   it("leaves a command in an older shape to newer code that starts beside with its field elsewhere", async () => {
     const adapter = adapterOf();
     const before = await start(adapter, "marketing", "email");

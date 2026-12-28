@@ -176,6 +176,8 @@ export interface SealedBeforeInFunction {
     transaction: Accepting,
     owner: () => string | null,
     record: RecordAt,
+    // When the first walk of what the code declares ran, in milliseconds; left out where none does.
+    started?: number,
   ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
 }
 
@@ -222,8 +224,8 @@ const wasIn = (
 };
 
 // Whether the value, stored under other names, went to a field the code had already as it was
-// written: when the database accepted that field says nothing of when it took this value, which a
-// forgetting of its category before then never reached.
+// written: when the database accepted that field says nothing of when it took this value, which the
+// first walk of the code that has it take it tells.
 const joined = (
   declaration: AcceptedDeclaration | null,
   owner: string,
@@ -245,7 +247,7 @@ const joined = (
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
-  (transaction, owner, record) =>
+  (transaction, owner, record, started) =>
   async ({ field, category, from, split, stored }) => {
     if (from.length === 0) return undefined;
     const of = owner();
@@ -253,8 +255,12 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
+    const merged =
+      of !== null && stored !== undefined && joined(declaration, of, field, stored, record);
+    const mergedAt = started === undefined ? null : new Date(started).toISOString();
     return {
-      record: record.id,
+      // No move the database accepted tells what a merge ended.
+      ...(merged ? {} : { record: record.id }),
       ...(of === null || split !== undefined
         ? {}
         : {
@@ -271,9 +277,11 @@ export const sealedBeforeIn: SealedBeforeInFunction =
           }),
       from,
       acceptedAt:
-        of === null || (stored !== undefined && joined(declaration, of, field, stored, record))
+        of === null
           ? null
-          : fieldAcceptedAt(declaration, `${of}:${field}`, category),
+          : merged
+            ? mergedAt
+            : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),

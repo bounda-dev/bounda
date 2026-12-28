@@ -172,10 +172,12 @@ export interface ResealBatches {
    * The same for the payloads of scheduled commands; with `rewrite`, first writes in its current
    * shape, sealed, each one of a marked command stored in an older one, as `planCommandRewrite`
    * says, and leaves it, counted as left, when it says the command stays as stored. Without it, and for one
-   * newer code stored, an entry in another shape than its command's is left as it is.
+   * newer code stored, an entry in another shape than its command's is left as it is. `started` is
+   * when the first pass under these marks ran, in milliseconds.
    */
   commands(
     entries: readonly ScheduledCommand[],
+    started: number,
     rewrite: boolean,
     clear?: ClearPlaces,
   ): Promise<Sealed>;
@@ -786,6 +788,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
 
   const commands = async (
     entries: readonly ScheduledCommand[],
+    started: number,
     rewrite: boolean,
     clear?: ClearPlaces,
   ): Promise<Sealed> => {
@@ -887,6 +890,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           transaction,
           () => commandOwnerOf(scheduledCommandOf(entry)),
           commandAt(scheduledCommandOf(entry)),
+          started,
         );
         const written = await rewriteCommand(
           plan,
@@ -1068,6 +1072,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // the letter is gone, or neither its payload nor its text is as the plan read them.
   const resealLetter = async (
     { letter, person: named, payload, rewrite, text, statePerson }: LetterPlan,
+    started: number,
     transaction: StorageTransaction,
     keys: ResealKeys,
     onHeld: (held: HeldMoves) => void,
@@ -1089,6 +1094,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       transaction,
       () => commandOwnerOf(letterCommandOf(letter)),
       commandAt(letterCommandOf(letter)),
+      started,
     );
     const rewriting =
       payloadAsRead &&
@@ -1221,7 +1227,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       let kept = 0;
       let held: HeldMoves | null = null;
       for (const plan of items) {
-        const written = await resealLetter(plan, transaction, keys, (more) => {
+        const written = await resealLetter(plan, started, transaction, keys, (more) => {
           held = addHeld(held, more);
         });
         if (written === null) unwritten += 1;
