@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Client } from "@libsql/client";
 import { libsqlNative } from "./close-once.ts";
@@ -28,6 +28,7 @@ export interface SettleAtExitFunction {
 // Nothing here may hold the client, or one dropped without closing would never be collected.
 interface HeldFile {
   readonly path: string;
+  readonly identity: string | undefined;
   readonly opens: FileInUse["opens"];
 }
 
@@ -40,13 +41,21 @@ const pathOf = (url: string): string => {
   return resolve(process.platform === "win32" ? path.replace(/^\/(?=[a-z]:)/i, "") : path);
 };
 
+// Which file is at a path, `undefined` for none. Nothing else takes the identity of one still open,
+// deleted or not.
+const identityOf = (path: string): string | undefined => {
+  const found = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return found === undefined ? undefined : `${found.dev}:${found.ino}`;
+};
+
 const inUse = new Set<HeldFile>();
 
 // On a connection of its own, since the client's may be inside a transaction, which cannot settle
 // anything. The client's is still open, even just collected, so this one is never the last: a last
-// connection closed under a key no longer the file's would write the WAL's pages back unreadable.
-const settle = ({ path, opens }: HeldFile): void => {
-  if (!existsSync(path)) return;
+// connection closed under a key not the file's would write the WAL's pages back unreadable. That is
+// why another file put at the path since, such as a backup, is left alone.
+const settle = ({ path, identity, opens }: HeldFile): void => {
+  if (identity === undefined || identityOf(path) !== identity) return;
   const Database = libsqlNative();
   if (Database === null) return;
   const database = new Database(path, opens.key === undefined ? {} : { encryptionKey: opens.key });
@@ -82,7 +91,8 @@ export const settleAtExit: SettleAtExitFunction = ({ client, url, opens }) => {
     process.off("exit", settleFilesInUse);
     process.once("exit", settleFilesInUse);
   }
-  const file: HeldFile = { path: pathOf(url), opens };
+  const path = pathOf(url);
+  const file: HeldFile = { path, identity: identityOf(path), opens };
   inUse.add(file);
   collected.register(client, file, file);
   return () => {

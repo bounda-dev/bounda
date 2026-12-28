@@ -108,7 +108,9 @@ describe("settling the files in use as the process exits", () => {
     const gone = join(directory, "gone.db");
     const path = join(directory, "after.db");
     const client = await written(`file:${path}`);
+    await copyFile(path, gone);
     atExit(client, `file:${gone}`);
+    await rm(gone);
     atExit(client, `file:${directory}`);
     atExit(client, `file:${path}`);
     expect(settleFilesInUse).not.toThrow();

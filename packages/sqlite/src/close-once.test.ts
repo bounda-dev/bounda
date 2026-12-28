@@ -238,7 +238,8 @@ describe("a libSQL file once closed", () => {
     },
   );
 
-  // One collection takes the client, and only a later one closes its connection.
+  // One collection takes the client, and only a later one closes its connection, which deletes the
+  // WAL: so what the first change to it left tells which of the two settled it.
   it("holds everything itself as soon as a storage dropped without closing it is collected", async () => {
     const path = join(directory, "collected.db");
     const { ended, printed } = await run(`import { statSync } from "node:fs";
@@ -248,13 +249,51 @@ describe("a libSQL file once closed", () => {
         await sqlite({ path: ${JSON.stringify(path)} }).createStorage();
       };
       await drop();
-      await setTimeout(5);
-      globalThis.gc();
-      await setTimeout(5);
-      console.log(statSync(${JSON.stringify(`${path}-wal`)}, { throwIfNoEntry: false })?.size ?? 0);`);
+      const wal = () =>
+        statSync(${JSON.stringify(`${path}-wal`)}, { throwIfNoEntry: false })?.size ?? "deleted";
+      const before = wal();
+      for (let round = 0; round < 50 && wal() === before; round += 1) {
+        globalThis.gc();
+        await setTimeout(5);
+      }
+      console.log(before > 0, wal());`);
     expect(ended).toBe("exited");
-    expect(printed.trim()).toBe("0");
+    expect(printed.trim()).toBe("true 0");
   });
+
+  // Settling it under the key of the file that was there would leave it unreadable. Windows lets
+  // nobody delete a file that is open.
+  it.skipIf(process.platform === "win32")(
+    "is left alone when another took its place, under another key",
+    async () => {
+      const path = join(directory, "replaced.db");
+      const { ended } = await run(`import { copyFileSync, rmSync } from "node:fs";
+        import { createClient } from "@libsql/client";
+        import { closeConnectionsOnce } from "./close-once.ts";
+        import { settleAtExit } from "./settle.ts";
+        closeConnectionsOnce();
+        const path = ${JSON.stringify(path)};
+        const written = async (path, encryptionKey) => {
+          const client = createClient({ url: "file:" + path, encryptionKey });
+          await client.execute("PRAGMA journal_mode = WAL");
+          await client.execute("CREATE TABLE kept (a)");
+          return client;
+        };
+        const client = await written(path, "its key");
+        settleAtExit({ client, url: "file:" + path, opens: { key: "its key" } });
+        await written(path + ".backup", "another key");
+        for (const end of ["", "-wal", "-shm"]) rmSync(path + end);
+        for (const end of ["", "-wal"]) copyFileSync(path + ".backup" + end, path + end);`);
+      expect(ended).toBe("exited");
+      const restored = createClient({ url: `file:${path}`, encryptionKey: "another key" });
+      try {
+        const { rows } = await restored.execute("SELECT name FROM sqlite_master");
+        expect(rows).toHaveLength(1);
+      } finally {
+        restored.close();
+      }
+    },
+  );
 
   it("leaves alone the WAL of a connection that is not the adapter's own", async () => {
     await (await sqlite({ path: join(directory, "own.db") }).createStorage()).close();
