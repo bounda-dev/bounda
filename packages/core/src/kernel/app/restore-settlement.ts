@@ -121,11 +121,7 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     return reconciliation?.reconcile(clock.now());
   };
 
-  // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled
-  // at once, unless this instance's worker handled it already. Resolves how many it forgot. It
-  // reads the worker, built after the dispatcher, only when called: no pass runs before.
-  const restartFound = async (found: Restored): Promise<number> => {
-    if (!(await restarted(found))) return 0;
+  const finishFound = async (): Promise<number> => {
     // Without a ledger, the disclosures the copy lost are gone: every recipient may hold what
     // existed up to now, and is told as such.
     if (ledger === null) {
@@ -134,6 +130,13 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     const forgotten = await reconcile();
     await restores.settled();
     return typeof forgotten === "number" ? forgotten : 0;
+  };
+  // A restore found outside a worker's pass: the jobs start over and the ledger is reconciled
+  // at once, unless this instance's worker handled it already. Resolves how many it forgot. It
+  // reads the worker, built after the dispatcher, only when called: no pass runs before.
+  const restartFound = async (found: Restored): Promise<number> => {
+    if (!(await restarted(found))) return 0;
+    return finishFound();
   };
   const look = async (): Promise<boolean> => {
     await restores.check(clock.now());
@@ -152,10 +155,13 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
     if (reconciliation === undefined) return 0;
     const undone = reconciliation.undone();
     if (undone === 0) return 0;
-    await restarted(await restores.declare({ reconciled: true, past: reconciliation.past() }), {
-      reconciled: true,
-    });
+    const declared = await restores.declare({ reconciled: true, past: reconciliation.past() });
+    // Before the jobs start over: a restart takes what is not declared yet for what no restore told.
     reconciliation.declared(undone);
+    // Found with another nobody handled yet, it is handled as one with it, as any other.
+    if (outstanding !== null) {
+      await restarted(outstanding, { reconciled: outstanding === declared });
+    }
     const result = (await reconcile()) ?? 0;
     await restores.settled();
     return result;
@@ -285,7 +291,12 @@ export const createRestoreSettlement: CreateRestoreSettlementFunction = ({
       const declared = await restores.declare({ again });
       // Counted nothing: the restore it would declare was handled already.
       if (declared.counted) {
-        await restartFound(declared);
+        // As one with any found before it: handled apart, it would start the jobs over twice. None is
+        // left once a pass or another call took it, which may have failed after: waited for, then
+        // finished.
+        do await restarted(outstanding);
+        while (outstanding !== null);
+        await finishFound();
         // Settled before it resolves, as no read is under way that the restore could have fed.
         if (ledger !== null) await settleRestore();
       }

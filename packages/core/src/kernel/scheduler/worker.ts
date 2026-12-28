@@ -107,9 +107,10 @@ export interface ScheduledCommandWorker {
    * Starts every background job over from what the database holds, as after a restore, between
    * passes; `first` also clears the holds the copy brought back, and `reconciled` leaves alone
    * the reconciliation that found it. Resolves whether it started them over: a restore this
-   * worker's own pass handled already is left. Never rejects.
+   * worker's own pass handled already is left, and `null` only waits for the pass or the restart
+   * under way. Never rejects.
    */
-  restored(found: Restored, options?: { readonly reconciled?: boolean }): Promise<boolean>;
+  restored(found: Restored | null, options?: { readonly reconciled?: boolean }): Promise<boolean>;
 }
 
 export interface CreateScheduledCommandWorkerArgs {
@@ -959,7 +960,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     mutex.run(async () => {
       if (paused?.() === true) return 0;
       const checked = await restores?.check(clock.now(), { active: worked });
-      const restored = restoring?.outstanding() ?? checked;
+      const restored = restoring === undefined ? checked : restoring.outstanding();
       let reconciledAtOnce = 0;
       // Whether this pass declared a restore the ledger tells, which it then settles: one a caller
       // outside the pass declared is settled by that caller once handled.
@@ -984,10 +985,19 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         const undone = reconciliation.undone();
         if (undone > 0) {
           try {
-            handled = await restores.declare({ reconciled: true, past: reconciliation.past() });
+            const declared = await restores.declare({
+              reconciled: true,
+              past: reconciliation.past(),
+            });
             settling = true;
             reconciliation.declared(undone);
-            await restart(handled, true);
+            // As one with another a caller's check found since the pass looked. None is left of one
+            // whose handling is under way.
+            const found = restoring === undefined ? declared : restoring.outstanding();
+            if (found !== null) {
+              handled = found;
+              await restart(found, found === declared);
+            }
             reconciledAtOnce += (await reconciliation.sweep(clock.now())) ?? 0;
           } catch (error) {
             logger.error(
@@ -1060,7 +1070,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
     waitingDeadlines: () => waits.size,
     restored: (found, { reconciled } = {}) =>
       mutex.run(async () => {
-        if (found === handled) return false;
+        if (found === null || found === handled) return false;
         handled = found;
         await restart(found, reconciled);
         return true;

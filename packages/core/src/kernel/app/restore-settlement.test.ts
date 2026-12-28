@@ -7,11 +7,16 @@ import { type CreateRestoreSettlementArgs, createRestoreSettlement } from "./res
 // A settlement over a database a test restores and a ledger it takes down.
 const setUp = ({
   ledger = true,
+  told = true,
   worker = async () => undefined,
+  presuming = async () => undefined,
 }: {
   readonly ledger?: boolean;
+  // Whether a declaration tells of the restore: not of one this instance is handling.
+  readonly told?: boolean;
   // What handling a restore waits for: the worker's pass under way.
   readonly worker?: () => Promise<void>;
+  readonly presuming?: () => Promise<void>;
 } = {}) => {
   const clock = createFixedClock();
   const failure = new Error("the ledger is down");
@@ -24,6 +29,7 @@ const setUp = ({
   let undone = 0;
   const reconciliations: number[] = [];
   const steps: string[] = [];
+  const restarts: { readonly first: boolean; readonly reconciled: boolean }[] = [];
   const verified: number[] = [];
   const verify = async (now: Date): Promise<void> => {
     if (!checked) throw new Error("the database is down");
@@ -38,7 +44,11 @@ const setUp = ({
       check: verify,
       verify,
       settled: async () => undefined,
-      declare: async () => ({ first: true, counted: true }),
+      declare: async () => {
+        const declared = { first: true, counted: true };
+        if (told) settlement.found(declared);
+        return declared;
+      },
     },
     reconciliation: {
       behindRestore: () => behindRestore,
@@ -46,6 +56,7 @@ const setUp = ({
       past: () => 0,
       declared: (count: number) => {
         undone -= count;
+        steps.push("declared");
         behindRestore = true;
       },
       outdated: () => {
@@ -64,15 +75,22 @@ const setUp = ({
     },
     copies: null,
     written: {
-      recipients: { presumeThrough: async () => undefined },
+      recipients: {
+        presumeThrough: async () => {
+          await presuming();
+          steps.push("presumed");
+        },
+      },
       eventStore: { lastPosition: async () => 0 },
     },
     ledger: ledger ? {} : null,
     readModelDatabases: {},
-    restarted: async (found: Restored) => {
+    restarted: async (found: Restored | null, { reconciled = false } = {}) => {
       await worker();
-      if (handled === found) return false;
+      if (found === null || handled === found) return false;
       handled = found;
+      steps.push("restarted");
+      restarts.push({ first: found.first, reconciled });
       behindRestore = true;
       settlement.restored(found);
       return true;
@@ -89,6 +107,7 @@ const setUp = ({
     failure,
     reconciliations,
     steps,
+    restarts,
     verified,
     takeLedger: (away: boolean) => {
       down = away;
@@ -279,6 +298,102 @@ describe("createRestoreSettlement, settled", () => {
     await settlement.look();
     settlement.reconciled(settlement.learnt());
     expect(settlement.unreconciled()).toBe(false);
+  });
+});
+
+describe("createRestoreSettlement, declaring", () => {
+  it("starts the jobs over once for a restore declared while another waits to be handled", async () => {
+    const { settlement, restarts } = setUp();
+    settlement.found({ first: false });
+    expect(await settlement.declare()).toEqual({ counted: true });
+    await settlement.look();
+    expect(restarts).toEqual([{ first: true, reconciled: false }]);
+    expect(settlement.outstanding()).toBeNull();
+  });
+
+  it("starts the jobs over once for a restore the ledger tells while another waits, the ledger read again", async () => {
+    const { settlement, restarts, steps, tellRestore } = setUp();
+    tellRestore();
+    settlement.found({ first: true });
+    await settlement.declareUndone();
+    await settlement.look();
+    expect(restarts).toEqual([{ first: true, reconciled: false }]);
+    expect(steps).toEqual(["declared", "restarted", "reconcile"]);
+  });
+
+  it("finishes a declaration that failed once the jobs had started over, starting them no more", async () => {
+    let down = true;
+    const { settlement, restarts, steps } = setUp({
+      ledger: false,
+      told: false,
+      presuming: async () => {
+        if (down) throw new Error("the database is down");
+      },
+    });
+    settlement.found({ first: true });
+    await expect(settlement.declare()).rejects.toThrow("the database is down");
+    down = false;
+    expect(await settlement.declare()).toEqual({ counted: true });
+    expect(restarts).toHaveLength(1);
+    expect(steps.filter((step) => step === "presumed")).toHaveLength(1);
+  });
+
+  it("does not resolve a declaration while the restore is being handled elsewhere", async () => {
+    let release = (): void => undefined;
+    let pass: Promise<void> = Promise.resolve();
+    const { settlement } = setUp({ ledger: false, told: false, worker: () => pass });
+    pass = new Promise((resolve) => {
+      release = resolve;
+    });
+    let resolved = false;
+    const declared = settlement.declare().then(() => {
+      resolved = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(resolved).toBe(false);
+    release();
+    await declared;
+    expect(resolved).toBe(true);
+  });
+
+  it("finishes the restore itself when another call queued before it started the jobs over", async () => {
+    let failing = 1;
+    const { settlement, restarts, steps } = setUp({
+      ledger: false,
+      told: false,
+      presuming: async () => {
+        if (failing-- > 0) throw new Error("the database is down");
+      },
+    });
+    settlement.found({ first: true });
+    const [looked, declared] = await Promise.allSettled([settlement.look(), settlement.declare()]);
+    expect([looked.status, declared.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+    expect(restarts).toHaveLength(1);
+    expect(steps.filter((step) => step === "presumed")).toHaveLength(1);
+  });
+
+  it("starts the jobs over for another restore found while it waited", async () => {
+    let meanwhile = (): void => undefined;
+    const { settlement, restarts } = setUp({
+      ledger: false,
+      told: false,
+      worker: async () => meanwhile(),
+    });
+    meanwhile = () => {
+      meanwhile = () => undefined;
+      settlement.found({ first: false });
+    };
+    await settlement.declare();
+    expect(restarts).toEqual([{ first: false, reconciled: false }]);
+    expect(settlement.outstanding()).toBeNull();
+  });
+
+  it("does not have the ledger read again for a restore it told, with none waiting", async () => {
+    const { settlement, restarts, tellRestore } = setUp();
+    tellRestore();
+    await settlement.declareUndone();
+    await settlement.look();
+    expect(restarts).toEqual([{ first: true, reconciled: true }]);
   });
 });
 
