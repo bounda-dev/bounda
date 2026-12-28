@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import type { StoredEvent } from "../../contracts/event.ts";
+import type { PersonalKey } from "../personal-data/crypto.ts";
+import { carryOpening } from "../personal-data/event-store.ts";
+import {
+  copiedFrom,
+  fromText,
+  type HeldSource,
+  SEVERAL_SOURCES,
+  sourcesIn,
+} from "./copied-from.ts";
+import type { ReadValue } from "./written-key.ts";
+
+const keyOf = (fingerprint: string): PersonalKey => ({
+  fingerprint,
+  cryptoKey: {} as CryptoKey,
+  retained: false,
+});
+
+const read = (person: string, value: unknown, more: Partial<ReadValue> = {}): ReadValue => ({
+  person,
+  category: "contact",
+  value,
+  key: { fingerprint: `${person}-key`, retained: false },
+  ...more,
+});
+
+// Each field is of whom `of` names, and of nobody without it.
+const eventOf = (
+  payload: Record<string, unknown>,
+  of: Readonly<Record<string, string>> = {},
+): StoredEvent => {
+  const event = stored(payload);
+  return carryOpening({
+    from: event,
+    to: event,
+    envelopes: () => ({
+      envelopes: Object.fromEntries(
+        Object.entries(of).map(([field, person]) => [
+          field,
+          { person, category: "contact", before: [], key: `${person}-key` },
+        ]),
+      ),
+      givers: {},
+      shared: {},
+      untold: [],
+    }),
+  });
+};
+
+const stored = (payload: Record<string, unknown>): StoredEvent => ({
+  id: "e-1",
+  aggregateType: "customer",
+  aggregateId: "bo",
+  version: 1,
+  position: 1,
+  type: "Said",
+  payload,
+  person: "bo",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  metadata: { correlationId: "c", causationId: "c", depth: 0, schemaVersion: 1, system: false },
+});
+
+// Whom a value written in Bo's row comes from, each as `person key`.
+const from = async (
+  value: unknown,
+  reads: readonly ReadValue[],
+  event: StoredEvent | null = null,
+): Promise<readonly string[]> => {
+  const sources = await copiedFrom({
+    keys: { forOpen: async (_, fingerprint) => keyOf(fingerprint) },
+    handlings: [{ event, reads }],
+    event,
+    person: "bo",
+    value,
+  });
+  expect(sources.every(({ key, fingerprint }) => key?.fingerprint === fingerprint)).toBe(true);
+  return sources.map(({ person, fingerprint }) => `${person} ${fingerprint}`);
+};
+
+describe("copiedFrom", () => {
+  it("names whoever's value it is, holds in a text or keeps as an element, and no one for another", async () => {
+    const reads = [read("ana", "Ana Ruiz"), read("cy", "Cy Moreau"), read("bo", "Bo Larsen")];
+    expect(await from("Ana Ruiz", reads)).toEqual(["ana ana-key"]);
+    expect(await from("hello, ANA RUIZ!", reads)).toEqual(["ana ana-key"]);
+    expect(await from({ names: ["Cy Moreau", "Ana Ruiz"] }, reads)).toEqual([
+      "ana ana-key",
+      "cy cy-key",
+    ]);
+    expect(await from("Bo Larsen", reads)).toEqual([]);
+    expect(await from("someone", reads)).toEqual([]);
+    expect(await from("Ana Ruiz", [])).toEqual([]);
+  });
+
+  it("names whose value it is whole, not who else's it quotes", async () => {
+    const reads = [read("ana", "Ana Ruiz"), read("cy", "a friend of Ana Ruiz")];
+    expect(await from("a friend of Ana Ruiz", reads)).toEqual(["cy cy-key"]);
+    expect(await from("Cy: a friend of Ana Ruiz", reads)).toEqual(["ana ana-key", "cy cy-key"]);
+  });
+
+  it("names whoever the event gives the value for, and not the row's person", async () => {
+    const event = eventOf({ friend: "Ana Ruiz", name: "Bo Larsen" }, { friend: "ana", name: "bo" });
+    expect(await from("Ana Ruiz", [], event)).toEqual(["ana ana-key"]);
+    expect(await from("Bo Larsen", [], event)).toEqual([]);
+    expect(await from("Bo Larsen", [read("ana", "Bo Larsen")], event)).toEqual([]);
+  });
+
+  it("takes for the row's person's what they give too, and not what a text of theirs quotes or a field of nobody's says", async () => {
+    const ana = read("ana", "Ana Ruiz");
+    expect(await from("Ana Ruiz", [ana, read("bo", ["ana ruiz"])])).toEqual([]);
+    expect(await from("Hi Ana Ruiz", [ana, read("bo", "Ana Ruiz")])).toEqual([]);
+    expect(await from("Ana Ruiz", [ana], eventOf({ said: "Ana Ruiz" }))).toEqual(["ana ana-key"]);
+    expect(await from("Ana Ruiz", [ana, read("bo", "married to Ana Ruiz")])).toEqual([
+      "ana ana-key",
+    ]);
+    expect(await from("married to Ana Ruiz", [ana, read("bo", "married to Ana Ruiz")])).toEqual([]);
+  });
+
+  it("takes no id of the row's person for a copy", async () => {
+    expect(await from("bo", [read("ana", "BO")])).toEqual([]);
+    expect(await from({ of: "bo" }, [read("ana", { friend: "bo" })])).toEqual([]);
+  });
+
+  it("follows what was copied to the row before to whom it is of, under the key in place of theirs", async () => {
+    const ana: HeldSource = {
+      person: "ana",
+      category: "contact",
+      fingerprint: "old",
+      key: { ...keyOf("old"), successor: "new" },
+    };
+    expect(await from("Ana Ruiz", [read("bo", "Ana Ruiz", { from: [ana] })])).toEqual(["ana new"]);
+    expect(await from("Ana Ruiz", [read("cy", "Ana Ruiz", { from: [ana] })])).toEqual([
+      "cy cy-key",
+      "ana new",
+    ]);
+    expect(
+      await from("Ana Ruiz", [
+        read("cy", "Ana Ruiz", {
+          from: [{ ...ana, key: null }],
+          key: { fingerprint: "k", retained: false, successor: "k-2" },
+        }),
+      ]),
+    ).toEqual(["cy k-2", "ana old"]);
+    const back = { ...ana, person: "bo", key: keyOf("bo-key") };
+    expect(await from("Bo Larsen", [read("cy", "Bo Larsen", { from: [back] })])).toEqual([
+      "cy cy-key",
+    ]);
+  });
+});
+
+describe("fromText and sourcesIn", () => {
+  it("say one source or several, each back as it was, and none", () => {
+    const one = [{ person: "a person with spaces", fingerprint: "Zm9v+/==" }];
+    const several = [...one, { person: "several:", fingerprint: "YmFy" }];
+    expect(fromText([])).toBeNull();
+    expect(sourcesIn(null)).toEqual([]);
+    expect(fromText(one)).toBe("Zm9v+/== a person with spaces");
+    expect(sourcesIn(fromText(one))).toEqual(one);
+    expect(sourcesIn(fromText(several))).toEqual(several);
+    const text = String(fromText(several));
+    expect(text > SEVERAL_SOURCES.gt && text < SEVERAL_SOURCES.lt).toBe(true);
+  });
+});

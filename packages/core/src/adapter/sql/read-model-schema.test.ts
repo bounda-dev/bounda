@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
-import { postgresqlDialect, sqliteDialect } from "./dialect.ts";
+import { storedFields } from "../storage/sealed-fields.ts";
+import { postgresqlDialect, type SqlDialect, sqliteDialect } from "./dialect.ts";
 import {
   columnsOf,
   createTableStatements,
@@ -93,6 +94,24 @@ describe("createTableStatements", () => {
       'CREATE TABLE IF NOT EXISTS "bounda_rm_order_summary" ("order_id" TEXT PRIMARY KEY, "customer_id" TEXT NOT NULL, "email" TEXT NOT NULL UNIQUE, "total" REAL NOT NULL, "paid" INTEGER NOT NULL, "paid_at" TEXT, "lines" TEXT)',
       'CREATE INDEX IF NOT EXISTS "bounda_rm_order_summary_customer_id_idx" ON "bounda_rm_order_summary" ("customer_id")',
       'CREATE INDEX IF NOT EXISTS "bounda_rm_order_summary_lines_idx" ON "bounda_rm_order_summary" ("lines")',
+    ]);
+  });
+
+  it("indexes whom else a personal value comes from only where a row says so, by a hash in PostgreSQL, whose B-tree refuses a long entry", () => {
+    const personal = storedFields({
+      readModel: "cards",
+      fields: { id: f.string().primaryKey(), note: f.string().personal() },
+    });
+    const indexIn = (dialect: SqlDialect) =>
+      createTableStatements({
+        table: "t",
+        columns: columnsOf({ readModel: "cards", fields: personal, dialect }),
+      }).slice(1);
+    expect(indexIn(sqliteDialect)).toEqual([
+      'CREATE INDEX IF NOT EXISTS "t_note__from_idx" ON "t" ("note__from") WHERE "note__from" IS NOT NULL',
+    ]);
+    expect(indexIn(postgresqlDialect)).toEqual([
+      'CREATE INDEX IF NOT EXISTS "t_note__from_idx" ON "t" USING hash ("note__from") WHERE "note__from" IS NOT NULL',
     ]);
   });
 

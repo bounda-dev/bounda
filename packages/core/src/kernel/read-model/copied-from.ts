@@ -102,30 +102,12 @@ export interface CopiedFromFunction {
   (args: CopiedFromArgs): Promise<readonly HeldSource[]>;
 }
 
-interface OwnTextsArgs extends Pick<CopiedFromArgs, "person"> {
-  readonly reads: readonly ReadValue[];
-  readonly given: readonly {
-    readonly event: StoredEvent;
-    readonly fields: readonly OpenedField[];
-  }[];
-}
-
-// The texts the row's person gives, or no one does: read of a row of theirs, unless copied there,
-// or in a field of the event that is not someone else's.
-const ownTexts = ({ person, reads, given }: OwnTextsArgs): ReadonlySet<string> => {
-  const values = [
-    ...reads.filter((read) => read.person === person && read.from === undefined),
-    ...given.flatMap(({ event: { payload }, fields }) => {
-      const theirs = new Set(
-        fields.filter((field) => field.person !== person).map(({ field }) => field),
-      );
-      return Object.entries(payload ?? {})
-        .filter(([field]) => !theirs.has(field))
-        .map(([, value]) => ({ value }));
-    }),
-  ];
-  return new Set(values.flatMap(({ value }) => leavesIn(value)).map(({ lower }) => lower));
-};
+// Whether the value is the person's, in a row of theirs, unless copied there, or in a field of
+// theirs of the event.
+const isOwn =
+  (person: string) =>
+  (of: ReadValue | OpenedField): boolean =>
+    of.person === person && !("from" in of && of.from !== undefined);
 
 const sourcesOf = (of: ReadValue | OpenedField): readonly Source[] => [
   { person: of.person, category: of.category, fingerprint: heldFingerprint(of.key) },
@@ -137,18 +119,16 @@ const sourcesOf = (of: ReadValue | OpenedField): readonly Source[] => [
 
 // Everyone but the row's person whose value the one written is, or holds in it as a redaction finds
 // a copy: read of a row of theirs, or given by a field of theirs of the event. What the row's person
-// gives too, or a field of nobody's, is no copy: nothing tells the two apart, and binding it to
-// someone else would destroy with them what is the person's own.
+// gives too is no copy: nothing tells the two apart, and binding it to someone else would destroy
+// with them what is the person's own. A field of the event that is nobody's gives nothing: it may
+// say the same of something else.
 export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, person, value }) => {
   const events = new Set([event, ...handlings.map((one) => one.event)]);
-  const given = [...events].flatMap((of) =>
-    of === null ? [] : [{ event: of, fields: openedFieldsOf(of) }],
-  );
-  const reads = handlings.flatMap((one) => one.reads);
-  const others = [
-    ...reads.filter((read) => read.person !== person || read.from !== undefined),
-    ...given.flatMap(({ fields }) => fields.filter((field) => field.person !== person)),
+  const met = [
+    ...handlings.flatMap((one) => one.reads),
+    ...[...events].flatMap((of) => (of === null ? [] : openedFieldsOf(of))),
   ];
+  const others = met.filter((of) => !isOwn(person)(of));
   if (others.length === 0) return [];
   // One read or given whole is that one, whatever else it quotes.
   const text = sameValueText(value);
@@ -160,7 +140,10 @@ export const copiedFrom: CopiedFromFunction = async ({ keys, handlings, event, p
   });
   if (held.length === 0) return [];
   // Ids stay by design, so the person's own in someone else's value is no copy of it.
-  const own = new Set([...ownTexts({ person, reads, given }), person.toLowerCase()]);
+  const own = new Set([
+    ...met.filter(isOwn(person)).flatMap((of) => leavesIn(of.value).map(({ lower }) => lower)),
+    person.toLowerCase(),
+  ]);
   const copies = written.filter((leaf) => !own.has(leaf.lower));
   const sources = new Map<string, Source>();
   for (const { of, needles } of held) {
