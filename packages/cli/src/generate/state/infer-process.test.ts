@@ -6,16 +6,12 @@ import type { Project, Snapshot } from "typescript/unstable/async";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { generate } from "../generate.ts";
 
-interface Running {
-  // Every snapshot asked for, this one included.
-  readonly snapshots: number;
-  kill(): void;
-}
-
-// What happens to TypeScript once it has been asked for a snapshot, before it is answered.
+// What a test does to TypeScript once it has been asked for its nth snapshot, before it answers,
+// and to each project it opens.
 const typescript = vi.hoisted(() => ({
-  asked: (_: Running): void => {},
+  asked: (_: number): void => {},
   opened: (_: Project): void => {},
+  kill: (): void => {},
 }));
 
 vi.mock("typescript/unstable/async", async (original) => {
@@ -29,10 +25,8 @@ vi.mock("typescript/unstable/async", async (original) => {
       this.#snapshots += 1;
       const { client } = this as unknown as { client: { process: { kill(signal: string): void } } };
       const answer = super.updateSnapshot(...args);
-      typescript.asked({
-        snapshots: this.#snapshots,
-        kill: () => client.process.kill("SIGKILL"),
-      });
+      typescript.kill = () => client.process.kill("SIGKILL");
+      typescript.asked(this.#snapshots);
       const snapshot = await answer;
       for (const project of snapshot.getProjects()) typescript.opened(project);
       return snapshot;
@@ -82,7 +76,7 @@ describe("the process TypeScript answers from", () => {
   };
 
   it("leaves the state untyped, with a warning, when it ends while it opens the project", async () => {
-    typescript.asked = ({ kill }) => kill();
+    typescript.asked = () => typescript.kill();
     const root = await projectOf(ticket);
     const report = await generate({ root });
     expect(report.warnings).toEqual([
@@ -98,9 +92,34 @@ describe("the process TypeScript answers from", () => {
     );
   });
 
+  // Enough at once that some are still being written when it ends, which a failed write must not
+  // turn into the end of this process too.
+  it("fails the same with many requests under way", async () => {
+    const root = await projectOf(
+      Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [
+          `app/domain/a${index % 20}/e${index}.ts`,
+          `export const evolve = () => ({ field${index}: ${index} });\n`,
+        ]),
+      ),
+    );
+    typescript.opened = ({ program }) => {
+      const getSourceFile = program.getSourceFile.bind(program);
+      let asked = 0;
+      program.getSourceFile = (file) => {
+        asked += 1;
+        if (asked === 60) typescript.kill();
+        return getSourceFile(file);
+      };
+    };
+    await expect(generate({ root })).rejects.toThrow(
+      /^TypeScript ended before it answered \(.+\)$/,
+    );
+  });
+
   it("fails, instead of waiting for good, when it ends while it infers", async () => {
-    typescript.asked = ({ snapshots, kill }) => {
-      if (snapshots === 2) kill();
+    typescript.asked = (snapshots) => {
+      if (snapshots === 2) typescript.kill();
     };
     const root = await projectOf(ticket);
     await expect(generate({ root })).rejects.toThrow(

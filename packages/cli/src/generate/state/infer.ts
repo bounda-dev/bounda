@@ -449,6 +449,22 @@ interface CompilerProcess {
   close(): Promise<void>;
 }
 
+// The client throws a write that fails where nothing can catch it, which ends the whole process, a
+// dev server included. What was not written stays unanswered instead, and the end of TypeScript's
+// process, the reason it failed, is what says so.
+const endQuietly = (stdin: import("node:stream").Writable): void => {
+  const { write } = stdin;
+  stdin.on("error", () => {});
+  stdin.write = (...args: unknown[]): boolean => {
+    const written = args.at(-1);
+    return Reflect.apply(
+      write,
+      stdin,
+      typeof written === "function" ? [...args.slice(0, -1), () => written()] : args,
+    );
+  };
+};
+
 // TypeScript answers from a process of its own, and a request it dies without answering stays
 // pending: `generate` would end without a word, and a dev server would wait for good. Its API does
 // not tell, so this watches the process its client holds.
@@ -462,8 +478,10 @@ const watchProcess = async (
     };
   };
   await client.connect();
+  const child = client.process;
+  if (child?.stdin) endQuietly(child.stdin);
   const ended = new Promise<never>((_, reject) => {
-    client.process?.once("exit", (code, signal) =>
+    child?.once("exit", (code, signal) =>
       reject(new Error(`TypeScript ended before it answered (${signal ?? `code ${code}`})`)),
     );
   });
@@ -471,8 +489,8 @@ const watchProcess = async (
   ended.catch(() => {});
   return {
     ended,
-    // Closing asks the process first, which fails when it is gone.
-    close: () => api.close().catch(() => {}),
+    // Closing asks the process first, which one that is gone does not answer either.
+    close: () => Promise.race([ended, api.close()]).catch(() => {}),
   };
 };
 
