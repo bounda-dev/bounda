@@ -20,14 +20,15 @@ import {
   seal,
   unseal,
 } from "../personal-data/crypto.ts";
-import { movedIn } from "../personal-data/event-store.ts";
+import { movedIn, openedFieldsOf } from "../personal-data/event-store.ts";
 import { type MovedValue, sealedInOf } from "../personal-data/moved-values.ts";
 import { rowPlaces } from "../personal-data/places.ts";
 import { type FieldPlaces, unlessElsewhere } from "../personal-data/sealed-place.ts";
+import { sameValueText } from "../shared/value-search.ts";
 import { copiedFrom, fromText, type HeldSource, heldSources } from "./copied-from.ts";
 import type { ReadKey, SealingKeys } from "./sealing-keys.ts";
 import { openedForSources, openInPlace, sealedForSources } from "./source-seal.ts";
-import { type Handling, type ReadValue, writtenKey } from "./written-key.ts";
+import { type Handling, isKeptAsOne, type ReadValue, writtenKey } from "./written-key.ts";
 
 type Row = Record<string, unknown>;
 
@@ -431,7 +432,7 @@ const checkRenamed = async ({
 
 // The value as read of each of those it was copied from, beside the others.
 const ofSources = (sources: readonly HeldSource[], value: unknown): readonly ReadValue[] =>
-  sources.map((source) => {
+  sources.filter(isKeptAsOne).map((source) => {
     const others = sources.filter((other) => other !== source);
     return {
       person: source.person,
@@ -443,6 +444,16 @@ const ofSources = (sources: readonly HeldSource[], value: unknown): readonly Rea
       ...(others.length > 0 ? { from: others } : {}),
     };
   });
+
+// Whether the person gave the value in an event a raw write may come from.
+const isGivenBy = (person: string, value: unknown, handlings: readonly Handling[]): boolean =>
+  handlings.some(
+    ({ event }) =>
+      event !== null &&
+      openedFieldsOf(event).some(
+        (field) => field.person === person && sameValueText(field.value) === sameValueText(value),
+      ),
+  );
 
 interface ClearReadsArgs {
   readonly keys: SealingKeys;
@@ -573,8 +584,11 @@ export const openRow: OpenRowFunction = async ({
         );
       }
       if (onRead !== undefined && typeof own === "string") {
+        const handlings = unsettled?.() ?? [];
         const unsure =
-          typeof keyText !== "string" || (selected && stored[field.fromField] === undefined);
+          typeof keyText === "string"
+            ? selected && stored[field.fromField] === undefined
+            : !isGivenBy(own, value, handlings);
         for (const read of await clearReads({
           keys,
           field,
@@ -582,7 +596,7 @@ export const openRow: OpenRowFunction = async ({
           keyText,
           value,
           from,
-          handlings: unsettled?.() ?? [],
+          handlings,
         })) {
           onRead(unsure ? { ...read, unsure: true } : read);
         }

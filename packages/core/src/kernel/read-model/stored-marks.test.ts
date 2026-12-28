@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { RETAINED_KEY_PREFIX } from "../../adapter/storage/sealed-fields.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -13,6 +14,7 @@ const layout = sealedLayoutOf({
     customerId: f.string().person(),
     note: f.string().optional().personal(),
     city: f.string().optional().personal({ clear: true }),
+    born: f.date().optional().personal({ clear: true }),
     tags: f.json().optional().personal({ clear: true }),
   },
 });
@@ -119,9 +121,39 @@ describe("withStoredMarks", () => {
       'a-1 "ana"',
     ]);
     const kept = `${RETAINED_KEY_PREFIX}old`;
+    const { marked: ofGone } = await setUp([
+      { id: "4", customerId: "dan", city: "Lima", city__key: kept },
+      { id: "5", customerId: "dan", city: "Lima", city__key: "forgotten" },
+    ]);
+    const dan = { customerId: "dan", city: "Lima" };
+    expect(await ofGone([dan])).toEqual([{ ...dan, ...own(kept) }]);
     expect(await alike({ city__key: kept, city__from: 'a-1 "ana"' })).toEqual([
       "bo-key",
       'a-1 "ana"',
+    ]);
+  });
+
+  it("keeps the source a statement answered", async () => {
+    const row = { customerId: "bo", city: "Quito", city__from: 'c-1 "cy"' };
+    const { marked } = await setUp();
+    expect(await marked([row])).toEqual([{ ...row, city__key: "bo-key" }]);
+  });
+
+  it("finds a date and JSON the driver wrote in another form, and passes over a date that is none", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const { table } = await adapter.createReadModel<Record<string, unknown>>({
+      name: "cards",
+      fields: layout.stored,
+      logger: silentLogger,
+    });
+    db.exec(
+      `INSERT INTO bounda_rm_cards (id, customer_id, born, born__key, tags, tags__key, tags__from) VALUES ('1', 'bo', '2024-01-01', 'k', '{ "a": 1 }', 'k', 'a-1 "ana"')`,
+    );
+    const row = { customerId: "bo", born: new Date("2024-01-01"), tags: { a: 1 } };
+    const none = { customerId: "bo", born: new Date("none") };
+    expect(await withStoredMarks({ layout, table, rows: [row, none] })).toEqual([
+      { ...row, born__key: "k", born__from: null, tags__key: "k", tags__from: 'a-1 "ana"' },
+      none,
     ]);
   });
 

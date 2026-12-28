@@ -613,6 +613,79 @@ describe("sealedValues and openRow", () => {
     ]);
   });
 
+  it("tells of a value the driver wrote that it is the person's own once an event of the batch gave it as theirs", async () => {
+    const { keys } = keysOf();
+    const read = async (person: string, name: string) => {
+      const said: StoredEvent = {
+        ...pendingEvent({ aggregateId: "bo", version: 1, payload: { name } }),
+        position: 1,
+      };
+      const event = carryOpening({
+        from: said,
+        to: said,
+        envelopes: () => ({
+          envelopes: { name: { person, category: "default", before: [], key: "k" } },
+          givers: {},
+          shared: {},
+          untold: [],
+        }),
+      });
+      const reads: ReadValue[] = [];
+      await openRow({
+        context: {
+          layout,
+          keys,
+          onRead: (one) => {
+            reads.push(one);
+          },
+          unsettled: () => [
+            { event: null, reads: [] },
+            { event, reads: [] },
+          ],
+        },
+        stored: { id: "r", customerId: "bo", phone: "1" },
+        hideRetained: false,
+      });
+      return reads.map(({ unsure }) => unsure);
+    };
+    expect(await read("bo", "1")).toEqual([undefined]);
+    expect(await read("bo", "12")).toEqual([true]);
+    expect(await read("ana", "1")).toEqual([true]);
+  });
+
+  it("reads a value copied from someone under a key kept and one in force as kept", async () => {
+    const { keys, keyOf } = keysOf(["ana"]);
+    const kept = await keyOf("ana");
+    const inForce = { ...(await createDisposableKey()), retained: false };
+    const reads: ReadValue[] = [];
+    await openRow({
+      context: {
+        layout,
+        keys: {
+          ...keys,
+          forOpen: async (_, fingerprint) => (fingerprint === kept.fingerprint ? kept : inForce),
+        },
+        onRead: (one) => {
+          reads.push(one);
+        },
+      },
+      stored: {
+        id: "r",
+        customerId: "bo",
+        phone: "1",
+        phone__key: "forgotten",
+        phone__from: fromText([
+          { person: "ana", fingerprint: inForce.fingerprint },
+          { person: "ana", fingerprint: kept.fingerprint },
+        ]),
+      },
+      hideRetained: false,
+    });
+    expect(
+      reads.map(({ key, from }) => [key.fingerprint, from?.map((of) => of.fingerprint)]),
+    ).toEqual([[kept.fingerprint, [inForce.fingerprint]]]);
+  });
+
   it("gives a value its blind index only under a key the person holds, and none to a blank one", async () => {
     const indexed = sealedLayoutOf({
       readModel: "customers",

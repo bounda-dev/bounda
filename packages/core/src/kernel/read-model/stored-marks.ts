@@ -1,4 +1,4 @@
-import { isInForceKey } from "../../adapter/storage/restricted-persons.ts";
+import { isInForceKey, isRetainedKey } from "../../adapter/storage/restricted-persons.ts";
 import type { StoredPersonalField } from "../../adapter/storage/sealed-fields.ts";
 import type { Table, Where } from "../../adapter/storage/table.ts";
 import { sameValueText } from "../shared/value-search.ts";
@@ -40,6 +40,9 @@ const distinct = (values: readonly unknown[]): readonly unknown[] => [
   ...new Map(values.map((value) => [sameValueText(value), value])).values(),
 ];
 
+// One in force tells more than one kept, and that more than one gone.
+const rankOf = (key: unknown): number => (isInForceKey(key) ? 2 : isRetainedKey(key) ? 1 : 0);
+
 // What several rows of one person that hold the same value say of it. What they said themselves is
 // no copy, and one the driver wrote says nothing until it is settled.
 const together = (one: Marks, other: Marks): Marks => {
@@ -47,7 +50,7 @@ const together = (one: Marks, other: Marks): Marks => {
   if (!isThere(other.key)) return one;
   const sources = [one, other].map(({ from }) => sourcesIn(from));
   return {
-    key: isInForceKey(one.key) ? one.key : other.key,
+    key: rankOf(other.key) > rankOf(one.key) ? other.key : one.key,
     from: sources.some((of) => of.length === 0)
       ? null
       : fromText([...new Map(sources.flat().map((of) => [sameValueText(of), of])).values()]),
@@ -108,10 +111,11 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
         isUnmarked(row, field) &&
         !isStoredIn(byKey.get(sameValueText(row[primaryKey])), row, field.field),
     );
-    const isJson = field.definition.type === "json";
+    // The driver may have written either in another form than the runtime does, which reads the same
+    // and is no equal text to the database.
+    const byPersonAlone = field.definition.type === "json" || field.definition.type === "date";
     const values = distinct(sought.map((row) => row[field.field]));
-    // JSON is matched by equality alone.
-    for (const chunk of chunksOf(values, isJson ? 1 : VALUES_PER_STATEMENT)) {
+    for (const chunk of byPersonAlone ? [values] : chunksOf(values, VALUES_PER_STATEMENT)) {
       const texts = new Set(chunk.map(sameValueText));
       const persons = distinct(
         sought
@@ -121,7 +125,7 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
       for (const named of chunksOf(persons, VALUES_PER_STATEMENT)) {
         await lookUp(field, {
           [person]: { in: named },
-          [field.field]: isJson ? chunk[0] : { in: chunk },
+          ...(byPersonAlone ? {} : { [field.field]: { in: chunk } }),
         });
       }
     }
@@ -140,7 +144,7 @@ export const withStoredMarks: WithStoredMarksFunction = async ({ layout, table, 
         ? []
         : [
             [field.keyField, row[field.keyField] ?? found.key ?? null],
-            [field.fromField, found.from ?? null],
+            [field.fromField, row[field.fromField] ?? found.from ?? null],
           ];
     });
     return marks.length === 0 ? row : { ...row, ...Object.fromEntries(marks) };

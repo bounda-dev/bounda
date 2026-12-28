@@ -283,6 +283,10 @@ describe("writtenKey", () => {
     expect(await written("the address", [both as ReadValue])).toBe(
       await written("the address", [read("the address", KEPT)]),
     );
+    const older = { ...theirs, fingerprint: OLDER.fingerprint, key: OLDER };
+    expect(await written("the address", [{ ...copied, from: [theirs, older] } as ReadValue])).toBe(
+      "in place of kept and older",
+    );
     const other = { ...theirs, category: "contact", fingerprint: "g" };
     const apart = {
       ...copied,

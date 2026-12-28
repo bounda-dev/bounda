@@ -84,6 +84,25 @@ export const givenAgain: GivenAgainFunction = ({ event, person, categories, valu
     value,
   );
 
+interface OneOfSeveral {
+  readonly person: string;
+  readonly category: string;
+  readonly key: Pick<ReadKey, "retained"> | null;
+}
+
+export interface IsKeptAsOneFunction {
+  (one: OneOfSeveral, index: number, all: readonly OneOfSeveral[]): boolean;
+}
+
+// One value under several keys of a person in a category is kept as soon as one of them is: those
+// in force beside it say nothing of where it may be written.
+export const isKeptAsOne: IsKeptAsOneFunction = (one, _, all) =>
+  one.key?.retained === true ||
+  !all.some(
+    ({ person, category, key }) =>
+      person === one.person && category === one.category && key?.retained === true,
+  );
+
 // What the read says of a value of the person: the one read, or theirs copied to the row it was
 // read in.
 const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
@@ -93,14 +112,7 @@ const readsOf = (read: ReadValue, person: string): readonly ReadValue[] => {
       ? [{ person, category: source.category, value: read.value, key }]
       : [],
   );
-  // One value under several of their keys in a category is kept as soon as one of them is.
-  return theirs.filter(
-    (one) =>
-      one ===
-      theirs
-        .filter(({ category }) => category === one.category)
-        .reduce((first, next) => (!first.key.retained && next.key.retained ? next : first)),
-  );
+  return theirs.filter(isKeptAsOne);
 };
 
 export interface WrittenKeyArgs {
