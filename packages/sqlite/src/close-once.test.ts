@@ -193,7 +193,7 @@ describe("a libSQL file once closed", () => {
     ["a URL", (file: string) => ({ url: `file:${file}` }), "left-writing-url.db"],
     [
       "a URL with an escape",
-      (file: string) => ({ url: `file://${file.replace(" ", "%20")}` }),
+      (file: string) => ({ url: `file:${file.replaceAll(" ", "%20")}` }),
       "left writing.db",
     ],
   ])(
