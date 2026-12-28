@@ -6,7 +6,7 @@
 
 - Such a method has to answer a promise, as those at the first level do: `.bounda/types.ts` names the one that does not, `letters.format`.
 - A port that sends personal data holds methods and plain data alone. One with a promise, a class or a built-in object, as `client: Promise<Client>` or a `Map` of clients, no longer compiles, since no call to them is recorded: make them methods of the port.
-- **A handler can no longer write to such a port, nor clone its data**: `mailer.channels.sort()` and `structuredClone(mailer.channels)` compile, and throw when they run. Copy it first: `[...mailer.channels].sort()` works.
+- **A handler can no longer write to such a port, nor clone its data**: `mailer.channels.sort()` and `structuredClone(mailer.channels)` compile, and throw when they run. Copy what you need first: `[...mailer.channels].sort()` works, and an object inside it needs a copy of its own.
 - A method that carries others, `Object.assign(send, { preview })`, keeps them, and a frozen port can be called.
 
 What was sent through such a method before this version is on no record.
