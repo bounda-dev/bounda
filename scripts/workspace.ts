@@ -37,7 +37,7 @@ export const readUnits: ReadUnitsFunction = (root) => {
       .filter((dir) => existsSync(join(root, dir, "package.json"))),
   );
   const manifests = new Map(
-    [...dirs, "docs"].map((dir) => [
+    [...dirs, "docs", "benchmarks"].map((dir) => [
       dir,
       JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")) as Manifest,
     ]),

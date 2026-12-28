@@ -27,6 +27,9 @@
     },
     {
       "path": "examples/onboarding"
+    },
+    {
+      "path": "benchmarks"
     }
   ]
 }

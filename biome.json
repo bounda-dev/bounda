@@ -64,7 +64,8 @@
         "packages/create-bounda/**",
         "packages/core/src/node/**",
         "packages/cloudflare/src/logger.ts",
-        "examples/**"
+        "examples/**",
+        "benchmarks/**"
       ],
       "linter": {
         "rules": {

@@ -19,11 +19,12 @@ In a Claude Code cloud session (`CLAUDE_CODE_REMOTE` is `true`), run `.agents/cl
 | `pnpm check:affected` | the check to run before every push: lint, build, generate and typecheck as in `pnpm check`, then only the Vitest projects the change since `origin/main` reaches, committed or not: each package it touches and, unless it touches only that package's `*.test.ts` files, every package that depends on it (`scripts/affected.ts`). A change to any other file, but for `.agents`, `.claude`, `.changeset`, `skills`, `.github` outside its scripts and root Markdown, is toolchain or root config, and runs the whole `pnpm check` instead. `--dry-run` prints the choice. A test that reads another package's files or installs its build without depending on it declares that edge in `scripts/workspace.ts` |
 | `pnpm check` | lint, build, generate, typecheck, test, the whole suite (build first: packages and examples type-check against the `dist` of their workspace dependencies; `generate` runs `bounda generate` in every example). `check`, `check:affected` and `test:mutation` are heavy runs: one at a time across the clone's worktrees, the others waiting and saying for whom (a lock in the clone's git directory, `scripts/lock.ts`; a dead holder's is taken over). Locally the root `vitest.config.ts` caps Vitest's workers, `BOUNDA_TEST_WORKERS` (a count or a share) to change it; CI keeps its own |
 | `pnpm lint` / `pnpm format` | Biome check / write |
-| `pnpm typecheck` | `tsc -p` in every package and example; `astro check` in `docs`, on TypeScript 6 from the `docs` catalog because it does not accept 7 |
+| `pnpm typecheck` | `tsc -p` in every package and example, and in `benchmarks`; `astro check` in `docs`, on TypeScript 6 from the `docs` catalog because it does not accept 7 |
 | `pnpm build` | tsdown in every package |
-| `pnpm generate` | `bounda generate` in every example (`examples/*`) and in the docs' live app (`docs/live`), needs `build` first |
+| `pnpm generate` | `bounda generate` in every example (`examples/*`), in the docs' live app (`docs/live`) and in `benchmarks`, needs `build` first |
 | `pnpm test` / `pnpm test:types` | Vitest, the type-level tests included / only the type-level tests (`core`'s `test-types`) |
 | `pnpm test:coverage` | the whole suite with coverage, held to the thresholds in `vitest.config.ts` |
+| `pnpm bench:rebuild` | how long rebuilding a read model takes, on SQLite and PostgreSQL (`benchmarks/README.md`): run it alone, with nothing else on the machine |
 | `pnpm changeset` | add a changeset (required when a published package changes) |
 | `pnpm docs:dev` / `pnpm docs:build` | Starlight site; `dev` needs `build` first |
 | `pnpm --filter @bounda-dev/core test` | one package |
