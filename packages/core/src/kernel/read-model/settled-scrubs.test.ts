@@ -555,6 +555,41 @@ describe("createSettledScrubs", () => {
     await settled.pass(["names", "lengths"]);
   });
 
+  it("has a step due as soon as the backfill is through for the first of those that wait for it", async () => {
+    const stream = await checkpoints();
+    const readModels = ["late", "soon"].map((name) =>
+      readModel(name, stream, ["customer.NameSet"]),
+    );
+    await set(stream, {
+      "projection:late": 9,
+      "projection:soon": 9,
+      [sourcedMark("late", "note")]: unsourcedSince(8),
+      [sourcedMark("soon", "note")]: unsourcedSince(4),
+    });
+    let through = 3;
+    const rebuilt: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels,
+      sealedUpTo: async (position) => position <= through,
+      rebuild: async (name, options) => {
+        await stream.set(sourcedMark(name, "note"), SOURCED);
+        return done(readModels, rebuilt, stream)(name, options);
+      },
+    });
+    await settled.step();
+    expect(await settled.due()).toBe(false);
+    through = 4;
+    expect(await settled.due()).toBe(true);
+    await expect(settled.pass(["late"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await settled.step();
+    expect(rebuilt).toEqual(["soon"]);
+    expect(await settled.due()).toBe(false);
+    through = 8;
+    await settled.step();
+    expect(rebuilt).toEqual(["soon", "late"]);
+  });
+
   it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {
     const stream = await checkpoints();
     const names = ["broken", "first", "second"];

@@ -297,8 +297,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   const rebuildable = async (behind: readonly Behind[]): Promise<readonly Behind[]> => {
     const can: Behind[] = [];
     for (const each of behind) {
-      const { reason, copiedThrough } = each;
-      if (reason !== "unsourced" || copiedThrough === null) can.push(each);
+      const { copiedThrough } = each;
+      if (copiedThrough === null) can.push(each);
       else if (await sealedUpTo(copiedThrough)) can.push(each);
       else waitsFor = Math.min(waitsFor ?? copiedThrough, copiedThrough);
     }
