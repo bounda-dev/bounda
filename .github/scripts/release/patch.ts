@@ -7,12 +7,11 @@ export const stepsOf: StepsOfFunction = (source) => source.match(/\bversion: \d+
 
 export interface MigrationsFile {
   readonly path: string;
-  readonly published: number;
-  readonly next: number;
+  readonly before: number;
+  readonly now: number;
 }
 
 export interface MigratedByAPatchArgs {
-  readonly published: string;
   readonly next: string;
   readonly files: readonly MigrationsFile[];
 }
@@ -21,10 +20,9 @@ export interface MigratedByAPatchFunction {
   (args: MigratedByAPatchArgs): readonly string[];
 }
 
-const lineOf = (version: string): string => version.split(".").slice(0, 2).join(".");
+// `0.10.1` is a patch; `0.10.0` and what comes before it, `0.10.0-next.1`, are a minor.
+const isPatch = (version: string): boolean => !/^\d+\.\d+\.0(-|$)/.test(version);
 
-/** The files with a migration the published version lacks, when the next version is a patch of it. */
-export const migratedByAPatch: MigratedByAPatchFunction = ({ published, next, files }) =>
-  lineOf(published) === lineOf(next)
-    ? files.filter((file) => file.next > file.published).map(({ path }) => path)
-    : [];
+/** The files with a migration the version before lacks, when the next one is a patch. */
+export const migratedByAPatch: MigratedByAPatchFunction = ({ next, files }) =>
+  isPatch(next) ? files.filter(({ before, now }) => now > before).map(({ path }) => path) : [];

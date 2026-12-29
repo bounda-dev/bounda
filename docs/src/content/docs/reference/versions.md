@@ -19,14 +19,20 @@ changelog whose app has to change and how.
 ## Upgrading
 
 The range a new project has, `^0.9.0`, takes patches and no minor: `npm update` brings the patches of
-0.9 and stops there. To take a minor, read its [changelog](https://github.com/bounda-dev/bounda/releases)
-and take a backup, then install the new version of each package. Bounda refuses to start on tables that
-a newer version migrated, as [Releasing a change](/guides/releasing/#schema) says.
+0.9 and stops there. To take a minor:
+
+1. Read its [changelog](https://github.com/bounda-dev/bounda/releases).
+2. Install the new version of each package, and make the changes it asks for.
+3. Stop every instance of the version before, and take a backup. The new version may migrate tables as
+   it starts, and the one before does not start on them again: [Releasing a change](/guides/releasing/#schema)
+   says how that goes.
+4. Start the new version, and run the commands the changelog lists.
 
 ## Fixes
 
-- **They go into the latest version.** Earlier ones get none, so a fix that has to change something
-  you wrote or stored reaches you in a minor.
+- **They go into the next version, and only there.** That one is a minor as soon as one change in it
+  asks something of you, and then every fix in it comes in the minor. An app that stays on `^0.9.0` once
+  0.10.0 is out gets no more fixes, the grave ones included.
 - **A grave one does not wait for features.** One that repairs a loss or an exposure of personal data
   goes out in the next version, whatever else is ready.
 - **You hear of it.** A version that repairs one comes with a

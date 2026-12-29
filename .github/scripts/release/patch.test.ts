@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { migratedByAPatch, stepsOf } from "./patch.ts";
 
 const root = new URL("../../../", import.meta.url);
-const file = (published: number, next: number) => ({ path: "a/migrations.ts", published, next });
+const file = (before: number, now: number) => ({ path: "a/migrations.ts", before, now });
 
 describe("the migrations of a file", () => {
   it("are counted in every set of tables, on one line or several", () => {
@@ -30,20 +30,19 @@ describe("the migrations of a file", () => {
 });
 
 describe("a patch", () => {
-  it("names the files that migrate tables", () => {
-    const files = [file(2, 3), { path: "b/migrations.ts", published: 4, next: 4 }];
-    expect(migratedByAPatch({ published: "0.9.0", next: "0.9.1", files })).toEqual([
-      "a/migrations.ts",
-    ]);
-  });
+  it.each(["0.9.1", "0.10.12", "0.9.1-next.0"])(
+    "such as %s names the files that migrate tables",
+    (next) => {
+      const files = [file(2, 3), { path: "b/migrations.ts", before: 4, now: 4 }];
+      expect(migratedByAPatch({ next, files })).toEqual(["a/migrations.ts"]);
+    },
+  );
 
   it("may leave the tables as they are", () => {
-    expect(migratedByAPatch({ published: "0.9.1", next: "0.9.2", files: [file(3, 3)] })).toEqual(
-      [],
-    );
+    expect(migratedByAPatch({ next: "0.9.2", files: [file(3, 3)] })).toEqual([]);
   });
 
-  it.each(["0.10.0", "1.0.0", "1.9.0"])("is not what %s is of 0.9.0", (next) => {
-    expect(migratedByAPatch({ published: "0.9.0", next, files: [file(2, 3)] })).toEqual([]);
+  it.each(["0.10.0", "1.0.0", "0.10.0-next.1"])("is not what %s is", (next) => {
+    expect(migratedByAPatch({ next, files: [file(2, 3)] })).toEqual([]);
   });
 });
