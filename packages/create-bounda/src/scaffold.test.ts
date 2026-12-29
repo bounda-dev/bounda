@@ -384,7 +384,35 @@ describe("scaffoldProject", () => {
     const gitignore = await readFile(join(target, ".gitignore"), "utf8");
     expect(gitignore).toContain(".next/");
     expect(gitignore).toContain(".env*");
+    // Of the root alone: an aggregate or a route may be called `ledger` or `data`.
+    expect(gitignore).toMatch(/^\/data\/\n\/keys\/\n\/ledger\/$/m);
   });
+
+  it.each(["react-router", "nextjs"] as const)(
+    "writes the favicon of %s byte for byte",
+    async (framework) => {
+      const target = await directory();
+      await scaffoldProject({
+        templateRoot,
+        options: {
+          directory: target,
+          name: "shop",
+          runtime: "node",
+          framework,
+          database: "sqlite",
+          packageManager: "npm",
+          install: true,
+          git: true,
+        },
+        versions,
+      });
+      const [written, original] = await Promise.all([
+        readFile(join(target, "public/favicon.ico")),
+        readFile(join(templateRoot, framework, "public/favicon.ico")),
+      ]);
+      expect(written.equals(original)).toBe(true);
+    },
+  );
 
   it("lays the Worker over the base and the Durable Object's storage", async () => {
     const target = await directory();

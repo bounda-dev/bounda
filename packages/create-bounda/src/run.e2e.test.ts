@@ -942,7 +942,9 @@ describe("a project created by create-bounda", () => {
       expect(home.status).toBe(200);
       expect(await rendered(home)).toContain("ada: 0 order(s), 0 in total");
       const refused = await submit(`${url}/`, { customerId, total: "-1" });
-      expect(await rendered(refused)).toMatch(/role="alert">total: [^<]+</);
+      const form = await rendered(refused);
+      expect(form).toMatch(/role="alert">total: [^<]+</);
+      expect(form).toContain('value="-1"');
       const placed = await submit(`${url}/`, { customerId, total: "99" });
       expect(placed.status).toBe(303);
       expect(placed.headers.get("location")).toContain(`/?customer=${customerId}`);

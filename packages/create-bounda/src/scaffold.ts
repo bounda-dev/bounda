@@ -179,9 +179,10 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
   }
   const written: string[] = [];
   for (const [target, source] of sources) {
-    const raw = await readFile(source, "utf8");
+    // Bytes unless it is rendered: read as text, an icon would be written broken.
+    const raw = await readFile(source);
     const content = source.endsWith(TEMPLATE_SUFFIX)
-      ? renderTemplate({ content: raw, values, sections })
+      ? renderTemplate({ content: raw.toString("utf8"), values, sections })
       : raw;
     const path = join(options.directory, target);
     await mkdir(dirname(path), { recursive: true });

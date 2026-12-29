@@ -10,11 +10,18 @@ export function OrderForm({ customerId }: { readonly customerId: string }) {
     <form action={action}>
       <label>
         Customer
-        <input name="customerId" defaultValue={customerId} required />
+        <input name="customerId" defaultValue={state?.customerId ?? customerId} required />
       </label>
       <label>
         Total
-        <input name="total" type="number" min="0.01" step="0.01" defaultValue="42" required />
+        <input
+          name="total"
+          type="number"
+          min="0.01"
+          step="0.01"
+          defaultValue={state?.total ?? "42"}
+          required
+        />
       </label>
       <button type="submit" disabled={pending}>
         {pending ? "Placing…" : "Place order"}

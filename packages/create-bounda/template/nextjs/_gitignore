@@ -2,11 +2,11 @@ node_modules/
 .bounda/
 **/+types/
 .next/
-out/
+/out/
 next-env.d.ts
 *.tsbuildinfo
-data/
-keys/
-ledger/
+/data/
+/keys/
+/ledger/
 .env*
 !.env.example
