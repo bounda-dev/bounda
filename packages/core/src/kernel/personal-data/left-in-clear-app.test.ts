@@ -369,6 +369,32 @@ describe("the same, beside others that change name or are read together, on SQLi
     expect(await live.exports("the addr, street")).toBe(true);
   });
 
+  it.each<readonly [string, Category, Category]>([
+    ["first", "contact", "offers"],
+    ["last", "offers", "contact"],
+  ])(
+    "is sealed where the one kept the most of those it gives is, named %s",
+    async (_, street, city) => {
+      const logged: unknown[] = [];
+      const { live } = await started(
+        { fields: { email: "books", addr: null } },
+        {
+          fields: { email: "contact", street, city },
+          upcast: ({ email, addr }) => ({ email, ...apart(addr) }),
+        },
+        {
+          ...silentLogger,
+          warn: (_, context) => logged.push(context),
+          info: (_, context) => logged.push(context),
+        },
+      );
+      await live.pass(0.01);
+      expect(await live.held()).toEqual({ email: "books", addr: "contact" });
+      expect(logged).toContainEqual(expect.objectContaining({ events: 1, discarded: 0 }));
+      expect(logged).not.toContainEqual(expect.objectContaining({ eventId: expect.any(String) }));
+    },
+  );
+
   it("is sealed where a forgetting asked before the walk did not reach what it gives", async () => {
     const { live } = await started(
       { fields: { email: "books", addr: null } },
@@ -442,7 +468,7 @@ describe("the same, beside others that change name or are read together, on SQLi
   });
 
   it("leaves in the clear those alone the event does not read without, nor what gives a field nothing marks", async () => {
-    const warned: unknown[] = [];
+    const warned: (readonly [string, unknown])[] = [];
     const { live } = await started(
       { fields: { email: "books", phone: null, addr: null, city: null, note: null } },
       {
@@ -466,10 +492,13 @@ describe("the same, beside others that change name or are read together, on SQLi
           };
         },
       },
-      { ...silentLogger, warn: (_, context) => warned.push(context) },
+      { ...silentLogger, warn: (message, context) => warned.push([message, context]) },
     );
     await live.pass(0.01);
-    expect(warned).toContainEqual({ eventId: expect.any(String), fields: ["addr", "city"] });
+    expect(warned).toContainEqual([
+      expect.stringContaining("keeps in the clear"),
+      { eventId: expect.any(String), fields: ["addr", "city"] },
+    ]);
     await live.app.forget("c-1");
     await live.pass(0.01);
     expect(await live.exports("the phone")).toBe(false);

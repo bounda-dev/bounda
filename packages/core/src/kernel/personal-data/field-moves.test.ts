@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { broughtIn, inPlace, movedTo, renamedThrough, sealedThrough } from "./field-moves.ts";
+import {
+  broughtIn,
+  inPlace,
+  movedTo,
+  renamedThrough,
+  sealedThrough,
+  sealedUnderItsName,
+} from "./field-moves.ts";
 
 const day = (at: number): string => new Date(Date.UTC(2026, 2, 1 + at)).toISOString();
 
@@ -52,6 +59,21 @@ describe("where a value sealed under another name was", () => {
 
   it("is not where the places that name took over are, which were of another", () => {
     expect(placesOf([undefined, taken], day(0), sealedThrough)).toEqual(["invoices@2"]);
+  });
+
+  it("follows that name through every move since, in their order", () => {
+    const moved = field(["offers", 0], ["contact", 2, "renamed"], ["books", 4], ["invoices", 6]);
+    expect(placesOf([undefined, moved], day(0), sealedThrough)).toEqual([
+      "contact@2",
+      "books@4",
+      "invoices@6",
+    ]);
+  });
+
+  it("is where its own name was, whatever waited there, unless it took over another's places", () => {
+    const waiting = { ...field(["contact", 0]), categories: ["contact", "offers"] };
+    expect(sealedUnderItsName(waiting)).toBe(waiting);
+    expect(sealedUnderItsName({ ...waiting, renamed: day(1) }).categories).toEqual(["offers"]);
   });
 
   it("is told by nothing where none was marked", () => {
