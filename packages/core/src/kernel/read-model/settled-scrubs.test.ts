@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
+import {
+  ReadModelRestoringError,
+  RebuildSupersededError,
+  TenantFrozenError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
@@ -365,6 +369,70 @@ describe("createSettledScrubs", () => {
     });
     await settled.pass(["names"]);
     expect(asked).toEqual([true, false]);
+  });
+
+  // Rebuilds as `slices` says of each name, one after the other, and leaves the rest whole at once.
+  const scripted = async (
+    names: readonly string[],
+    slices: Record<string, (Error | boolean)[]>,
+  ) => {
+    const stream = await checkpoints();
+    const leave = async (name: string) =>
+      set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    for (const name of names) await leave(name);
+    const asked: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        asked.push(name);
+        const next = slices[name]?.shift() ?? true;
+        if (next instanceof Error) throw next;
+        if (next) await stream.set(unsourcedMark(name), 0);
+        return { events: 1, position: 1, done: next };
+      },
+    });
+    const step = () => settled.step().catch(() => undefined);
+    return { settled, asked, leave, step };
+  };
+
+  it("tries the one that failed last after those that failed before", async () => {
+    const down = new Error("down");
+    const { asked, step } = await scripted(["broken", "good"], {
+      broken: [down, down, down],
+      good: [down, false, true],
+    });
+    for (let steps = 0; steps < 3; steps += 1) await step();
+    expect(asked).toEqual(["broken", "good", "broken", "good", "good"]);
+  });
+
+  it("takes one rebuilt since it failed as any other when it is left behind again", async () => {
+    const { settled, asked, leave, step } = await scripted(["first", "second"], {
+      first: [new Error("down")],
+    });
+    await step();
+    await settled.pass(["first"]);
+    await step();
+    for (const name of ["first", "second"]) await leave(name);
+    asked.length = 0;
+    await step();
+    expect(asked).toEqual(["first"]);
+    expect(settled.due()).toBe(true);
+  });
+
+  it("holds nothing against the read models a frozen tenant kept from being rebuilt, due once it thaws", async () => {
+    const frozen = () => new TenantFrozenError("default", START.toISOString());
+    const { settled, asked, step } = await scripted(["first", "second"], {
+      first: [frozen(), frozen()],
+    });
+    await expect(settled.pass(["first"])).rejects.toBeInstanceOf(TenantFrozenError);
+    expect(settled.due()).toBe(true);
+    await expect(settled.step()).rejects.toBeInstanceOf(TenantFrozenError);
+    expect(asked).toEqual(["first", "first"]);
+    expect(settled.due()).toBe(true);
+    await step();
+    expect(asked).toEqual(["first", "first", "first"]);
+    expect(settled.due()).toBe(true);
   });
 
   it("has a step due once a read was refused, until it ran", async () => {

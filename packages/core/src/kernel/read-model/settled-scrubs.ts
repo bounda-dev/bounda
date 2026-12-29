@@ -1,7 +1,11 @@
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
+import {
+  ReadModelRestoringError,
+  RebuildSupersededError,
+  TenantFrozenError,
+} from "../../contracts/errors.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -171,7 +175,7 @@ export interface SettledScrubs {
   // the next have its slice, rejects then, and waits for the others from there.
   step(): Promise<void>;
   // Whether a `step` has work since the last: that one left behind another it had not come to, nor
-  // failed to rebuild, or a read was refused since for one left behind.
+  // failed to rebuild, or one was held back since, by a read refused or a frozen tenant.
   due(): boolean;
   // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
@@ -280,7 +284,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   let slicing = false;
   let sliced = false;
   let left = false;
-  // Those whose rebuild failed last, which wait for every other.
+  // Those left behind whose rebuild failed, in the order they did, which wait for every other.
   const failed = new Set<string>();
 
   const refuse = ({ name, reason }: Behind): never => {
@@ -402,8 +406,9 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
     try {
       return (await rebuild(name, { maxEvents, needed: () => needed(name) })).done;
     } catch (error) {
-      if (!(error instanceof RebuildSupersededError)) throw error;
-      return false;
+      if (error instanceof RebuildSupersededError) return false;
+      if (error instanceof TenantFrozenError) left = true;
+      throw error;
     } finally {
       slicing = false;
       // Once it wrote: a read's slice under way when the worker asks counts on its next pass.
@@ -448,18 +453,19 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await judge(pending);
-      const ordered = [
-        ...behind.filter(({ name }) => !failed.has(name)),
-        ...behind.filter(({ name }) => failed.has(name)),
-      ];
+      const names = behind.map(({ name }) => name);
+      for (const name of [...failed]) if (!names.includes(name)) failed.delete(name);
+      const ordered = [...names.filter((name) => !failed.has(name)), ...failed];
       const failures: unknown[] = [];
-      for (const [index, { name }] of ordered.entries()) {
+      for (const [index, name] of ordered.entries()) {
         if (slicing) return;
         try {
-          if (await slice(name)) failed.delete(name);
-          left = ordered.slice(index + 1).some((other) => !failed.has(other.name));
+          await slice(name);
+          left ||= ordered.slice(index + 1).some((other) => !failed.has(other));
           break;
         } catch (error) {
+          if (error instanceof TenantFrozenError) throw error;
+          failed.delete(name);
           failed.add(name);
           failures.push(error);
         }
