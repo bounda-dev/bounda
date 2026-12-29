@@ -1,5 +1,11 @@
 # create-bounda
 
+## 0.9.0
+
+### Patch Changes
+
+- 1aac004: Every package says on npm what it is: a description that names event sourcing and CQRS, and keywords to find it by.
+
 ## 0.8.0
 
 ### Minor Changes

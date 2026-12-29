@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/cli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "CLI of Bounda, the event sourcing and CQRS framework for TypeScript: reads the project layout and writes the registry and the types",
   "keywords": [
     "bounda",

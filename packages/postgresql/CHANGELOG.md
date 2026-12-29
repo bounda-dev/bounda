@@ -1,5 +1,60 @@
 # @bounda-dev/postgresql
 
+## 0.9.0
+
+### Minor Changes
+
+- a125891: **Forgetting a person now reaches what a projection copied of them into someone else's row.** Bob's row in a directory holds the name of Ana, who referred him. `app.forget("ana")` destroyed Ana's key, but the copy was sealed under Bob's alone: queries went on answering it, and so did every backup. Now a copy is sealed under the keys of both, so it reads as `null` once either is forgotten, in the live database and in any copy of it. A column kept in the clear is emptied, or its row deleted when the column is not optional. What the law keeps of Ana is kept in the copy too, and ends with its retention.
+  
+  - **Rebuild the read models whose projections read one person's row and write another's** (`bounda rebuild <read-model>`): rows written before this version do not say whom they were copied from.
+  - **A value made of several persons'**, such as a list of names, goes whole with the first of them forgotten, until a rebuild makes it of those left.
+  - Each personal column gets one more beside it, `<column>__from`, added when the app starts. **An app with a read model's field whose name ends in `__from` does not start**: rename the field, then rebuild that read model. On Cloudflare an object whose table still has the old column does not start, so it cannot rebuild it. There:
+    1. Give the read model a new name too.
+    2. The old table goes by itself an hour after the first forgetting it misses. Until then it keeps the copies of whoever you forgot before this version, so delete it now if you forgot anyone: in the constructor of your object's class, before `super(ctx, env)`, run `ctx.storage.sql.exec("DROP TABLE IF EXISTS bounda_rm_<old_name>")`, and the same for `bounda_rm_<old_name>__rebuild`, which a rebuild left halfway keeps. The name goes in snake case, and your `tablePrefix`, if you set one, takes the place of `bounda_`.
+    3. Call `rebuildReadModel("<newName>")` on each object. Until then, or until its next alarm, queries of the new read model find nothing.
+  - **A projection of yours that writes over a personal column kept in the clear through `client.raw`** sets its `<column>__key` to `NULL` in the same statement. Without it the new value still counts as copied from whoever the old one was, and goes when they are forgotten.
+  
+  [Copied from another person](https://docs.bounda.dev/personal-data/read-models/#copied-from-another-person) says what the runtime tells as a copy and what it does not.
+- 3cc4337: **A restored backup no longer brings back what was destroyed before you made its category last longer.** Someone asks to be forgotten and the database destroys their address, or its 30 days pass. If a later deploy kept that category for longer, or declared that the law keeps it through a forgetting, and you restored a backup from before, the copy judged the past by the new rule: it kept the address and gave it in `exportPersonalData`. The same happened after you raised or removed the app's own `retention`. Now the copy ends as the database did, and what a forgetting kept by law stays kept.
+  
+  - The forget ledger's entry of a forgetting says what it did in a new field, `outcome`: the names of the categories it forgot, and of those it left something kept of. `bounda migrate` adds its column. **A ledger of your own has to take the field from the entry that turns an intention committed, and keep it**, as [the entries of the ledger](https://docs.bounda.dev/personal-data/ledger-entries/) says.
+  - The database and the ledger also keep the rules each category had before, and since when. An adapter that stores the accepted declaration whole needs no change: `AcceptedCategory` has a new optional `before`.
+  
+  What was forgotten before this version has no `outcome`: a copy judges it as before, and in doubt keeps the data.
+- 8e419e5: **The table of a read model you renamed or deleted no longer keeps the data of someone forgotten.** The old table stays in the database when its read model goes, and no forgetting reached it: a column marked `.personal({ clear: true })` went on holding the name of whoever was forgotten later. Now the table is dropped an hour after the first forgetting or correction it misses. While an instance of the code that declares it still runs, it stays, and it goes within two hours of the last one stopping. Tables left by renames from before this version go the same way. `forgetTenant` drops them at once.
+  
+  - **SQL of yours that reads the table of a read model that is gone stops finding it.** Point it at the new name. Your app loses nothing: if the read model comes back, it fills again from the events.
+  - **An adapter of your own needs one more method, `dropReadModel`**, which `readModelRebuildContract` covers. One built with `createSqliteAdapter` has it already.
+  
+  [A read model renamed or deleted](https://docs.bounda.dev/personal-data/read-models/#a-read-model-renamed-or-deleted) says when it goes. [Limitations](https://docs.bounda.dev/reference/limitations/#a-read-model-in-a-database-no-longer-configured) lists the tables it leaves for you to drop.
+
+### Patch Changes
+
+- 1aac004: Every package says on npm what it is: a description that names event sourcing and CQRS, and keywords to find it by.
+- Updated dependencies [08d3b21]
+- Updated dependencies [ffe0143]
+- Updated dependencies [5da9ee3]
+- Updated dependencies [a125891]
+- Updated dependencies [be74f0b]
+- Updated dependencies [3cc4337]
+- Updated dependencies [cbe12ae]
+- Updated dependencies [22e5db7]
+- Updated dependencies [aafa63c]
+- Updated dependencies [1b4ea60]
+- Updated dependencies [f71e76e]
+- Updated dependencies [965a1ea]
+- Updated dependencies [026f637]
+- Updated dependencies [1aac004]
+- Updated dependencies [7adf0e3]
+- Updated dependencies [4f886ae]
+- Updated dependencies [cd5bb1c]
+- Updated dependencies [7661c35]
+- Updated dependencies [7538696]
+- Updated dependencies [04d4fe8]
+- Updated dependencies [3d1a20d]
+- Updated dependencies [8e419e5]
+  - @bounda-dev/core@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
