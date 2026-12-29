@@ -94,12 +94,13 @@ export interface CreateBoundaFunction {
 /**
  * The project's Bounda, for Server Components, Server Actions and route handlers: export it once,
  * from a module such as `lib/bounda.ts`, and call its commands and queries directly. Every call
- * waits for a request (`connection()`), so nothing it reads is prerendered or cached, except on a
- * route with `dynamic = "force-static"`: Next.js stores that page with what it read, personal data
- * included, and a forgetting does not reach it. It uses the app the server started, or starts it,
- * or, with `tenant`, the app of the request's tenant, and acts as who `actor` names, or, on the client `as` returns, as who `as` was given, without
- * asking `actor`. A command resolves once the read models reflect it, so the page a `redirect`
- * lands on does too.
+ * waits for a request (`connection()`), so nothing it reads is prerendered or cached, and with
+ * `cacheComponents` a page queries inside `<Suspense>`. The exception is a route with
+ * `dynamic = "force-static"`, which a project without `cacheComponents` can have: Next.js stores that page
+ * with what it read, personal data included, and a forgetting does not reach it. It uses the app
+ * the server started, or starts it, or, with `tenant`, the app of the request's tenant, and acts as
+ * who `actor` names, or, on the client `as` returns, as who `as` was given, without asking `actor`.
+ * A command resolves once the read models reflect it, so the page a `redirect` lands on does too.
  *
  * Every command takes an idempotency key from the request's `Idempotency-Key` header and its own
  * name, on the client `as` returns too, unless the call passes an `idempotencyKey`, as each must

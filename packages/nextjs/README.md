@@ -77,19 +77,30 @@ export const OrderForm = () => {
 
 ```tsx
 // app/orders/[orderId]/page.tsx
+import { Suspense } from "react";
 import { bounda } from "@/lib/bounda";
 
-export default async function OrderPage({ params }: PageProps<"/orders/[orderId]">) {
+async function Order({ params }: Pick<PageProps<"/orders/[orderId]">, "params">) {
   const order = await bounda.queries.orderDetails({ orderId: (await params).orderId });
   return <h1>{order?.product}</h1>;
 }
+
+export default function OrderPage({ params }: PageProps<"/orders/[orderId]">) {
+  return (
+    <Suspense fallback={<p>Loading your order</p>}>
+      <Order params={params} />
+    </Suspense>
+  );
+}
 ```
 
+- With `cacheComponents`, which `create-next-app` turns on since Next.js 16.4, a page that queries
+  outside `<Suspense>` does not build. Without it, the page can query directly.
 - A command resolves once the read models reflect it, so the page a redirect lands on does too.
 - Every call waits for a request, so what it reads is never prerendered, and a call inside
   `"use cache"` fails the build.
-- A route with `dynamic = "force-static"` is the exception: Next.js stores the page and serves that
-  copy to everyone. If it shows personal data, a forgetting does not reach the copy, which stays
+- A route with `dynamic = "force-static"`, which a project without `cacheComponents` can have, is the
+  exception: Next.js stores the page and serves that copy to everyone. If it shows personal data, a forgetting does not reach the copy, which stays
   until the next deploy: give the route a `revalidate`, or call `revalidatePath` after you forget
   someone.
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
