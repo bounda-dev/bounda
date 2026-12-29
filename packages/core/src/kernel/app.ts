@@ -723,8 +723,9 @@ export interface BoundaApp<R extends Registry = AppRegistry> extends BoundaClien
    * the app was stopped, without a forget ledger that tells it. Counts the restore, so every
    * running instance starts its background jobs over, clears the holds the copy brought back, and
    * reconciles the forget ledger at once when there is one. A restore made under a running app,
-   * or while it was stopped with a ledger, is found without it. Counts each restore once: made
-   * again after it failed, it finishes the same declaration. While the database stands exactly
+   * or while it was stopped with a ledger, is found without it. Counts each restore once: one
+   * that failed once the forget ledger took its mark is finished by this instance's next pass, by
+   * being made again or by the next start, whichever comes first. While the database stands exactly
    * where handling the last restore left it, it counts nothing, starts nothing over and resolves
    * `counted: false`, as the database cannot tell a declaration made again from a copy taken at
    * that moment: `again` counts that copy.

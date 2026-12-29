@@ -87,8 +87,9 @@ bounda restored
 `app.restored()` is the same in code. It counts the restore, so running instances learn of it
 too, clears the waits, and reconciles the ledger at once when there is one. It counts each restore
 once: it raises the ledger's mark before it counts, so a ledger that refuses fails it with nothing
-counted; one that failed after it counted is finished, not counted again, by running it again or by
-the next start. Run again while the database stands exactly where handling the last restore left
+counted; one that failed after that is finished, not counted again, by
+whichever comes first: the next pass of the instance that called `app.restored()`, running it
+again, or the next start. `bounda restored` ends when it fails, so run it again. Run again while the database stands exactly where handling the last restore left
 it, or after a start or a `bounda restore` that counted the restore, it counts nothing and resolves
 `{ counted: false }`. A copy taken at that very moment, restored after the database went on and
 crashed before the counter moved, is the same database, and the ledger holds nothing that tells it

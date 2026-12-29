@@ -1097,6 +1097,33 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "a copy waits for no move of what a retention destroyed before its field moved",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice", "bo"),
+      deploy({ records: { exempt: true, retention: "30d" } }),
+      { do: "redact", who: "bo", nth: 1 },
+      { do: "backUp" },
+      { do: "near", side: "after", nth: 3 },
+      deploy({ address: "contact" }),
+      { do: "restore" },
+      by("file"),
+    ],
+  },
+  {
+    name: "a retention replayed ends a key given to a forgotten person for a command, who came back since the copy",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      forget(null, true),
+      by("remind"),
+      { do: "backUp" },
+      by("invoice"),
+      wait(400),
+      { do: "restore" },
+    ],
+  },
+  {
     name: "what a law no longer kept is not back with a copy, the person restricted since",
     adapters: ["sqlite"],
     steps: [

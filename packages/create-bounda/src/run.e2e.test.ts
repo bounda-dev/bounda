@@ -20,6 +20,7 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Database, Framework, Runtime } from "./options.ts";
 import { runCreate } from "./run.ts";
+import { realExec } from "./steps.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const templateRoot = resolve(import.meta.dirname, "../template");
@@ -91,37 +92,20 @@ interface Stack {
   readonly database?: Database;
 }
 
-const REACT_ROUTER_TOOLS = [
-  "react",
-  "react-dom",
-  "react-router",
-  "vite",
-  "isbot",
-  "@react-router/dev",
-  "@react-router/node",
-  "@react-router/serve",
-  "@types/react",
-  "@types/react-dom",
-];
-
 /**
- * The tools the template declares, taken from this package's own dev dependencies: the same
- * versions it writes into the generated manifest.
+ * The tools the generated manifest lists, and no other, taken from this package's own dev
+ * dependencies: the versions it writes there.
  */
-const linkTools = async (project: string, { runtime, framework }: Stack): Promise<void> => {
+const linkTools = async (project: string): Promise<void> => {
   const modules = join(project, "node_modules");
   const own = join(repoRoot, "packages/create-bounda/node_modules");
-  const tools = [
-    "typescript",
-    "@types/node",
-    "vitest",
-    ...(runtime === "cloudflare" ? ["wrangler", "@cloudflare/vitest-plugin"] : []),
-    ...(framework === "react-router" ? REACT_ROUTER_TOOLS : []),
-    ...(runtime === "cloudflare" && framework === "react-router"
-      ? ["@cloudflare/vite-plugin"]
-      : []),
-  ];
-  for (const name of tools) await link(join(own, name), join(modules, name));
+  const manifest = JSON.parse(await readFile(join(project, "package.json"), "utf8")) as {
+    readonly dependencies: Readonly<Record<string, string>>;
+    readonly devDependencies: Readonly<Record<string, string>>;
+  };
+  for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
+    if (!name.startsWith("@bounda-dev/")) await link(join(own, name), join(modules, name));
+  }
 };
 
 const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> => {
@@ -143,7 +127,7 @@ const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> 
     stack.runtime === "cloudflare" ? "cloudflare" : (stack.database ?? "sqlite"),
     ...(stack.framework === "react-router" ? ["react-router"] : []),
   ]);
-  await linkTools(project, stack);
+  await linkTools(project);
   return project;
 };
 
@@ -594,6 +578,9 @@ describe("a project created by create-bounda", () => {
       findings: [],
     });
     // Each database the configuration needs is named when it is missing.
+    const environment = join(project, ".env");
+    const written = await readFile(environment, "utf8");
+    await writeFile(environment, written.replace(/^FORGET_LEDGER_URL=.*\n/m, ""));
     await expect(
       run(process.execPath, [cli, "personal-data", "inventory", "--json"], {
         cwd: project,
@@ -604,6 +591,7 @@ describe("a project created by create-bounda", () => {
         },
       }),
     ).rejects.toThrow(/Set FORGET_LEDGER_URL, see \.env\.example/);
+    await writeFile(environment, written);
 
     await run(join(repoRoot, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.json"], {
       cwd: project,
@@ -690,6 +678,52 @@ describe("a project created by create-bounda", () => {
       }
     }
   }, 300_000);
+
+  it("starts a PostgreSQL project on the server its README says to start", async (context) => {
+    const project = await scaffold(
+      // A hyphen, which SQL takes only between quotes.
+      ["my-depot", "--database", "postgresql", "--yes", "--no-git", "--no-install"],
+      { runtime: "node", framework: "none", database: "postgresql" },
+    );
+    const cli = join(project, "node_modules/@bounda-dev/cli/dist/cli.js");
+    await run(process.execPath, [cli, "generate"], { cwd: project });
+    // A port and a Compose project of its own, so it meets no other server on this machine.
+    const port = await freePort();
+    for (const file of ["compose.yaml", ".env"]) {
+      const path = join(project, file);
+      const content = await readFile(path, "utf8");
+      expect(content).toMatch(/:5432\b/);
+      await writeFile(
+        path,
+        content
+          .replaceAll("127.0.0.1:5432:", `127.0.0.1:${port}:`)
+          .replaceAll("@localhost:5432/", `@localhost:${port}/`),
+      );
+    }
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) =>
+            !["BOUNDA_MASTER_KEY", "DATABASE_URL", "TENANT_KEYS_URL", "FORGET_LEDGER_URL"].includes(
+              name,
+            ),
+        ),
+      ),
+      COMPOSE_PROJECT_NAME: `bounda-${randomUUID()}`,
+    };
+    const readme = await readFile(join(project, "README.md"), "utf8");
+    const command = /^(docker compose .*?)\s+#/m.exec(readme)?.[1];
+    expect(command).toBeDefined();
+    const docker = (args: readonly string[]) => run("docker", [...args], { cwd: project, env });
+    try {
+      const up = await startContainer(() => docker((command as string).split(" ").slice(1)));
+      if (up === null) return context.skip("Docker is not running");
+      const started = await run(process.execPath, ["src/main.ts"], { cwd: project, env });
+      expect(started.stdout).toContain("1 order(s) for ada, 42 in total");
+    } finally {
+      await docker(["compose", "down", "--volumes"]).catch(() => undefined);
+    }
+  }, 180_000);
 
   it("scaffolds a React Router app that generates, type-checks, tests, builds and serves", async () => {
     const project = await scaffold(
@@ -814,6 +848,47 @@ describe("a project created by create-bounda", () => {
       await production.stop();
     }
   }, 300_000);
+
+  // The other tests link the tools, so only this one sees a dependency's install script that the
+  // project does not allow. Bounda's own packages are left out: this version is not on npm yet.
+  it.each<Framework>(["none", "react-router"])(
+    "installs a Cloudflare app's tools with pnpm, framework %s",
+    async (framework) => {
+      const cwd = await mkdtemp(join(tmpdir(), "create-bounda-e2e-"));
+      temporary.push(cwd);
+      const args = ["--runtime", "cloudflare", "--framework", framework, "--pm", "pnpm"];
+      await runCreate({
+        argv: ["edge", ...args, "--yes", "--no-git", "--no-install"],
+        cwd,
+        stdout: { write: () => undefined },
+        stderr: { write: (text: string) => process.stderr.write(text) },
+        templateRoot,
+        prompts: null,
+      });
+      const project = join(cwd, "edge");
+      const path = join(project, "package.json");
+      const manifest = JSON.parse(await readFile(path, "utf8")) as Record<
+        "dependencies" | "devDependencies",
+        Readonly<Record<string, string>>
+      >;
+      // The exact version, not the newest in its range, so a release on npm cannot fail this.
+      const tools = (group: Readonly<Record<string, string>>) =>
+        Object.fromEntries(
+          Object.entries(group)
+            .filter(([name]) => !name.startsWith("@bounda-dev/"))
+            .map(([name, range]) => [name, range.replace(/^[\^~]/, "")]),
+        );
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...manifest,
+          dependencies: tools(manifest.dependencies),
+          devDependencies: tools(manifest.devDependencies),
+        }),
+      );
+      await expect(realExec("pnpm", ["install"], project)).resolves.toBeUndefined();
+    },
+  );
 
   it("scaffolds a Cloudflare app that generates, type-checks, tests and serves its store", async ({
     skip,

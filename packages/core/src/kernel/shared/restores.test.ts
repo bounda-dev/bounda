@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import { fenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -10,10 +11,12 @@ import { createRecordingLogger } from "../test-support.ts";
 import {
   createRestoreWatch,
   type Declared,
+  type DeclareRestoreOptions,
   GENERATION_INTERVAL_MS,
   RESTORE_COUNT_MARK,
   RESTORE_COVERED,
   RESTORE_DECLARING,
+  RESTORE_DECLARING_AT,
   RESTORE_GENERATION,
   RESTORE_HANDLED,
   RESTORE_MARK,
@@ -1687,6 +1690,330 @@ describe("createRestoreWatch, declaring a restore", () => {
     await checkpointStore.set(RESTORE_GENERATION, 2);
     await watch.declare();
     expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(7);
+  });
+});
+
+describe("createRestoreWatch, a declaration that rejects", () => {
+  // The call that fails, counted from 1, and whether what it asked for was done all the same.
+  interface Fault {
+    readonly nth: number;
+    readonly landed: boolean;
+  }
+
+  const down = "the database is down";
+
+  // A database put back to a copy under a running instance, whose declaration makes every call the
+  // sweep fails in turn: its newest event is gone, and the generation below what the ledger holds.
+  // `unseen`, nothing the instances read tells it from a database that never went back.
+  const goneBack = async (withLedger: boolean, { unseen = false } = {}) => {
+    const { checkpointStore } = await memory().createStorage();
+    const ledger = await memory().createForgetLedger({ tenant: DEFAULT_TENANT });
+    const calls: string[] = [];
+    const state: { fault: Fault | null; listening: boolean } = { fault: null, listening: false };
+    let events = [{ id: "kept", position: 1 }];
+    let now = 0;
+    const through =
+      <Args extends readonly unknown[], Result>(
+        name: string,
+        call: (...args: Args) => Promise<Result>,
+      ) =>
+      async (...args: Args): Promise<Result> => {
+        if (!state.listening) return call(...args);
+        calls.push(`${name} ${args[0]}`);
+        const fails = state.fault?.nth === calls.length;
+        if (fails && !state.fault?.landed) throw new Error(down);
+        const result = await call(...args);
+        if (fails) throw new Error(down);
+        return result;
+      };
+    const watchOver = (found: Restored[] = []) =>
+      createRestoreWatch({
+        checkpoints: {
+          get: through("get", (name: string) => checkpointStore.get(name)),
+          compareAndSet: through("set", (name: string, from: number, to: number) =>
+            checkpointStore.compareAndSet(name, from, to),
+          ),
+        },
+        events: {
+          lastPosition: through("last", async () => events.at(-1)?.position ?? 0),
+          readAll: through("read", async ({ afterPosition = 0 }: { afterPosition?: number }) =>
+            events.filter(({ position }) => position > afterPosition).slice(0, 1),
+          ) as unknown as EventStore["readAll"],
+        },
+        marks: withLedger
+          ? {
+              readMark: through("readMark", (name: string) => ledger.readMark(name)),
+              raiseMark: through("raiseMark", (name: string, mark: ForgetLedgerMark) =>
+                ledger.raiseMark(name, mark),
+              ),
+            }
+          : null,
+        clock: {
+          now: () => {
+            now += 1;
+            return at(now);
+          },
+        },
+        logger: silentLogger,
+        onFound: (restore) => found.push(restore),
+        keepFound: through("keep", async () => undefined),
+      });
+    const found: Restored[] = [];
+    const watch = watchOver(found);
+    await watch.start();
+    if (!unseen) {
+      events = [...events, { id: "lost", position: 2 }];
+      await watch.check(at(GENERATION_INTERVAL_MS), { active: true });
+      events = events.slice(0, 1);
+      await checkpointStore.set(RESTORE_GENERATION, 0);
+    }
+    const declare = async (
+      fault: Fault | null,
+      options?: DeclareRestoreOptions,
+    ): Promise<unknown> => {
+      calls.length = 0;
+      state.fault = fault;
+      state.listening = true;
+      try {
+        return await watch.declare(options);
+      } finally {
+        state.listening = false;
+      }
+    };
+    return { checkpointStore, ledger, calls, declare, watch, watchOver, found };
+  };
+
+  const callsOf = async (
+    withLedger: boolean,
+    options?: { readonly unseen: boolean },
+  ): Promise<readonly string[]> => {
+    const { calls, declare } = await goneBack(withLedger, options);
+    await declare(null);
+    return calls;
+  };
+
+  type World = Awaited<ReturnType<typeof goneBack>>;
+
+  // How the restore is taken up after the rejection, resolving to the watch that settles it.
+  const takenUp: Readonly<
+    Record<string, (world: World) => Promise<Pick<World, "watch" | "found">>>
+  > = {
+    "the next check": async ({ watch, found }) => {
+      await watch.check(at(2 * GENERATION_INTERVAL_MS));
+      return { watch, found };
+    },
+    "the declaration made again": async ({ watch, found }) => {
+      expect(await watch.declare()).toEqual({ first: true, counted: true });
+      return { watch, found };
+    },
+    "the start after a stop": async ({ watch, watchOver }) => {
+      await watch.flush();
+      const next = watchOver();
+      const restored = await next.start();
+      return { watch: next, found: restored === null ? [] : [restored] };
+    },
+    "the start after a crash": async ({ watchOver }) => {
+      const next = watchOver();
+      const restored = await next.start();
+      return { watch: next, found: restored === null ? [] : [restored] };
+    },
+  };
+
+  // A start knows a declaration by its row alone: one that a crash stopped before it took the row,
+  // or a stop without a ledger did, was never made.
+  const reaches = (how: string, withLedger: boolean, calls: readonly string[], nth: number) => {
+    const row = calls.indexOf(`set ${RESTORE_DECLARING}`) + 1;
+    if (how === "the start after a crash") return nth > row;
+    return how !== "the start after a stop" || withLedger || nth > row;
+  };
+
+  it.each(
+    Object.keys(takenUp).flatMap((how) => [
+      [how, "with a ledger", true] as const,
+      [how, "without one", false] as const,
+    ]),
+  )(
+    "is handled by %s, %s, counted once, whichever of its reads and writes failed",
+    async (how, _, withLedger) => {
+      const calls = await callsOf(withLedger);
+      expect(calls.length).toBeGreaterThan(15);
+      for (const [index, call] of calls.entries()) {
+        const nth = index + 1;
+        if (!reaches(how, withLedger, calls, nth)) continue;
+        for (const landed of [false, true]) {
+          const world = await goneBack(withLedger);
+          const failed = `${nth} ${call}${landed ? ", done all the same" : ""}`;
+          // The ledger's count is raised again later: a failure there rejects nothing.
+          if (call !== `raiseMark ${RESTORE_COUNT_MARK}`) {
+            await expect(world.declare({ nth, landed }), failed).rejects.toThrow(down);
+          } else await world.declare({ nth, landed });
+          const { watch, found } = await (takenUp[how] as (typeof takenUp)[string])(world);
+          expect(found, failed).toEqual([expect.objectContaining({ first: true })]);
+          await watch.settled();
+          const { checkpointStore } = world;
+          expect(await checkpointStore.get(RESTORES_FOUND), failed).toBe(1);
+          expect(await checkpointStore.get(RESTORE_DECLARING), failed).toBe(0);
+          expect(await watch.check(at(4 * GENERATION_INTERVAL_MS)), failed).toBeNull();
+          expect(await watch.declare(), failed).toEqual({ first: true, counted: false });
+          expect(await checkpointStore.get(RESTORES_FOUND), failed).toBe(1);
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["with a ledger", true],
+    ["without one", false],
+  ])(
+    "is handled by the next check past its mark, %s, though nothing else tells the restore, and told once to another instance",
+    async (_, withLedger) => {
+      const calls = await callsOf(withLedger, { unseen: true });
+      const marked = calls.indexOf(`set ${RESTORE_GENERATION}`);
+      expect(marked).toBeGreaterThan(0);
+      const counted = calls.indexOf(`set ${RESTORES_FOUND}`);
+      const covered = calls.indexOf(`set ${RESTORE_COVERED}`);
+      for (const [index, call] of calls.entries()) {
+        if (index < marked || call === `raiseMark ${RESTORE_COUNT_MARK}`) continue;
+        for (const landed of [false, true]) {
+          const world = await goneBack(withLedger, { unseen: true });
+          const told: Restored[] = [];
+          const other = world.watchOver(told);
+          await other.start();
+          const failed = `${index + 1} ${call}${landed ? ", done all the same" : ""}`;
+          await expect(world.declare({ nth: index + 1, landed }), failed).rejects.toThrow(down);
+          await other.check(at(GENERATION_INTERVAL_MS));
+          await world.watch.check(at(2 * GENERATION_INTERVAL_MS));
+          expect(world.found, failed).toHaveLength(1);
+          await other.check(at(3 * GENERATION_INTERVAL_MS));
+          await world.watch.settled();
+          await other.check(at(4 * GENERATION_INTERVAL_MS));
+          // The other counts it itself behind a mark whose generation never moved.
+          expect(
+            [...world.found, ...told].filter(({ first }) => first),
+            failed,
+          ).toHaveLength(1);
+          // A check between the count and the time it is covered at hears of both.
+          const between = index + (landed ? 1 : 0);
+          expect(told, failed).toHaveLength(between > counted && between <= covered ? 2 : 1);
+          expect(await world.checkpointStore.get(RESTORES_FOUND), failed).toBe(1);
+        }
+      }
+    },
+  );
+
+  it("raises its count once in the ledger when another instance settles it while this one finishes it", async () => {
+    let onTimeRead: (() => Promise<unknown>) | null = null;
+    let now = 1_000;
+    let failing = true;
+    const { checkpointStore, ledger, watchOver } = await setUp({
+      now: () => now,
+      head: () => {
+        if (failing) throw new Error(down);
+        return 0;
+      },
+      wrap: (store) => ({
+        ...store,
+        get: async (name) => {
+          if (name === RESTORE_DECLARING_AT) {
+            const meanwhile = onTimeRead;
+            onTimeRead = null;
+            await meanwhile?.();
+          }
+          return store.get(name);
+        },
+      }),
+    });
+    const watch = watchOver();
+    const other = watchOver();
+    failing = false;
+    await watch.start();
+    await other.start();
+    const declaring = watch.declare({ again: true });
+    onTimeRead = async () => {
+      failing = true;
+    };
+    await expect(declaring).rejects.toThrow(down);
+    failing = false;
+    now = 2_000;
+    await other.declare();
+    onTimeRead = () => other.settled();
+    now = 3_000;
+    await watch.check(at(now));
+    await watch.settled();
+    expect(await ledger.readMark(RESTORE_COUNT_MARK)).toEqual([
+      { value: 1, raisedAt: at(1_000).toISOString() },
+    ]);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("is not made once the tenant thaws when a freeze refused it", async () => {
+    let frozen = false;
+    const { checkpointStore, watchOver } = await setUp({
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (frozen) {
+            throw fenceError({
+              state: "frozen",
+              tenant: DEFAULT_TENANT,
+              since: at(0).toISOString(),
+            });
+          }
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+      marks: false,
+    });
+    const watch = watchOver();
+    await watch.start();
+    frozen = true;
+    await expect(watch.declare()).rejects.toThrow();
+    frozen = false;
+    expect(await watch.check(at(GENERATION_INTERVAL_MS))).toBeNull();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(0);
+  });
+
+  it("is told once, when the declaration that rejects is one made again of a restore told and not settled", async () => {
+    const { checkpointStore, calls, declare, watch, found } = await goneBack(true);
+    await declare(null);
+    await declare(null);
+    expect(found).toHaveLength(1);
+    await expect(declare({ nth: calls.length, landed: false })).rejects.toThrow(down);
+    await watch.check(at(2 * GENERATION_INTERVAL_MS));
+    expect(found).toHaveLength(1);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("goes past the generation the next declaration is told the database reached", async () => {
+    const { checkpointStore, declare } = await goneBack(true, { unseen: true });
+    const last = (await callsOf(true, { unseen: true })).length;
+    await expect(declare({ nth: last, landed: false })).rejects.toThrow(down);
+    await declare(null, { reconciled: true, past: 40 });
+    expect(await checkpointStore.get(RESTORE_GENERATION)).toBe(41);
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+  });
+
+  it("is handled by the next check when the start that finishes it fails too", async () => {
+    let failing = false;
+    const { checkpointStore, watchOver } = await setUp({
+      marks: false,
+      wrap: (store) => ({
+        ...store,
+        compareAndSet: async (subscriber, expected, position) => {
+          if (failing && subscriber === RESTORES_FOUND) throw new Error(down);
+          return store.compareAndSet(subscriber, expected, position);
+        },
+      }),
+    });
+    await checkpointStore.set(RESTORE_DECLARING, 1);
+    failing = true;
+    const watch = watchOver();
+    expect(await watch.start()).toBeNull();
+    failing = false;
+    expect(await watch.check(at(1))).toEqual({ first: true, counted: true });
+    await watch.settled();
+    expect(await checkpointStore.get(RESTORES_FOUND)).toBe(1);
+    expect(await checkpointStore.get(RESTORE_DECLARING)).toBe(0);
   });
 });
 

@@ -61,7 +61,7 @@ export const begin = ({ event }: Event.BeginArgs) => ({
 });
 ```
 
-Create the three databases its `.env.example` names, uncomment their addresses in `.env`, and
+Create the three databases its `.env.example` names, set their addresses in `.env`, and
 add the two files above and the ones below.
 
 To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) first, with

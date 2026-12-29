@@ -34,6 +34,7 @@ import {
   GENERATION_INTERVAL_MS,
   RESTORE_COUNT_MARK,
   RESTORE_GENERATION,
+  RESTORES_FOUND,
 } from "../../kernel/shared/restores.ts";
 import { createMemoryForgetLedgers } from "../../memory/forget-ledger.ts";
 import { createMemoryTenantKeyStore } from "../../memory/tenant-key-store.ts";
@@ -732,6 +733,99 @@ const dyingOnceCommitted = (adapter: Adapter): Adapter => {
       };
     },
   };
+};
+
+// When a process dies, as it commits its `nth` transaction, and whether it got there.
+interface Death {
+  readonly nth: number;
+  met: boolean;
+}
+
+// A storage whose process dies then: that transaction and every one after it fail.
+const dyingAt = (adapter: Adapter, death: Death): Adapter => {
+  const { encryptedFile } = adapter;
+  let begun = 0;
+  const over = (opened: Adapter): Adapter => ({
+    ...opened,
+    createStorage: async (...args) => {
+      const storage = await opened.createStorage(...args);
+      return {
+        ...storage,
+        transact: (work) =>
+          storage.transact(async (transaction) => {
+            begun += 1;
+            const dies = begun >= death.nth;
+            const done = await work(transaction);
+            if (!dies) return done;
+            death.met = true;
+            throw new Error("the process stopped");
+          }),
+      };
+    },
+  });
+  return {
+    ...over(adapter),
+    ...(encryptedFile === undefined
+      ? {}
+      : {
+          encryptedFile: {
+            ...encryptedFile,
+            open: async (args) => over(await encryptedFile.open(args)),
+          },
+        }),
+  };
+};
+
+// A storage that goes down once a declared restore is counted, as the declaration reads the
+// database again: `once` for that one read, `dead` for good, as a process that died.
+const downOnceCounted = (adapter: Adapter, mode: "once" | "dead"): Adapter => {
+  const state = { counted: false, over: false };
+  const down = (): void => {
+    if (!state.counted || state.over) return;
+    state.over = mode === "once";
+    throw new Error("the database is down");
+  };
+  const wrapped = (inner: Adapter): Adapter => {
+    const { encryptedFile } = inner;
+    return {
+      ...inner,
+      ...(encryptedFile === undefined
+        ? {}
+        : {
+            encryptedFile: {
+              ...encryptedFile,
+              open: async (args) => wrapped(await encryptedFile.open(args)),
+            },
+          }),
+      createStorage: async (...args) => {
+        const opened = await inner.createStorage(...args);
+        return {
+          ...opened,
+          eventStore: {
+            ...opened.eventStore,
+            lastPosition: async () => {
+              down();
+              return opened.eventStore.lastPosition();
+            },
+          },
+          checkpointStore: {
+            ...opened.checkpointStore,
+            compareAndSet: async (subscriber, expected, position) => {
+              if (mode === "dead") down();
+              const moved = await opened.checkpointStore.compareAndSet(
+                subscriber,
+                expected,
+                position,
+              );
+              state.counted ||= moved && subscriber === RESTORES_FOUND;
+              return moved;
+            },
+          },
+        };
+      },
+    };
+  };
+  return wrapped(adapter);
 };
 
 const billOf = (person: string) => ({
@@ -2864,6 +2958,54 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    it.each([
+      ["the next pass", "once"],
+      ["the start after a crash", "dead"],
+    ] as const)(
+      "handles by %s a declared restore that failed once it was counted, counting it once",
+      async (_, mode) => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const storage = downOnceCounted(target.storage, mode);
+        const first = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await write(first, "ana");
+        await expect(first.app.restored()).rejects.toThrow("the database is down");
+        clock.advance(GENERATION_INTERVAL_MS);
+        const next =
+          mode === "once"
+            ? first
+            : await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        await next.app.runUntilIdle();
+        expect((await next.app.status()).restoresFound).toBe(1);
+        // Handled: declared again where that left the database, it counts nothing.
+        expect(await next.app.restored()).toEqual({ counted: false });
+        await expectReadable(next, "ana");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "forgets again whom a copy restored under the running app brought back, though its declaration failed once it was counted",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const storage = downOnceCounted(target.storage, "once");
+        const first = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock);
+        for (const person of ["ana", "bob"]) await write(first, person);
+        await target.backUp();
+        clock.advance(1);
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        await target.restore(openedAs(first.app.config.storage));
+        await expect(first.app.restored()).rejects.toThrow("the database is down");
+        clock.advance(GENERATION_INTERVAL_MS);
+        await first.app.runUntilIdle();
+        await expectForgottenIn(first, "ana");
+        await expectReadable(first, "bob");
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     // Where the database stands, as an intention keeps it.
     const reachedOf = async (started: Started) => {
       const written = await openedAs(started.app.config.storage).createStorage();
@@ -3674,6 +3816,49 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await expectForgotten(openedAs(restored.app.config.storage), "ana", {
           values: [newsletter],
         });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "waits for no move of what a retention destroyed before its field moved, wherever a start that applies its forgettings again dies",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, category: Parameters<typeof billedIn>[0]) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            registry: billedIn(category),
+          });
+        const first = await open(target.storage, "marketing");
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await first.app.runUntilIdle();
+        await target.backUp();
+        // The retention destroys the newsletter address, and ana asks for the rest later.
+        clock.advance(731 * 24 * 60 * 60_000);
+        await first.app.runUntilIdle();
+        clock.advance(60_000);
+        await first.app.forget("ana");
+        await first.app.stop();
+        clock.advance(60_000);
+        // Nobody's data is left in what keeps the newsletter for longer, so it moves unasked.
+        const moved = await open(target.storage, "trial");
+        await moved.app.runUntilIdle();
+        expect(await moved.app.personalDataChanges()).toEqual([]);
+        await moved.app.stop();
+
+        for (let death: Death = { nth: 0, met: true }; death.met; ) {
+          death = { nth: death.nth + 1, met: false };
+          const copy = await target.restore();
+          const dying = await open(dyingAt(copy, death), "trial").catch(() => null);
+          await dying?.app.runUntilIdle().catch(() => undefined);
+          await dying?.app.stop().catch(() => undefined);
+          clock.advance(BACKFILL_LEASE_MS);
+          const restored = await open(copy, "trial");
+          await restored.app.runUntilIdle();
+          expect(await restored.app.personalDataChanges()).toEqual([]);
+          expect(await forgettings(restored.app, "ana")).toHaveLength(2);
+          await restored.app.stop();
+        }
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

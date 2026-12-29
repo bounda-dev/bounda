@@ -41,8 +41,10 @@ TypeScript to `.bounda/`. Three kinds of project need a line:
 - **It imports modules of another Bounda app**: put its own `.bounda/register.d.ts` in `files`. Both apps
   register their types, and the first one TypeScript reads wins.
 
-If your formatter or linter picks the files up, exclude the same two patterns: the generator fixes
-their layout.
+The files of a project from `create-next-app` pass its ESLint and its Biome as they are. If another
+linter or formatter picks them up, Biome before 2.4 included, exclude the same two patterns: the
+generator fixes their layout. A Biome that reads `.gitignore`, as the one `create-next-app` sets up
+does, already skips them.
 
 ## What each file holds
 

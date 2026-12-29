@@ -1,0 +1,9 @@
+# pnpm 9 refuses this file without the packages it covers: this project alone.
+packages:
+  - .
+
+# pnpm runs a dependency's install script only when it is allowed here, and since version 11 fails
+# the install over one it does not find. Wrangler needs these two.
+allowBuilds:
+  esbuild: true
+  workerd: true
