@@ -1,8 +1,8 @@
 import { type BoundaClient, type DispatchOptions, idempotencyKeyFor } from "@bounda-dev/core";
+import { IDEMPOTENCY_KEY_HEADER } from "@bounda-dev/core/host";
 import { describe, expect, it, vi } from "vitest";
 import {
   IDEMPOTENCY_KEY_FIELD,
-  IDEMPOTENCY_KEY_HEADER,
   idempotencyKeyOf,
   MAX_FORM_BYTES,
   withIdempotencyKey,

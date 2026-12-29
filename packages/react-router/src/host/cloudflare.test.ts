@@ -7,6 +7,7 @@ import {
   type HostRejection,
   type Registry,
 } from "@bounda-dev/core";
+import { personalDataExportResponse, tenantExportResponse } from "@bounda-dev/core/host";
 import { memory } from "@bounda-dev/core/memory";
 import type { ImportModuleFunction } from "@bounda-dev/core/node";
 import { expectForgotten, type NotForgottenError } from "@bounda-dev/core/testing";
@@ -14,8 +15,6 @@ import { RouterContextProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env, type FakeStoreNamespace, storeNamespace } from "../cloudflare/test-support.ts";
 import { failure } from "../failure.ts";
-import { personalDataExportResponse } from "../personal-data-export.ts";
-import { tenantExportResponse } from "../tenant-export.ts";
 import * as cloudflareHost from "./cloudflare.ts";
 import { createHost } from "./cloudflare.ts";
 

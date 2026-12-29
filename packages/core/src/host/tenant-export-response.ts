@@ -1,4 +1,5 @@
-import { type BoundaClient, tenantExportJsonLines } from "@bounda-dev/core";
+import type { BoundaClient } from "../kernel/app.ts";
+import { tenantExportJsonLines } from "../kernel/personal-data/tenant-export-json.ts";
 
 export interface TenantExportResponseFunction {
   (
@@ -9,7 +10,7 @@ export interface TenantExportResponseFunction {
 }
 
 /**
- * The tenant's export as a response a loader returns, for the controller to take its data back
+ * The tenant's export as a response for a route to return, for the controller to take its data back
  * (article 28(3)(g) of the GDPR): the JSON Lines of `tenantExportJsonLines`, streamed as they are
  * read, to be saved as `tenant-export.jsonl`, never cached. A refusal rejects before the response
  * is made, for the route's error handling; one that comes later, as `ConcurrencyError` when the
@@ -18,8 +19,7 @@ export interface TenantExportResponseFunction {
  * every person's data.
  *
  * ```ts
- * export const loader = async ({ context }: Route.LoaderArgs) =>
- *   tenantExportResponse(context.get(bounda).as("operator-7"), "acme");
+ * return tenantExportResponse(app.as("operator-7"), "acme");
  * ```
  */
 export const tenantExportResponse: TenantExportResponseFunction = async (

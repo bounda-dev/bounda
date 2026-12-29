@@ -1,9 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Clock, Consistency } from "@bounda-dev/core";
+import type { TenantAppsOptions } from "@bounda-dev/core/host";
 import { type Logger, normalizePath, type Plugin, type ViteDevServer } from "vite";
 import { APP_MODULE_ID } from "./app-module.ts";
-import type { TenantAppsOptions } from "./create-bounda.ts";
 import type { BoundaVitePluginOptions } from "./vite.ts";
 
 export interface CreateBoundaPluginArgs extends BoundaVitePluginOptions {

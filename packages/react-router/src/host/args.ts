@@ -1,7 +1,8 @@
 import type { AppRegistry, Consistency, Registry } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
+import type { TenantAppsOptions } from "@bounda-dev/core/host";
 import type { ImportModuleFunction } from "@bounda-dev/core/node";
-import type { Bounda, TenantAppsOptions } from "../create-bounda.ts";
+import type { Bounda } from "../create-bounda.ts";
 
 /**
  * What the module the `bounda()` Vite plugin serves hands to `createHost`.
