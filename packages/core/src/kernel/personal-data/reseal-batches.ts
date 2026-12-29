@@ -507,7 +507,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     transaction: Pick<StorageTransaction, "acceptedDeclaration">,
     clear: ClearInPlace | undefined,
     choose: (goes: GoesIn) => Promise<ChosenKey>,
-  ): Promise<{ readonly payload: unknown; readonly discarded: boolean } | null> => {
+  ): Promise<{
+    readonly payload: unknown;
+    readonly discarded: boolean;
+    readonly kept: boolean;
+  } | null> => {
     if (categories === null || clear === undefined || clear.giving.size === 0) return null;
     const declaration = await transaction.acceptedDeclaration.get();
     // Fewer keep as much as the one that keeps the most.
@@ -516,6 +520,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         .length;
     const sealing = new Map<string, SealedIn>();
     let discarded = false;
+    let kept = false;
     for (const [name, giving] of clear.giving) {
       const all = giving.flatMap(goesIn);
       const [first, ...rest] = all.toSorted((a, b) => keeping(a, all) - keeping(b, all));
@@ -528,8 +533,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
       sealing.set(name, { category: goes.category, key: chosen.key });
       discarded ||= chosen.discarded;
+      kept ||= chosen.key.retained === true;
     }
-    return { payload: await clear.seal(sealing), discarded };
+    return { payload: await clear.seal(sealing), discarded, kept };
   };
 
   // Each person's records go in a transaction of their own, with every key they hold unwrapped
@@ -728,6 +734,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
               from: fromOf(event),
             },
             discarded: inPlace.discarded,
+            clear: true,
+            kept: inPlace.kept,
           });
           continue;
         }
