@@ -26,7 +26,7 @@ import {
   waitingMovesOf,
   walkedPast,
 } from "./accepted-declaration.ts";
-import { lastActivity } from "./activity.ts";
+import { type LastActivityArgs, lastActivity } from "./activity.ts";
 import { walkAgain, walkBegun, walkedStores, walkedThrough } from "./backfill.ts";
 import {
   categoriesSealedIn,
@@ -292,7 +292,9 @@ interface EndedElsewhere {
 }
 
 interface EndedElsewhereArgs {
-  readonly stores: Parameters<RetentionDueFunction>[0];
+  readonly stores: Parameters<RetentionDueFunction>[0] &
+    Pick<LastActivityArgs, "persons" | "eventStore">;
+  readonly batchSize: number;
   readonly retentionDue: RetentionDueFunction;
   readonly declaration: AcceptedDeclaration | null;
   readonly person: string;
@@ -305,6 +307,7 @@ interface EndedElsewhereArgs {
 // activity this database holds. A key the person no longer holds seals nothing.
 const endedElsewhere = async ({
   stores,
+  batchSize,
   retentionDue,
   declaration,
   person,
@@ -314,6 +317,19 @@ const endedElsewhere = async ({
   const id = (fingerprint: string, { acceptedAt, category }: EndedMove): string =>
     JSON.stringify([fingerprint, acceptedAt, category]);
   const past = new Set<string>();
+  // A copy may not have noted on the key yet what its person did, which the events tell.
+  const unnoted = ({ lastActiveAt, retainedSince }: HeldPersonalKey): boolean =>
+    lastActiveAt === null && retainedSince === null;
+  const { persons, eventStore } = stores;
+  const activity =
+    moves.length > 0 && held.some(unnoted)
+      ? await lastActivity({
+          persons,
+          eventStore: { readByPerson: (args) => eventStore.readByPerson(keepingUnread(args)) },
+          person,
+          batchSize,
+        })
+      : null;
   for (const move of moves) {
     const { acceptedAt, category } = move;
     for (const key of held) {
@@ -321,7 +337,13 @@ const endedElsewhere = async ({
         stores,
         due: retentionDue,
         person,
-        held: [{ ...key, category }],
+        held: [
+          {
+            ...key,
+            category,
+            ...(unnoted(key) ? { retainedSince: acceptedAt, lastActiveAt: activity } : {}),
+          },
+        ],
         acceptedAt,
         ruleOf: rulesOver(declaration),
       });
@@ -533,6 +555,7 @@ export const createReaches: CreateReachesFunction =
       wrapping === undefined ? null : openHeld(wrapping.over(stores.personalKeys), person, listed);
     const endedThere = await endedElsewhere({
       stores,
+      batchSize,
       retentionDue,
       declaration,
       person,
@@ -731,6 +754,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const open = openHeld(held, person, listed);
     const endedThere = await endedElsewhere({
       stores: transaction,
+      batchSize,
       retentionDue,
       declaration,
       person,

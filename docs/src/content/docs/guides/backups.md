@@ -76,6 +76,10 @@ what the rehearsal forgot:
 
 The ledger works the other way round as well: the rehearsal applies what production forgets.
 
+A [category change](/personal-data/changing-the-declaration/) crosses over too. The rehearsal takes one
+unasked when it holds nobody's data in that category. If production still holds some and is waiting
+for you to accept, it takes the change as accepted when it next starts, and may destroy that data.
+
 ## Restoring
 
 | Engine | With the app stopped | With the app running |

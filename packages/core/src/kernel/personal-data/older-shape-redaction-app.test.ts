@@ -2949,6 +2949,90 @@ describe("a redaction recorded before a rename that gives the name of a field to
     ]);
   });
 
+  // Each of the two redacted by code before the rename, and the copy from before either.
+  const bothRedacted = async () => {
+    const store = onFile();
+    await named(store);
+    const backup = store.copy?.();
+    if (backup === undefined) throw new Error("no copy");
+    const older = await start(store, people(personBefore));
+    const [stored] = await peopleOf(older.adapter);
+    for (const field of ["name", "alias"]) {
+      await older.app.redact("c-1", {
+        events: [{ ...nameOf(stored), fields: [field] }],
+      } as never);
+      older.clock.advance(1_000);
+    }
+    await older.stop();
+    return { store, backup };
+  };
+
+  it("seals, restored from a copy taken before two redactions of one event, the field each named so then", async () => {
+    const { backup } = await bothRedacted();
+
+    const { app } = await start(backup, people(personAfter));
+
+    expect(await namesOf(app)).toEqual([{ fullName: null, name: null }]);
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("seals both once a former ledger that holds one of them is back, though the start met it down", async () => {
+    const { store, backup } = await bothRedacted();
+    const entries = await ledgerOf(store);
+    const holding = async (field: string): Promise<Adapter> => {
+      const ledger = memory();
+      await (await ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append(
+        entries.filter(({ redaction }) => redaction?.events[0]?.fields.includes(field)),
+      );
+      return ledger;
+    };
+    const former = await holding("alias");
+    let down = true;
+    const personalData = {
+      ...store.personalData,
+      forgetLedger: { store: await holding("name") },
+      formerForgetLedgers: [
+        {
+          ...former,
+          createForgetLedger: async (args: Parameters<Adapter["createForgetLedger"]>[0]) => {
+            const opened = await former.createForgetLedger(args);
+            const unlessDown = <Read>(read: () => Promise<Read>): Promise<Read> =>
+              down ? Promise.reject(new Error("the former ledger is down")) : read();
+            return {
+              ...opened,
+              read: (given) => unlessDown(() => opened.read(given)),
+              readLanded: (given) => unlessDown(() => opened.readLanded(given)),
+            } satisfies typeof opened;
+          },
+        },
+      ],
+    };
+    await expect(start(backup, people(personAfter), { personalData })).rejects.toThrow(
+      "The forget ledger could not be read",
+    );
+    expect(redactedIn((await peopleOf(backup.open()))[0], "name")).toBe(true);
+    down = false;
+
+    const { app } = await start(backup, people(personAfter), { personalData });
+    expect(await namesOf(app)).toEqual([{ fullName: null, name: null }]);
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("seals, two redactions of one event applied again by hand, the field each named so then", async () => {
+    const { store, backup } = await bothRedacted();
+    const entries = await ledgerOf(store);
+    const { app } = await start(backup, people(personAfter), {
+      personalData: { ...store.personalData, forgetLedger: { store: memory() } },
+    });
+
+    expect((await app.applyAgain(entries)).map(({ outcome }) => outcome)).toEqual([
+      "applied",
+      "applied",
+    ]);
+    expect(await namesOf(app)).toEqual([{ fullName: null, name: null }]);
+    expect((await app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
   it.each([
     ["memory", inMemory],
     ["SQLite file", onFile],

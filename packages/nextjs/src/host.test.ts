@@ -1,5 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BoundaApp, Registry } from "@bounda-dev/core";
+import type { ErrorText } from "@bounda-dev/core/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -50,5 +52,24 @@ describe("runningApp", () => {
     const reloaded = await (await evaluated()).runningApp();
     expect(reloaded).not.toBe(app);
     await reloaded.stop();
+  });
+});
+
+describe("errorTextOf", () => {
+  it("follows the app's rule, the environment's without an app, and shows it all under next dev", async () => {
+    const { errorTextOf } = await evaluated();
+    const following = (errorText: ErrorText) =>
+      ({ config: { runtime: { telemetry: { errorText } } } }) as unknown as BoundaApp<Registry>;
+    vi.stubEnv("NODE_ENV", "production");
+    expect(errorTextOf(following("include"))).toBe("include");
+    expect(errorTextOf(following("omit"))).toBe("omit");
+    expect(errorTextOf()).toBe("omit");
+    vi.stubEnv("BOUNDA_ERROR_TEXT", "include");
+    expect(errorTextOf()).toBe("include");
+    // What the boot fails on then.
+    vi.stubEnv("BOUNDA_ERROR_TEXT", "yes");
+    expect(errorTextOf()).toBe("omit");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(errorTextOf(following("omit"))).toBe("include");
   });
 });
