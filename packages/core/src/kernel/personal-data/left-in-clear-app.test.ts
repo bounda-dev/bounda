@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import {
   type Category,
@@ -201,8 +202,8 @@ describe("the same, beside others that change name or are read together, on SQLi
     street: value === null ? null : `${value}, street`,
     city: value === null ? null : `${value}, city`,
   });
-  const started = async (from: Shape, to: Shape) => {
-    const { adapter, copy, deploy } = setup();
+  const started = async (from: Shape, to: Shape, logger?: Logger) => {
+    const { adapter, copy, deploy } = setup(undefined, logger);
     const first = await deploy(adapter, from);
     await first.order();
     await first.app.stop();
@@ -368,12 +369,32 @@ describe("the same, beside others that change name or are read together, on SQLi
     expect(await live.exports("the addr, street")).toBe(true);
   });
 
+  it("is sealed where a forgetting asked before the walk did not reach what it gives", async () => {
+    const { live } = await started(
+      { fields: { email: "books", addr: null } },
+      {
+        fields: { email: "contact", street: "offers", city: "contact" },
+        upcast: ({ email, addr }) => ({ email, ...apart(addr) }),
+      },
+    );
+    await live.forget("c-1", "contact");
+    await live.pass(0.01);
+    expect(await live.held()).toEqual({ email: "books", addr: "offers" });
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(0.01);
+    expect(await live.exports("the addr, street")).toBe(true);
+    expect(await live.exports("the addr, city")).toBe(false);
+  });
+
   it("is kept by a copy where the database could only leave it in the clear", async () => {
     const upcast = ({ addr, ...rest }: Held): Held => ({
       ...rest,
       street: `${(addr as string).trim()}`,
     });
-    const to = (street: Category): Shape => ({ fields: { email: "contact", street }, upcast });
+    const to = (street: Category): Shape => ({
+      fields: { email: "contact", street },
+      upcast,
+    });
     const { live, adapter, deploy, before } = await started(
       { fields: { email: "books", addr: null } },
       to("offers"),
@@ -392,9 +413,38 @@ describe("the same, beside others that change name or are read together, on SQLi
     expect(await restored.exports("the addr")).toBe(true);
   });
 
+  it("keeps what a value split with another gave once that other's name is dropped", async () => {
+    const copied = ({ a }: Held): Held => ({ a, c: a });
+    const split = ({ c, ...rest }: Held): Held => ({ ...rest, b: `${c}, b`, c: `${c}, c` });
+    const renamed = ({ c, ...rest }: Held): Held => ({ ...rest, x: c });
+    const { adapter, deploy, stopped } = setup();
+    const deploys: readonly Shape[] = [
+      { fields: { a: "census" } },
+      { fields: { a: "receipts", c: "receipts" }, upcast: [copied] },
+      { fields: { a: "census", c: "receipts" }, upcast: [copied] },
+      { fields: { a: "census", b: "receipts", c: "census" }, upcast: [copied, split] },
+    ];
+    for (const [index, shape] of deploys.entries()) {
+      if (index === 3) stopped(366);
+      const { app, order, forget, pass } = await deploy(adapter, shape);
+      if (index === 0) await order();
+      await pass(index === 1 ? 32 : 8);
+      if (index === 3) await forget("c-1", "offers");
+      await app.stop();
+    }
+    const live = await deploy(adapter, {
+      fields: { a: "census", b: "census", x: "offers" },
+      upcast: [copied, split, renamed],
+    });
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(0.01);
+    expect(await live.held()).toMatchObject({ a: "census", b: "census" });
+  });
+
   it("leaves in the clear those alone the event does not read without, nor what gives a field nothing marks", async () => {
+    const warned: unknown[] = [];
     const { live } = await started(
-      { fields: { email: "books", phone: null, addr: null, city: null } },
+      { fields: { email: "books", phone: null, addr: null, city: null, note: null } },
       {
         fields: {
           email: "contact",
@@ -402,8 +452,9 @@ describe("the same, beside others that change name or are read together, on SQLi
           street: "contact",
           town: "contact",
           known: null,
+          note: null,
         },
-        upcast: ({ email, phone, addr, city }) => {
+        upcast: ({ email, phone, addr, city, note }) => {
           if (email === null && addr === null) throw new Error("neither");
           return {
             email,
@@ -411,11 +462,14 @@ describe("the same, beside others that change name or are read together, on SQLi
             street: addr,
             town: city,
             known: city === null ? "no" : "yes",
+            note,
           };
         },
       },
+      { ...silentLogger, warn: (_, context) => warned.push(context) },
     );
     await live.pass(0.01);
+    expect(warned).toContainEqual({ eventId: expect.any(String), fields: ["addr", "city"] });
     await live.app.forget("c-1");
     await live.pass(0.01);
     expect(await live.exports("the phone")).toBe(false);

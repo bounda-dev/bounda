@@ -284,6 +284,7 @@ describe("where a database had a value a copy holds in the clear", () => {
     fields: Readonly<Record<string, readonly Place[]>>,
     namedAs?: readonly (readonly string[] | null)[],
     held = record(),
+    left = false,
   ) => {
     const before = await sealedBeforeIn(
       {
@@ -306,7 +307,7 @@ describe("where a database had a value a copy holds in the clear", () => {
       field: "address",
       category: "invoices",
       from: [],
-      ...(namedAs === undefined ? {} : { namedAs: () => namedAs }),
+      ...(namedAs === undefined ? {} : { namedAs: () => namedAs, leftInClear: () => left }),
     });
     return {
       was: (day: number) => before.clearWas?.(on(day)),
@@ -368,6 +369,15 @@ describe("where a database had a value a copy holds in the clear", () => {
     expect((await told({ address: waiting }, [["address"]])).was(3)).toEqual(["offers"]);
     const all = [place(["contact", "offers"], 2), place("invoices", 8)];
     expect((await told({ address: all }, [["address"]])).was(3)).toEqual(["offers"]);
+  });
+
+  it("passes over the first places where another's move waited, for one it left in the clear", async () => {
+    const was = async (places: readonly Place[]) =>
+      (await told({ address: places }, [["address"]], record(), true)).was(3);
+    const waiting = place(["contact", "offers"], 2);
+    expect(await was([waiting, place("archive", 5), place("invoices", 8)])).toEqual(["archive"]);
+    expect(await was([waiting, place("invoices", 8)])).toEqual(["invoices"]);
+    expect(await was([place("contact", 2), place("invoices", 8)])).toEqual(["contact"]);
   });
 });
 

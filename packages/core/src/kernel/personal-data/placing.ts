@@ -476,7 +476,9 @@ const placedIn = async (
       at === undefined && isSealed(sealed) && categoryOf(sealed) === fieldCategory(marks, field);
     return wasClear && (tells(value) || isThere);
   };
-  const since = fields.filter(sealedSince);
+  // All it gives, or none: one left out would go where the others alone let it.
+  const untold = new Set(fields.filter((value) => !sealedSince(value)).map(({ stored }) => stored));
+  const since = fields.filter(({ stored }) => !untold.has(stored));
   // Where nothing tells the names one went by, each is taken by the one it is stored under.
   const given = fields.every((value) => tells(value) || since.includes(value))
     ? fields
