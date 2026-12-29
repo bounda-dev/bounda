@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -67,6 +67,8 @@ describe("belongsToPnpmWorkspace", () => {
     ["a wildcard over a hidden folder", "packages:\n  - '*/*'\n", ".apps/shop", false],
     ["an empty file", "", "apps/shop", false],
     ["a list that is not one", "packages: apps/*\n", "apps/shop", false],
+    ["a negated character class", "packages:\n  - apps/[!a]*\n", "apps/shop", true],
+    ["an alias nobody defined", "packages:\n  - */*\n", "apps/shop", false],
     ["a file that is not YAML", "packages: [\n", "apps/shop", false],
     ["another folder", "packages:\n  - apps/*\n", "other/shop", false],
     ["a folder further down", "packages:\n  - apps/*\n", "apps/web/shop", false],
@@ -86,6 +88,14 @@ describe("belongsToPnpmWorkspace", () => {
     await writeFile(join(root, "inner/pnpm-workspace.yaml"), "allowBuilds: {}\n");
     expect(await belongsToPnpmWorkspace(join(root, "inner/shop"))).toBe(false);
     expect(await belongsToPnpmWorkspace(join(root, "outer/shop"))).toBe(true);
+  });
+
+  it("follows a symlink to the workspace the project really is in", async () => {
+    const root = await workspace("packages:\n  - apps/*\n");
+    const elsewhere = await workspace("");
+    await mkdir(join(root, "apps"));
+    await symlink(join(root, "apps"), join(elsewhere, "linked"), "junction");
+    expect(await belongsToPnpmWorkspace(join(elsewhere, "linked/shop"))).toBe(true);
   });
 
   it("finds none where there is none", async () => {
