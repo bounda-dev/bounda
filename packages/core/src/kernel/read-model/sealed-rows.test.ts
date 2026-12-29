@@ -664,6 +664,7 @@ describe("sealedValues and openRow", () => {
         keys: {
           ...keys,
           forOpen: async (_, fingerprint) => (fingerprint === kept.fingerprint ? kept : inForce),
+          categoryOf: async () => "default",
         },
         onRead: (one) => {
           reads.push(one);

@@ -2,6 +2,7 @@ import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type {
   AcceptedDeclaration,
   AcceptedField,
+  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
@@ -9,6 +10,7 @@ import { isRecord } from "../shared/merge-fields.ts";
 import {
   acceptedFieldOf,
   acceptedOf,
+  clearAt,
   fieldAcceptedAt,
   rulesOver,
   waitingMovesOf,
@@ -176,7 +178,9 @@ export interface SealedBeforeInFunction {
     transaction: Accepting,
     owner: () => string | null,
     record: RecordAt,
-  ): (sealing: FieldToSeal) => Promise<SealedBefore | undefined>;
+    // When the first walk of what the code declares ran, in milliseconds; left out where none does.
+    started?: number,
+  ): (sealing: FieldToSeal) => Promise<SealedBefore>;
 }
 
 // Where a value was at `asked`, by the names it went by: where the first was, and from then on where
@@ -221,21 +225,163 @@ const wasIn = (
   };
 };
 
-// What each value to seal again was sealed under, `undefined` for one written in the clear, with
+// Whether the value, stored under other names, went to a field the code had already as it was
+// written: when the database accepted that field says nothing of when it took this value, which the
+// first walk of the code that has it take it tells.
+const joined = (
+  declaration: AcceptedDeclaration | null,
+  owner: string,
+  field: string,
+  stored: readonly string[],
+  { written }: RecordAt,
+): boolean => {
+  const accepted = acceptedFieldOf(declaration, `${owner}:${field}`);
+  return (
+    accepted !== undefined &&
+    !stored.includes(field) &&
+    accepted.acceptedAt <= written &&
+    placesOf(accepted).every(({ renamed }) => renamed === undefined)
+  );
+};
+
+// The field from when it was marked itself, without the places of the names the code dropped then,
+// which may have been another value's.
+const sinceMarked = (field: AcceptedField): AcceptedField => {
+  const places = placesOf(field);
+  const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+  const { renamed, ...first } = places[at] ?? {};
+  if (renamed === undefined) return field;
+  const [now, ...before] = [
+    { ...(first as AcceptedFieldPlace), acceptedAt: renamed },
+    ...places.slice(at + 1),
+  ].reverse();
+  return {
+    ...(now as AcceptedFieldPlace),
+    ...(before.length === 0 ? {} : { before: before.reverse() }),
+  };
+};
+
+// Whether the places the field took over were of another name the database accepted, which it tells
+// of as `ids` do not.
+const tookOverAnother = (
+  declaration: AcceptedDeclaration | null,
+  owner: string,
+  ids: readonly string[],
+  field: AcceptedField,
+): boolean => {
+  const [first] = placesOf(field);
+  return Object.entries(declaration?.fields ?? {}).some(
+    ([id, other]) =>
+      id.startsWith(`${owner}:`) &&
+      !ids.includes(id) &&
+      placesOf(sinceMarked(other)).some(({ acceptedAt }) => acceptedAt === first?.acceptedAt),
+  );
+};
+
+// The field without the first places it was in since the value was `written` in an older shape where
+// another's move waited, but for the one it is in: a walk leaves such an event whole meanwhile, and
+// nothing tells whether it did.
+const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
+  const { before = [], ...now } = field;
+  const since = before.findIndex(({ acceptedAt }) => acceptedAt > written);
+  const taken = before.findIndex(({ categories }, at) => at >= since && categories.length === 1);
+  if (since < 0 || taken === since) return field;
+  return { ...now, before: [...before.slice(0, since), ...(taken < 0 ? [] : before.slice(taken))] };
+};
+
+// Where each value a clear one is made of was at a time, by the names it went by: nowhere until the
+// first the code marked, and nothing where they do not tell. One whose earlier name the database
+// knows nothing of was where that name was, unless what the next took over was of another.
+const clearWasIn = (
+  declaration: AcceptedDeclaration | null,
+  owner: string,
+  field: string,
+  namedAs: FieldToSeal["namedAs"],
+  { written, position }: RecordAt,
+): Required<Pick<SealedBefore, "clearWas" | "clearWent">> => {
+  let known: readonly AcceptedField[] | undefined;
+  const fields = (): readonly AcceptedField[] =>
+    (namedAs?.() ?? [[field]]).flatMap((names) => {
+      const ids = (names ?? []).map((name) => `${owner}:${name}`);
+      const accepted = ids.map((id) => acceptedFieldOf(declaration, id));
+      const first = accepted.findIndex((one) => one !== undefined);
+      const through = first < 0 ? null : renamedThrough(accepted.slice(first), written);
+      if (through === null) return [];
+      return first > 0 && !tookOverAnother(declaration, owner, ids, through)
+        ? [through]
+        : [sinceMarked(through)];
+    });
+  const all = (): readonly AcceptedField[] => {
+    known ??= namedAs === undefined ? fields() : fields().map((one) => pastWaiting(one, written));
+    return known;
+  };
+  return {
+    clearWas: (asked) => all().flatMap((one) => clearAt(one, written, position, asked) ?? []),
+    clearWent: (asked) =>
+      all().flatMap((one) =>
+        (one.before ?? [])
+          .filter(({ acceptedAt }) => acceptedAt > asked)
+          .flatMap(({ acceptedAt }) => {
+            const category = clearAt(one, written, position, acceptedAt);
+            return category === undefined
+              ? []
+              : [{ category, rule: rulesOver(declaration)(category, acceptedAt) }];
+          }),
+      ),
+  };
+};
+
+// What each value to seal again was sealed under, nothing for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
-  (transaction, owner, record) =>
-  async ({ field, category, from, split }) => {
-    if (from.length === 0) return undefined;
+  (transaction, owner, record, started) =>
+  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs }) => {
+    const others = heldAs.filter((name) => name !== field);
     const of = owner();
     const declaration = await declarationOf(transaction);
+    const into = of === null ? undefined : `${of}:${field}`;
+    const taken =
+      into === undefined || acceptedFieldOf(declaration, into) === undefined
+        ? {}
+        : {
+            into: {
+              field: into,
+              ...(others.length === 0 ? {} : { formerly: others.map((name) => `${of}:${name}`) }),
+              record: record.id,
+            },
+          };
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
+    if (from.length === 0) {
+      const accepted = into === undefined ? undefined : acceptedFieldOf(declaration, into);
+      const moved =
+        of !== null &&
+        accepted?.before !== undefined &&
+        placesOf(accepted).some(({ fromLedger }) => fromLedger === true);
+      return {
+        ...taken,
+        ...(moved
+          ? {
+              ...clearWasIn(declaration, of, field, namedAs, record),
+              waits: (there: string) =>
+                accepted.unanswered === true || accepted.categories.includes(there),
+            }
+          : {}),
+        from,
+        acceptedAt: null,
+        ...(told ? { fromLedger: true } : {}),
+      };
+    }
+    const merged =
+      of !== null && stored !== undefined && joined(declaration, of, field, stored, record);
+    const mergedAt = started === undefined ? null : new Date(started).toISOString();
     return {
-      record: record.id,
+      ...taken,
+      // No move the database accepted tells what a merge ended.
+      ...(merged ? {} : { record: record.id }),
       ...(of === null || split !== undefined
         ? {}
         : {
@@ -251,7 +397,12 @@ export const sealedBeforeIn: SealedBeforeInFunction =
               }),
           }),
       from,
-      acceptedAt: of === null ? null : fieldAcceptedAt(declaration, `${of}:${field}`, category),
+      acceptedAt:
+        of === null
+          ? null
+          : merged
+            ? mergedAt
+            : fieldAcceptedAt(declaration, `${of}:${field}`, category),
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
@@ -340,6 +491,38 @@ export const rewriteWaitsFor: RewriteWaitsForFunction = async (
     if (waiting !== undefined) return { from, into: waiting };
   }
   return null;
+};
+
+export interface MovesElsewhereFunction {
+  (
+    transaction: Accepting,
+    owner: string | null,
+    payload: unknown,
+    sealing: readonly FieldToSeal[],
+  ): Promise<boolean>;
+}
+
+// Whether rewriting a payload would move a value to another category than the database has its
+// field in, as once newer code runs beside, whose own walk moves it.
+export const movesElsewhere: MovesElsewhereFunction = async (
+  transaction,
+  owner,
+  payload,
+  sealing,
+) => {
+  if (owner === null || !isRecord(payload)) return false;
+  const declaration = await declarationOf(transaction);
+  return sealing.some(({ field, category, stored = [] }) => {
+    const accepted = acceptedFieldOf(declaration, `${owner}:${field}`);
+    return (
+      accepted !== undefined &&
+      markedIn(accepted) !== category &&
+      stored.some((name) => {
+        const value = payload[name];
+        return isSealed(value) && categoryOf(value) !== category;
+      })
+    );
+  });
 };
 
 export interface HeldAtFunction {

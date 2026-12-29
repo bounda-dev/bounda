@@ -9,6 +9,7 @@ import { keepsUnread, markUnread } from "../aggregate/unread.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { stateKeys } from "../process/state-keys.ts";
+import type { HeldSource } from "../read-model/copied-from.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { sameValueText } from "../shared/value-search.ts";
 import {
@@ -20,7 +21,6 @@ import {
   refuseSealed,
   type SealedValue,
   seal,
-  unseal,
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
 import { fieldCategory, type PersonalMarks } from "./marks.ts";
@@ -28,6 +28,7 @@ import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
 import { opensRequested } from "./refusal.ts";
+import { type CopySource, openCopy } from "./sealed-copy.ts";
 import type { FieldPlaces } from "./sealed-place.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
 
@@ -105,6 +106,8 @@ export interface EnvelopedField {
    * left out when none did.
    */
   readonly key?: string;
+  // The other categories a copy opened comes from, where a process's state holds one.
+  readonly sources?: readonly CopySource[];
 }
 
 export interface EverSealedInFunction {
@@ -238,6 +241,8 @@ export interface OpenedField {
   readonly declared: string | null;
   readonly value: unknown;
   readonly key: { readonly fingerprint: string; readonly retained: boolean };
+  // Where it was copied from, as `EnvelopedField` tells, for a copy.
+  readonly from?: readonly HeldSource[];
 }
 
 export interface OpenedFieldsOfFunction {
@@ -257,13 +262,38 @@ export const openedFieldsOf: OpenedFieldsOfFunction = (event) => {
     const value = holder[field];
     if (value === undefined || value === null) return [];
     const declared = marks?.fields.includes(field) ? fieldCategory(marks, field) : null;
-    return (givers[field] ?? [own]).flatMap(({ person, category, key: fingerprint }) => {
-      if (fingerprint === undefined) return [];
-      const retained = kept.some((one) => one.person === person && one.fingerprint === fingerprint);
-      return [{ field, person, category, declared, value, key: { fingerprint, retained } }];
-    });
+    return (givers[field] ?? [own]).flatMap(
+      ({ person, category, key: fingerprint, sources = [] }) => {
+        if (fingerprint === undefined) return [];
+        const retained = kept.some(
+          (one) => one.person === person && one.fingerprint === fingerprint,
+        );
+        const from = sources.map((source) => ({
+          ...source,
+          person,
+          fingerprint: heldFingerprint(source.key),
+        }));
+        const key = { fingerprint, retained };
+        return [
+          { field, person, category, declared, value, key, ...(from.length === 0 ? {} : { from }) },
+        ];
+      },
+    );
   });
 };
+
+export interface CopiesOfKeptFunction {
+  (event: StoredEvent): readonly string[];
+}
+
+// The fields of `event` that hold a copy of what a forgetting kept in another category.
+export const copiesOfKept: CopiesOfKeptFunction = (event) => [
+  ...new Set(
+    openedFieldsOf(event)
+      .filter(({ from = [] }) => from.some(({ key }) => key?.retained === true))
+      .map(({ field }) => field),
+  ),
+];
 
 // Each event handed out with a field opened under a key a forgetting kept, by the event: the same
 // event with those fields `null`, as work that names no basis for them reads it.
@@ -411,7 +441,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     process: string,
     key: SealingKey,
     touched: Set<string>,
-    onKept: (held: KeyedPerson) => void,
+    onHeld: (held: KeyedPerson) => void,
   ): Promise<PendingEvent> => {
     const state = lifecycleStateOf(event.payload);
     if (state === null) return event;
@@ -427,7 +457,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       marks,
       event,
       places: eventPlaces(aggregates, event),
-      key: stateKeys({ state, marks, keys, eventStore, inForce: key, onKept }),
+      key: stateKeys({ state, marks, keys, eventStore, inForce: key, onHeld }),
     });
     if (sealed.person !== null) touched.add(sealed.person);
     return sealed;
@@ -439,11 +469,11 @@ export const withPersonalData: WithPersonalDataFunction = ({
     event: PendingEvent,
     key: SealingKey,
     touched: Set<string>,
-    onKept: (held: KeyedPerson) => void,
+    onHeld: (held: KeyedPerson) => void,
     moved: readonly MovedValue[],
   ): Promise<PendingEvent> => {
     const process = processOfStream(event.aggregateType);
-    if (process !== null) return sealedState(event, process, key, touched, onKept);
+    if (process !== null) return sealedState(event, process, key, touched, onHeld);
     if (!isRecord(event.payload)) return event;
     refuseSealed({
       payload: event.payload,
@@ -489,25 +519,23 @@ export const withPersonalData: WithPersonalDataFunction = ({
     for (const field in fields) {
       const value = fields[field];
       if (!isSealed(value)) continue;
-      const { person, key: sealedUnder, redacted: gone, before } = (value as SealedValue).$personal;
+      const { person, redacted: gone, before } = (value as SealedValue).$personal;
       if (gone === true) redacted.push(field);
-      const personal = await key(person, sealedUnder);
+      const copy = await openCopy({ sealed: value as SealedValue, at: places(field), keyOf: key });
       sealed[field] = {
         person,
         category: categoryOf(value as SealedValue),
         ...(before === undefined ? {} : { before }),
-        ...(personal === null ? {} : { key: heldFingerprint(personal) }),
+        ...(copy === null ? {} : { key: heldFingerprint(copy.key) }),
+        ...(copy === null || copy.sources.length === 0 ? {} : { sources: copy.sources }),
       };
-      unsealed[field] = await unseal({
-        key: personal,
-        sealed: value as SealedValue,
-        ...places(field),
-      });
-      if (personal !== null) {
-        const held = keyedOf(person, personal);
+      unsealed[field] = copy?.value ?? null;
+      if (copy === null) continue;
+      const under = [copy, ...copy.sources].map((one) => one.key);
+      for (const held of under.map((one) => keyedOf(person, one))) {
         read.set(keyedPersonId(held), held);
-        if (personal.retained) kept.push(field);
       }
+      if (under.some((one) => one.retained)) kept.push(field);
     }
     return unsealed;
   };
@@ -637,11 +665,13 @@ export const withPersonalData: WithPersonalDataFunction = ({
         seals.set(keyedPersonId(held), held);
         return personal;
       };
-      const onKept = (held: KeyedPerson): void => {
-        persons.set(keyedPersonId(held), held);
+      // One read in force stays so for the append to check, though a forgetting has kept it since.
+      const onHeld = (held: KeyedPerson): void => {
+        const id = keyedPersonId(held);
+        if (!persons.has(id)) persons.set(id, held);
       };
       const events = await Promise.all(
-        args.events.map((event) => sealed(event, key, touched, onKept, moved)),
+        args.events.map((event) => sealed(event, key, touched, onHeld, moved)),
       );
       // A basis of article 18(2) opens every restriction, so the store has none to check.
       const opens = opensRequested(basis);

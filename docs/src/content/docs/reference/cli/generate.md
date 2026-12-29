@@ -139,5 +139,8 @@ When a field ends as `unknown`, a warning names it:
 | Its type is not exported, so `.bounda/types.ts` cannot name it through `import(...)`; the warning says which events set it | Export the type, or add `state.ts` |
 
 A field that is `any` on purpose, set from `JSON.parse` or a `z.any()` payload, stays as it is.
-Without TypeScript installed, or when it cannot open the project, the whole state stays
-`UnknownState` and the warning says so.
+
+**The TypeScript that infers** is a 7.0 that comes with `@bounda-dev/cli`, whichever version your
+project has. When it cannot open the project, the whole state stays `UnknownState` and the warning
+says so. So does it when the project overrides the version of `typescript` for every package, as
+`overrides` does in npm and pnpm: let `@bounda-dev/cli` keep its own there.

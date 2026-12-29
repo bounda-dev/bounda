@@ -1,5 +1,120 @@
 # @bounda-dev/core
 
+## 0.9.0
+
+### Minor Changes
+
+- 08d3b21: **0.9.0 in short: a handler that failed in production becomes a test on your machine, and forgetting a person reaches further.** The rest of these notes is one change each.
+  
+  - **`bounda reproduce <id>`** takes a dead letter and writes a Vitest test that fails as the handler did. When the failure does not repeat, it says what it may depend on. The values you marked `personal` are replaced, and so are the copies it recognises. Everything else stays as it is stored: read the file before you commit it.
+  - **Forgetting reaches further.** It now reaches what a projection copied of a person into someone else's row or into a column of another category, what a process copied into its state from another category, and the table of a read model you renamed or deleted. A restored backup no longer brings back what had been destroyed under earlier rules, nor anyone through a command or pending work. For whom you forgot before this version, a copy still goes by the rules of the day you restore it, and may keep what had been destroyed.
+  - **Bun 1.5**, without Node installed, on SQLite and PostgreSQL. A Cloudflare project still needs Node to develop.
+  
+  Before you upgrade:
+  
+  1. If the app keeps personal data, this version migrates the forget ledger's tables. Take a backup, since 0.8.0 does not start on them again, and stop every instance of 0.8.0 before the first of this version starts. Durable Objects migrate on their own.
+  2. If a projection reads one person's row and writes another's, or writes a personal field of an event in a column of another category, run `bounda rebuild <read-model>` afterwards: rows written before do not say where they were copied from. A copy in another category, in a row or in a process's state, now goes when the category of the event's field is forgotten. If it must outlast that, as the email on an invoice kept by law may, mark the event's field in the category of the copy, at the latest in the deploy that upgrades: what is already stored moves with it.
+  3. If a field of a read model ends in `__from`, rename it first, since the app does not start with it, and rebuild that read model afterwards. On Cloudflare it takes more steps, which its note lists.
+  4. A port that sends personal data can hold only plain data and methods that answer a promise. One that holds anything else stops compiling, and a handler that writes to such a port, or clones its data, throws.
+  5. If `onPersonalDataAccess` has an exhaustive `switch`, add `captureReproduction`.
+  6. If you wrote a storage adapter or a forget ledger of your own, run its contracts from `@bounda-dev/core/adapter/testing`: both have new members.
+  7. If you restored a backup with 0.8.0, run `bounda personal-data changes`: a move from a category whose retention has passed may hold data the database had destroyed, and accepting it destroys it again.
+  
+  The note of each change says the rest.
+- 5da9ee3: **Forgetting a category now reaches what a projection copied of it into a column of another.** An invoice, kept by law for six years, holds the email the customer gave on consent. Withdrawing the consent, or forgetting the customer, destroyed the email in the event and left it readable in the invoice until somebody rebuilt the read model. Now the copy is sealed under the keys of both categories, so it reads as `null` once either is forgotten, in the live database and in any copy of it. What a forgetting keeps of the category it comes from is kept in the copy too, read only on a basis, and ends with its retention. A column kept in the clear is emptied, or its row deleted when the column is not optional.
+  
+  - **Rebuild the read models with a personal column in another category than the event's field it copies** (`bounda rebuild <read-model>`): rows written before this version do not say which category they were copied from.
+  - **To keep a value for as long as the column's category, mark the event's field in that category.** The address an invoice must keep is `invoices` in the event too.
+  - **After you move a field to another category, rebuild the read models that copy it into a third one.** Until then their rows go with the category the field left.
+  
+  [Copied from another category](https://docs.bounda.dev/personal-data/read-models/#copied-from-another-category) says what the runtime tells as a copy.
+- a125891: **Forgetting a person now reaches what a projection copied of them into someone else's row.** Bob's row in a directory holds the name of Ana, who referred him. `app.forget("ana")` destroyed Ana's key, but the copy was sealed under Bob's alone: queries went on answering it, and so did every backup. Now a copy is sealed under the keys of both, so it reads as `null` once either is forgotten, in the live database and in any copy of it. A column kept in the clear is emptied, or its row deleted when the column is not optional. What the law keeps of Ana is kept in the copy too, and ends with its retention.
+  
+  - **Rebuild the read models whose projections read one person's row and write another's** (`bounda rebuild <read-model>`): rows written before this version do not say whom they were copied from.
+  - **A value made of several persons'**, such as a list of names, goes whole with the first of them forgotten, until a rebuild makes it of those left.
+  - Each personal column gets one more beside it, `<column>__from`, added when the app starts. **An app with a read model's field whose name ends in `__from` does not start**: rename the field, then rebuild that read model. On Cloudflare an object whose table still has the old column does not start, so it cannot rebuild it. There:
+    1. Give the read model a new name too.
+    2. The old table goes by itself an hour after the first forgetting it misses. Until then it keeps the copies of whoever you forgot before this version, so delete it now if you forgot anyone: in the constructor of your object's class, before `super(ctx, env)`, run `ctx.storage.sql.exec("DROP TABLE IF EXISTS bounda_rm_<old_name>")`, and the same for `bounda_rm_<old_name>__rebuild`, which a rebuild left halfway keeps. The name goes in snake case, and your `tablePrefix`, if you set one, takes the place of `bounda_`.
+    3. Call `rebuildReadModel("<newName>")` on each object. Until then, or until its next alarm, queries of the new read model find nothing.
+  - **A projection of yours that writes over a personal column kept in the clear through `client.raw`** sets its `<column>__key` to `NULL` in the same statement. Without it the new value still counts as copied from whoever the old one was, and goes when they are forgotten.
+  
+  [Copied from another person](https://docs.bounda.dev/personal-data/read-models/#copied-from-another-person) says what the runtime tells as a copy and what it does not.
+- be74f0b: **Forgetting a category now reaches what a process copied of it into a field of another in its state.** A process that bills an order keeps, among what the law makes it keep of the invoice, the email the customer gave on consent. Withdrawing the consent destroyed the email in the event, and the process went on reading it in its state, as did the export and every backup. Now the copy is sealed under the keys of both categories, so it reads as `null` once either is forgotten, in the live database and in any copy of it. What a forgetting keeps of either category is kept in the copy too, read only on a basis.
+  
+  - **A process must expect `null` in such a field**, as its type already says, after a forgetting of the category the value came from.
+  - **To keep a value for as long as the state's category, mark the event's field in that category.**
+  - **The copies a process took before this version stay in its field's category alone**: its state does not say where they came from, and no rebuild fills it.
+  
+  [In a process's state](https://docs.bounda.dev/personal-data/marking/#in-a-processs-state) says what the runtime tells as a copy.
+- 3cc4337: **A restored backup no longer brings back what was destroyed before you made its category last longer.** Someone asks to be forgotten and the database destroys their address, or its 30 days pass. If a later deploy kept that category for longer, or declared that the law keeps it through a forgetting, and you restored a backup from before, the copy judged the past by the new rule: it kept the address and gave it in `exportPersonalData`. The same happened after you raised or removed the app's own `retention`. Now the copy ends as the database did, and what a forgetting kept by law stays kept.
+  
+  - The forget ledger's entry of a forgetting says what it did in a new field, `outcome`: the names of the categories it forgot, and of those it left something kept of. `bounda migrate` adds its column. **A ledger of your own has to take the field from the entry that turns an intention committed, and keep it**, as [the entries of the ledger](https://docs.bounda.dev/personal-data/ledger-entries/) says.
+  - The database and the ledger also keep the rules each category had before, and since when. An adapter that stores the accepted declaration whole needs no change: `AcceptedCategory` has a new optional `before`.
+  
+  What was forgotten before this version has no `outcome`: a copy judges it as before, and in doubt keeps the data.
+- 7adf0e3: **A port that sends personal data records what it sends through the methods it groups in an object too.** `mailer.send(...)` was recorded as a disclosure, and `mailer.letters.send(...)` was not: the call went out for a restricted person as well, and its recipient was not told when the person was forgotten. Every method of the port is now held to the same, however deep in it.
+  
+  - Such a method has to answer a promise, as those at the first level do: `.bounda/types.ts` names the one that does not, `letters.format`.
+  - A port that sends personal data holds methods and plain data alone. One with a promise, a class or a built-in object, as `client: Promise<Client>` or a `Map` of clients, no longer compiles, since no call to them is recorded: make them methods of the port.
+  - **A handler can no longer write to such a port, nor clone its data**: `mailer.channels.sort()` and `structuredClone(mailer.channels)` compile, and throw when they run. Copy what you need first: `[...mailer.channels].sort()` works, and an object inside it needs a copy of its own.
+  - A method that carries others, `Object.assign(send, { preview })`, keeps them, and a frozen port can be called.
+  
+  What was sent through such a method before this version is on no record.
+- 7538696: **A failure in production becomes a test that fails on your machine, with the personal data you marked replaced.** `app.captureReproduction(id)` takes a dead letter and captures the history its handler read, from every aggregate it touched. Give the result to `createTestApp({ registry, reproduction })`, retry the letter, and the handler fails as it did; once you fix the bug, the test passes.
+  
+  - Every value marked `personal`, and every person's id, is replaced by another of the same form, the same one in every field. One with no other form to take, such as a boolean, or that can no longer be read, is `null`. The error's message is left out.
+  - A copy of one in a field you did not mark is replaced too, when the store can tell it is a copy. It cannot tell one of a forgotten person's value, one written another way, nor an id in some spellings in the middle of a text.
+  - **Those copies, and everything else you did not mark, stay as they are stored.** Read the file before you commit it to a public repository.
+  - It says whether it failed the same. When it does not, it says what it may depend on: the answer of a port, which Bounda does not store, or the exact value of a personal field. It says so too when the letter's message can no longer be read, and nothing can confirm it.
+  - No provider is called, since every port is a double, and nothing is written to your store. What a handler does outside without a port, it does again.
+  - Each capture is recorded in the access log as `captureReproduction`. **If your `onPersonalDataAccess` tells operations apart in an exhaustive `switch`, it stops compiling** until you add that case.
+  
+  [Reproducing a failure in a test](https://docs.bounda.dev/guides/reproducing-a-failure/) has the details.
+- 8e419e5: **The table of a read model you renamed or deleted no longer keeps the data of someone forgotten.** The old table stays in the database when its read model goes, and no forgetting reached it: a column marked `.personal({ clear: true })` went on holding the name of whoever was forgotten later. Now the table is dropped an hour after the first forgetting or correction it misses. While an instance of the code that declares it still runs, it stays, and it goes within two hours of the last one stopping. Tables left by renames from before this version go the same way. `forgetTenant` drops them at once.
+  
+  - **SQL of yours that reads the table of a read model that is gone stops finding it.** Point it at the new name. Your app loses nothing: if the read model comes back, it fills again from the events.
+  - **An adapter of your own needs one more method, `dropReadModel`**, which `readModelRebuildContract` covers. One built with `createSqliteAdapter` has it already.
+  
+  [A read model renamed or deleted](https://docs.bounda.dev/personal-data/read-models/#a-read-model-renamed-or-deleted) says when it goes. [Limitations](https://docs.bounda.dev/reference/limitations/#a-read-model-in-a-database-no-longer-configured) lists the tables it leaves for you to drop.
+
+### Patch Changes
+
+- ffe0143: **Correcting a value that is a JSON document kept as text now reaches the copies another value holds.** A field holds a passport as `'{"number":"J7654321","issued":"Spain"}'`, and a scheduled command or a read model that projects none of the redacted events keeps that text inside a list or another document. `app.redact` left those copies as they were, with the old number in them. Now it cancels the command and writes `null` over the read model's field, as it does with any other text. A value that only shares a word with the document, such as the country, stays.
+  
+  `expectRedacted`, `expectForgotten`, `expectTenantForgotten` and `expectRestricted` missed those copies too, and also one that was the whole of a field, so **a test of yours may now fail where such a copy is left**. The error says where it is.
+- cbe12ae: The docs inside `@bounda-dev/core` have a page for whoever needs to cancel an order that is not paid in 30 minutes, with no cron job and no separate queue: a whole example, for React Router and PostgreSQL.
+- 22e5db7: The docs inside `@bounda-dev/core` have a page for whoever needs the full history of every change and to delete a customer's personal data: a whole example, for Next.js and for React Router.
+- aafa63c: **Bounda apps run on Bun 1.5, without Node installed.** Its tests now run there with every change, too. [What works and what does not](https://docs.bounda.dev/guides/deployment/#on-bun) is in the docs.
+- 1b4ea60: The docs inside `@bounda-dev/core` have a page for whoever builds a multi-tenant SaaS on Cloudflare Workers with one isolated database per tenant: a whole example, with sign-in, approvals, a reminder two days later, and what to do when a customer leaves.
+- f71e76e: The docs inside `@bounda-dev/core` have a page for whoever restores a Postgres backup and does not want back the customers deleted since: a whole example to restore yourself, and what to set up before you need it.
+- 965a1ea: Three things the docs inside `@bounda-dev/core` said and the code does not do are put right: a retried policy or process never finds what its failed run's commands decided, an idempotency key is refused for another actor too, and a policy's or a process's `forget` waits while the person is restricted.
+- 026f637: The docs inside `@bounda-dev/core` have a page for whoever needs an audit log of who changed what and why that cannot drift from the data: a whole example for React Router, with the reason asked for, what the app does by itself traced to the change that caused it, and a test that nothing is missing.
+- 1aac004: Every package says on npm what it is: a description that names event sourcing and CQRS, and keywords to find it by.
+- 4f886ae: **A restored backup no longer brings back what a retention had already destroyed.** Someone asks to be forgotten, the law keeps their address for 6 years, and the 6 years pass: the database destroys it. If a later deploy then marked `address` in a category kept for longer, such as the default one, and you restored a backup from before, the copy kept the address, gave it in `exportPersonalData` and asked you to accept its move. Now it destroys it as it starts, and asks nothing about it.
+  
+  The copy also destroys it when the person was restricted after the 6 years had passed: it no longer comes back until the restriction is lifted.
+  
+  Bounda 0.8.0 is the one version that does this. If you restored a backup with it, restore it again with this version, or run `bounda personal-data changes`: a move from a category whose retention has passed may be holding such data, and accepting it destroys it.
+- cd5bb1c: On Cloudflare, forgetting a tenant while its object reads events no longer reports an unhandled rejection. The `TenantForgottenError` was already handled; workerd reported it before the runtime awaited it.
+- 7661c35: **Forgetting a category now cancels a scheduled command whose field you moved there in a release that also changed the command's shape.** A reminder scheduled a month ahead holds an address in `contact`. The next deploy renames `addr` to `address` with an upcast and marks it in `notes`. `app.forget(id, { categories: ["notes"] })` left the reminder as it was: `exportPersonalData` still gave the address, and the reminder ran with it on its day. Now the address moves to `notes` with the rest, so that forgetting cancels the reminder, and forgetting `contact` no longer does. The dead letter of a command that failed follows the same rule. Any upcast was enough, also one that only added a field beside the one that moved.
+  
+  **A command scheduled before such a deploy, if you made it with an earlier version, stays in the category it was in**: its values are not gone through again. Forgetting the whole person cancels it, as before.
+- 04d4fe8: **`bounda reproduce <id>` writes a test that fails as a dead letter did.** Point it at the store that holds the letter: it captures the history the handler read, with every value marked `personal` replaced, and writes a Vitest test beside it, ready to run. What you did not mark stays in that history as it is stored, except the copies of those values it can tell, so read it before you commit it. It says whether the failure repeats, and when it depends on what a port answered, it leaves a place in the test to write it.
+  
+  A test app given a `reproduction` has a double of every port you leave out of `ports`, the one the failure was captured with. So the test repeats what the command saw, and reaches no provider.
+  
+  [Reproducing a failure in a test](https://docs.bounda.dev/guides/reproducing-a-failure/) has the details.
+- 3d1a20d: **A backup restored while the app runs no longer brings anyone back through a command or pending work.** Queries already refused to answer from the copy. Commands did not: until the app noticed the restore, up to five seconds later, and for as long as the forget ledger could not be read, a command answered with the data of someone forgotten since, or handed it to a port. Their policies, processes and scheduled commands ran too, so they could be sent an email.
+  
+  - **A command that finds the restore** forgets again whoever the forget ledger says, reads again and goes on. The caller notices nothing.
+  - **While the forget ledger cannot be read after a restore**, a command that concerns a person is refused with `RESTORE_UNRECONCILED`, which `createWorker` and `failure()` answer with a 503, and policies, processes and scheduled commands wait without spending an attempt. Everyone else's work runs once the ledger is back.
+  - **A copy restored just as the app reads the forget ledger** has the ledger read from the start. The read under way could move the copy past the entry of someone it had brought back, who then stayed readable for good.
+  - **An app no longer believes it was restored when it was not.** An event committed while the app checked could be taken for a restore: the background jobs started over, and pages answered with a 500 until they had. A form with an `IdempotencyKeyField`, or an app with a process, met it in a few of every hundred submissions.
+  
+  The check costs each command that concerns a person a few reads. A command that touches no personal data does none.
+  
+  [After a restore](https://docs.bounda.dev/guides/after-a-restore/#commands-and-pending-work) says what each part of the app does.
+
 ## 0.8.0
 
 ### Minor Changes

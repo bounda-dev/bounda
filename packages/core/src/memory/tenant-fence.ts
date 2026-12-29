@@ -47,6 +47,7 @@ export const FENCED_WRITES = {
     "keep",
     "touch",
     "noteEnded",
+    "noteOrigins",
     "holdDue",
     "rewrap",
     "hold",

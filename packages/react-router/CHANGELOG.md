@@ -1,5 +1,48 @@
 # @bounda-dev/react-router
 
+## 0.9.0
+
+### Patch Changes
+
+- 1aac004: Every package says on npm what it is: a description that names event sourcing and CQRS, and keywords to find it by.
+- 3d1a20d: **A backup restored while the app runs no longer brings anyone back through a command or pending work.** Queries already refused to answer from the copy. Commands did not: until the app noticed the restore, up to five seconds later, and for as long as the forget ledger could not be read, a command answered with the data of someone forgotten since, or handed it to a port. Their policies, processes and scheduled commands ran too, so they could be sent an email.
+  
+  - **A command that finds the restore** forgets again whoever the forget ledger says, reads again and goes on. The caller notices nothing.
+  - **While the forget ledger cannot be read after a restore**, a command that concerns a person is refused with `RESTORE_UNRECONCILED`, which `createWorker` and `failure()` answer with a 503, and policies, processes and scheduled commands wait without spending an attempt. Everyone else's work runs once the ledger is back.
+  - **A copy restored just as the app reads the forget ledger** has the ledger read from the start. The read under way could move the copy past the entry of someone it had brought back, who then stayed readable for good.
+  - **An app no longer believes it was restored when it was not.** An event committed while the app checked could be taken for a restore: the background jobs started over, and pages answered with a 500 until they had. A form with an `IdempotencyKeyField`, or an app with a process, met it in a few of every hundred submissions.
+  
+  The check costs each command that concerns a person a few reads. A command that touches no personal data does none.
+  
+  [After a restore](https://docs.bounda.dev/guides/after-a-restore/#commands-and-pending-work) says what each part of the app does.
+- Updated dependencies [08d3b21]
+- Updated dependencies [e0988da]
+- Updated dependencies [ffe0143]
+- Updated dependencies [5da9ee3]
+- Updated dependencies [a125891]
+- Updated dependencies [be74f0b]
+- Updated dependencies [3cc4337]
+- Updated dependencies [cbe12ae]
+- Updated dependencies [22e5db7]
+- Updated dependencies [aafa63c]
+- Updated dependencies [1b4ea60]
+- Updated dependencies [f71e76e]
+- Updated dependencies [965a1ea]
+- Updated dependencies [026f637]
+- Updated dependencies [1aac004]
+- Updated dependencies [7adf0e3]
+- Updated dependencies [4f886ae]
+- Updated dependencies [cd5bb1c]
+- Updated dependencies [7661c35]
+- Updated dependencies [7538696]
+- Updated dependencies [04d4fe8]
+- Updated dependencies [68b2f96]
+- Updated dependencies [3d1a20d]
+- Updated dependencies [8e419e5]
+  - @bounda-dev/core@0.9.0
+  - @bounda-dev/cli@0.9.0
+  - @bounda-dev/cloudflare@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes

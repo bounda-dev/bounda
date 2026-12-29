@@ -241,11 +241,12 @@ of the app has.** See [whose id it is](/personal-data/marking/#whose-id-it-is).
 ### A copy in someone else's row
 
 What a projection writes into one person's row of another's
-[goes with either](/personal-data/read-models/#copied-from-another-person). The runtime tells it by the
-text, so it does not follow:
+[goes with either](/personal-data/read-models/#copied-from-another-person), and what it writes in a column
+of [another category](/personal-data/read-models/#copied-from-another-category) with either category. The
+runtime tells both by the text, so it does not follow:
 
 - **A value transformed**: the initials of a name, a hash, a date written another way. It is the row's
-  person's alone.
+  person's alone, in the column's category.
 - **A boolean.** A yes says nothing of whose it is.
 - **What your own SQL copies or changes**: an `UPDATE … SELECT` through `client.raw`, or a column in
   the clear that a statement answers under another name, without the field marked `.person()`, or
@@ -255,11 +256,18 @@ text, so it does not follow:
 - **What an earlier event gave.** A projection that keeps a value in a variable of its own, or reads it
   from somewhere other than its `table`, wrote it from nowhere the runtime saw.
 
+The state of a [process](/personal-data/marking/#in-a-processs-state) follows what a step copies from
+another category of the person it names, with the same limits, and never what it copies of someone else:
+that is the state's person's alone. A field a step leaves holding the same text goes on being of the
+category it came from, also when its event gives that text in a third one, since nothing tells whether
+the step took it from there. And what an upcast of the state copies from one field to another is of the
+second one's category alone.
+
 It also takes for a copy what only reads the same: a projection that reads Ana's row, whose city is
 `Lima`, and writes in Bob's a text of its own that says `Lima` binds that text to Ana too, unless Bob's
 row or his field of the event says it as well.
 
-And only a forgetting follows it. A [restriction](/personal-data/restricting/) of the other person leaves
+And only a forgetting follows a copy in someone else's row. A [restriction](/personal-data/restricting/) of the other person leaves
 the copy to be read in the row it is in, and their [export](/personal-data/exporting/) does not hold
 it: the export of the row's person does. **Store the other person's id and read their row in the
 query** where that matters.
@@ -428,8 +436,8 @@ a field of either gives it again.
 
 And it covers less than it might in two others. One is a copy in another category: a projection or a
 process that reads a kept value and writes it in a field of another category, at an event that gives the
-same text in any field, writes what the event gives. Nothing tells which of the two it wrote, and
-leaving it out could lose what the person has just given.
+same text in a field marked personal, writes what the event gives. Nothing tells which of the two it
+wrote, and leaving it out could lose what the person has just given.
 
 The other is a command. One that a policy, a process or the app dispatches on a
 [basis](/personal-data/restricting/#processing-restricted-data-anyway) may record again a value a

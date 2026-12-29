@@ -139,7 +139,8 @@ stored in categories of their own, the half past its days ends and the other mov
 
 A copy ends what a move had ended in the database, wherever the field is by then: the [forget
 ledger](/personal-data/ledger-entries/#what-a-move-had-ended) names the move once the key the value
-left is forgotten. It keeps what the database [moved on](/personal-data/ledger-entries/#what-a-move-had-kept),
+left is forgotten. It also ends what a forgetting ended after the move, though the copy holds it
+where it [was before](/personal-data/ledger-entries/#where-its-values-were-before), or in the clear. It keeps what the database [moved on](/personal-data/ledger-entries/#what-a-move-had-kept),
 though the person was active only after the backup. One from before a walk took the field's values from `census` to `contact`, restored
 once the field is back in `census`, ends what the database ended in `contact`. A copy restored
 without the forget ledger cannot tell when the database accepted the move, and judges it as of its
@@ -224,7 +225,9 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   name.
 - **A read model's column does not move with the field.** It is sealed in the category the read
   model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
-  from the event.
+  from the event. One in another category than the field [goes with the one the field
+  left](/personal-data/read-models/#copied-from-another-category) until then, so rebuild it once the
+  field has moved.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
 instances, so it cannot tell whether the new code keeps a key given in it. The store records every

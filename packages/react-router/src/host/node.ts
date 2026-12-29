@@ -10,9 +10,8 @@ import { boot, type ImportModuleFunction } from "@bounda-dev/core/node";
 import { type Bounda, createBounda } from "../create-bounda.ts";
 import type { CreateHostArgs, CreateHostFunction } from "./args.ts";
 
+export { personalDataExportResponse, tenantExportResponse } from "@bounda-dev/core/host";
 export { failure } from "../failure.ts";
-export { personalDataExportResponse } from "../personal-data-export.ts";
-export { tenantExportResponse } from "../tenant-export.ts";
 export type { CreateHostArgs, CreateHostFunction } from "./args.ts";
 
 // What Node says when `bounda.config.ts` imports `@bounda-dev/cloudflare`.

@@ -105,7 +105,7 @@ const lines = (...entries: readonly unknown[]): string =>
 const parsed = (text: string) => parseLedgerEntries(text).map(({ entry }) => entry);
 
 const NOT_AN_ENTRY =
-  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings';
+  'line 2 is not a forget ledger\'s entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "origins" only as a list, each with a "category", a "field" and "from" as a list of strings and nulls, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings';
 
 const NOT_ONE_KIND =
   'line 2 records at most one of a "restriction", a "redaction" and a "disclosure", each as a forget ledger keeps it';
@@ -160,6 +160,9 @@ describe("parseLedgerEntries", () => {
         eventId: "e-10",
         fingerprints: ["k-1"],
         endedMoves: [{ acceptedAt: AT, category: "contact", records: ["e-0"] }],
+        origins: [
+          { category: "contact", field: "event:customer.Ordered:address", from: ["k-0", null] },
+        ],
       },
       { ...base, eventId: "e-11", committed: false, waitsForLift: true },
       { ...base, eventId: "e-12", outcome: { forgotten: ["contact"], retained: ["orders"] } },
@@ -282,6 +285,11 @@ describe("parseLedgerEntries", () => {
       { ...base, endedMoves: [{ acceptedAt: "yesterday", category: "contact", records: ["e-0"] }] },
       { ...base, endedMoves: [{ acceptedAt: AT, category: "", records: ["e-0"] }] },
       { ...base, endedMoves: [{ acceptedAt: AT, category: "contact", records: [7] }] },
+      { ...base, origins: "contact" },
+      { ...base, origins: [{ category: "contact", from: ["k-0"] }] },
+      { ...base, origins: [{ category: "", field: "event:a.B:c", from: ["k-0"] }] },
+      { ...base, origins: [{ category: "contact", field: "event:a.B:c", from: [] }] },
+      { ...base, origins: [{ category: "contact", field: "event:a.B:c", from: [7] }] },
     ]) {
       expect(() => parseLedgerEntries(lines(base, entry))).toThrow(NOT_AN_ENTRY);
     }

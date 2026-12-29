@@ -1,11 +1,6 @@
-import {
-  type BoundaClient,
-  type DispatchOptions,
-  idempotencyKeyFor,
-  type Registry,
-} from "@bounda-dev/core";
+import type { BoundaClient, Registry } from "@bounda-dev/core";
+import { IDEMPOTENCY_KEY_HEADER, keyedClient } from "@bounda-dev/core/host";
 
-export const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
 export const IDEMPOTENCY_KEY_FIELD = "idempotencyKey";
 
 const FORM = /^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i;
@@ -40,32 +35,12 @@ export interface WithIdempotencyKeyFunction {
   <R extends Registry>(client: BoundaClient<R>, request: Request): Promise<BoundaClient<R>>;
 }
 
-// The client whose commands carry a key derived from the request's key (`idempotencyKeyOf`) and
-// the command's name as their `idempotencyKey`, unless the caller passes one of its own, so an
-// action that dispatches two commands records each under its own key; the client as it is for a
-// request without a key. An empty key is passed on as it is, for the dispatch to refuse.
+// The client keyed (`keyedClient`) by the request's key (`idempotencyKeyOf`); the client as it is for
+// a request without one.
 export const withIdempotencyKey: WithIdempotencyKeyFunction = async <R extends Registry>(
   client: BoundaClient<R>,
   request: Request,
 ): Promise<BoundaClient<R>> => {
   const key = await idempotencyKeyOf(request);
-  return key === null ? client : keyed(client, key);
-};
-
-// Bound again with `as`, the client keeps the key.
-const keyed = <R extends Registry>(client: BoundaClient<R>, key: string): BoundaClient<R> => {
-  // A proxy rather than a copy: on Cloudflare the commands are a proxy with no keys to copy.
-  const commands = new Proxy(client.commands as object, {
-    get: (target, name, receiver) => {
-      const member: unknown = Reflect.get(target, name, receiver);
-      if (typeof member !== "function") return member;
-      const idempotencyKey = key === "" ? key : idempotencyKeyFor(key, String(name));
-      return (payload?: unknown, options?: DispatchOptions) =>
-        Reflect.apply(member, target, [
-          payload,
-          { ...options, idempotencyKey: options?.idempotencyKey ?? idempotencyKey },
-        ]);
-    },
-  }) as BoundaClient<R>["commands"];
-  return { ...client, commands, as: (actor) => keyed(client.as(actor), key) };
+  return key === null ? client : keyedClient(client, key);
 };

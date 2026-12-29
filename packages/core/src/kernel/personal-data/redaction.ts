@@ -58,14 +58,7 @@ import {
   openCommandPayload,
   sealedKeys,
 } from "./commands.ts";
-import {
-  categoryOf,
-  createDisposableKey,
-  isSealed,
-  type PersonalKey,
-  seal,
-  unseal,
-} from "./crypto.ts";
+import { categoryOf, createDisposableKey, isSealed, type PersonalKey, seal } from "./crypto.ts";
 import type { EndedTold } from "./ended-told.ts";
 import {
   type ErrorText,
@@ -104,6 +97,7 @@ import {
   type ResealKeys,
   type UpcastPlan,
 } from "./resealing.ts";
+import { type CopySource, openCopy, sealCopy } from "./sealed-copy.ts";
 import { type FieldPlaces, unlessElsewhere } from "./sealed-place.ts";
 import { eventMarksOf } from "./stored-marks.ts";
 import type { PersonalKeys } from "./wrapped-keys.ts";
@@ -199,6 +193,8 @@ export interface RedactedValue {
   readonly value: unknown;
   // The key the event held it sealed under, `null` for a value it held in the clear.
   readonly key: PersonalKey | null;
+  // The other categories it was copied from, where there is any.
+  readonly sources?: readonly CopySource[];
 }
 
 export interface RedactWithinArgs {
@@ -1099,20 +1095,22 @@ export const redactionSeals: RedactionSealsFunction = async ({
   return false;
 };
 
-// What a field held. A redaction that is not strict makes one sealed elsewhere unreadable too,
+// What a field held, `null` for a copy one of whose sources is gone. A redaction that is not strict makes one sealed elsewhere unreadable too,
 // `null` here, since nothing tells what it held: the record put back would hold the old value again.
 const redactedValue = async (
   found: SealableField<PersonalKey>,
   places: FieldPlaces,
   strict: boolean,
+  keyOf: PersonalKeys["opened"],
 ): Promise<RedactedValue | null> => {
   if (found.sealed === null) return { category: found.category, value: found.clear, key: null };
   const { field, key, sealed } = found;
-  const opening = unseal({ key, sealed, ...places(field) }).then((value) => ({
-    category: categoryOf(sealed),
-    value,
-    key,
-  }));
+  const opening = openCopy({
+    sealed,
+    at: places(field),
+    keyOf: async (person, fingerprint) =>
+      fingerprint === sealed.$personal.key ? key : keyOf(person, fingerprint),
+  }).then((opened) => opened && { category: categoryOf(sealed), ...opened });
   return strict ? opening : unlessElsewhere(opening);
 };
 
@@ -1132,7 +1130,7 @@ const redactFields = async (
     keys.opened(personId, fingerprint),
   );
   for (const found of sealable) {
-    const redacted = await redactedValue(found, places, args.strict);
+    const redacted = await redactedValue(found, places, args.strict, keys.opened);
     resealed[found.field] = await seal({
       key: disposable,
       place: places(found.field).place,
@@ -1426,11 +1424,11 @@ const scrubbed = async (
 ): Promise<readonly SealedValue[]> => {
   const sealed: SealedValue[] = [];
   const places = scrubPlaces({ dedupeKey, personId });
-  for (const { category, value, key: held } of values) {
+  for (const { category, value, key: held, sources } of values) {
     const key = held ?? (await keys.held(personId, category));
     if (key === null) continue;
     const { place } = places("values", sealed.length);
-    sealed.push(await seal({ key, place, person: personId, category, value }));
+    sealed.push(await sealCopy({ key, place, person: personId, category, sources, value }));
   }
   return sealed;
 };
@@ -1581,7 +1579,7 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     return { held: parts.held };
   }
   await transaction.eventStore.reseal(resealed.map(({ done }) => done.written));
-  await resealKeys.noteEnded();
+  await resealKeys.noteMoves();
   const events = resealed.map(({ target, done }) => redactedEventOf(args, target, done));
   // A snapshot folded from the old value would hand it to the next command. A process keeps none.
   const streams = new Map(

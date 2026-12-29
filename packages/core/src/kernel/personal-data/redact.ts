@@ -24,7 +24,7 @@ import { isRecord } from "../shared/merge-fields.ts";
 import type { ChangeReport } from "./access.ts";
 import { sealedKeys } from "./commands.ts";
 import type { PersonalKey } from "./crypto.ts";
-import { categoryOf, createDisposableKey, isSealed, unseal } from "./crypto.ts";
+import { categoryOf, createDisposableKey, isSealed } from "./crypto.ts";
 import { failureText, openTextWith } from "./errors.ts";
 import type { ForgetIntentions } from "./intention.ts";
 import { olderShapeOf } from "./older-shapes.ts";
@@ -48,6 +48,7 @@ import {
 } from "./redaction.ts";
 import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
+import { openCopy } from "./sealed-copy.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -405,17 +406,15 @@ const openValues = async (
   const places = scrubPlaces({ dedupeKey, personId });
   const opened: RedactedValue[] = [];
   for (const [index, sealed] of values.entries()) {
-    const key = await keys.opened(personId, sealed.$personal.key);
-    if (key === null) continue;
     const read = await unlessElsewhere(
-      unseal({ key, sealed, ...places("values", index) }).then((value) => ({ value })),
+      openCopy({ sealed, at: places("values", index), keyOf: keys.opened }),
       (error) =>
         logger.warn(
           "an old value a redaction kept does not open; the redaction settles without looking for it",
           { redaction: dedupeKey, error },
         ),
     );
-    if (read !== null) opened.push({ category: categoryOf(sealed), value: read.value, key });
+    if (read !== null) opened.push({ category: categoryOf(sealed), ...read });
   }
   return opened;
 };
@@ -487,16 +486,16 @@ const writtenSince = async (
       for (const field of Object.keys(holder)) {
         const stored = holder[field];
         if (!isSealed(stored)) continue;
-        const key = await keyOf(stored.$personal.person, stored.$personal.key);
-        opened[field] = await unlessElsewhere(
-          unseal({ key, sealed: stored, ...places(field) }),
+        const read = await unlessElsewhere(
+          openCopy({ sealed: stored, at: places(field), keyOf }),
           (error) =>
             redactions.logger.warn(
               "an event holds a sealed value that does not open there; the redaction leaves it as stored",
               { eventId: event.id, field, error },
             ),
         );
-        if (key !== null && equal(opened[field])) holding.push(field);
+        opened[field] = read?.value ?? null;
+        if (read !== null && equal(read.value)) holding.push(field);
       }
       const current = currentHolding(aggregates, event, opened, equal);
       const named =

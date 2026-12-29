@@ -41,7 +41,9 @@ const START = new Date("2026-06-01T00:00:00.000Z");
 const signedUp = { type: "CustomerRegistered", retired: false, identity: "CustomerSignedUp" };
 
 const shipOrder = {
+  aggregate: { identity: "order" },
   command: {
+    identity: "ship",
     personal: { person: "customerId", fields: ["address"], categories: {} },
     schemaVersion: 1,
     upcasts: [],

@@ -50,6 +50,9 @@ export default defineConfig({
   start fails with a `ConfigurationError`. It does not notice the same database under another host
   name or path: check that yourself.
 - **Tenants can share one ledger.** Its table keeps each tenant's entries apart.
+- **Two databases of one tenant cannot.** A copy of the database started beside production, to rehearse
+  a restore, needs [a ledger of its own](/guides/backups/#trying-a-backup-beside-production), or
+  production forgets whom the copy forgets.
 - **A plain file of your own** gains nothing: a SQLite file already is one, written atomically.
 
 A project from `create-bounda` comes with a ledger: `./ledger/forget-ledger.db` with SQLite, left

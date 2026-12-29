@@ -95,7 +95,7 @@ const forgettingOf = (event: StoredEvent & { readonly person: string }): PersonA
 
 // Whether no event past the checkpoint changes what the record says: a forgetting changes a
 // person's, and leaves every key it does not destroy as it was.
-const rowIsCurrent = async (
+export const rowIsCurrent = async (
   eventStore: EventStore,
   person: string,
   through: number,

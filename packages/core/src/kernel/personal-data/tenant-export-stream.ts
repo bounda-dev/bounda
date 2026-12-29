@@ -45,6 +45,7 @@ import { openCommandPayload, sealedKeys } from "./commands.ts";
 import { failureText, letterText, openedText, openTextWith } from "./errors.ts";
 import { type Envelopes, envelopesIn, openedUnder, redactedIn } from "./event-store.ts";
 import type { ExportedCategories, ExportedRestricted, ExportedStore } from "./export.ts";
+import { withCopiesOfKept } from "./export-restricted.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { personalDataInformation } from "./information.ts";
 import { FORGET_LEDGER_SUBSCRIBER } from "./ledger-outbox.ts";
@@ -344,11 +345,15 @@ export const streamTenantExport: StreamTenantExportFunction = async ({
     of: ExportedCategories,
     restrictionsOf: (person: string) => Promise<PersonRestrictions>,
   ): Promise<ExportedRestricted> =>
-    restrictedOf(
+    withCopiesOfKept({
+      event,
       of,
-      await restrictionsOfAll(restrictionsOf, [event.person]),
-      openedUnder(event).some(({ retained }) => retained === true),
-    );
+      restricted: restrictedOf(
+        of,
+        await restrictionsOfAll(restrictionsOf, [event.person]),
+        openedUnder(event).some(({ retained }) => retained === true),
+      ),
+    });
   // A stored command in the shape its command takes now, under its current name; one newer code
   // stored fails the export whole.
   const commandOf = async (

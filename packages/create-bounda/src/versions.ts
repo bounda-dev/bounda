@@ -51,7 +51,7 @@ export const versionsFrom: VersionsFromFunction = ({ manifest, catalog }) => {
   };
   return {
     bounda: `^${manifest.version}`,
-    // `bounda generate` infers state through TypeScript's unstable API, which a minor may move.
+    // In the range of the one `@bounda-dev/cli` depends on, so a project installs a single copy.
     typescript: versionOf("typescript").replace("^", "~"),
     vitest: versionOf("vitest"),
     typesNode: versionOf("@types/node"),

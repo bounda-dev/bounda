@@ -27,6 +27,8 @@ type CardTypes = {
   readonly address: "sealed";
   readonly plain: "string";
   readonly gathered: "sealed";
+  readonly filed: "lookup";
+  readonly filedPlain: "string";
 };
 
 interface CardRow {
@@ -36,6 +38,8 @@ interface CardRow {
   readonly address?: string | null;
   readonly plain?: string | null;
   readonly gathered?: readonly (string | null)[] | null;
+  readonly filed?: string | null;
+  readonly filedPlain?: string | null;
 }
 
 type Cards = Table<CardRow, CardTypes>;
@@ -47,7 +51,15 @@ type How =
   // A text that quotes their note.
   | "quoted"
   // The note of every one of them, in one value.
-  | "gathered";
+  | "gathered"
+  // Their note, in columns of the category of their address.
+  | "filed"
+  // What was filed, where it was.
+  | "refiled"
+  // Their address, in the column of the note.
+  | "lent"
+  // The address a note is, in its own column.
+  | "returned";
 
 interface Wrote {
   readonly event: {
@@ -72,6 +84,12 @@ interface Copied {
 const wrote = ({ event, table }: Wrote): Promise<void> =>
   table.upsert({ customerId: event.aggregateId, ...event.payload });
 
+const filed = async ({ event, table }: Wrote): Promise<void> => {
+  const { cardId, note } = event.payload;
+  const quoted = note === null ? null : `Filed for ${note}`;
+  await table.upsert({ cardId, customerId: event.aggregateId, filed: note, filedPlain: quoted });
+};
+
 const copied = async ({ event, table }: Copied): Promise<void> => {
   const { cardId, from, how } = event.payload;
   const read: (CardRow | null)[] = [];
@@ -83,6 +101,12 @@ const copied = async ({ event, table }: Copied): Promise<void> => {
     ...(how === "same" ? { note, address: read[0]?.address ?? null, plain: note } : {}),
     ...(how === "quoted" ? { note: `From them: ${note}` } : {}),
     ...(how === "gathered" ? { gathered: read.map((row) => row?.note ?? null) } : {}),
+    ...(how === "filed" ? { filed: note, filedPlain: note } : {}),
+    ...(how === "refiled"
+      ? { filed: read[0]?.filed ?? null, filedPlain: read[0]?.filedPlain ?? null }
+      : {}),
+    ...(how === "lent" ? { note: read[0]?.address ?? null } : {}),
+    ...(how === "returned" ? { address: note } : {}),
   });
 };
 
@@ -137,6 +161,15 @@ const registry = (): Registry => {
               }),
             evolve: () => ({}),
           },
+          filed: {
+            payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                cardId: notPersonal(z.string()),
+                note: personal(z.string(), contact),
+                address: personal(z.string(), invoices),
+              }),
+            evolve: () => ({}),
+          },
           copied: {
             payload: ({ z, notPersonal }: EventPayloadArgs) =>
               z.object({
@@ -149,6 +182,7 @@ const registry = (): Registry => {
         },
         commands: {
           write: command("wrote", ["cardId", "note", "address"]),
+          file: command("filed", ["cardId", "note", "address"]),
           copy: command("copied", ["cardId", "from", "how"]),
         },
         policies: {},
@@ -168,24 +202,34 @@ const registry = (): Registry => {
               .optional()
               .personal({ ...contact, clear: true }),
             gathered: f.json().optional().personal(contact),
+            filed: f.string().optional().index().personal(invoices),
+            filedPlain: f
+              .string()
+              .optional()
+              .personal({ ...invoices, clear: true }),
           }),
         },
         projections: {
-          customer: { wrote: { project: wrote }, copied: { project: copied } },
+          customer: {
+            wrote: { project: wrote },
+            filed: { project: filed },
+            copied: { project: copied },
+          },
           bounda: { personalDataForgotten: { project: async () => undefined } },
         },
         queries: {
           find: {
-            payload: ({ z }: PayloadArgs) => z.object({ note: z.string().optional() }),
+            payload: ({ z }: PayloadArgs) =>
+              z.object({ note: z.string().optional(), filed: z.string().optional() }),
             handler: ({
               query: { payload },
               table,
             }: {
-              query: { payload: { note?: string } };
+              query: { payload: { note?: string; filed?: string } };
               table: Cards;
             }) =>
               table.findMany({
-                ...(payload.note === undefined ? {} : { where: { note: payload.note } }),
+                ...(Object.keys(payload).length === 0 ? {} : { where: payload }),
                 orderBy: { field: "cardId", direction: "asc" },
               }),
           },
@@ -213,7 +257,7 @@ const worldOf = async (adapter: Adapter) => {
   };
   // What each card holds but for whose it is, by its id.
   const find = async (
-    where: { readonly note?: string } = {},
+    where: { readonly note?: string; readonly filed?: string } = {},
     includeRestricted?: "erasure-exemption",
   ): Promise<Readonly<Record<string, Shown>>> => {
     const rows = await queries.find?.(where, includeRestricted && { includeRestricted });
@@ -249,12 +293,20 @@ const worldOf = async (adapter: Adapter) => {
       await commands.write?.({ customerId, cardId, note, address: `${note}'s address` });
       await settle();
     },
+    file: async (customerId: string, cardId: string, note: string) => {
+      await commands.file?.({ customerId, cardId, note, address: `${note}'s address` });
+      await settle();
+    },
     copy: async (customerId: string, cardId: string, from: readonly string[], how: How) => {
       await commands.copy?.({ customerId, cardId, from: from.join(","), how });
       await settle();
     },
-    forget: async (person: string) => {
-      await app.forget(person);
+    // Projected only once something else settles.
+    copyLater: async (customerId: string, cardId: string, from: readonly string[], how: How) => {
+      await commands.copy?.({ customerId, cardId, from: from.join(","), how });
+    },
+    forget: async (person: string, categories?: readonly string[]) => {
+      await app.forget(person, categories === undefined ? {} : { categories: categories as never });
       await settle();
     },
     pass: async (days: number) => {
@@ -398,6 +450,67 @@ export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) =
       expect(await world.card("copy")).toEqual({});
       expect(await world.card("other")).toMatchObject({ plain: "Cy Moreau" });
       await expectForgotten(world.app, "ana", { categories: ["contact"] as never });
+    });
+
+    it("loses what the event gave in another category with that one, though the column's is kept", async () => {
+      const world = await open();
+      await world.file("ana", "f", "Ana Ruiz");
+      expect(await world.card("f")).toEqual({
+        filed: "Ana Ruiz",
+        filedPlain: "Filed for Ana Ruiz",
+      });
+      await world.forget("ana");
+      expect((await world.find({}, "erasure-exemption")).f).toEqual({});
+      expect(await world.find({ filed: "Ana Ruiz" }, "erasure-exemption")).toEqual({});
+      expect((await world.card("f", "erasure-exemption"))?.filed).toBeUndefined();
+      await expectForgotten(world.app, "ana", { categories: ["contact"] as never });
+    });
+
+    it("loses what was read in another category once that one alone is forgotten, and no copy of what was given since", async () => {
+      const world = await open();
+      await world.copy("ana", "copy", ["a"], "filed");
+      await world.copy("bo", "beside", ["b"], "filed");
+      await world.forget("ana", ["contact"]);
+      expect(await world.card("copy")).toEqual({});
+      expect(await world.card("beside")).toEqual({ filed: "Bo Larsen", filedPlain: "Bo Larsen" });
+      expect(await world.card("a")).toEqual({ address: "Ana Ruiz's address" });
+      await world.write("ana", "a2", "Ana Ruiz");
+      await world.copy("ana", "copy", ["a2"], "filed");
+      expect(await world.card("copy")).toEqual({ filed: "Ana Ruiz", filedPlain: "Ana Ruiz" });
+    });
+
+    it("follows a copy to another category through someone else's row", async () => {
+      const world = await open();
+      await world.copy("ana", "copy", ["a"], "filed");
+      await world.copy("bo", "again", ["a"], "filed");
+      await world.forget("ana", ["contact"]);
+      expect(await world.card("again")).toEqual({});
+      expect(await world.card("b")).toMatchObject({ note: "Bo Larsen" });
+    });
+
+    it("loses a copy of another category that a projection writes again once its key is gone", async () => {
+      const world = await open();
+      await world.copy("ana", "copy", ["a"], "filed");
+      await world.copyLater("ana", "copy", ["copy"], "refiled");
+      await world.copyLater("ana", "again", ["copy"], "refiled");
+      await world.forget("ana", ["contact"]);
+      expect(await world.card("copy")).toEqual({});
+      expect(await world.card("again")).toEqual({});
+      await expectForgotten(world.app, "ana", { categories: ["contact"] as never });
+    });
+
+    it("keeps restricted, and ends with its retention, a kept value copied to another category and back", async () => {
+      const world = await open();
+      const address = "Ana Ruiz's address";
+      await world.copy("ana", "lent", ["a"], "lent");
+      await world.forget("ana", ["invoices"]);
+      await world.write("ana", "since", "Ana Ruiz, back");
+      await world.copy("ana", "back", ["lent"], "returned");
+      expect((await world.find()).back?.address).toBeUndefined();
+      expect(await world.card("back", "erasure-exemption")).toEqual({ address });
+      expect((await world.find()).since?.address).toBe("Ana Ruiz, back's address");
+      await world.pass(6 * 366);
+      expect((await world.find({}, "erasure-exemption")).back?.address).toBeUndefined();
     });
 
     it("follows a copy of a copy to whoever it is of", async () => {

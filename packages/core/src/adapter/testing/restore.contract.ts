@@ -561,6 +561,33 @@ const billedIn = (category: "trial" | "invoices" | "marketing"): Registry => {
   } as unknown as Registry;
 };
 
+// The same with the newsletter address alone marked, or nothing, as before it was known to be
+// personal.
+const newsletterAlone = (marked: boolean): Registry => {
+  const { customer } = categorized.aggregates;
+  return {
+    ...categorized,
+    aggregates: {
+      customer: {
+        ...customer,
+        events: {
+          customerBilled: {
+            ...customer?.events.customerBilled,
+            payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                newsletter: marked
+                  ? personal(z.string(), { category: "marketing" })
+                  : notPersonal(z.string()),
+                taxId: notPersonal(z.string()),
+                name: notPersonal(z.string()),
+              }),
+          },
+        },
+      },
+    },
+  } as unknown as Registry;
+};
+
 // A storage whose walk of personal data stops for good past a position, as a process that died:
 // the adapter a file under its tenant's keys opens included, which is the one the app uses.
 const stoppingPast = (adapter: Adapter, position: number): Adapter => {
@@ -665,8 +692,9 @@ const RESTORE_CASE_TIMEOUT_MS = 60_000;
 const BACKGROUND_WAIT_MS = 20_000;
 
 const START = new Date("2026-11-09T09:00:00.000Z");
+const DAY_MS = 24 * 60 * 60_000;
 // Longer than the scenario runs for, so no periodic reconciliation hides a restore the app missed.
-const RECONCILE_EVERY_MS = 24 * 60 * 60_000;
+const RECONCILE_EVERY_MS = DAY_MS;
 // When the scheduled commands written before the copy fall due.
 const NOTE_DELAY_MS = 60 * 60_000;
 
@@ -3454,6 +3482,75 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect(await restored.app.personalDataChanges()).toMatchObject([
           { category: "marketing", moved: { from: "invoices" } },
         ]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.each([
+      {
+        where: "in the clear, as before it was marked",
+        from: newsletterAlone(false),
+        to: newsletterAlone(true),
+        last: newsletterAlone(true),
+        forgottenFirst: false,
+      },
+      {
+        // Kept by law through the forgetting, until its field moved to what keeps nothing past one.
+        where: "under a key no entry named",
+        from: billedIn("invoices"),
+        to: billedIn("marketing"),
+        last: billedIn("invoices"),
+        forgottenFirst: true,
+      },
+    ])(
+      "destroys what the database destroyed once its field had moved, where the copy holds it $where, though the process dies half way",
+      async ({ from, to, last, forgottenFirst }) => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, chosen: Registry) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: chosen });
+        const newsletterOf = async ({ app }: Started, person: string): Promise<unknown> =>
+          (await app.exportPersonalData(person)).events[0]?.data.newsletter;
+        const first = await open(target.storage, from);
+        for (const person of ["ana", "bob"]) {
+          await first.commands.billCustomer?.({ customerId: person, ...billOf(person) });
+        }
+        await first.app.runUntilIdle();
+        await target.backUp();
+        if (forgottenFirst) await first.app.forget("ana");
+        await first.app.stop();
+        clock.advance(60_000);
+        const moved = await open(target.storage, to);
+        await moved.app.acceptPersonalDataChanges();
+        await moved.app.runUntilIdle();
+        if (!forgottenFirst) await moved.app.forget("ana");
+        // What the forgetting kept and nothing keeps any more goes at the retention's next pass.
+        clock.advance(DAY_MS);
+        await moved.app.runUntilIdle();
+        const { newsletter } = billOf("ana");
+        const { storage } = moved.app.config;
+        await expectForgotten(openedAs(storage), "ana", { values: [newsletter] });
+        await moved.app.stop();
+
+        const copy = await target.restore();
+        clock.advance(60_000);
+        // It dies before it seals anything, as it applies the entries or as its walk goes.
+        await open(stoppingPast(copy, 0), last)
+          .then(async ({ app }) => {
+            await app.runUntilIdle().catch(() => undefined);
+            await app.stop();
+          })
+          .catch(() => undefined);
+        clock.advance(BACKFILL_LEASE_MS);
+        const restored = await open(copy, last);
+        await restored.app.runUntilIdle();
+        expect(JSON.stringify(await restored.app.exportPersonalData("ana"))).not.toContain(
+          newsletter,
+        );
+        await expectForgotten(openedAs(restored.app.config.storage), "ana", {
+          values: [newsletter],
+        });
+        expect(await newsletterOf(restored, "bob")).toBe(billOf("bob").newsletter);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

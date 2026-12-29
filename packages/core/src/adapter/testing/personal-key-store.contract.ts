@@ -869,6 +869,54 @@ export const personalKeyStoreContract: PersonalKeyStoreContractFunction = ({ cre
       ]);
     });
 
+    it("keeps where what a key seals was before, as last noted, for as long as it keeps the key", async () => {
+      const first = { category: D, field: "event:order.Placed:address", from: [null, "f-1"] };
+      const second = {
+        category: 'it\'s "quoted"',
+        field: "command:order.place:name",
+        from: ["f-2"],
+      };
+      const originsOf = async () =>
+        (await store.list("c-1")).map(({ key, origins }) => [key.fingerprint, origins]);
+      await store.add("c-1", D, stored("old"));
+      await store.add("c-1", "invoices", stored("other"));
+      await store.add("c-2", D, stored("old"));
+      for (const origins of [[second], [first, second]]) {
+        await store.noteOrigins("c-1", "f-old", origins);
+      }
+      // Of a key they do not hold.
+      await store.noteOrigins("c-1", "f-none", [first]);
+      expect(await originsOf()).toEqual([
+        ["f-old", [first, second]],
+        ["f-other", undefined],
+      ]);
+      expect((await store.find("c-1", "f-old"))?.origins).toEqual([first, second]);
+      expect((await store.find("c-2", "f-old"))?.origins).toBeUndefined();
+      await store.supersede("c-1", stored("old"), superseding("new"));
+      await store.retain("c-1", "f-new", { since: AT, lastActiveAt: AT });
+      expect(await originsOf()).toEqual([
+        ["f-new", [first, second]],
+        ["f-other", undefined],
+      ]);
+      expect((await store.find("c-1", "f-old"))?.origins).toEqual([first, second]);
+      expect(
+        (await store.listMany(["c-1"])).get("c-1")?.filter(({ origins }) => origins),
+      ).toHaveLength(2);
+      // As once the values left it.
+      await store.noteOrigins("c-1", "f-new", []);
+      expect(await originsOf()).toEqual([
+        ["f-new", undefined],
+        ["f-other", undefined],
+      ]);
+      await store.noteOrigins("c-1", "f-new", [first]);
+      await store.remove("c-1", "f-new");
+      await store.add("c-1", D, stored("again"));
+      expect(await originsOf()).toEqual([
+        ["f-again", undefined],
+        ["f-other", undefined],
+      ]);
+    });
+
     it("never supersedes a key forgotten or replaced since it was read", async () => {
       await store.add("c-1", D, stored("old"));
       expect(

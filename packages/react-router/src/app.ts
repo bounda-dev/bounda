@@ -2,9 +2,8 @@
 import { provided } from "./app-without-plugin.ts";
 import type { Bounda } from "./create-bounda.ts";
 
+export { personalDataExportResponse, tenantExportResponse } from "@bounda-dev/core/host";
 export { failure } from "./failure.ts";
-export { personalDataExportResponse } from "./personal-data-export.ts";
-export { tenantExportResponse } from "./tenant-export.ts";
 
 /**
  * The context that holds the running app in loaders and actions: `context.get(bounda)`.

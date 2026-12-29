@@ -3,11 +3,10 @@ import {
   expectedOf,
   historyRebuilt,
   historyWith,
-  loses,
   opens,
+  rebuiltCopy,
   redactable,
   refuses,
-  regains,
   writtenIn,
 } from "./expected.ts";
 import type { Category, Declaration } from "./registry.ts";
@@ -654,8 +653,10 @@ const converge = (draft: Draft): void => {
 // A rebuild projects what the event gives the column now, whatever its copy held.
 const project = ({ db }: Draft): void => {
   for (const value of db.values) {
-    if (loses(db, value)) value.copiedUnder = "none";
-    else if (regains(db, value)) value.copiedUnder = value.under as number;
+    if (value.copiedUnder === null || !opens({ db }, value)) continue;
+    const copy = rebuiltCopy(db, value);
+    value.copiedUnder = copy?.column.id ?? "none";
+    value.copiedFrom = copy?.source?.id ?? null;
   }
 };
 
@@ -810,21 +811,42 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
 
 // A step of the process, at an invoice with its tax id or at a visit. It writes back what it was
 // handed as it was, kept or in force, and nothing of what it was not.
-const follow = (draft: Draft, person: Person, taxId: string | null): void => {
+const follow = (
+  draft: Draft,
+  person: Person,
+  invoice: { readonly taxId: string; readonly email: string } | null,
+): void => {
   const { db, declared } = draft;
   const before = db.follows[person];
-  if (before === undefined && taxId === null) return;
+  if (before === undefined && invoice === null) return;
   const handed = (copied: Copied | null = null): Copied | null => {
-    const key = keyOf(draft, copied?.under ?? null);
-    return key === undefined || (key.keptBy !== null && declared.follows === null) ? null : copied;
+    if (copied === null) return null;
+    const under = [copied.under, ...(copied.from === null ? [] : [copied.from])];
+    return under.every((id) => {
+      const key = keyOf(draft, id);
+      return key !== undefined && (key.keptBy === null || declared.follows !== null);
+    })
+      ? copied
+      : null;
   };
-  const [first, last] = [handed(before?.first), handed(before?.last)];
-  draft.handed = [first, last].flatMap((copied) => (copied === null ? [] : [copied.text]));
-  const own =
-    taxId === null ? null : { text: taxId, person, under: given(draft, person, "invoices").id };
-  const after = { first: first ?? own, last: own ?? last };
+  const [first, last, email] = [handed(before?.first), handed(before?.last), handed(before?.email)];
+  draft.handed = [first, last, email].flatMap((copied) => (copied === null ? [] : [copied.text]));
+  const own = (text: string, from: number | null): Copied => ({
+    text,
+    person,
+    under: given(draft, person, "invoices").id,
+    from,
+  });
+  const after =
+    invoice === null
+      ? { first, last, email }
+      : {
+          first: first ?? own(invoice.taxId, null),
+          last: own(invoice.taxId, null),
+          email: own(invoice.email, given(draft, person, "contact").id),
+        };
   db.follows[person] = after;
-  db.followed.push(...[after.first, after.last].filter((copied) => copied !== null));
+  db.followed.push(...[after.first, after.last, after.email].filter((copied) => copied !== null));
 };
 
 const write = (draft: Draft, step: Write, written: Written): void => {
@@ -860,6 +882,10 @@ const write = (draft: Draft, step: Write, written: Written): void => {
         at: now,
         under: category === null ? "clear" : given(draft, who, category).id,
         copiedUnder: field === "address" ? copied : null,
+        copiedFrom:
+          marked === "address" && category !== null && category !== "contact"
+            ? given(draft, who, category).id
+            : null,
         redacted: false,
         kept: false,
       });
@@ -873,7 +899,8 @@ const write = (draft: Draft, step: Write, written: Written): void => {
   }
   for (const key of db.keys) if (key.person === who && key.keptBy === null) key.lastActive = now;
   if (step.do === "invoice" || step.do === "visit") {
-    follow(draft, who, step.do === "invoice" ? (written.texts.taxId as string) : null);
+    const { taxId, email } = written.texts as { readonly taxId: string; readonly email: string };
+    follow(draft, who, step.do === "invoice" ? { taxId, email } : null);
   }
 };
 

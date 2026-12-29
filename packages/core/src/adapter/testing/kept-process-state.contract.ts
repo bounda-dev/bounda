@@ -65,6 +65,8 @@ interface Deploy {
   readonly moved: boolean;
   // Whether it handles what the customer asks for.
   readonly asked: boolean;
+  // Whether it copies the address the customer mails to a field of the category of the tax ids.
+  readonly copies: boolean;
   // How long after its start an instance times out, which no handler of it takes.
   readonly timeout: "36500d" | "30d";
 }
@@ -74,6 +76,7 @@ const FIRST: Deploy = {
   joined: false,
   moved: false,
   asked: true,
+  copies: false,
   timeout: "36500d",
 };
 
@@ -81,7 +84,7 @@ const invoices = { category: "invoices" as never };
 const contact = { category: "contact" as never };
 
 const registryFor = (
-  { exempt, joined, moved, asked: asks, timeout }: Deploy,
+  { exempt, joined, moved, asked: asks, copies, timeout }: Deploy,
   heard: (state: Step["state"]) => void,
 ): Registry => {
   const kept = {
@@ -212,7 +215,12 @@ const registryFor = (
                   },
                 },
                 ...(asks ? { asked: { handler: asked } } : {}),
-                mailed: { handler: ({ state }: Step) => ({ steps: state.steps + 1 }) },
+                mailed: {
+                  handler: ({ state, event }: Step) => ({
+                    steps: state.steps + 1,
+                    ...(copies ? { made: event.payload.mail } : {}),
+                  }),
+                },
               },
             },
             deadlines: {
@@ -478,14 +486,14 @@ const CASES: readonly Case[] = [
     inForce: ["contact", "invoices"],
   },
   {
-    name: "but for what a step copies of it to a category nobody forgot",
+    name: "and in what a step copies of it to a category nobody forgot",
     given: async ({ order, forget, ask }) => {
       await order("old");
       await forget(["invoices"]);
       await ask("copyFirst");
     },
     exempt: { ...OLD, mail: "old" },
-    none: { mail: "old" },
+    none: {},
     inForce: ["contact"],
   },
   {
@@ -535,6 +543,34 @@ export const keptProcessStateContract: KeptProcessStateContractFunction = ({ cre
         await world.deploy({ joined: true, exempt: false });
         expect(await world.ask("nothing")).toEqual({});
         expect(await world.letters()).toEqual([]);
+      });
+    });
+
+    describe("leaves a value a step copied from another category", () => {
+      const copied = async (): Promise<World> => {
+        const world = await open();
+        await world.deploy({ copies: true });
+        await world.order("old");
+        await world.mail("ana@x");
+        expect(await world.ask("count")).toEqual({ ...OLD, made: "ana@x" });
+        return world;
+      };
+
+      it.each([
+        { forgotten: "that category", categories: ["contact"] },
+        { forgotten: "the person, whose tax ids the law keeps", categories: undefined },
+      ])("to nobody once they forget $forgotten", async ({ categories }) => {
+        const world = await copied();
+        await world.forget(categories);
+        expect(await world.ask("count")).toEqual(OLD);
+        expect(await world.exported()).not.toContain("ana@x");
+        expect(await world.letters()).toEqual([]);
+      });
+
+      it("as it was, when nothing of it is forgotten", async () => {
+        const world = await copied();
+        await world.order("new");
+        expect(await world.ask("nothing")).toEqual({ ...BACK, made: "ana@x" });
       });
     });
 

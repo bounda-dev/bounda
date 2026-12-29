@@ -25,6 +25,7 @@ import {
   forgetLedgerMarkEndedStatements,
   forgetLedgerMarksStatement,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOriginsStatement,
   forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
@@ -36,6 +37,7 @@ import {
   forgottenRecipientsTableStatement,
   indexKeysTableStatement,
   instancesOfEarlierLetters,
+  keyOriginsStatement,
   lineageNamesTableStatement,
   type MigrateSchemasArgs,
   markRetiredKeys,
@@ -574,6 +576,10 @@ export const postgresqlStorageScope: PostgresqlStorageScopeFunction = ({ schema,
       version: 24,
       migrate: (tx) => tx.run(endedMovesStatement(tables.personalKeys, postgresqlDialect), []),
     },
+    {
+      version: 25,
+      migrate: (tx) => tx.run(keyOriginsStatement(tables.personalKeys, postgresqlDialect), []),
+    },
   ],
 });
 
@@ -755,6 +761,10 @@ export const postgresqlForgetLedgerScope: PostgresqlForgetLedgerScopeFunction = 
     {
       version: 23,
       migrate: (tx) => tx.run(forgetLedgerOutcomeStatement(table, postgresqlDialect), []),
+    },
+    {
+      version: 24,
+      migrate: (tx) => tx.run(forgetLedgerOriginsStatement(table, postgresqlDialect), []),
     },
   ],
 });

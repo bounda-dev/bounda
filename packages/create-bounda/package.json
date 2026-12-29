@@ -1,6 +1,6 @@
 {
   "name": "create-bounda",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Create a TypeScript app with event sourcing and CQRS on Bounda, with or without React Router, on Node or Cloudflare",
   "keywords": [
     "bounda",

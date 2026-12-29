@@ -975,9 +975,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
         brought(
           "scheduledCommands",
           () => storage.scheduler.list(page),
-          (entries, clear) => reseal.commands(entries, false, clear),
+          (entries, clear) => reseal.commands(entries, started, false, clear),
         ),
-      (entries) => reseal.commands(entries, !others),
+      (entries) => reseal.commands(entries, started, !others),
     );
     if (commands === null) return null;
     const letters = await sealPages(

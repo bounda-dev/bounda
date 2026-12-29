@@ -868,7 +868,7 @@ describe("the forget ledger of a database whose moves end values, on SQLite (nod
 });
 
 describe("what a copy still ends otherwise than its database, on SQLite (node:sqlite)", () => {
-  // Written by code that names no move, as every ledger so far is.
+  // Written by code that names neither, as every ledger so far is.
   it("keeps what a move ended when its entry does not say so", async () => {
     const store = memory();
     const unnamed: Adapter = {
@@ -879,7 +879,7 @@ describe("what a copy still ends otherwise than its database, on SQLite (node:sq
           ...ledger,
           append: (entries, options) =>
             ledger.append(
-              entries.map(({ endedMoves: _, ...entry }) => entry),
+              entries.map(({ endedMoves: _, origins: __, ...entry }) => entry),
               options,
             ),
         };

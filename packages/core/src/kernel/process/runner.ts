@@ -106,7 +106,15 @@ export const createProcessRunner: CreateProcessRunnerFunction = ({
   });
   const schedule = createDeadlineSchedule({ storage, units, clock });
   const deadlineStep = createDeadlineStep({ units, handlers, ids });
-  const resume = createResumeParked({ units, failures, handlers, deadlineStep, schedule, logger });
+  const resume = createResumeParked({
+    aggregates,
+    units,
+    failures,
+    handlers,
+    deadlineStep,
+    schedule,
+    logger,
+  });
   const events = createEventDelivery({
     units,
     aggregates,

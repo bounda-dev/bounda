@@ -1,6 +1,6 @@
 import { type Consistency, systemClock } from "@bounda-dev/core";
+import type { TenantAppsOptions } from "@bounda-dev/core/host";
 import type { Plugin } from "vite";
-import type { TenantAppsOptions } from "./create-bounda.ts";
 import { createBoundaPlugin } from "./vite-plugin.ts";
 
 export interface BoundaVitePluginOptions {

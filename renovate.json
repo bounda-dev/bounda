@@ -84,10 +84,15 @@
       "enabled": false
     },
     {
-      "description": "TypeScript 7.1 moved and changed the API the generator infers state with (packages/cli/src/generate/state/infer.ts): 7.0 until it is ported.",
+      "description": "@bounda-dev/cli depends on this version, and TypeScript 7.1 moved and changed the API it infers state with (packages/cli/src/generate/state/infer.ts): 7.0 until it is ported.",
       "matchDepTypes": ["pnpm.catalog.default"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7.1"
+    },
+    {
+      "description": "The oldest TypeScript a project may have, which the docs promise: raised by hand.",
+      "matchDepNames": ["typescript-5"],
+      "enabled": false
     },
     {
       "description": "astro check accepts TypeScript up to 6, so the docs catalog stays on that major.",

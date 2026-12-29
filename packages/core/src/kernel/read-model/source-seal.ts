@@ -64,7 +64,7 @@ export interface SealedForSourcesFunction {
 // The value so that it takes the key of every source to read it, which the row's person's then
 // seals: losing any of them loses it, in every copy of the table. `null` once one is gone.
 export const sealedForSources: SealedForSourcesFunction = async ({ sources, place, value }) => {
-  const held = sources.flatMap(({ key, ...source }) => (key === null ? [] : [{ ...source, key }]));
+  const held = sources.flatMap((source) => (source.key === null ? [] : [source]));
   if (held.length < sources.length) return null;
   const [only] = held;
   if (only === undefined) return value;

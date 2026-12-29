@@ -10,7 +10,9 @@ import type {
 } from "../../adapter/storage/forget-ledger.ts";
 import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
+import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
@@ -29,6 +31,7 @@ import {
   PROCESSING_RESTRICTED_EVENT,
   PROCESSING_RESTRICTION_LIFT_ANNOUNCED_EVENT,
 } from "../../modules/bounda-events.ts";
+import { isCommandType } from "../../modules/command-lineage.ts";
 import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/again.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
@@ -36,9 +39,10 @@ import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
 import { type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
-import { lastActivity } from "./activity.ts";
+import { isActivity, lastActivity } from "./activity.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
+import { walkedStores, walkedThrough } from "./backfill.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { mergedEnded, untoldEnded, untoldEntryId } from "./ended-moves.ts";
 import {
@@ -58,6 +62,7 @@ import {
   type ForgetIntention,
   type ForgetIntentions,
 } from "./intention.ts";
+import { clearBy } from "./key-origins.ts";
 import {
   FORGET_LEDGER_LANDED,
   FORGET_LEDGER_RESTORED,
@@ -74,6 +79,7 @@ import { dropWaitsRows } from "./redaction-waits.ts";
 import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
 import { covers, type HoldsForgettingArgs, holdsForgetting } from "./refusal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
+import { rowIsCurrent } from "./retention.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
 
 /**
@@ -144,6 +150,10 @@ export interface ForgetAgainEntry {
    * What moves had ended under those keys before the forgetting, which ends again.
    */
   readonly endedMoves?: readonly EndedMove[];
+  /**
+   * Where what those keys sealed was before, which the forgetting reaches there too.
+   */
+  readonly origins?: readonly KeyOrigin[];
   /**
    * The categories the forgetting asked for: `null`, or left out, for the person as a whole; none
    * for one the retention made of what an earlier one retained, which reaches the keys it names.
@@ -303,6 +313,8 @@ export interface DueKeysOfArgs {
   readonly batchSize: number;
   // Left out where no field is marked personal.
   readonly reaches?: ReachesFunction | undefined;
+  // Of the walk that seals what is in the clear. Left out, nothing tells how far it went.
+  readonly marks?: string | undefined;
 }
 
 type DueStores = Pick<
@@ -417,19 +429,241 @@ const keptEnded = async ({
   );
 };
 
+interface JudgedAgainArgs
+  extends Pick<DueKeysOfArgs, "entry" | "retentionDue" | "clock" | "batchSize"> {
+  readonly stores: DueStores;
+  readonly keeping: Keeping;
+  readonly scope: ForgetScope;
+}
+
+interface JudgedAgainFunction {
+  (args: JudgedAgainArgs): (keys: readonly HeldPersonalKey[]) => Promise<boolean>;
+}
+
+// Whether the retention would have forgotten the keys when it was made, by what the stores hold today.
+const judgedAgain: JudgedAgainFunction = ({
+  stores,
+  entry: { personId, eventId, forgottenAt, committed },
+  keeping,
+  scope,
+  retentionDue,
+  clock,
+  batchSize,
+}) => {
+  const asked = eventId === undefined ? undefined : forgottenAt;
+  const done = committed !== false;
+  // What fell due since is for this database's own sweep to end. A clock ahead of this one may
+  // have dated it past now, when what falls due in between is not due yet.
+  const now = clock.now();
+  const judgedAt = asked === undefined ? now : new Date(Math.min(Date.parse(asked), now.getTime()));
+  return async (keys) => {
+    if (scope.kind === "keys") {
+      return keptEnded({ stores, keeping, personId, keys, at: judgedAt.getTime() });
+    }
+    if (scope.kind === "whole") return retentionDue(stores, personId, judgedAt, null, asked, done);
+    if (await retentionDue(stores, personId, judgedAt, keys, asked, done)) return true;
+    if (asked === undefined) return false;
+    // A copy from before its retention recorded what it holds: the events tell the last activity.
+    const { persons, eventStore } = stores;
+    const last = await lastActivity({ persons, eventStore, person: personId, batchSize });
+    if (last === null) return false;
+    const told = keys.map((key) => ({ ...key, retainedSince: asked, lastActiveAt: last }));
+    return retentionDue(stores, personId, judgedAt, told, asked, done);
+  };
+};
+
+// Whether the walk is yet to go through something of the person, which may be in the clear.
+const isUnwalked = async (
+  { checkpointStore, eventStore }: Pick<DueStores, "checkpointStore" | "eventStore">,
+  person: string,
+  { marks, batchSize }: Pick<DueKeysOfArgs, "marks" | "batchSize">,
+): Promise<boolean> => {
+  if (marks === undefined) return true;
+  const checkpoints = await checkpointStore.list();
+  return (
+    !walkedStores(checkpoints, marks) ||
+    !(await rowIsCurrent(
+      eventStore,
+      person,
+      walkedThrough(checkpoints, marks),
+      batchSize,
+      isActivity,
+    ))
+  );
+};
+
+const someStored = async <Stored>(
+  scan: (after: string | undefined) => Promise<readonly Stored[]>,
+  idOf: (stored: Stored) => string,
+  is: (stored: Stored) => boolean,
+): Promise<boolean> => {
+  let after: string | undefined;
+  do {
+    const page = await scan(after);
+    if (page.some(is)) return true;
+    const last = page.at(-1);
+    after = last === undefined ? undefined : idOf(last);
+  } while (after !== undefined);
+  return false;
+};
+
+// Whether the app wrote an event, or scheduled a command that names nobody else, after `asked`. Of
+// whom it was, one stored before anything was marked does not tell.
+const isWrittenSince = async (
+  {
+    eventStore,
+    scheduler,
+    deadLetterStore,
+  }: Pick<DueStores, "eventStore" | "scheduler" | "deadLetterStore">,
+  person: string,
+  asked: string,
+  batchSize: number,
+): Promise<boolean> => {
+  for (let through = await eventStore.lastPosition(); through > 0; through -= batchSize) {
+    const events = await eventStore.readAll({
+      afterPosition: Math.max(through - batchSize, 0),
+      limit: batchSize,
+    });
+    const written = events.filter((event) => event.position <= through && isActivity(event));
+    if (written.length === 0) continue;
+    if (written.some(({ timestamp }) => timestamp > asked)) return true;
+    break;
+  }
+  const isSince = (
+    type: string,
+    { scheduledAt, persons = [] }: Pick<ScheduledCommand, "scheduledAt" | "persons">,
+  ): boolean =>
+    scheduledAt !== undefined &&
+    scheduledAt > asked &&
+    isCommandType(type) &&
+    (persons.length === 0 || persons.some((named) => named.person === person));
+  return (
+    (await someStored(
+      (after) => scheduler.scan({ after, limit: batchSize }),
+      ({ dedupeKey }) => dedupeKey,
+      (entry) => isSince(entry.command.type, entry),
+    )) ||
+    someStored(
+      (after) => deadLetterStore.scan({ after, limit: batchSize }),
+      ({ id }) => id,
+      (letter) => isSince(letter.eventType, letter),
+    )
+  );
+};
+
+interface EndsElsewhere {
+  // Where the keys the entry names had what the forgetting ends here too, by the keys this database
+  // holds it under.
+  readonly origins: readonly KeyOrigin[];
+  // Whether it reached something this database may hold in the clear, which the walk then ends, or
+  // goes on keeping, as the forgetting did.
+  readonly clear: boolean;
+  // The categories of what it kept that this database may hold in the clear, of which the person has
+  // no key in force.
+  readonly clearKept: readonly string[];
+  // The keys this database made of its own for what an earlier forgetting kept that it holds in the
+  // clear, which no entry names, and this one ended.
+  readonly standIns: readonly string[];
+}
+
+interface EndsElsewhereFunction {
+  (args: Omit<DueKeysOfArgs, "reaches"> & { readonly stores: DueStores }): Promise<EndsElsewhere>;
+}
+
+// What the retention ended goes only where this database's own would end it: another on the same
+// ledger may have made the entry knowing nothing of what the person did here. What it holds in the
+// clear is for its own retention, once sealed.
+const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
+  const { entry, categories } = args;
+  const { personId, eventId, reason, forgottenAt, fingerprints = [], origins = [] } = entry;
+  const nothing = { origins: [], clear: false, clearKept: [], standIns: [] };
+  if (eventId === undefined || forgottenAt === undefined) return nothing;
+  const keeping = await keepingAgain(stores, categories, entry);
+  const coverage = coverageOf(entry, categories, keeping);
+  if (coverage === null) return nothing;
+  const { scope } = coverage;
+  const held = await stores.personalKeys.list(personId);
+  const keeps = (category: string): boolean =>
+    scope.kind !== "keys" && keeping.keeps(category, reason ?? "requested");
+  const declaration = await stores.acceptedDeclaration.get();
+  const requested = reason !== "retention";
+  // One after another that kept something names no key either: what it found is what that one left.
+  const foundKept =
+    (entry.outcome?.retained.length ?? 0) > 0 &&
+    held.some(({ retainedSince }) => retainedSince !== null);
+  // It was done, and found no key: all there was of the person was in the clear, of no field marked by
+  // then.
+  const beforeMarks =
+    requested &&
+    entry.outcome !== undefined &&
+    scope.kind === "whole" &&
+    entry.fingerprints?.length === 0 &&
+    !foundKept &&
+    Object.keys(declaration?.fields ?? {}).length > 0;
+  const told = [...(requested ? clearBy(declaration, origins) : [])].filter(
+    (category) =>
+      scope.kind === "whole" ||
+      (scope.kind === "categories" && scope.categories.includes(category)),
+  );
+  // The walk ends by position all there was in the clear when it applies: what the person did since it
+  // was asked for would go with the rest.
+  const isClear =
+    (beforeMarks || told.length > 0) &&
+    (await isUnwalked(stores, personId, args)) &&
+    !(await isWrittenSince(stores, personId, forgottenAt, args.batchSize));
+  // What it did keep tells more than the origins do, which an earlier version noted none of, and which
+  // a second forgetting, finding no key in force, does not name.
+  const inClear = isClear ? [...new Set([...told, ...(entry.outcome?.retained ?? [])])] : [];
+  const isDue = judgedAgain({ ...args, stores, keeping, scope });
+  const ends: KeyOrigin[] = [];
+  for (const { category, field, from } of origins) {
+    const declared = categories.of(category) !== undefined;
+    // What it keeps stays for the walk.
+    if (keeps(category) || (!declared && (scope.kind !== "whole" || reason === "retention"))) {
+      continue;
+    }
+    for (const key of held) {
+      const { fingerprint } = key.key;
+      if (!from.includes(fingerprint)) continue;
+      // One it names it takes whole, unless it keeps what else that one seals.
+      if (fingerprints.includes(fingerprint) && !keeps(key.category)) continue;
+      if (scope.kind === "keys" && key.retainedSince === null) continue;
+      if (reason === "retention" && !(await isDue([{ ...key, category }]))) continue;
+      // A category the code no longer declares is no place to seal in.
+      ends.push({ category: declared ? category : key.category, field, from: [fingerprint] });
+    }
+  }
+  return {
+    origins: ends,
+    clear: isClear,
+    clearKept: inClear.filter(
+      (category) =>
+        keeps(category) &&
+        categories.of(category) !== undefined &&
+        !held.some((key) => key.category === category && key.retainedSince === null),
+    ),
+    standIns: isClear
+      ? coveredAgain(
+          scope,
+          held.filter(({ retainedSince }) => retainedSince !== null),
+          coverage.ends,
+        ).map(({ key }) => key.fingerprint)
+      : [],
+  };
+};
+
 // The keys the entry covers and names, as the stores given hold them, `null` when the
 // forgetting is not due: it covers no category the app has, the stores hold its event, the person
 // holds no such key, or, for one the retention made, the retention would not have forgotten them
 // when it was made, by what the stores hold today. None when all it reached is under the key of a
 // category its field had left by then, as in a copy from before the move, which the retention judges
-// as if that key were of the category it covers, or is what a move had ended by then.
+// as if that key were of the category it covers, or is what a move had ended or taken on by then.
 export const dueKeysOf: DueKeysOfFunction =
-  ({ entry, categories, retentionDue, clock, batchSize, reaches }) =>
+  ({ entry, categories, retentionDue, clock, batchSize, reaches, marks }) =>
   async (stores) => {
     const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
     const keeping = await keepingAgain(stores, categories, asked === undefined ? {} : entry);
-    const done = entry.committed !== false;
     const coverage = coverageOf(entry, categories, keeping);
     if (coverage === null) return null;
     if (eventId !== undefined) {
@@ -449,30 +683,29 @@ export const dueKeysOf: DueKeysOfFunction =
     const held = await stores.personalKeys.list(personId);
     const { scope, ends } = coverage;
     const covered = namedKeysOf(coverage, held, fingerprints);
-    // What fell due since is for this database's own sweep to end. A clock ahead of this one may
-    // have dated it past now, when what falls due in between is not due yet.
-    const now = clock.now();
-    const judgedAt =
-      asked === undefined ? now : new Date(Math.min(Date.parse(asked), now.getTime()));
-    const isDue = async (keys: readonly HeldPersonalKey[]): Promise<boolean> => {
-      if (scope.kind === "keys") {
-        return keptEnded({ stores, keeping, personId, keys, at: judgedAt.getTime() });
-      }
-      if (scope.kind === "whole")
-        return retentionDue(stores, personId, judgedAt, null, asked, done);
-      if (await retentionDue(stores, personId, judgedAt, keys, asked, done)) return true;
-      if (asked === undefined) return false;
-      // A copy from before its retention recorded what it holds: the events tell the last activity.
-      const { persons, eventStore } = stores;
-      const last = await lastActivity({ persons, eventStore, person: personId, batchSize });
-      if (last === null) return false;
-      const told = keys.map((key) => ({ ...key, retainedSince: asked, lastActiveAt: last }));
-      return retentionDue(stores, personId, judgedAt, told, asked, done);
-    };
+    const isDue = judgedAgain({
+      stores,
+      entry,
+      keeping,
+      scope,
+      retentionDue,
+      clock,
+      batchSize,
+    });
     if (covered.length > 0) {
       return reason !== "retention" || (await isDue(covered)) ? covered : null;
     }
     if (asked === undefined || reaches === undefined) return null;
+    const { origins, clear } = await endsElsewhere({
+      stores,
+      marks,
+      entry,
+      categories,
+      retentionDue,
+      clock,
+      batchSize,
+    });
+    if (clear) return covered;
     const takes = (key: HeldPersonalKey): boolean => coveredAgain(scope, [key], ends).length > 0;
     const pair = ({ key, category }: HeldPersonalKey): string =>
       JSON.stringify([key.fingerprint, category]);
@@ -485,7 +718,7 @@ export const dueKeysOf: DueKeysOfFunction =
           if (takes(there) && (await isDue([there]))) ended.add(pair(there));
         }
       }
-      if (ended.size === 0 && endedMoves.length === 0) return null;
+      if (ended.size + endedMoves.length + origins.length === 0) return null;
     }
     const reached = await reaches(
       stores,
@@ -493,6 +726,7 @@ export const dueKeysOf: DueKeysOfFunction =
       asked,
       (key) => takes(key) && (reason !== "retention" || ended.has(pair(key))),
       endedMoves,
+      origins,
     );
     return reached ? covered : null;
   };
@@ -568,6 +802,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     reason,
     fingerprints,
     endedMoves,
+    origins,
     categories: asked = null,
   } = entry;
   checkPersonId(personId, "forgetting again");
@@ -593,6 +828,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     clock,
     batchSize,
     reaches: placing?.reaches,
+    marks: placing?.marks,
   });
   // A category's retention destroys the keys it found due, whatever their category's basis.
   const byKeys = reason === "retention" && asScope.kind !== "whole";
@@ -611,6 +847,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
       forgottenAt,
       reason,
       ...(endedMoves === undefined ? {} : { endedMoves }),
+      ...(origins === undefined ? {} : { origins }),
       ...actedBy(by),
       ...(entry.outcome === undefined ? {} : { outcome: entry.outcome }),
       ...(entry.waitsForLift === undefined ? {} : { waitsForLift: entry.waitsForLift }),
@@ -618,7 +855,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     await intentions.record(fingerprints === undefined ? recorded : { ...recorded, fingerprints });
   }
   const correlationId = ids.next();
-  if (complete) await placing?.unwrap(personId);
+  if (complete) await placing?.unwrap(personId, origins);
   // What moves ended under the keys of a complete entry since it was written. It goes in an entry of
   // its own, under the same keys, before they go: a copy applies that one after this. A ledger that
   // takes none, as a frozen tenant's, holds back no forgetting it already has: the copy keeps those.
@@ -657,12 +894,13 @@ export const forgetAgain: ForgetAgainFunction = async ({
     told = mergedEnded([...(told ?? []), ...untold]);
   };
   const dueWithoutEnded = dueKeysOf({
-    entry: { ...entry, endedMoves: [] },
+    entry: { ...entry, endedMoves: [], origins: [] },
     categories,
     retentionDue,
     clock,
     batchSize,
     reaches: placing?.reaches,
+    marks: placing?.marks,
   });
   // A complete entry is due only while the person holds a key it names, so it is stale only for what
   // a move ended under one since; an intention of its own takes another that names a key given
@@ -675,6 +913,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           reason,
           fingerprints,
           endedMoves,
+          origins,
           categories: asked,
           committed: entry.committed,
           outcome: entry.outcome,
@@ -688,28 +927,42 @@ export const forgetAgain: ForgetAgainFunction = async ({
           actor: by,
         });
     let placed: PlacedAsOf | undefined;
+    let standIns: readonly string[] = [];
     const outcome = await transactRetrying({
       storage,
       concurrencyRetries,
       work: async (transaction) => {
         placed = undefined;
+        standIns = [];
         const covered = await dueKeys(transaction);
         if (covered === null) return null;
         if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
           const then = await keepingAgain(transaction, categories, entry);
+          const elsewhere = await endsElsewhere({
+            stores: transaction,
+            marks: placing?.marks,
+            entry,
+            categories,
+            retentionDue,
+            clock,
+            batchSize,
+          });
+          standIns = elsewhere.standIns;
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,
             fingerprints,
             endedMoves,
+            origins: elsewhere.origins,
+            clearKept: elsewhere.clearKept,
             requested: reason !== "retention",
             // The retention would have forgotten nothing else of theirs then.
             endedAlone:
               byKeys &&
               covered.length === 0 &&
-              endedMoves !== undefined &&
+              (endedMoves !== undefined || elsewhere.origins.length > 0) &&
               ((await tellsMore(transaction, entry)) ||
                 (await dueWithoutEnded(transaction)) === null),
             covers: (key) => coveredAgain(asScope, [key]).length > 0,
@@ -734,7 +987,10 @@ export const forgetAgain: ForgetAgainFunction = async ({
           intention:
             fingerprints === undefined || placed === undefined
               ? intention
-              : { ...intention, fingerprints: [...new Set([...fingerprints, ...placed.keys])] },
+              : {
+                  ...intention,
+                  fingerprints: [...new Set([...fingerprints, ...placed.keys, ...standIns])],
+                },
           context: startedBy(correlationId, by),
           categories,
           recipients,
@@ -742,6 +998,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
           batchSize,
           checked: complete,
           own: placed?.own,
+          ended: placed?.ended,
+          kept: placed?.kept,
         });
       },
     });

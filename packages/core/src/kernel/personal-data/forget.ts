@@ -32,6 +32,7 @@ import {
 } from "./categories.ts";
 import { untoldEnded } from "./ended-moves.ts";
 import { coveredBy, type ForgetIntention, type ForgetIntentions } from "./intention.ts";
+import { untoldOrigins } from "./key-origins.ts";
 import { checkPersonId, throughFreeze, transactRetrying } from "./transact.ts";
 
 /**
@@ -67,6 +68,15 @@ export interface ForgetWithinArgs {
    * already, they go unless it keeps their category.
    */
   readonly own?: readonly string[] | undefined;
+  /**
+   * Keys made, kept already, for what it ended that the database holds under others: they go,
+   * whatever it keeps of their category, which may be another's data.
+   */
+  readonly ended?: readonly string[] | undefined;
+  /**
+   * Keys made, kept already, for what it kept that the database holds in the clear: they stay.
+   */
+  readonly kept?: readonly string[] | undefined;
 }
 
 export interface Forgotten {
@@ -101,7 +111,7 @@ const keptUntil = async (
 
 /**
  * The person holds a key the intention does not name, given to them after it was written, or one
- * under which a move it does not name ended a value since.
+ * under which a move it does not name ended a value since, or to which one took it.
  */
 export const STALE_INTENTION: "stale" = "stale";
 
@@ -149,19 +159,22 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     await transaction.personalKeys.list(personId),
     keeping.ends(intention.reason),
   );
-  const { own = [] } = args;
+  const { own = [], ended = [], kept = [] } = args;
   const asked = covered.filter(
     ({ key }) =>
       !own.includes(key.fingerprint) &&
+      !ended.includes(key.fingerprint) &&
+      !kept.includes(key.fingerprint) &&
       (fingerprints === undefined || fingerprints.includes(key.fingerprint)),
   );
   if (!checked && asked.length < covered.length) return STALE_INTENTION;
-  // A move ended a value under one of them after it was written: the ledger is to say so before the
-  // key, which alone does, is gone.
+  // A move ended a value under one of them, or took one to it, after it was written: the ledger is to
+  // say so before the key, which alone does, is gone.
   if (
     !checked &&
     fingerprints !== undefined &&
-    untoldEnded(asked, intention.endedMoves).length > 0
+    (untoldEnded(asked, intention.endedMoves).length > 0 ||
+      untoldOrigins(asked, intention.origins).length > 0)
   ) {
     return STALE_INTENTION;
   }
@@ -208,9 +221,9 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     return until > now.getTime() && !over ? { since: now.toISOString(), lastActiveAt } : null;
   };
   for (const { category, key, retainedSince } of asked) {
-    const kept = await keptAs(category);
-    if (kept !== null) {
-      await transaction.personalKeys.retain(personId, key.fingerprint, kept);
+    const from = await keptAs(category);
+    if (from !== null) {
+      await transaction.personalKeys.retain(personId, key.fingerprint, from);
       continue;
     }
     if (await transaction.personalKeys.remove(personId, key.fingerprint)) destroyed += 1;
@@ -218,10 +231,12 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     (retainedSince === null || scope.kind !== "keys" ? gone : expired).add(category);
   }
   // Their category is not forgotten: the key given since stays in force.
-  for (const fingerprint of own) {
+  for (const fingerprint of [...own, ...ended]) {
     const made = await transaction.personalKeys.find(personId, fingerprint);
-    if (made === null || (await keptAs(made.category)) !== null) continue;
+    if (made === null) continue;
+    if (own.includes(fingerprint) && (await keptAs(made.category)) !== null) continue;
     if (await transaction.personalKeys.remove(personId, fingerprint)) destroyed += 1;
+    if (scope.kind === "keys") expired.add(made.category);
   }
   // A forgetting as a whole keeps nothing, unless a caller that checked its intention left a key
   // given after it in force; that key's category is then neither whole nor forgotten.
@@ -258,7 +273,13 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       ? []
       : named.filter((category) => retainedAfter.has(category))) as StoredCategoryName[],
     expired: [...expired] as StoredCategoryName[],
-    fingerprints: [...asked.map(({ key }) => key.fingerprint), ...own, ...replaced],
+    fingerprints: [
+      ...asked.map(({ key }) => key.fingerprint),
+      ...own,
+      ...ended,
+      ...kept,
+      ...replaced,
+    ],
     cancelledCommands: cancelled.map(({ dedupeKey, command }) => ({
       commandId: scheduledCommandId(dedupeKey) ?? dedupeKey,
       type: command.type,
