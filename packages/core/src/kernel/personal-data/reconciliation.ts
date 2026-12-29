@@ -431,7 +431,7 @@ const keptEnded = async ({
 };
 
 interface JudgedAgainArgs
-  extends Pick<DueKeysOfArgs, "entry" | "retentionDue" | "clock" | "batchSize"> {
+  extends Pick<DueKeysOfArgs, "entry" | "categories" | "retentionDue" | "clock" | "batchSize"> {
   readonly stores: DueStores;
   readonly keeping: Keeping;
   readonly scope: ForgetScope;
@@ -445,6 +445,7 @@ interface JudgedAgainFunction {
 const judgedAgain: JudgedAgainFunction = ({
   stores,
   entry: { personId, eventId, forgottenAt, committed },
+  categories,
   keeping,
   scope,
   retentionDue,
@@ -461,15 +462,22 @@ const judgedAgain: JudgedAgainFunction = ({
     if (scope.kind === "keys") {
       return keptEnded({ stores, keeping, personId, keys, at: judgedAt.getTime() });
     }
-    if (scope.kind === "whole") return retentionDue(stores, personId, judgedAt, null, asked, done);
-    if (await retentionDue(stores, personId, judgedAt, keys, asked, done)) return true;
-    if (asked === undefined) return false;
-    // A copy from before its retention recorded what it holds: the events tell the last activity.
+    const whole = scope.kind === "whole";
+    const due = await retentionDue(stores, personId, judgedAt, whole ? null : keys, asked, done);
+    if (due || asked === undefined) return due;
+    // A copy may lack the activity the retention counted from, and still say the person is forgotten,
+    // or was never active, or not have recorded yet what it holds of them: only what they did here,
+    // as the events tell it, or a restriction, keeps what the entry names.
     const { persons, eventStore } = stores;
+    const restrictions = await persons.restrictions(personId);
+    const judged = whole ? [categories.default.name] : keys.map(({ category }) => category);
+    if (whole ? restrictions.length > 0 : judged.some((name) => covers(restrictions, name))) {
+      return false;
+    }
     const last = await lastActivity({ persons, eventStore, person: personId, batchSize });
-    if (last === null) return false;
-    const told = keys.map((key) => ({ ...key, retainedSince: asked, lastActiveAt: last }));
-    return retentionDue(stores, personId, judgedAt, told, asked, done);
+    const from = last === null ? 0 : Date.parse(last);
+    const rules = await keepingOf(stores, categories, asked, done);
+    return judged.every((name) => rules.endOf(name, from) <= judgedAt.getTime());
   };
 };
 
@@ -687,6 +695,7 @@ export const dueKeysOf: DueKeysOfFunction =
     const isDue = judgedAgain({
       stores,
       entry,
+      categories,
       keeping,
       scope,
       retentionDue,

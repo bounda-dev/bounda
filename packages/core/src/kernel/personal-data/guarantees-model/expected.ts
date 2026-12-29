@@ -6,6 +6,7 @@ import {
   FIELDS,
   type Forgetting,
   type History,
+  isScheduling,
   isWrite,
   type Key,
   type Person,
@@ -302,7 +303,7 @@ export const refuses = (state: State, step: Step): boolean => {
   const { who } = step;
   const held = state.db.restrictions.filter(({ person }) => person === who);
   if (held.some(({ category }) => category === null)) return true;
-  if (step.do === "remind") return false;
+  if (isScheduling(step)) return false;
   if (expectedOf(state).refuses(who)) return true;
   const written = writtenIn(state, step);
   return held.some(({ category }) => category !== null && written.includes(category));

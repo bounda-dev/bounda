@@ -21,6 +21,7 @@ import {
   endOf,
   FIELDS,
   type Forgetting,
+  isScheduling,
   isWrite,
   type Key,
   keepsLess,
@@ -416,24 +417,25 @@ const forget = (draft: Draft, asked: Forget): void => {
   );
 };
 
-// Whether the app's retention ended of a person as a whole.
+// Whether the app's retention ended of a person as a whole. As an entry judges it, at `at`, whether
+// they were forgotten or never active tells nothing: its database saw them since the copy.
 const idle = (draft: Draft, person: Person, at?: number): boolean => {
   const { last, forgotten } = draft.db.activity[person];
   return (
     draft.declared.idle !== null &&
-    last !== null &&
-    !forgotten &&
+    (at !== undefined || (last !== null && !forgotten)) &&
     !draft.db.restrictions.some((one) => one.person === person) &&
-    kept(draft, "default", last, at) <= draft.now
+    kept(draft, "default", last ?? 0, at) <= draft.now
   );
 };
 
 // The key as an entry of a retention judges it: by its person's last event where nothing says when
-// it was last active, as one given once they were forgotten, for a command alone. The database that
-// wrote the entry destroyed it for what they did since, which a copy from before that never saw.
+// it was last active, as one given once they were forgotten, for a command alone, and as one long
+// over where there is none. The database that wrote the entry destroyed it for what they did since,
+// which a copy from before that never saw.
 const asRecorded = ({ db }: Draft, key: Key): Key => ({
   ...key,
-  lastActive: key.lastActive ?? db.activity[key.person].last,
+  lastActive: key.lastActive ?? db.activity[key.person].last ?? 0,
 });
 
 // Whether the retention of a key ended, or what a forgetting kept it for.
@@ -861,16 +863,15 @@ const follow = (
 const write = (draft: Draft, step: Write, written: Written): void => {
   const { db, now } = draft;
   const { who } = step;
-  if (step.do === "remind") {
-    const under = (category: Category) => given(draft, who, category).id;
+  if (isScheduling(step)) {
     db.reminders.push({
       person: who,
       at: now + DAY_MS / 2,
       ran: false,
-      values: [
-        { text: written.texts.email as string, under: under("contact") },
-        { text: written.texts.taxId as string, under: under("invoices") },
-      ],
+      values: Object.entries(FIELDS[step.do].fields).map(([field, category]) => ({
+        text: written.texts[field] as string,
+        under: given(draft, who, category as Category).id,
+      })),
     });
     return;
   }
@@ -1036,7 +1037,8 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
       case "invoice":
       case "file":
       case "visit":
-      case "remind": {
+      case "remind":
+      case "greet": {
         write(draft, step, written);
         break;
       }

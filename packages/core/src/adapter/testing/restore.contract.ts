@@ -881,6 +881,8 @@ interface StartOptions {
   readonly registry?: Registry;
   readonly formers?: readonly ForgetLedgerSource[];
   readonly keepFor?: DurationInput;
+  // How long the app keeps a person idle, for good when it is left out.
+  readonly retention?: DurationInput;
 }
 
 type Queries = Readonly<Record<string, (payload: unknown) => Promise<unknown>>>;
@@ -1115,7 +1117,13 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       forgetLedger: ForgetLedgerSource | null,
       keyWrapper: KeyWrapperDefinition,
       clock: Clock,
-      { role = "all", registry: chosen = registry, formers = [], keepFor }: StartOptions = {},
+      {
+        role = "all",
+        registry: chosen = registry,
+        formers = [],
+        keepFor,
+        retention,
+      }: StartOptions = {},
     ): Promise<Started> => {
       const app = await createApp({
         registry: chosen,
@@ -1126,6 +1134,7 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
             personalData: {
               keyWrapper,
               tenantKeys,
+              ...(retention === undefined ? {} : { retention }),
               ...(forgetLedger === null
                 ? {}
                 : {
@@ -2709,6 +2718,40 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect((await restored.app.status()).restoresFound).toBe(1);
         await restored.app.restored();
         expect((await restored.app.status()).restoresFound).toBe(1);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "ends in the copy what the retention ended of a person forgotten there, who came back after it",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const options = { retention: "30d" } as const;
+        const open = (storage: Adapter) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, options);
+        const first = await open(target.storage);
+        await write(first, "ana");
+        await first.app.forget("ana");
+        const { email, name, note } = valuesOf("ana");
+        await first.commands.noteCustomer?.({ customerId: "ana", note }, { delay: "5000d" });
+        await first.app.runUntilIdle();
+        await target.backUp();
+        await first.commands.registerCustomer?.({ customerId: "ana", email, name });
+        await first.app.runUntilIdle();
+        // Her process times out first, which is activity of hers.
+        for (const days of [8, 31]) {
+          clock.advance(days * 24 * 60 * 60_000);
+          await first.app.runUntilIdle();
+        }
+        await expectForgottenIn(first, "ana");
+        const forgotten = await forgettings(first.app, "ana");
+        expect(forgotten).toHaveLength(2);
+        await first.app.stop();
+
+        const restored = await open(await target.restore());
+        expect(await forgettings(restored.app, "ana")).toEqual(forgotten);
+        await expectForgottenIn(restored, "ana");
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

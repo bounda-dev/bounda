@@ -289,6 +289,19 @@ export const registryOf = (
               },
             },
           },
+          // The same, of the person's name alone, in the category the app's own retention ends.
+          greet: {
+            module: {
+              payload: (args: CommandPayloadArgs) =>
+                args.z.object({
+                  customerId: args.notPersonal(args.z.string()),
+                  name: personal("default")(args),
+                }),
+              handler: ({ command }: Handling) => {
+                throw new Error(`No greeting reaches ${command.payload.name}`);
+              },
+            },
+          },
         },
         policies: {},
         // Follows each customer from their first invoice on, and writes its state whole at each
