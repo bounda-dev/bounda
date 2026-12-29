@@ -39,7 +39,8 @@ const listed = (rows: readonly Row[], local: (text: unknown) => string): readonl
 
 // The prefix is taken out of every name so two prefixes compare. SQLite keeps each table, index and
 // trigger as the text that defines it; PostgreSQL as its catalogs describe it, a table's columns in
-// the order a query sees them.
+// the order a query sees them. A NOT NULL is compared as its column's: from PostgreSQL 18 it is a
+// constraint too, whose name keeps the table's old one through a rename.
 const schemaOf = async (
   { execute, prefix }: StorageSchemaTarget,
   dialect: LatestSchemaContractArgs["dialect"],
@@ -67,7 +68,7 @@ const schemaOf = async (
       `SELECT 'column', "c"."relname", row_number() OVER (PARTITION BY "c"."relname" ORDER BY "a"."attnum"), "a"."attname", format_type("a"."atttypid", "a"."atttypmod"), "a"."attnotnull", coalesce(pg_get_expr("d"."adbin", "d"."adrelid"), ''), coalesce("co"."collname", ''), "a"."attidentity", "a"."attgenerated", "a"."attstorage", coalesce(col_description("c"."oid", "a"."attnum"), '') FROM pg_attribute AS "a" JOIN pg_class AS "c" ON "c"."oid" = "a"."attrelid" LEFT JOIN pg_attrdef AS "d" ON "d"."adrelid" = "a"."attrelid" AND "d"."adnum" = "a"."attnum" LEFT JOIN pg_collation AS "co" ON "co"."oid" = "a"."attcollation" WHERE "c"."oid" IN (${tables}) AND "c"."relkind" = 'r' AND "a"."attnum" > 0 AND NOT "a"."attisdropped"`,
     ),
     execute(
-      `SELECT 'constraint', "conrelid"::regclass::text, "conname", "contype", "condeferrable", "condeferred", pg_get_constraintdef("oid") FROM pg_constraint WHERE "conrelid" IN (${tables})`,
+      `SELECT 'constraint', "conrelid"::regclass::text, "conname", "contype", "condeferrable", "condeferred", pg_get_constraintdef("oid") FROM pg_constraint WHERE "conrelid" IN (${tables}) AND "contype" <> 'n'`,
     ),
     execute(
       `SELECT 'index', "indexname", "indexdef" FROM pg_indexes WHERE "schemaname" = current_schema() AND ${ours('"tablename"')}`,
