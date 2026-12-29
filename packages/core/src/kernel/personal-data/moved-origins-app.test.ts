@@ -208,11 +208,12 @@ describe("a copy from before a value changed place, its person forgotten since, 
         renamed("contact", "receipts"),
       ],
     ])("destroys one of the category forgotten: %s", async (_, from, marked, now) => {
-      const { copy } = await ended(from, [{ to: marked }, { forget: ["contact"] }], now, {
+      const { live, copy } = await ended(from, [{ to: marked }, { forget: ["contact"] }], now, {
         // Two names gone at once: the move of the one marked before waits.
         accepted: true,
       });
-      expect(copy[0]?.at(-2)).toBe("gone");
+      expect(live[0]?.[0]).toBe("gone");
+      expect(copy).toEqual(live);
     });
 
     it("destroys what it ended and keeps what the law keeps", async () => {
