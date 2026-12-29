@@ -41,6 +41,7 @@ export interface ResolvedPostgresqlOptions {
   readonly password?: string;
   readonly ssl?: boolean;
   readonly schema: string;
+  readonly isSchemaNamed: boolean;
   readonly tablePrefix: string;
   readonly maxConnections: number;
 }
@@ -55,6 +56,7 @@ const DEFAULT_MAX_CONNECTIONS: number = 10;
 export const resolvePostgresqlOptions: ResolvePostgresqlOptionsFunction = (options) => {
   const common = {
     schema: options.schema ?? DEFAULT_SCHEMA,
+    isSchemaNamed: options.schema !== undefined,
     tablePrefix: options.tablePrefix ?? DEFAULT_TABLE_PREFIX,
     maxConnections: options.maxConnections ?? DEFAULT_MAX_CONNECTIONS,
   };
