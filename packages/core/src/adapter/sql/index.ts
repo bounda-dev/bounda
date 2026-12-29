@@ -108,6 +108,7 @@ export {
   forgetLedgerMarksStatement,
   forgetLedgerMarksTableFor,
   forgetLedgerMarkTimeStatement,
+  forgetLedgerOriginsStatement,
   forgetLedgerOutcomeStatement,
   forgetLedgerPersonIndexStatement,
   forgetLedgerReachedStatement,
@@ -186,6 +187,7 @@ export type {
 export {
   createSqlPersonalKeyStore,
   endedMovesStatement,
+  keyOriginsStatement,
   supersededKeysTableStatements,
 } from "./personal-key-store.ts";
 export type { SqlFragment } from "./query-builder.ts";

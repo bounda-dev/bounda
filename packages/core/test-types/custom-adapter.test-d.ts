@@ -16,6 +16,7 @@ import type {
   ForgottenRecipient,
   IdempotencyStore,
   IsRetainedKeyFunction,
+  KeyOrigin,
   LedgerDisclosure,
   LineageName,
   LineageRole,
@@ -140,6 +141,9 @@ describe("an adapter of your own", () => {
     >();
     expectTypeOf<PersonalKeyStore["noteEnded"]>().parameters.toEqualTypeOf<
       [person: string, fingerprint: string, endedMoves: readonly EndedMove[]]
+    >();
+    expectTypeOf<PersonalKeyStore["noteOrigins"]>().parameters.toEqualTypeOf<
+      [person: string, fingerprint: string, origins: readonly KeyOrigin[]]
     >();
     expectTypeOf<SubscriberFailureStore["reseal"]>().parameters.toEqualTypeOf<
       [subscriber: string, failure: ResealedSubscriberFailure]

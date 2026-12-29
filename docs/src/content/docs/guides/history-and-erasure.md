@@ -205,7 +205,7 @@ run on Next.js 16.5 with the App Router, in `next dev` and in `next build` with 
 
 ```bash
 npm install @bounda-dev/core @bounda-dev/postgresql
-npm install -D @bounda-dev/cli typescript@~7.0
+npm install -D @bounda-dev/cli
 ```
 
 Bounda's files live in `app/`, beside your routes. A folder without a `page` or a `route` file is not a

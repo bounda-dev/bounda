@@ -832,9 +832,9 @@ describe("a copy from before the moves the database made since, on SQLite (node:
     });
   });
 
-  // The walk throws it away as it takes it to a category that keeps less, and no entry of the
-  // ledger tells so: without one for what a walk destroys, the copy keeps it as its law says.
-  it("keeps what a forgetting kept and a move since let go in the database", async () => {
+  // The walk throws it away as it takes it to a category that keeps less, where the entry of the
+  // forgetting that ended that one says it was.
+  it("ends what a forgetting kept and a move since let go in the database", async () => {
     const { adapter, copy } = files();
     const deploy = deployment();
     const shapeIn = (category: Category): Shape => ({ fields: { address: category } });
@@ -853,8 +853,6 @@ describe("a copy from before the moves the database made since, on SQLite (node:
     await live.app.stop();
     const restored = await deploy(before, shapeIn("archive"));
     await restored.pass(0.01);
-    expect(await restored.held()).toEqual({ address: "archive" });
-    await restored.pass(3653);
     expect(await restored.held()).toEqual({ address: null });
   });
 });

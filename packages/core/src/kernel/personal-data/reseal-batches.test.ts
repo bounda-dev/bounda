@@ -661,7 +661,7 @@ describe("resealing a field moved to another category", () => {
     expect(fieldOf(profiled?.payload, "nickname")).toEqual(nickname);
     expect(isSealed(fieldOf(profiled?.payload, "email"))).toBe(true);
     expect(isSealed(fieldOf(registered?.payload, "email"))).toBe(true);
-    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(0);
+    expect((await reseal.commands(await storage.scheduler.list(), 0, true)).resealed).toBe(0);
     expect((await storage.scheduler.get("a"))?.command.payload).toEqual({ nickname });
     await reseal.letters(await storage.deadLetterStore.list(), 0, NO_STORED_MARKS, true);
     expect((await storage.deadLetterStore.get("l-1"))?.payload).toEqual({ nickname });
@@ -694,7 +694,7 @@ describe("resealing a field moved to another category", () => {
         { person: "c-2", fingerprint: stored.fingerprint },
       ],
     });
-    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), 0, true)).resealed).toBe(1);
     const [entry] = await storage.scheduler.list();
     const profile = await storage.personalKeys.get("c-1", "profile");
     expect(entry?.persons).toEqual([
@@ -729,7 +729,7 @@ describe("resealing a field moved to another category", () => {
       context: { correlationId: "c", causationId: "c", depth: 0 },
     });
     const [before] = await storage.scheduler.list();
-    expect((await reseal.commands(await storage.scheduler.list(), true)).resealed).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), 0, true)).resealed).toBe(1);
     const [entry] = await storage.scheduler.list();
     const key = await storage.personalKeys.get("c-1", "default");
     expect(entry?.persons).toEqual([{ person: "c-1", fingerprint: key?.fingerprint }]);
@@ -804,7 +804,7 @@ describe("resealing a field moved to another category", () => {
     expect((await reseal.events(before, true, NO_STORED_MARKS)).resealed).toBe(0);
     expect(await all(storage)).toEqual(before);
     const entries = await storage.scheduler.list();
-    expect((await reseal.commands(entries, true)).resealed).toBe(0);
+    expect((await reseal.commands(entries, 0, true)).resealed).toBe(0);
     expect(await storage.scheduler.list()).toEqual(entries);
     const filed = await storage.deadLetterStore.get("scheduled");
     const letters = async () =>
@@ -964,7 +964,7 @@ describe("resealing a value past its days when its field moved", () => {
       holder: "a scheduled command",
       record: endedCommandId("a"),
       walk: async (reseal: ResealBatches, storage: Storage) =>
-        reseal.commands(await storage.scheduler.list(), true),
+        reseal.commands(await storage.scheduler.list(), 0, true),
       payload: async (storage: Storage) => (await storage.scheduler.get("a"))?.command.payload,
     },
     {
@@ -1235,9 +1235,9 @@ describe("resealing scheduled commands", () => {
     await schedule("c", { email: "newer@example.com" }, 3);
     const before = await storage.scheduler.list();
 
-    expect(await reseal.commands(before, false)).toEqual(NOTHING_SEALED);
+    expect(await reseal.commands(before, 0, false)).toEqual(NOTHING_SEALED);
     expect(await storage.scheduler.list()).toEqual(before);
-    expect(await reseal.commands(before, true)).toMatchObject({ resealed: 1, left: 1 });
+    expect(await reseal.commands(before, 0, true)).toMatchObject({ resealed: 1, left: 1 });
     const [a, b, c] = await storage.scheduler.list();
     expect(a).toMatchObject({ schemaVersion: 2, persons: [{ person: "c-1" }] });
     expect(await opened(fieldOf(a?.command.payload, "email"), inCommand(a, "email"))).toBe(
@@ -1273,7 +1273,7 @@ describe("resealing scheduled commands", () => {
       });
     await schedule("a", { mail }, [{ person: "c-1", fingerprint: mail.$personal.key }]);
     await schedule("b", { mail: "bo@example.com" }, []);
-    expect(await reseal.commands(await storage.scheduler.list(), true)).toMatchObject({
+    expect(await reseal.commands(await storage.scheduler.list(), 0, true)).toMatchObject({
       resealed: 1,
       left: 1,
     });
@@ -1300,7 +1300,7 @@ describe("resealing scheduled commands", () => {
     await schedule("before", "ContactCustomer", { mail: "ada@x.com" }, "2026-01-04T00:00:00.000Z");
     await schedule("nobody", "ContactBuyer", { mail: "ada@x.com" }, after);
 
-    expect(await reseal.commands(await storage.scheduler.list(), true)).toMatchObject({
+    expect(await reseal.commands(await storage.scheduler.list(), 0, true)).toMatchObject({
       resealed: 2,
       discarded: 1,
       unsealable: 1,
@@ -1340,7 +1340,7 @@ describe("resealing scheduled commands", () => {
     await schedule("c", "RemindCustomer", "c-9", { email: "gone@example.com" });
     await schedule("d", "Unmarked", "x", { email: "x@example.com" });
 
-    expect(await reseal.commands(await storage.scheduler.list(), true)).toEqual({
+    expect(await reseal.commands(await storage.scheduler.list(), 0, true)).toEqual({
       resealed: 2,
       discarded: 1,
       unsealable: 1,
@@ -1379,7 +1379,7 @@ describe("resealing scheduled commands", () => {
       });
     await schedule("after", "2026-01-06T00:00:00.000Z");
     await schedule("before", "2026-01-04T00:00:00.000Z");
-    expect((await reseal.commands(await storage.scheduler.list(), true)).discarded).toBe(1);
+    expect((await reseal.commands(await storage.scheduler.list(), 0, true)).discarded).toBe(1);
     const keyOf = async (dedupeKey: string) =>
       (fieldOf((await storage.scheduler.get(dedupeKey))?.command.payload, "email") as SealedValue)
         .$personal.key;
@@ -1737,7 +1737,7 @@ describe("resealing dead letters", () => {
     const entries = await storage.scheduler.list();
     const letters = await storage.deadLetterStore.list();
 
-    expect(await reseal.commands(entries, true)).toMatchObject({ resealed: 0, left: 1 });
+    expect(await reseal.commands(entries, 0, true)).toMatchObject({ resealed: 0, left: 1 });
     expect(await reseal.letters(letters, started, NO_STORED_MARKS, true)).toMatchObject({
       resealed: 0,
       left: 1,
@@ -1972,6 +1972,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
         snapshot: null,
         retired: new Set(),
         retiredProcesses: new Set(),
+        lineage: new Map(),
         eventsByType: {
           ContactAdded: {
             personal: { person: null, fields: ["email"], categories: {} },
@@ -2917,7 +2918,7 @@ describe("sealing where the database a copy was taken from had the values", () =
       lastFailedAt: "2026-02-01T00:00:00.000Z",
     });
     const marked = () => "default";
-    expect(await reseal.commands(await storage.scheduler.list(), false, marked)).toMatchObject({
+    expect(await reseal.commands(await storage.scheduler.list(), 0, false, marked)).toMatchObject({
       resealed: 1,
     });
     expect(

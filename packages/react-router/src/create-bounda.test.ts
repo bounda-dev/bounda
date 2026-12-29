@@ -11,11 +11,12 @@ import {
   ValidationError,
   type Witness,
 } from "@bounda-dev/core";
+import { DEFAULT_TENANT_APPS, DEFAULT_TENANT_IDLE_MS } from "@bounda-dev/core/host";
 import { memory } from "@bounda-dev/core/memory";
 import { createWitness, expectForgotten, type NotForgottenError } from "@bounda-dev/core/testing";
 import { type MiddlewareFunction, RouterContextProvider } from "react-router";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { createBounda, DEFAULT_TENANT_APPS, DEFAULT_TENANT_IDLE_MS } from "./create-bounda.ts";
+import { createBounda } from "./create-bounda.ts";
 
 interface FakeApp {
   readonly app: BoundaApp;

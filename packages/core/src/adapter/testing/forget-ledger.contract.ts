@@ -746,6 +746,36 @@ export const forgetLedgerContract: ForgetLedgerContractFunction = ({ create }) =
       );
     });
 
+    it("keeps where what a forgetting's keys sealed was before, as it was appended, once it is committed too", async () => {
+      const origins = [
+        { category: "contact", field: "event:order.Placed:address", from: [null, "f-0"] },
+        { category: 'it\'s "quoted"', field: "command:order.place:address", from: ["f-1"] },
+      ];
+      const intention: ForgetLedgerEntry = {
+        ...entry("c-1", "e-1", 3),
+        committed: false,
+        origins,
+      };
+      const without = entry("c-1", "e-2", 4);
+      await ledger.append([intention, without]);
+      expect(await ledger.read({ limit: 10 })).toEqual([intention, without]);
+      // As the stream appends the commit, which its event says nothing of it.
+      const { committed: _, origins: __, ...committed } = intention;
+      await ledger.append([committed]);
+      expect(await ledger.read({ personId: "c-1", limit: 10 })).toEqual([
+        { ...committed, origins },
+        without,
+      ]);
+      expect(
+        (await ledger.readLanded({ limit: 10 })).map(({ eventId, origins }) => [eventId, origins]),
+      ).toEqual(
+        expect.arrayContaining([
+          ["e-1", origins],
+          ["e-2", undefined],
+        ]),
+      );
+    });
+
     it("keeps that a forgetting waits for a lift, as it was appended, once it is committed too", async () => {
       const intention: ForgetLedgerEntry = {
         ...entry("c-1", "e-1", 1),

@@ -14,6 +14,7 @@ import type { PendingRetries } from "../shared/pending-retries.ts";
 import { runAttempt } from "../shared/reaction-attempt.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
+import { eventReadings } from "./event-readings.ts";
 import type { ProcessFailures } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -215,6 +216,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
+    const reading = eventReadings({ aggregates, live: units.live, event });
     let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,
@@ -226,7 +228,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        parked = (await step(unit, process, event, instanceId, attempt)) === "parked";
+        parked = (await step(unit, process, await reading(), instanceId, attempt)) === "parked";
       },
       giveUp: async (unit, error, attempts, errorType) => {
         // A give-up commits no park, whatever a run that rolled back staged.

@@ -7,13 +7,13 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
-import { unseal } from "../personal-data/crypto.ts";
 import {
   type RedactedValue,
   redactedMatcher,
   redactionScrubKey,
   scrubPlaces,
 } from "../personal-data/redaction.ts";
+import { openCopy } from "../personal-data/sealed-copy.ts";
 import { unlessElsewhere } from "../personal-data/sealed-place.ts";
 import { openRow, type SealingContext, sealedValues } from "./sealed-rows.ts";
 
@@ -67,13 +67,11 @@ export const applyRedaction: ApplyRedactionFunction = async ({
   const places = scrubPlaces({ dedupeKey: redactionScrubKey(event.id), personId });
   const old: RedactedValue[] = [];
   for (const [index, sealed] of values.entries()) {
-    const key = await context.keys.forOpen(personId, sealed.$personal.key);
-    if (key === null) continue;
     const opened = await unlessElsewhere(
-      unseal({ key, sealed, ...places("values", index) }).then((value) => ({ value })),
+      openCopy({ sealed, at: places("values", index), keyOf: context.keys.forOpen }),
       onElsewhere,
     );
-    if (opened !== null) old.push({ category: "", value: opened.value, key });
+    if (opened !== null) old.push({ category: "", ...opened });
   }
   if (old.length === 0 && !derives) return;
   const matcher = redactedMatcher(personId, old);

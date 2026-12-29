@@ -15,6 +15,7 @@ import {
   ledgerAppliedAgainOf,
   ledgerDisclosureOf,
 } from "../storage/forget-ledger.ts";
+import { keyOriginsOf } from "../storage/key-origins.ts";
 import type { SqlDatabase } from "./database.ts";
 import type { SqlDialect } from "./dialect.ts";
 import { quoteIdentifier } from "./identifiers.ts";
@@ -38,6 +39,7 @@ const COLUMNS = [
   "reached",
   "applied_again",
   "ended_moves",
+  "origins",
   "waits_for_lift",
   "outcome",
   "landed",
@@ -145,6 +147,7 @@ export const forgetLedgerLatestSchema: ForgetLedgerLatestSchemaFunction = (table
     "ended_moves" TEXT,
     "waits_for_lift" INTEGER,
     "outcome" TEXT,
+    "origins" TEXT,
     PRIMARY KEY ("tenant", "event_id")
   )`,
       orderIndexStatement(table),
@@ -548,6 +551,21 @@ export const forgetLedgerOutcomeStatement: ForgetLedgerOutcomeStatementFunction 
 ) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"outcome" TEXT`;
 
+export interface ForgetLedgerOriginsStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+/**
+ * The twenty-fourth version: where what the keys a forgetting names sealed was before, as a JSON
+ * array, `NULL` for an entry that names none, which every entry written before does. SQLite has no
+ * `IF NOT EXISTS` there, so its caller runs it only on a table without the column.
+ */
+export const forgetLedgerOriginsStatement: ForgetLedgerOriginsStatementFunction = (
+  table,
+  { name },
+) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"origins" TEXT`;
+
 // One entry per event, committed when any of its appends is, with the change of restrictions the
 // first of those names: an upsert that meets one event twice in a statement fails on PostgreSQL.
 const onePerEvent = (entries: readonly ForgetLedgerEntry[]): readonly ForgetLedgerEntry[] => {
@@ -596,6 +614,7 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
   }
   const outcome = JSON.parse(String(row.outcome ?? null)) as LedgerOutcome | null;
   const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves ?? null)));
+  const origins = keyOriginsOf(JSON.parse(String(row.origins ?? null)));
   return {
     ...entry,
     ...(Array.isArray(fingerprints) ? { fingerprints: fingerprints.map(String) } : {}),
@@ -607,12 +626,13 @@ const entryOf = (row: Record<string, unknown>): ForgetLedgerEntry => {
     ...(reached === null ? {} : { reached }),
     ...(appliedAgain === null ? {} : { appliedAgain }),
     ...(endedMoves === null ? {} : { endedMoves }),
+    ...(origins === null ? {} : { origins }),
     ...(Number(row.waits_for_lift ?? 0) === 1 ? { waitsForLift: true as const } : {}),
     ...(outcome === null ? {} : { outcome }),
   };
 };
 
-const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves", "waits_for_lift", "outcome"`;
+const SELECTED = `"event_id", "person", "forgotten_at", "reason", "fingerprints", "categories", "restriction", "actor", "redaction", "disclosure", "committed", "reached", "applied_again", "ended_moves", "origins", "waits_for_lift", "outcome"`;
 
 // Highest first, each value's earliest time first, as a ledger hands its marks out.
 const byMarkValue = (a: ForgetLedgerMark, b: ForgetLedgerMark): number =>
@@ -700,6 +720,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                   reached,
                   appliedAgain,
                   endedMoves,
+                  origins,
                   waitsForLift,
                   outcome,
                 },
@@ -726,6 +747,7 @@ export const createSqlForgetLedger: CreateSqlForgetLedgerFunction = ({
                       ...(appliedAgain.committed === true ? { committed: true } : {}),
                     }),
                 endedMoves === undefined ? null : JSON.stringify(endedMoves),
+                origins === undefined ? null : JSON.stringify(origins),
                 waitsForLift === true ? 1 : null,
                 outcome === undefined ? null : JSON.stringify(outcome),
                 first + start + row,

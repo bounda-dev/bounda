@@ -1,3 +1,4 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   type BoundaClient,
   ConcurrencyError,
@@ -5,14 +6,13 @@ import {
   type PersonalDataExportPart,
   type PersonalDataExportUnderSeveralLaws,
   ValidationError,
-} from "@bounda-dev/core";
-import { describe, expect, expectTypeOf, it } from "vitest";
+} from "../index.ts";
 import {
   type PersonalDataExportResponseAsk,
   type PersonalDataExportResponseInit,
   personalDataExportResponse,
   type ResponseAskFor,
-} from "./personal-data-export.ts";
+} from "./personal-data-export-response.ts";
 
 const header: PersonalDataExportPart = {
   kind: "header",

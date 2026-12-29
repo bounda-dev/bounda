@@ -1825,7 +1825,7 @@ describe("bounda forget-ledger prune", () => {
       expect(refused.code).toBe(EXIT_FAILURE);
       expect(refused.stdout).toBe("");
       expect(besidesLogs(refused.stderr)).toBe(
-        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings\n`,
+        `error: ${file}: line 3 is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "origins" only as a list, each with a "category", a "field" and "from" as a list of strings and nulls, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings\n`,
       );
     } finally {
       await rm(directory, { recursive: true, force: true });

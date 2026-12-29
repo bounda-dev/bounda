@@ -22,6 +22,7 @@ const FIELDS: { readonly [Field in keyof LandedForgetLedgerEntry]-?: true } = {
   reached: true,
   appliedAgain: true,
   endedMoves: true,
+  origins: true,
   waitsForLift: true,
   outcome: true,
   landed: true,

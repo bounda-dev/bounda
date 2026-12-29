@@ -1,5 +1,6 @@
 import type { EndedMove } from "./ended-moves.ts";
 import type { Hold } from "./hold.ts";
+import type { KeyOrigin } from "./key-origins.ts";
 
 /**
  * The category of a field marked `personal` without one: what every personal field was before
@@ -40,6 +41,11 @@ export interface HeldPersonalKey {
    * recorded it. Left out while there is nothing.
    */
   readonly endedMoves?: readonly EndedMove[];
+  /**
+   * Where the values it seals were before their fields moved to its category, as `noteOrigins`
+   * recorded it. Left out while there is nothing.
+   */
+  readonly origins?: readonly KeyOrigin[];
 }
 
 /**
@@ -269,6 +275,7 @@ export const namesPerson: NamesPersonFunction = (row, person, keep = []) =>
  * `noteEnded` records on a key the person holds what fields' moves ended of what it sealed, in place
  * of what it recorded before, and does nothing for a key they do not hold. The record goes on with
  * the key when a forgetting retains it, passes to the key that supersedes it, and goes with it.
+ * `noteOrigins` records the same way where the values it seals were before.
  *
  * `listDue` lists, least recently active first, the keys of a category, in force or retained,
  * whose person is not restricted, and `holdDue` sets the hold of one of them, which only the
@@ -322,6 +329,7 @@ export interface PersonalKeyStore {
   ): Promise<void>;
   touch(person: string, lastActiveAt: string): Promise<void>;
   noteEnded(person: string, fingerprint: string, endedMoves: readonly EndedMove[]): Promise<void>;
+  noteOrigins(person: string, fingerprint: string, origins: readonly KeyOrigin[]): Promise<void>;
   listDue(args: ListDueArgs): Promise<readonly DueKey[]>;
   holdDue(person: string, fingerprint: string, lastActiveAt: string, hold: Hold): Promise<void>;
   nextDueHoldEnd(args: NextDueHoldEndArgs): Promise<Date | null>;

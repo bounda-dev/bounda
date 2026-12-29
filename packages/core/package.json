@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/core",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Event sourcing and CQRS framework for TypeScript: aggregates, commands, events, policies, processes and read models on one database",
   "keywords": [
     "bounda",
@@ -56,6 +56,10 @@
     "./adapter/sqlite": {
       "types": "./dist/adapter/sqlite/index.d.ts",
       "default": "./dist/adapter/sqlite/index.js"
+    },
+    "./host": {
+      "types": "./dist/host/index.d.ts",
+      "default": "./dist/host/index.js"
     },
     "./memory": {
       "types": "./dist/memory/index.d.ts",

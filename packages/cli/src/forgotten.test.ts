@@ -191,7 +191,7 @@ describe("parseForgetList", () => {
   it("reads back what bounda forgotten prints: the reason, the keys and who asked a forgetting names", () => {
     expect(
       parseForgetList(
-        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"],"actor":"officer-1","endedMoves":[{"acceptedAt":"2026-01-02T00:00:00.000Z","category":"contact","records":["e-0"]}]}\n{"personId":"c-2","reason":"requested","fingerprints":[],"outcome":{"forgotten":["contact"],"retained":[]}}',
+        '{"personId":"c-1","eventId":"e-1","forgottenAt":"t","reason":"retention","fingerprints":["k-1"],"actor":"officer-1","endedMoves":[{"acceptedAt":"2026-01-02T00:00:00.000Z","category":"contact","records":["e-0"]}],"origins":[{"category":"contact","field":"event:customer.Ordered:address","from":["k-0",null]}]}\n{"personId":"c-2","reason":"requested","fingerprints":[],"outcome":{"forgotten":["contact"],"retained":[]}}',
       ),
     ).toStrictEqual([
       {
@@ -203,6 +203,9 @@ describe("parseForgetList", () => {
         actor: "officer-1",
         endedMoves: [
           { acceptedAt: "2026-01-02T00:00:00.000Z", category: "contact", records: ["e-0"] },
+        ],
+        origins: [
+          { category: "contact", field: "event:customer.Ordered:address", from: ["k-0", null] },
         ],
       },
       {
@@ -223,6 +226,7 @@ describe("parseForgetList", () => {
       '{"personId":"c-1","reason":"toString"}',
       '{"personId":"c-1","fingerprints":"k-1"}',
       '{"personId":"c-1","endedMoves":["yesterday"]}',
+      '{"personId":"c-1","origins":["yesterday"]}',
       '{"personId":"c-1","fingerprints":["k-1",2]}',
       '{"personId":"c-1","categories":"marketing"}',
       '{"personId":"c-1","categories":[1]}',
@@ -230,7 +234,7 @@ describe("parseForgetList", () => {
       '{"personId":"c-1","outcome":{"forgotten":["contact"]}}',
     ]) {
       expect(() => parseForgetList(`c-0\n${line}`)).toThrow(
-        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, and "outcome" only as "forgotten" and "retained", lists of strings',
+        'line 2 needs a "personId" string; "eventId" and "forgottenAt" only as strings, "reason" only as "requested", "objection" or "retention", "fingerprints" only as a list of strings, "categories" only as null or a list of names, "actor" only as a string, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "origins" only as a list, each with a "category", a "field" and "from" as a list of strings and nulls, and "outcome" only as "forgotten" and "retained", lists of strings',
       );
     }
     expect(() => parseForgetList("{not json")).toThrow("line 1 is neither a person's id nor JSON");

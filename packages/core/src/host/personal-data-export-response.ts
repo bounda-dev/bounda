@@ -1,9 +1,9 @@
-import {
-  type BoundaClient,
-  type PersonalDataExportAsk,
-  type PersonalDataExportOptions,
-  personalDataExportJson,
-} from "@bounda-dev/core";
+import type { BoundaClient } from "../kernel/app.ts";
+import type {
+  PersonalDataExportAsk,
+  PersonalDataExportOptions,
+} from "../kernel/personal-data/export.ts";
+import { personalDataExportJson } from "../kernel/personal-data/export-json.ts";
 
 /**
  * What `personalDataExportResponse` adds to the response, and what it asks of the export.
@@ -31,7 +31,7 @@ export interface PersonalDataExportResponseFunction {
 }
 
 /**
- * A person's export as a response a loader returns: the JSON document of
+ * A person's export as a response for a route to return: the JSON document of
  * `personalDataExportJson`, streamed as it is read, for the browser to save as
  * `personal-data.json`, never cached. A refusal rejects before the response is made, for the
  * route's error handling: `ValidationError` for an empty id, for `laws` that are not the app's,
@@ -43,8 +43,7 @@ export interface PersonalDataExportResponseFunction {
  * `laws` are those the export is asked under, which an app under two laws or more names.
  *
  * ```ts
- * export const loader = async ({ context, params }: Route.LoaderArgs) =>
- *   personalDataExportResponse(context.get(bounda).as("dpo"), params.personId);
+ * return personalDataExportResponse(app.as("dpo"), personId);
  * ```
  */
 export const personalDataExportResponse: PersonalDataExportResponseFunction = async (

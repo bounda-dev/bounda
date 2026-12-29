@@ -16,6 +16,7 @@ import type { ProcessesRuntime, ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
 import { PROCESS_DEADLINE_COMMAND, reachedKey } from "./deadlines.ts";
 import type { DeadlineTarget } from "./deliver-deadline.ts";
+import { eventReadings } from "./event-readings.ts";
 import { blockedOn } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -197,6 +198,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     }
     if (instance.status === "failed" && !failedHere) throw failedOnAnotherStep(process, instanceId);
     let settled = false;
+    const reading = eventReadings({ aggregates, live: units.live, event });
     await units.commit(async (unit, within) => {
       settled = false;
       const current = await within.load(process, instanceId);
@@ -223,7 +225,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
         } else {
           state = await handlers.runEventHandler({
             process,
-            event,
+            event: await reading(),
             instanceId,
             instance: current,
             attempt: 1,

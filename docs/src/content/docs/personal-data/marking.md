@@ -192,6 +192,16 @@ handlers and deadlines run on the rest of the state, and the types say so, `stri
 clear one itself. Only the marked fields are encrypted, never the whole state, which would leave
 an instance unable to go on once its person is forgotten.
 
+A step may copy into a field of one [category](/personal-data/categories/) a value of another: into
+an invoice's, kept by law, the email the customer gave on consent. As in [a
+row](/personal-data/read-models/#copied-from-another-category), that value goes with whichever is
+forgotten first, for as long as the state holds it: it reads as `null` in the state and in every copy
+of the database, and is restricted when the forgetting kept either. **To keep it for as long as the
+field's category, mark the event's field in that category.** A copy is told [by its
+text](/reference/limitations/#a-copy-in-someone-elses-row), among what the step read in the state and
+in its event. A state holds the copies it took under 0.8.0 and earlier in the field's category alone,
+and goes on doing so, since no rebuild fills a process.
+
 The rest follows from the stream: the [export](/personal-data/exporting/) lists the lifecycle
 events that name the person, with the fields of the state they carry; while their processing is
 [restricted](/personal-data/restricting/), a step of the instance is refused before its handler runs;

@@ -176,6 +176,8 @@ export type {
 } from "./storage/inbox-ledger.ts";
 export type { IndexKeyStore } from "./storage/index-key-store.ts";
 export type { InspectedStore, InspectedTable } from "./storage/inspection.ts";
+export type { KeyOrigin, KeyOriginsOfFunction } from "./storage/key-origins.ts";
+export { keyOriginsOf } from "./storage/key-origins.ts";
 export type {
   ListIdleArgs,
   NamedRestriction,

@@ -1,4 +1,5 @@
 import type { ValidationIssue } from "@bounda-dev/core";
+import { refusalOf } from "@bounda-dev/core/host";
 import { data } from "react-router";
 
 /**
@@ -38,30 +39,8 @@ export interface FailureFunction {
  * ```
  */
 export const failure: FailureFunction = (error) => {
-  // By code rather than class: from a Durable Object a refusal comes back as a plain `Error`.
-  const code = error instanceof Error ? Reflect.get(error, "code") : undefined;
-  if (code === "VALIDATION_FAILED") {
-    const { message, issues } = error as Error & { readonly issues: readonly ValidationIssue[] };
-    return data<Failure>({ error: message, issues }, { status: 400 });
-  }
-  if (code === "DOMAIN_ERROR") {
-    const { message, rejected } = error as Error & { readonly rejected: string };
-    return data<Failure>({ error: message, issues: [], rejected }, { status: 409 });
-  }
-  if (code === "PROCESSING_RESTRICTED") {
-    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 409 });
-  }
-  if (code === "IDEMPOTENCY_KEY_CONFLICT") {
-    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 422 });
-  }
-  if (code === "IDEMPOTENT_ANSWER_ERASED" || code === "TENANT_FORGOTTEN") {
-    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 410 });
-  }
-  if (code === "TENANT_FROZEN") {
-    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 423 });
-  }
-  if (code === "SCHEMA_AHEAD" || code === "RESTORE_UNRECONCILED") {
-    return data<Failure>({ error: (error as Error).message, issues: [] }, { status: 503 });
-  }
-  throw error;
+  const refusal = refusalOf(error);
+  if (refusal === undefined) throw error;
+  const { status, message, ...rest } = refusal;
+  return data<Failure>({ error: message, ...rest }, { status });
 };

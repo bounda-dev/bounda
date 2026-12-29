@@ -264,8 +264,8 @@ export const restricted = "legal-claims";
 A process writes its whole state again at every step, so one that names a basis writes back what a
 forgetting kept of it. That stays restricted, until the same retention ends, and gives nobody a new
 key. The same goes for what a step makes of it, as `` `Tax id ${state.taxId}` `` in a field of the same
-category. A field of another category holds a copy of it as the forgetting left that category: `null`
-where it destroyed it. What the person has given since is in force beside it, and so is the kept value
+category. A field of another category holds a copy of it as the forgetting left both: `null` where it
+destroyed that category, restricted where it did not. What the person has given since is in force beside it, and so is the kept value
 once they give it again, in a field of its category: the same text in a field of another, as a country
 or a yes may be, leaves it kept.
 
