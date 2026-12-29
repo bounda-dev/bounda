@@ -71,6 +71,10 @@ const targetNameOf = (source: string): string => {
   return posix.join(posix.dirname(source), RENAMES[withoutSuffix] ?? withoutSuffix);
 };
 
+// The base keeps Bounda's modules in `app/`, which in a Next.js project holds the routes, and only
+// them: there they go beside it.
+const MODULES_IN_APP = /^app\/(?=(?:domain|read)\/)/;
+
 export interface RenderTemplateArgs {
   readonly content: string;
   readonly values: Readonly<Record<string, string>>;
@@ -134,6 +138,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
     typescriptVersion: versions.typescript,
     vitestVersion: versions.vitest,
     typesNodeVersion: versions.typesNode,
+    nextVersion: versions.next,
     reactVersion: versions.react,
     reactRouterVersion: versions.reactRouter,
     viteVersion: versions.vite,
@@ -143,11 +148,15 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
     wranglerVersion: versions.wrangler,
     cloudflareVitestPluginVersion: versions.cloudflareVitestPlugin,
     cloudflareVitePluginVersion: versions.cloudflareVitePlugin,
+    moduleFolders: options.framework === "nextjs" ? "`domain/` and `read/`" : "`app/`",
     ...Object.fromEntries(
       SCRIPTS.map((script) => [`${script}Command`, runCommand(options.packageManager, script)]),
     ),
   };
-  const sections = { postgresql: options.database === "postgresql" };
+  const sections = {
+    postgresql: options.database === "postgresql",
+    nextjs: options.framework === "nextjs",
+  };
   // Later layers win. A framework's files are the same on every runtime, except those that tie it
   // to one, which live in `<runtime>-<framework>`.
   const layers = [
@@ -160,7 +169,13 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
   ].map((layer) => join(templateRoot, layer));
   const sources = new Map<string, string>();
   for (const layer of layers) {
-    for (const file of await listFiles(layer)) sources.set(targetNameOf(file), join(layer, file));
+    for (const file of await listFiles(layer)) {
+      const target = targetNameOf(file);
+      sources.set(
+        options.framework === "nextjs" ? target.replace(MODULES_IN_APP, "") : target,
+        join(layer, file),
+      );
+    }
   }
   const written: string[] = [];
   for (const [target, source] of sources) {

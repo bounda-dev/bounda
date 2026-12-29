@@ -1,0 +1,12 @@
+node_modules/
+.bounda/
+**/+types/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+data/
+keys/
+ledger/
+.env*
+!.env.example

@@ -682,6 +682,9 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
     devDependencies:
+      '@bounda-dev/nextjs':
+        specifier: workspace:*
+        version: link:../nextjs
       '@bounda-dev/test-containers':
         specifier: workspace:*
         version: link:../test-containers
@@ -724,6 +727,9 @@ importers:
       isbot:
         specifier: 'catalog:'
         version: 5.2.8
+      next:
+        specifier: 'catalog:'
+        version: 16.5.3(@babel/core@8.0.10)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 'catalog:'
         version: 19.3.1

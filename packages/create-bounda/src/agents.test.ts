@@ -7,7 +7,7 @@ const ROOT = resolve(import.meta.dirname, "../../..");
 const DOCS = resolve(ROOT, "docs/src/content/docs");
 
 describe("the pages an agent is sent to", () => {
-  it.each(["packages/create-bounda/template/base/AGENTS.md", "skills/bounda/SKILL.md"])(
+  it.each(["packages/create-bounda/template/base/AGENTS.md.tpl", "skills/bounda/SKILL.md"])(
     "%s names pages the docs have",
     async (file) => {
       const text = await readFile(resolve(ROOT, file), "utf8");

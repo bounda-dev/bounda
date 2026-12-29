@@ -131,6 +131,59 @@ const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> 
   return project;
 };
 
+/**
+ * What `npm create bounda` gives, installed from npm but for Bounda's own packages, which are the
+ * tarballs of this workspace. Next.js takes nothing less: with Turbopack it refuses a dependency
+ * linked from outside the project, and with webpack it bundles it.
+ */
+const installedNextApp = async (): Promise<string> => {
+  const cwd = await mkdtemp(join(tmpdir(), "create-bounda-e2e-"));
+  temporary.push(cwd);
+  const code = await runCreate({
+    argv: ["web", "--framework", "nextjs", "--pm", "pnpm", "--yes", "--no-git", "--no-install"],
+    cwd,
+    stdout: { write: () => undefined },
+    stderr: { write: (text: string) => process.stderr.write(text) },
+    templateRoot,
+    prompts: null,
+    offerNextjs: true,
+  });
+  expect(code).toBe(0);
+  const project = join(cwd, "web");
+  const path = join(project, "package.json");
+  const manifest = JSON.parse(await readFile(path, "utf8")) as Record<
+    "dependencies" | "devDependencies",
+    Readonly<Record<string, string>>
+  >;
+  const own = Object.fromEntries(
+    await Promise.all(
+      ["core", "cli", "nextjs", "sqlite"].map(
+        async (name) => [`@bounda-dev/${name}`, `file:${await tarballOf(name)}`] as const,
+      ),
+    ),
+  );
+  // The exact version, not the newest in its range, so a release on npm cannot fail this.
+  const exact = (group: Readonly<Record<string, string>>) =>
+    Object.fromEntries(
+      Object.entries(group).map(([name, range]) => [
+        name,
+        own[name] ?? range.replace(/^[\^~]/, ""),
+      ]),
+    );
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...manifest,
+      dependencies: exact(manifest.dependencies),
+      devDependencies: exact(manifest.devDependencies),
+    }),
+  );
+  // Bounda's packages depend on one another at a version that is not on npm yet.
+  await writeFile(join(project, "pnpm-workspace.yaml"), `overrides: ${JSON.stringify(own)}\n`);
+  await realExec("pnpm", ["install", "--prefer-offline"], project);
+  return project;
+};
+
 const settle = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 const until = async (
@@ -193,6 +246,8 @@ interface Server {
  */
 interface ServerCommand {
   readonly args: (port: number) => readonly string[];
+  // What it prints once it listens, for a server whose process group lsof does not find.
+  readonly ready?: RegExp;
   readonly env?: (port: number) => Readonly<Record<string, string>>;
 }
 
@@ -242,8 +297,10 @@ const startServer = async (project: string, command: ServerCommand): Promise<Ser
         () => true,
         () => false,
       );
-    const ours = async (): Promise<boolean> =>
-      (await answers()) && (await listeningGroups(port)).includes(child.pid ?? Number.NaN);
+    const listens = async (): Promise<boolean> =>
+      command.ready?.test(output) ??
+      (await listeningGroups(port)).includes(child.pid ?? Number.NaN);
+    const ours = async (): Promise<boolean> => (await answers()) && (await listens());
     await until(
       async () => exited() || (await ours()),
       () => `the server never answered on ${port}:\n${output}`,
@@ -844,6 +901,77 @@ describe("a project created by create-bounda", () => {
         10_000,
       );
       expect(production.output()).not.toContain("No route matches");
+    } finally {
+      await production.stop();
+    }
+  }, 300_000);
+
+  it("installs a Next.js app that type-checks, tests, builds and serves", async ({ skip }) => {
+    skip(ON_BUN, "Next.js would run on Bun");
+    // The install generates the types, as `prepare` says.
+    const project = await installedNextApp();
+    const next = join(project, "node_modules/next/dist/bin/next");
+    const written = await readFile(join(project, "tsconfig.json"), "utf8");
+    const [, tested] = await Promise.all([
+      run(process.execPath, [join(project, "node_modules/typescript/bin/tsc"), "--noEmit"], {
+        cwd: project,
+      }),
+      run(process.execPath, [join(project, "node_modules/vitest/vitest.mjs"), "run"], {
+        cwd: project,
+        env: { ...process.env, CI: "1" },
+      }),
+    ]);
+    expect(stripVTControlCharacters(`${tested.stdout}${tested.stderr}`)).toMatch(
+      /Tests\s+2 passed/,
+    );
+
+    // A form sent without JavaScript, with the hidden fields that name its action.
+    const submit = async (url: string, fields: Readonly<Record<string, string>>) => {
+      const page = await (await fetch(url)).text();
+      const form = new FormData();
+      for (const [input] of page.matchAll(/<input[^>]*type="hidden"[^>]*>/g)) {
+        const attribute = (name: string): string =>
+          (new RegExp(` ${name}="([^"]*)"`).exec(input)?.[1] ?? "").replaceAll("&quot;", '"');
+        form.set(attribute("name"), attribute("value"));
+      }
+      for (const [name, value] of Object.entries(fields)) form.set(name, value);
+      return fetch(url, { method: "POST", body: form, redirect: "manual" });
+    };
+    const placeAndList = async (url: string, customerId: string): Promise<void> => {
+      const home = await fetch(`${url}/`);
+      expect(home.status).toBe(200);
+      expect(await rendered(home)).toContain("ada: 0 order(s), 0 in total");
+      const refused = await submit(`${url}/`, { customerId, total: "-1" });
+      expect(await rendered(refused)).toMatch(/role="alert">total: [^<]+</);
+      const placed = await submit(`${url}/`, { customerId, total: "99" });
+      expect(placed.status).toBe(303);
+      expect(placed.headers.get("location")).toContain(`/?customer=${customerId}`);
+      const listed = await fetch(`${url}/?customer=${customerId}`);
+      expect(await rendered(listed)).toContain(`${customerId}: 1 order(s), 99 in total`);
+    };
+    // Next.js would take the `test` Vitest sets as a mode of its own.
+    const serving = (command: "dev" | "start", mode: string): ServerCommand => ({
+      args: (port) => [next, command, "--port", String(port), "--hostname", "127.0.0.1"],
+      env: () => ({ NODE_ENV: mode, NEXT_TELEMETRY_DISABLED: "1" }),
+      // Next.js names its process "next-server (v16…)", which lsof cannot read on Linux.
+      ready: /Ready in/,
+    });
+
+    const development = await startServer(project, serving("dev", "development"));
+    try {
+      await placeAndList(development.url, "grace");
+    } finally {
+      await development.stop();
+    }
+    await run(process.execPath, [next, "build"], {
+      cwd: project,
+      env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
+    });
+    // Next.js rewrites a tsconfig.json that lacks something it needs.
+    expect(await readFile(join(project, "tsconfig.json"), "utf8")).toBe(written);
+    const production = await startServer(project, serving("start", "production"));
+    try {
+      await placeAndList(production.url, "lin");
     } finally {
       await production.stop();
     }
