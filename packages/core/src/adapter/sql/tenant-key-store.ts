@@ -188,11 +188,12 @@ const pendingDeclarationOf = (value: unknown): PendingRecipientDeclaration => {
       return { from: renamedRecipientOf(from), to: renamedRecipientOf(to) };
     }),
     ports: listOf(declaration.ports, "ports").map((declared) => {
-      const { port, implementation, categories } = declared as Record<string, unknown>;
+      const { port, implementation, categories, presumed } = declared as Record<string, unknown>;
       return {
         port: textOf(port, "port"),
         implementation: implementation === null ? null : textOf(implementation, "implementation"),
         categories: listOf(categories, "categories").map((name) => textOf(name, "categories")),
+        ...(typeof presumed === "boolean" ? { presumed } : {}),
       };
     }),
     position: declaration.position,
@@ -219,10 +220,11 @@ const pendingDeclarationText = ({
     from: renamedRecipientText(from),
     to: renamedRecipientText(to),
   })),
-  ports: ports.map(({ port, implementation, categories }) => ({
+  ports: ports.map(({ port, implementation, categories, presumed }) => ({
     port,
     implementation,
     categories: [...categories],
+    ...(presumed === undefined ? {} : { presumed }),
   })),
   position,
   at,

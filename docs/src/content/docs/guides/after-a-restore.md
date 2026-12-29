@@ -149,12 +149,8 @@ aggregate and before its handler runs. One answered again under its
 | A restriction whose commit never happened, or which the ledger never read | Committed at the restored start too, as it was asked |
 | A lift, or an announcement, whose commit the ledger never read | Not made again: [in doubt the person stays restricted](/personal-data/restrictions-and-restores/). The copy is never restricted on less than the database answered, and may be on more |
 | What a port disclosed after the copy | Recorded again, from the first disclosure of each category of a person to a [recipient](/personal-data/recipients/), under each implementation, identity and transfer, unless a forgetting of that category came after it: that forgetting tells the recipient |
+| Who was [presumed](/personal-data/recipients-over-time/#a-port-declared-late) to hold data no disclosure recorded | [Presumed again](/personal-data/recipients-over-time/#who-is-presumed-after-a-restore), whichever implementation the configuration chooses now |
 | Whatever it holds, when it cannot be read | The restored start fails before it serves anything. The next start, once it can be read, applies the whole restore |
-
-**Presumed recipients are lost** with a copy taken before the port was declared: those presumed to
-hold data no disclosure recorded. The first start on it presumes the implementation chosen then, not
-the one the port was first declared with. [Start once with that one
-chosen](/personal-data/recipients-over-time/#disclosures-and-restores) if the configuration has changed since.
 
 ### For a forgotten tenant, and during a reseal
 

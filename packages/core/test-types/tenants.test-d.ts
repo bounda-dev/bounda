@@ -465,6 +465,7 @@ describe("the tenant key store", () => {
         readonly port: string;
         readonly implementation: string | null;
         readonly categories: readonly string[];
+        readonly presumed?: boolean;
       }[];
       readonly position: number;
       readonly at: string;

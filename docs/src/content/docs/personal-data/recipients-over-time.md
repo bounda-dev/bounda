@@ -13,7 +13,7 @@ it is corrected or erased. This page says what to do in each case, and what stay
 | [A port is renamed](#a-port-renamed) | List its old key in `sendsPersonalData.formerly` |
 | [An implementation's file is renamed](#an-implementation-renamed) | List its old name in its `recipient`'s `formerly` |
 | [A port or an implementation is removed](#a-port-or-an-implementation-removed) | Keep it while its recipient holds someone's data |
-| [A copy from before a declaration is restored](#who-is-presumed-after-a-restore) | Start it once with the first implementation chosen |
+| [A copy from before a declaration is restored](#who-is-presumed-after-a-restore) | Nothing: the forget ledger tells the copy |
 | The [configuration](/reference/configuration/) chooses another implementation | [Keep the earlier one's file](/personal-data/recipients/#when-the-configuration-chose-another-since) |
 
 ## A port declared late
@@ -36,7 +36,7 @@ that one chosen first:
 
 | Implementation | Presumed |
 | --- | --- |
-| The one chosen at the first declaration | Yes, and it stays so when you choose another, but for [a restore that loses its declaration](#who-is-presumed-after-a-restore) |
+| The one chosen at the first declaration | Yes, and it stays so when you choose another, and after [a restore that loses its declaration](#who-is-presumed-after-a-restore) |
 | The one chosen at the first declaration, when its `recipient` is `null` | No, and no other is either |
 | One chosen later | No: all it is sent is recorded |
 
@@ -174,13 +174,24 @@ carries all three as they are then.
 
 ### Who is presumed after a restore
 
-The ledger does not keep which implementation a port was first declared with. So a copy taken before
-that declaration loses who is [presumed](#a-port-declared-late) to hold what no disclosure recorded:
+A copy taken before a port was declared does not know which implementation it was first declared with.
+The ledger does: the app writes there every recipient the database declares, and which of them are
+[presumed](#a-port-declared-late). It never takes one off. The copy takes them as it starts, or as the
+app finds it restored while it runs:
 
-- The first start on it presumes the implementation chosen now.
-- One presumed before is told only of what the ledger says it was disclosed.
+- **The same one stays presumed**, whichever the configuration chooses now. One chosen later is not.
+- **It is told again** of what the copy recorded before the declaration, under the same
+  `idempotencyKey` as the first time, unless it was renamed since.
+- **It goes by its name now**, when the port or the implementation was renamed since.
+- **When the code has not its file**, whatever it should be told of is filed as a dead letter, what came
+  before the declaration included: check who was told already before you retry or discard each. Code from
+  before the file was renamed files them too, beside telling it under the old name.
+- **When the code has not the port**, as when you go back to code from before it, the app logs it at
+  start and the ledger keeps the recipient. It is told of everything once a start has the port, and a
+  forgetting of the tenant names it meanwhile.
 
-If the configuration chose another since, start the restored app once with the first one chosen.
+While the ledger cannot be read, the copy does not start, and an app it was restored under rejects a
+`forget`. A copy started with an empty ledger presumes the implementation chosen then.
 
 ## When the storage is upgraded
 

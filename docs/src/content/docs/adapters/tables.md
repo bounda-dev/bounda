@@ -304,7 +304,9 @@ tell:
 
 - a [restore](/personal-data/forget-ledger/#what-the-runtime-does-with-it) of the database the app did not see;
 - two restores counted with one number apart;
-- a copy, which [personal data declaration](/personal-data/changing-the-declaration/) was accepted since.
+- a copy, which [personal data declaration](/personal-data/changing-the-declaration/) was accepted since;
+- a copy too, which [recipients](/personal-data/recipients-over-time/#who-is-presumed-after-a-restore) were
+  declared since, and who of them is presumed to hold data.
 
 ### `bounda_forget_ledger_fence`
 

@@ -223,19 +223,25 @@ const renamedBy: RenamedByFunction = (pending) => (address) =>
 const byAddress = (a: RecipientAddress, b: RecipientAddress): number =>
   codePointOrder(a.port, b.port) || codePointOrder(a.implementation, b.implementation);
 
+export interface DeclarationKeyFunction {
+  (declared: Pick<DeclaredRecipient, "port" | "implementation">): string;
+}
+
 // What tells one declaration from another: a port declared with no implementation goes by its own.
-const declarationKey = ({
-  port,
-  implementation,
-}: Pick<DeclaredRecipient, "port" | "implementation">): string =>
+export const declarationKey: DeclarationKeyFunction = ({ port, implementation }) =>
   implementation === null ? port : recipientKey({ port, implementation });
 
 const COUNT_PAGE = 1_000;
 
-const declaredAfterOne = (
-  stored: readonly DeclaredRecipient[],
-  pending: Omit<PendingRecipientDeclaration, "id">,
-): DeclaredRecipient[] => {
+export interface DeclaredAfterOneFunction {
+  (
+    stored: readonly DeclaredRecipient[],
+    pending: Omit<PendingRecipientDeclaration, "id">,
+  ): DeclaredRecipient[];
+}
+
+// What a store that holds `stored` declares once `pending` is written.
+export const declaredAfterOne: DeclaredAfterOneFunction = (stored, pending) => {
   const recipients = new Map(stored.map((recipient) => [declarationKey(recipient), recipient]));
   for (const rename of pending.renames) {
     for (const [key, former] of [...recipients]) {

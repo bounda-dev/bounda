@@ -563,6 +563,29 @@ export const recipientStoreContract: RecipientStoreContractFunction = ({ create 
       expect(await storage.recipients.declared()).toHaveLength(3);
     });
 
+    it("declares each as it is told of those the store lost: presumed or not whichever is first", async () => {
+      const mailer = { port: "customer.mailer", categories: ["contact"] };
+      await storage.recipients.declare(
+        [
+          { ...mailer, implementation: "brevo", presumed: false },
+          { ...mailer, implementation: "mailchimp", presumed: true },
+        ],
+        7,
+        at(1),
+      );
+      // A row held already stays as it is.
+      await storage.recipients.declare(
+        [{ ...mailer, implementation: "brevo", presumed: true }],
+        9,
+        at(2),
+      );
+      const row = { ...mailer, declaredAt: at(1) };
+      expect(await storage.recipients.declared()).toEqual([
+        { ...row, implementation: "brevo", presumedThrough: 0, caughtUpThrough: 0 },
+        { ...row, implementation: "mailchimp", presumedThrough: 7, caughtUpThrough: 0 },
+      ]);
+    });
+
     it("presumes every port through a position, never moving one back", async () => {
       await storage.recipients.declare(
         [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],

@@ -1,7 +1,9 @@
-import type {
-  RecipientAddress,
-  RecipientPort,
-  RecipientRename,
+import {
+  type DeclaredRecipient,
+  declaredCategories,
+  type RecipientAddress,
+  type RecipientPort,
+  type RecipientRename,
 } from "../../adapter/storage/recipient-store.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { AppLawStatements } from "../../modules/law-statements.ts";
@@ -20,6 +22,8 @@ import { givenEachLaw } from "../laws/each-law.ts";
 import { type Law, statedUnder } from "../laws/law.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { CreatedPorts } from "../ports/ports.ts";
+import { declarationKey } from "./pending.ts";
+import { type KnownRecipient, knownFrom, lostRecipients } from "./recipient-ledger.ts";
 
 /**
  * Who receives what a port sends through one of its implementations, its declaration checked.
@@ -138,6 +142,72 @@ export const declaredPorts: DeclaredPortsFunction = ({ all }) =>
     implementation: recipient?.implementation ?? null,
     categories,
   }));
+
+export interface PortsWithLostArgs {
+  readonly recipients: RecipientsRuntime;
+  // Those the forget ledger holds, by their names now.
+  readonly known: readonly KnownRecipient[];
+  readonly declared: readonly DeclaredRecipient[];
+  readonly categories: Pick<PersonalCategories, "of">;
+}
+
+export interface PortsWithLost {
+  readonly ports: readonly RecipientPort[];
+  // The ports it lost that the app has not, so none could tell their recipients: the ledger still
+  // holds them for code that has the port, which tells them all.
+  readonly left: readonly string[];
+}
+
+export interface PortsWithLostFunction {
+  (args: PortsWithLostArgs): PortsWithLost;
+}
+
+// What a start declares on a database that may have lost some of `known`: each as it stood, so none
+// chosen since is presumed in place of the one its port was first declared with.
+export const portsWithLost: PortsWithLostFunction = ({
+  recipients,
+  known,
+  declared,
+  categories: { of },
+}) => {
+  const held = knownFrom(declared, recipientRenames(recipients));
+  const lost = lostRecipients(known, held);
+  const isNamed = ({ port }: KnownRecipient): boolean => recipients.byPort[port] !== undefined;
+  const own = declaredPorts(recipients);
+  const taken = lost
+    .filter(isNamed)
+    .map(({ port, implementation, categories, presumed }): RecipientPort => {
+      const chosen = own.find(
+        (each) => each.port === port && each.implementation === implementation,
+      );
+      return {
+        port,
+        implementation,
+        categories: declaredCategories(
+          // Of one the app has not, the database holds nothing.
+          categories.filter((name) => of(name) !== undefined),
+          chosen?.categories ?? [],
+        ),
+        presumed,
+      };
+    });
+  const beside = own.flatMap((port): readonly RecipientPort[] => {
+    if (taken.some((each) => declarationKey(each) === declarationKey(port))) return [];
+    const others = [...known, ...held].filter(
+      (each) => each.port === port.port && each.implementation !== port.implementation,
+    );
+    if (others.length === 0) return [port];
+    // One nothing leaves through says nothing beside those. Another is said not to be the first, as
+    // what waits for a thaw may be written to a copy that knows none of them.
+    return port.implementation === null ? [] : [{ ...port, presumed: false }];
+  });
+  return {
+    ports: [...beside, ...taken],
+    left: [
+      ...new Set(lost.filter((each) => each.presumed && !isNamed(each)).map(({ port }) => port)),
+    ],
+  };
+};
 
 export interface BuildRecipientsArgs {
   readonly registry: Registry;
