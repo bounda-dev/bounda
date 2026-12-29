@@ -104,25 +104,44 @@ With a `src/` folder, both paths start with `src/`. Without the two, the app wor
 for the next visit, and the build says so. On a server of your own they do nothing. Vercel's queues are
 in beta.
 
-### Its databases
+### Before the first deploy
 
-Use [PostgreSQL](/adapters/postgresql/): Vercel keeps no files between requests, so SQLite loses them.
-Set the addresses and the master key in the project's environment variables. The first request that uses
-Bounda creates the tables.
+1. **Create the databases**, on [PostgreSQL](/adapters/postgresql/): Vercel keeps no files between
+   requests, so SQLite loses them. An app with personal data has three: the data, the [tenant's
+   key](/personal-data/keys/) and the [forget ledger](/personal-data/forget-ledger/). On Neon, give each a
+   project of its own. A restore there takes back [a whole
+   branch](https://neon.com/docs/introduction/branch-restore), every database in it included, and the list
+   of whom you deleted would go back with the data.
+2. **Say where the functions run**, with [`regions`](https://vercel.com/docs/functions/configuring-functions/region)
+   in `vercel.json`, or they run in Washington, D.C. Choose the one beside the databases. Personal data is
+   opened there, so it has to be in the [`location`](/personal-data/transfers/) that `bounda.config.ts`
+   declares, if it declares one: Bounda cannot check it.
+3. **Set the variables** your configuration reads, in the project's settings: the addresses of the
+   databases and `BOUNDA_MASTER_KEY`. Make a new key for production, with `openssl rand -base64 32`, and
+   keep a copy somewhere safe: without it, nobody can read the personal data again.
+4. **Set them for Production alone.** A preview that has them works on the production data, with code nobody
+   has merged. To use previews, give them databases and a key of their own.
+5. **Keep `.env` out of what you upload.** The `vercel` command sends what git ignores too, and the
+   deployed app would read your development key:
 
-An app with personal data has three databases: the data, the [tenant's key](/personal-data/keys/) and the
-[forget ledger](/personal-data/forget-ledger/). **On Neon, put the last two in another project than the
-first.** Restoring there takes [a whole branch
-back](https://neon.com/docs/introduction/branch-restore), every database in it included, and the list of
-whom you deleted would go back with the data.
+```bash
+# .vercelignore
+.env*
+```
+
+Then import the repository on Vercel, or run `vercel --prod`. The build passes without the variables, and
+the first request that uses Bounda creates the tables.
+
+`vercel build`, on your computer, packs `.env*` into the functions whatever `.vercelignore` says: move them
+away first.
 
 [The CLI](/reference/cli/), a rebuild for example, runs from your computer or your CI, with the same
 variables.
 
 ### When it runs
 
-- **A few seconds late**: between one and five in our tests. Use a deadline to cancel an unpaid order, not
-  to time a second.
+- **A few seconds late**: between one and five in our tests, with the functions beside the database, and up
+  to 26 with an ocean between them. Use a deadline to cancel an unpaid order, not to time a second.
 - **What keeps failing** is tried again, up to a couple of minutes apart.
 - **If Vercel stops the function** between a command and its message, what the command left waits for the
   next request that uses Bounda.
