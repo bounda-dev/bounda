@@ -9,6 +9,7 @@ import type {
   LedgerRestriction,
 } from "../../adapter/storage/forget-ledger.ts";
 import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
+import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import type {
   HeldPersonalKey,
   PersonalKeyStore,
@@ -32,6 +33,7 @@ import { appliedEntryOf, readCommitted } from "./applied-record.ts";
 import { endedUnder } from "./ended-moves.ts";
 import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
+import { originsUnder } from "./key-origins.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
 import type { ValuePlacing } from "./placing.ts";
 
@@ -58,6 +60,10 @@ export interface ForgetIntention {
    * What moves had ended under those keys, as the entry names it.
    */
   readonly endedMoves?: readonly EndedMove[] | undefined;
+  /**
+   * Where what those keys sealed was before, as the entry names it.
+   */
+  readonly origins?: readonly KeyOrigin[] | undefined;
   /**
    * What the entry it is applied again from says was asked for, and was done.
    */
@@ -362,6 +368,7 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
       // With the keys a reseal replaced by them, which a copy restored from before it holds.
       const fingerprints = [...held, ...(await keys.predecessors(personId, held))];
       const endedMoves = endedUnder(covered);
+      const origins = originsUnder(covered);
       await record({
         personId,
         categories: askedFor(scope, covered),
@@ -370,10 +377,11 @@ export const createForgetIntentions: CreateForgetIntentionsFunction = ({
         reason,
         fingerprints,
         ...(endedMoves.length === 0 ? {} : { endedMoves }),
+        ...(origins.length === 0 ? {} : { origins }),
         ...actedBy(actor),
         ...(waitsForLift === true ? { waitsForLift } : {}),
       });
-      return { eventId, forgottenAt, reason, fingerprints, endedMoves };
+      return { eventId, forgottenAt, reason, fingerprints, endedMoves, origins };
     },
     record,
     placing,

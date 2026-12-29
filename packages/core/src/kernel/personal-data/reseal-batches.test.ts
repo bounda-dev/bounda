@@ -1972,6 +1972,7 @@ describe("what the backfill rewrites and names beyond the marks of a field", () 
         snapshot: null,
         retired: new Set(),
         retiredProcesses: new Set(),
+        lineage: new Map(),
         eventsByType: {
           ContactAdded: {
             personal: { person: null, fields: ["email"], categories: {} },

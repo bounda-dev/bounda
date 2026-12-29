@@ -10,6 +10,7 @@ import {
   endedMovesOf,
   type ForgetLedgerAppliedAgain,
   type ForgetLedgerEntry,
+  keyOriginsOf,
   type LedgerDisclosure,
   type LedgerOutcome,
   type LedgerRedaction,
@@ -219,6 +220,8 @@ const lineOf = (line: string, number: number): LedgerLine => {
   const appliedAgain = fieldOf(parsed, "appliedAgain");
   const named = fieldOf(parsed, "endedMoves");
   const endedMoves = endedMovesOf(named);
+  const told = fieldOf(parsed, "origins");
+  const origins = keyOriginsOf(told);
   const waitsForLift = fieldOf(parsed, "waitsForLift");
   const outcome = fieldOf(parsed, "outcome");
   if (
@@ -233,11 +236,12 @@ const lineOf = (line: string, number: number): LedgerLine => {
     (reached !== undefined && !isReached(reached)) ||
     (appliedAgain !== undefined && !isAppliedAgain(appliedAgain)) ||
     (named !== undefined && endedMoves === null) ||
+    (told !== undefined && origins === null) ||
     (waitsForLift !== undefined && waitsForLift !== true) ||
     (outcome !== undefined && !isOutcome(outcome))
   ) {
     throw new Error(
-      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings`,
+      `line ${number} is not a forget ledger's entry: it needs "personId", "eventId", "forgottenAt" as a time, "reason" and "categories", with "fingerprints" only as a list of strings, "actor" only as a string, "committed" only as false, "reached" only as a position and a generation, "appliedAgain" only as an "eventId" and a "forgottenAt", with "committed" only as true, "endedMoves" only as a list of moves, each with "acceptedAt" as a time, a "category" and "records" as a list of ids, "origins" only as a list, each with a "category", a "field" and "from" as a list of strings and nulls, "waitsForLift" only as true, and "outcome" only as "forgotten" and "retained", lists of strings`,
     );
   }
   const kinds = ["restriction", "redaction", "disclosure"].filter(
@@ -288,6 +292,7 @@ const lineOf = (line: string, number: number): LedgerLine => {
           },
         }),
     ...(endedMoves === null ? {} : { endedMoves }),
+    ...(origins === null ? {} : { origins }),
     ...(waitsForLift === undefined ? {} : { waitsForLift: true as const }),
     ...(outcome === undefined
       ? {}

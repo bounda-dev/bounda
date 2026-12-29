@@ -203,6 +203,7 @@ describe("what a value was sealed under before", () => {
     const ruleOf = expect.any(Function);
     const made = expect.any(Function);
     expect(await of(address)).toEqual({
+      into: { field: FIELD, record: "e-1" },
       record: "e-1",
       field: FIELD,
       made,
@@ -252,10 +253,121 @@ describe("what a value was sealed under before", () => {
     );
   });
 
-  it("tells nothing of one written in the clear", async () => {
-    const { of, reads } = sealedIn("event:customer.Ordered");
-    expect(await of({ field: "address", category: "contact", from: [] })).toBeUndefined();
-    expect(reads()).toBe(0);
+  it("tells only the field of one written in the clear, where the database accepted one", async () => {
+    const clear = { field: "address", category: "contact", from: [] };
+    const none = { from: [], acceptedAt: null };
+    expect(await sealedIn("event:customer.Ordered").of(clear)).toEqual({
+      ...none,
+      into: { field: FIELD, record: "e-1" },
+    });
+    expect(await sealedIn("event:customer.Ordered").of({ ...clear, field: "note" })).toEqual(none);
+    expect(await sealedIn(null).of(clear)).toEqual(none);
+  });
+});
+
+describe("where a database had a value a copy holds in the clear", () => {
+  const on = (day: number): string => `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+  // As the ledger tells it, once its walk went through every value.
+  const place = (category: string | readonly string[], day: number, renamed?: number) => ({
+    categories: [category].flat(),
+    acceptedAt: on(day),
+    walked: 9,
+    fromLedger: true as const,
+    ...(renamed === undefined ? {} : { renamed: on(renamed) }),
+  });
+  type Place = ReturnType<typeof place>;
+  const moved = (places: readonly Place[]): AcceptedField => {
+    const before = places.slice(0, -1);
+    return { ...(places.at(-1) as Place), ...(before.length === 0 ? {} : { before }) };
+  };
+  const told = async (
+    fields: Readonly<Record<string, readonly Place[]>>,
+    namedAs?: readonly (readonly string[] | null)[],
+    held = record(),
+  ) => {
+    const before = await sealedBeforeIn(
+      {
+        acceptedDeclaration: {
+          get: async () => ({
+            categories: {},
+            fields: Object.fromEntries(
+              Object.entries(fields).map(([name, places]) => [
+                `event:customer.Ordered:${name}`,
+                moved(places),
+              ]),
+            ),
+          }),
+          put: async () => {},
+        },
+      },
+      () => "event:customer.Ordered",
+      held,
+    )({
+      field: "address",
+      category: "invoices",
+      from: [],
+      ...(namedAs === undefined ? {} : { namedAs: () => namedAs }),
+    });
+    return {
+      was: (day: number) => before.clearWas?.(on(day)),
+      went: (day: number) => before.clearWent?.(on(day)).map(({ category }) => category),
+      waits: before.waits,
+    };
+  };
+  const thrice = [place("contact", 2), place("offers", 5), place("invoices", 8)];
+
+  it("tells where it was at a time, and where it went from then on but for where it is", async () => {
+    const { was, went, waits } = await told({ address: thrice });
+    expect([was(1), was(3), was(6), was(9)]).toEqual([
+      ["contact"],
+      ["contact"],
+      ["offers"],
+      ["invoices"],
+    ]);
+    expect([went(1), went(3), went(6)]).toEqual([["contact", "offers"], ["offers"], []]);
+    expect([waits?.("invoices"), waits?.("offers")]).toEqual([true, false]);
+  });
+
+  it("says nothing of a field that never moved, nor of one the ledger told nothing of", async () => {
+    expect((await told({ address: [place("contact", 2)] })).was(3)).toBeUndefined();
+    const { fromLedger: _, ...own } = place("contact", 2);
+    const moves = [own, { ...own, acceptedAt: on(4) }] as unknown as readonly Place[];
+    expect((await told({ address: moves })).was(3)).toBeUndefined();
+  });
+
+  it("has it nowhere when it was written after every move, or its names do not tell", async () => {
+    const late = await told({ address: thrice }, undefined, record({ written: on(20) }));
+    expect([late.was(21), late.went(1)]).toEqual([[], []]);
+    expect((await told({ address: thrice }, [null])).was(6)).toEqual([]);
+    expect((await told({ address: thrice }, [["street"]])).was(6)).toEqual([]);
+  });
+
+  it("follows each value it is made of by the names it went by", async () => {
+    const fields = {
+      street: [place("contact", 2)],
+      address: [place("contact", 2, 5), place("invoices", 8)],
+    };
+    expect((await told(fields, [["street", "address"], ["address"]])).was(3)).toEqual([
+      "contact",
+      "contact",
+    ]);
+  });
+
+  it("leaves out the places of a name the code dropped that was another value's", async () => {
+    const address = [place("offers", 2), place("contact", 4, 6), place("invoices", 8)];
+    expect((await told({ address })).was(3)).toEqual(["contact"]);
+    // Nothing tells of `street`: the places are its own, unless they are those of `email`.
+    expect((await told({ address }, [["street", "address"]])).was(3)).toEqual(["offers"]);
+    const email = [place("offers", 2)];
+    expect((await told({ address, email }, [["street", "address"]])).was(3)).toEqual(["contact"]);
+  });
+
+  it("passes over the first places where another's move waited, for one in an older shape", async () => {
+    const waiting = [place(["contact", "offers"], 2), place("archive", 5), place("invoices", 8)];
+    expect((await told({ address: waiting })).was(3)).toEqual(["offers"]);
+    expect((await told({ address: waiting }, [["address"]])).was(3)).toEqual(["archive"]);
+    const all = [place(["contact", "offers"], 2), place("invoices", 8)];
+    expect((await told({ address: all }, [["address"]])).was(3)).toEqual(["invoices"]);
   });
 });
 

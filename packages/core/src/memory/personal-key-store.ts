@@ -3,6 +3,7 @@ import type { KeyRead } from "../adapter/storage/append-checks.ts";
 import type { EndedMove } from "../adapter/storage/ended-moves.ts";
 import type { Hold } from "../adapter/storage/hold.ts";
 import { isReleasedBy } from "../adapter/storage/hold.ts";
+import type { KeyOrigin } from "../adapter/storage/key-origins.ts";
 import { pageByKey } from "../adapter/storage/person-page.ts";
 import {
   type DueKey,
@@ -77,6 +78,7 @@ interface KeptPersonalKey extends StoredPersonalKey {
   readonly retainedSince: string | null;
   readonly dueHold: Hold | null;
   readonly endedMoves?: readonly EndedMove[];
+  readonly origins?: readonly KeyOrigin[];
 }
 
 // A key a reseal superseded, `key` and `kid` `null` once destroyed.
@@ -101,6 +103,7 @@ const held = (kept: KeptPersonalKey): HeldPersonalKey => ({
   retainedSince: kept.retainedSince,
   lastActiveAt: kept.lastActiveAt,
   ...(kept.endedMoves === undefined ? {} : { endedMoves: kept.endedMoves }),
+  ...(kept.origins === undefined || kept.origins.length === 0 ? {} : { origins: kept.origins }),
 });
 
 // Found under the fingerprint read, so only its text can have changed since.
@@ -314,6 +317,10 @@ export const createKeptPersonalKeyStore: CreateKeptPersonalKeyStoreFunction = ({
       noteEnded: async (person, fingerprint, endedMoves) => {
         const kept = keys.get(idOf(person, fingerprint));
         if (kept !== undefined) update(kept, { endedMoves });
+      },
+      noteOrigins: async (person, fingerprint, origins) => {
+        const kept = keys.get(idOf(person, fingerprint));
+        if (kept !== undefined) update(kept, { origins });
       },
       listDue: async ({ category, activeBefore, releasedBy, limit }) => {
         const before = activeBefore?.toISOString();

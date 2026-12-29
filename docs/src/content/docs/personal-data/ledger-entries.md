@@ -40,6 +40,7 @@ an entry holds ids, names, a time and fingerprints, and no field of theirs.
 | `reached` | On an intention, where the database stood when it was written: the `position` of its newest event and its restore `generation` |
 | `appliedAgain` | On an entry that stands for another, [that one's id and time](#an-entry-that-stands-for-another) |
 | `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended): each of those moves, and what held the values |
+| `origins` | On a forgetting whose keys sealed values that [were somewhere else before](#where-its-values-were-before): under which keys, or in the clear |
 
 ## The kinds of entry
 
@@ -111,6 +112,33 @@ An entry does not say which database wrote it. A backup started beside the one i
 the move itself when the ledger does not hold it, as when it was down while production moved the
 field, or when production never ran that code. The backup then names what it ended, a value of a
 person active since it was taken included, and an older backup restored later ends that value too.
+
+### Where its values were before
+
+A value takes a new key when its field moves to another category, and its first one when you
+[mark a field](/personal-data/marking-later/) that events held in the clear. A backup from before
+that still holds it where it was, under a key the forgetting never named. So the entry says where the
+values of its keys had been, in `origins`:
+
+| Field | What it holds |
+| --- | --- |
+| `category` | the category of the key that sealed the values when the person was forgotten |
+| `field` | the id of their field, such as `event:customer.Ordered:address`: names of your code, never a value |
+| `from` | the fingerprints of the keys that sealed them before, however many moves ago, and `null` for the ones held in the clear |
+
+A database restored from such a backup does to those values what the forgetting did, whatever
+category the code marks the field in by then: it destroys them, or keeps them when the entry's
+`outcome` says the category was kept. The rest of what the same key seals there stays. An entry
+without `origins` reaches them only where the marks the database accepted tell they went.
+
+- **Only the database that accepted the move names it**, as with `endedMoves`.
+- **For what the retention ended**, the restored database goes by its own days too: a person active
+  there meanwhile keeps their data.
+- **For a value it holds in the clear**, a database in which the app wrote anything after the person
+  asked to be forgotten is left as it is, since nothing in the clear tells whose data is new.
+
+A person forgotten before you marked anything had no key to name. Their entry has empty
+`fingerprints`, and a restored database that finds a field marked since destroys what it held of them.
 
 ### What a move had kept
 
@@ -228,6 +256,7 @@ later version wrote, and its entry then waits for that version.
 | `outcome` | Take the one of the entry that turned it committed, and keep it from then on. Without it a restored copy judges the forgetting by the rules it knows, and in doubt keeps the data |
 | `reached` | You may drop it once the entry is committed |
 | `waitsForLift` | Keep it at least until the entry is committed. Without it the reconciliation forgets someone who asked you to keep their data |
+| `origins` | Keep it as appended. Without it a restored copy may keep data the person asked you to forget. Read it back with `keyOriginsOf`, which returns `null` for one it cannot read |
 | `disclosure` | Keep its `laws` as appended, never derived again. Read it back with `ledgerDisclosureOf`, which returns `null` for one it cannot read, one stored before disclosures kept their `laws` included |
 | `appliedAgain` | Keep it as appended, its `committed` when `true` included. Read it back with `ledgerAppliedAgainOf`, which returns `null` for one it cannot read |
 
@@ -273,7 +302,7 @@ read however old its time.
 | --- | --- |
 | `byForgetLedgerOrder`, `byLanding` | Sorting what `read` and `readLanded` return |
 | `LANDED_PER_MS` | The units of `landed` in a millisecond |
-| `ledgerDisclosureOf`, `ledgerAppliedAgainOf`, `forgottenReasonOf` | Reading back what you stored. `forgottenReasonOf` reads a reason it does not know as `requested` |
+| `ledgerDisclosureOf`, `ledgerAppliedAgainOf`, `keyOriginsOf`, `forgottenReasonOf` | Reading back what you stored. `forgottenReasonOf` reads a reason it does not know as `requested` |
 | `forgetLedgerCarryAge` | [The age](/personal-data/ledger-upkeep/#a-ledger-that-erases-entries-on-its-own) an entry that waits is copied at |
 | `fenceError`, `nextFence` | Keeping the fence |
 

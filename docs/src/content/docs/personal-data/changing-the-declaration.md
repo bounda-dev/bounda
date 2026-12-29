@@ -139,7 +139,8 @@ stored in categories of their own, the half past its days ends and the other mov
 
 A copy ends what a move had ended in the database, wherever the field is by then: the [forget
 ledger](/personal-data/ledger-entries/#what-a-move-had-ended) names the move once the key the value
-left is forgotten. It keeps what the database [moved on](/personal-data/ledger-entries/#what-a-move-had-kept),
+left is forgotten. It also ends what a forgetting ended after the move, though the copy holds it
+where it [was before](/personal-data/ledger-entries/#where-its-values-were-before), or in the clear. It keeps what the database [moved on](/personal-data/ledger-entries/#what-a-move-had-kept),
 though the person was active only after the backup. One from before a walk took the field's values from `census` to `contact`, restored
 once the field is back in `census`, ends what the database ended in `contact`. A copy restored
 without the forget ledger cannot tell when the database accepted the move, and judges it as of its

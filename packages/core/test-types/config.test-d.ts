@@ -83,6 +83,7 @@ import type {
   ForgetLedgerEntry,
   ForgetLedgerMark,
   ForgetLedgerPosition,
+  KeyOrigin,
   LandedForgetLedgerEntry,
   LedgerDisclosure,
   LedgerDisclosureOfFunction,
@@ -731,6 +732,7 @@ describe("defineConfig", () => {
       readonly reached?: LedgerReached;
       readonly appliedAgain?: ForgetLedgerAppliedAgain;
       readonly endedMoves?: readonly EndedMove[];
+      readonly origins?: readonly KeyOrigin[];
       readonly waitsForLift?: true;
       readonly outcome?: LedgerOutcome;
     }>();

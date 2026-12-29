@@ -522,7 +522,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           instance,
         });
         const sealed = await work(items, transaction, keys);
-        await keys.noteEnded();
+        await keys.noteMoves();
         return sealed;
       });
       if (committed.discardedTypes.size > 0) sealedForGood?.();
@@ -687,7 +687,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           : await transaction.eventStore.reseal(resealed.map(({ written }) => written)),
       );
       const done = resealed.filter(({ event }) => !left.has(event.position));
-      await keys.noteEnded(
+      await keys.noteMoves(
         new Set(resealed.flatMap(({ event }) => (left.has(event.position) ? [event.id] : []))),
       );
       const streams = new Map<string, StoredEvent>();
@@ -869,7 +869,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         resealed += 1;
       }
-      await keys.noteEnded(unwritten);
+      await keys.noteMoves(unwritten);
       return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     const rewrote = await perPerson(rewrites, async (items, transaction, keys) => {
@@ -918,7 +918,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           unwritten.add(endedCommandId(entry.dedupeKey));
         }
       }
-      await keys.noteEnded(unwritten);
+      await keys.noteMoves(unwritten);
       return { ...NOTHING_SEALED, resealed, discarded, held };
     });
     return addSealed(

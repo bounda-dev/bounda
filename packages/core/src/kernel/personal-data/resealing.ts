@@ -1,8 +1,12 @@
 import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedCategory,
+  AcceptedRule,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
+import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
   type HeldPersonalKey,
@@ -45,6 +49,7 @@ import {
   namedBy,
   onlyKept,
 } from "./forgettings.ts";
+import { mergedOrigins, sameOrigins } from "./key-origins.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
   copiedFrom,
@@ -233,7 +238,35 @@ export interface SealedBefore {
    */
   readonly record?: string;
   /**
-   * The fingerprint of each key the values it is made of opened under.
+   * The id of the field it is sealed as, whatever others it gives, those of the other names what
+   * holds it had it under, and what holds it: where its value was is noted by them. Left out where
+   * the database accepted no such field.
+   */
+  readonly into?: {
+    readonly field: string;
+    readonly formerly?: readonly string[];
+    readonly record: string;
+  };
+  /**
+   * For one written in the clear that a copy restored holds, whose field the ledger tells was
+   * elsewhere: where the database had each value it is made of at a time.
+   */
+  readonly clearWas?: (asked: string) => readonly string[];
+  /**
+   * Beside it, where the database took them from then on, but for where the field is now, with what
+   * each category was held to by then.
+   */
+  readonly clearWent?: (
+    asked: string,
+  ) => readonly { readonly category: string; readonly rule: AcceptedRule | undefined }[];
+  /**
+   * Whether what is in the category given waits there, as its move has yet to be accepted. Left out
+   * where nothing says.
+   */
+  readonly waits?: (there: string) => boolean;
+  /**
+   * The fingerprint of each key the values it is made of opened under, none for one written in the
+   * clear.
    */
   readonly from: readonly string[];
   /**
@@ -244,7 +277,8 @@ export interface SealedBefore {
   readonly acceptedAt: string | null;
   /**
    * Set when the database took that move in from the forget ledger: the one that accepted it tells
-   * what it ended, by an activity this one may not know of, so nothing is noted here.
+   * what it ended, by an activity this one may not know of, and where what it moved was, so neither
+   * is noted here.
    */
   readonly fromLedger?: true;
   /**
@@ -324,11 +358,12 @@ export interface ResealKeys {
    */
   open: OpenSealedFunction;
   /**
-   * Notes on their keys, in the transaction, what the moves this database accepted ended among the
-   * values chosen for so far: once they are written, but for the records given, which were not. The
-   * entry of the forgetting that takes a key tells a restored copy.
+   * Notes on their keys, in the transaction, what the moves this database accepted did to the values
+   * chosen for so far: which they ended, and where those they took on were. Once they are written,
+   * but for the records given, which were not. The entry of the forgetting that takes a key tells a
+   * restored copy.
    */
-  noteEnded(unwritten?: ReadonlySet<string>): Promise<void>;
+  noteMoves(unwritten?: ReadonlySet<string>): Promise<void>;
 }
 
 export interface CreateResealKeysArgs {
@@ -426,16 +461,22 @@ export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, t
   });
 };
 
-// Whether the category the value goes to kept what the forgetting reached when it was asked for.
-const spared = (
-  { rule }: Pick<SealedBefore, "rule">,
-  { payload, timestamp }: Pick<Forgetting, "payload" | "timestamp">,
+// Whether the rule keeps what the forgetting reached.
+const survives = (
+  rule: Pick<AcceptedRule, "survivesObjection" | "survivesRequest">,
+  { payload }: Pick<Forgetting, "payload">,
 ): boolean => {
-  if (rule === undefined || rule.acceptedAt > timestamp) return false;
   if (payload?.reason === "objection") return rule.survivesObjection;
   // A category's own retention ends what the law keeps in it too; the app's, as a request, does not.
   return (payload?.reason === "requested" || payload?.whole === true) && rule.survivesRequest;
 };
+
+// Whether the category the value goes to kept what the forgetting reached when it was asked for.
+const spared = (
+  { rule }: Pick<SealedBefore, "rule">,
+  forgetting: Pick<Forgetting, "payload" | "timestamp">,
+): boolean =>
+  rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
 
 type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
 
@@ -485,6 +526,17 @@ export const createResealKeys: CreateResealKeysFunction = ({
     readonly field: string | undefined;
   }[] = [];
   const takenOn = new Set<string>();
+  // Those that left the keys they were sealed under, by the key they went to, `null` for one ended.
+  const rekeyed: {
+    readonly person: string;
+    readonly key: string | null;
+    readonly category: string;
+    readonly field: string;
+    readonly formerly?: readonly string[];
+    readonly record: string;
+    readonly from: readonly (string | null)[];
+    readonly silent: boolean;
+  }[] = [];
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
     forgettings(person, async () => {
@@ -639,7 +691,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
 
-  const noteEnded = async (unwritten?: ReadonlySet<string>): Promise<void> => {
+  const sourceOf = (person: string, fingerprint: string): Promise<HeldPersonalKey | null> =>
+    sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint));
+
+  const noteEnded = async (unwritten: ReadonlySet<string> | undefined): Promise<void> => {
     const persons = new Map<string, Map<string, EndedMove[]>>();
     const digests = new Map<string, { readonly acceptedAt: string; readonly digest: number }>();
     const fields = new Map<string, Set<string | undefined>>();
@@ -687,6 +742,95 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (noted !== null) await transaction.acceptedDeclaration.put(noted);
   };
 
+  // A key says where each value it seals was, with every key it was under on the way, as those may be
+  // gone by the time a copy asks. What it says of a field goes once the field's values leave it, as a
+  // forgetting of the key reaches them no more.
+  const noteOrigins = async (unwritten: ReadonlySet<string> | undefined): Promise<void> => {
+    const persons = new Map<string, (typeof rekeyed)[number][]>();
+    for (const value of rekeyed.splice(0)) {
+      if (unwritten?.has(value.record)) continue;
+      persons.set(value.person, [...(persons.get(value.person) ?? []), value]);
+    }
+    for (const [person, values] of persons) {
+      const listed = await keys.list(person);
+      const known = new Map(listed.map(({ key, origins = [] }) => [key.fingerprint, origins]));
+      const names = new Map<string, readonly string[]>();
+      for (const from of new Set(values.flatMap((value) => value.from))) {
+        if (from === null) continue;
+        const now = (await sourceOf(person, from))?.successor ?? from;
+        names.set(from, [...new Set([from, now, ...(await keys.predecessors(person, [now]))])]);
+      }
+      const namesOf = (from: string): readonly string[] => names.get(from) as readonly string[];
+      const noted = new Map<string, readonly KeyOrigin[]>();
+      const originsOf = (key: string): readonly KeyOrigin[] =>
+        noted.get(key) ?? known.get(key) ?? [];
+      const isOf =
+        ({ field, formerly = [] }: (typeof rekeyed)[number]) =>
+        (origin: KeyOrigin): boolean =>
+          origin.field === field || formerly.includes(origin.field);
+      for (const value of values) {
+        const { key, category, field, from, silent } = value;
+        if (key === null) continue;
+        const before = from.flatMap((one): readonly (string | null)[] => {
+          if (one === null) return silent ? [] : [null];
+          const keys = namesOf(one);
+          const earlier = keys.flatMap((each) =>
+            (known.get(each) ?? []).filter(isOf(value)).flatMap((origin) => origin.from),
+          );
+          // One a reseal replaced by the key itself took it nowhere, nor did a new name; and where a
+          // move the ledger told took it from is for the database that accepted that move to tell.
+          return silent || keys.includes(key) ? earlier : [...keys, ...earlier];
+        });
+        const others = before.filter((one) => one !== key);
+        if (others.length === 0) continue;
+        noted.set(key, mergedOrigins([...originsOf(key), { category, field, from: others }]));
+      }
+      for (const value of values) {
+        const { key, field, from } = value;
+        for (const one of from.flatMap((from) => (from === null ? [] : namesOf(from)))) {
+          if (!known.has(one)) continue;
+          const stays = originsOf(one).filter(
+            (origin) => !isOf(value)(origin) || (one === key && origin.field === field),
+          );
+          if (stays.length < originsOf(one).length) noted.set(one, stays);
+        }
+      }
+      for (const [key, origins] of noted) {
+        const before = known.get(key);
+        if (before === undefined || sameOrigins(origins, before)) continue;
+        await keys.noteOrigins(person, key, origins);
+      }
+    }
+  };
+
+  const noteMoves = async (unwritten?: ReadonlySet<string>): Promise<void> => {
+    await noteEnded(unwritten);
+    await noteOrigins(unwritten);
+  };
+
+  const noting = (
+    person: string,
+    category: string,
+    chosen: ChosenKey,
+    { into, from, fromLedger }: SealedBefore,
+  ): ChosenKey => {
+    const { fingerprint } = chosen.key;
+    const silent = fromLedger === true;
+    // One a move this database accepted ended was in the key it ends with; the one that accepted any
+    // other may have taken it on.
+    if (into !== undefined && (!chosen.discarded || silent)) {
+      rekeyed.push({
+        ...into,
+        person,
+        key: chosen.discarded ? null : fingerprint,
+        category: chosen.key.category ?? category,
+        from: from.length === 0 ? [null] : from,
+        silent,
+      });
+    }
+    return chosen;
+  };
+
   // The key for a value that opened under those of `from`, `written` telling the forgettings that
   // came after it. Made of several, it is kept when any was, and no longer than the first to end.
   const followed = async (
@@ -696,11 +840,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     written: (forgetting: Forgetting) => boolean,
   ): Promise<ChosenKey> => {
     const { from, acceptedAt, fromLedger, record } = before;
-    const found = await Promise.all(
-      from.map((fingerprint) =>
-        sources(JSON.stringify([person, fingerprint]), () => keys.find(person, fingerprint)),
-      ),
-    );
+    const found = await Promise.all(from.map((fingerprint) => sourceOf(person, fingerprint)));
     const held = found.filter((one) => one !== null);
     const [opened] = held;
     // Forgotten since it was opened, outside this transaction.
@@ -760,52 +900,138 @@ export const createResealKeys: CreateResealKeysFunction = ({
     };
   };
 
-  // Whether a forgetting since it was written forgot a value held in the clear where it was then, on
-  // its way to the category: a walk of the database threw it away there, or the forgetting did.
-  const forgottenWhere = async (
+  // Where a value held in the clear was, on its way to the category, by each forgetting since it was
+  // written that reached it there or in the category itself.
+  const reachedOnItsWay = async (
     person: string,
-    category: string,
+    before: SealedBefore | undefined,
     was: ClearWasFunction | undefined,
     written: (forgetting: Forgetting) => boolean,
+  ): Promise<readonly { readonly by: Forgetting; readonly there: string }[]> => {
+    const at = (asked: string): readonly (string | undefined)[] =>
+      was === undefined ? (before?.clearWas?.(asked) ?? []) : [was(asked)];
+    if (was === undefined && before?.clearWas === undefined) return [];
+    return (await forgettingsOf(person))
+      .filter(written)
+      .flatMap((by) =>
+        at(by.timestamp).flatMap((there) =>
+          there === undefined || coverOf(by, there) === null ? [] : [{ by, there }],
+        ),
+      );
+  };
+
+  // Whether one a forgetting kept was taken to a category that keeps nothing of such a forgetting,
+  // where the retention ends it at once, though the field has moved on since.
+  const endedOnItsWay = async (
+    person: string,
+    { clearWas, clearWent }: SealedBefore = { from: [], acceptedAt: null },
+    written: (forgetting: Forgetting) => boolean,
   ): Promise<boolean> =>
-    was !== undefined &&
-    (await forgettingsOf(person)).some((one) => {
-      const there = written(one) ? was(one.timestamp) : undefined;
-      return there !== undefined && there !== category && coverOf(one, there) === "forgot";
-    });
+    clearWas !== undefined &&
+    clearWent !== undefined &&
+    (await forgettingsOf(person)).some(
+      (by) =>
+        written(by) &&
+        clearWas(by.timestamp).some((there) => coverOf(by, there) === "retained") &&
+        clearWent(by.timestamp).some(
+          ({ category, rule }) =>
+            coverOf(by, category) === "forgot" && !(rule !== undefined && survives(rule, by)),
+        ),
+    );
+
+  // What those did: a walk of the database threw it away there, or the forgetting did, or it goes on
+  // being kept in the category. `null` where none tells but one of the category itself.
+  const followedFrom = async (
+    person: string,
+    category: string,
+    reached: readonly { readonly by: Forgetting; readonly there: string }[],
+    waits: SealedBefore["waits"],
+  ): Promise<ChosenKey | null> => {
+    let waiting = false;
+    let keptThere = false;
+    let stays: ChosenKey | null = null;
+    let staysIn: string | undefined;
+    for (const { by, there } of reached) {
+      // Once kept in the category, any other of the category is for the first of those to tell.
+      if (there === category && (keptThere || coverOf(by, there) === "retained")) {
+        keptThere = true;
+        continue;
+      }
+      // Its key still stands, so a later one ended only what the person was given there since.
+      if (there === staysIn) continue;
+      if (coverOf(by, there) === "forgot") return thrownAway(person);
+      const kept = await retainedBy(person, there, by);
+      // It stays where it was until the operator accepts its move, as in the database.
+      if (waits?.(there)) {
+        if (kept.discarded) waiting = true;
+        else if (stays === null) {
+          stays = { ...kept, key: { ...kept.key, category: there } };
+          staysIn = there;
+        }
+        continue;
+      }
+      const source = kept.discarded ? null : await sourceOf(person, kept.key.fingerprint);
+      // Nothing it kept is left: a later one may tell what became of it.
+      if (source === null || !isKeptSource(source)) continue;
+      return { key: await keptAs(person, category, source), discarded: false };
+    }
+    if (stays !== null) return stays;
+    return waiting && !keptThere ? kept(person, category) : null;
+  };
+
+  const eventKey: ResealKeys["event"] = async (person, category, position, before, was) => {
+    const written = (one: Forgetting): boolean => one.position > position;
+    if (before !== undefined && before.from.length > 0)
+      return followed(person, category, before, written);
+    const reached = await reachedOnItsWay(person, before, was, written);
+    if (was === undefined && (await endedOnItsWay(person, before, written))) {
+      return thrownAway(person);
+    }
+    const elsewhere = await followedFrom(person, category, reached, before?.waits);
+    if (elsewhere !== null) return elsewhere;
+    const first = firstCovering(await forgettingsOf(person), category, position);
+    if (first === null) return kept(person, category);
+    switch (first.cover) {
+      case "retained":
+        return retainedBy(person, category, first.forgetting);
+      case "forgot":
+        return thrownAway(person);
+    }
+  };
+
+  const payloadKey: ResealKeys["payload"] = async (person, category, at, before, was) => {
+    const written = (one: Forgetting): boolean => at === null || one.timestamp > at;
+    if (before !== undefined && before.from.length > 0)
+      return followed(person, category, before, written);
+    const reached = await reachedOnItsWay(person, before, was, written);
+    // As one in the clear is where its field is, one a forgetting kept what is there of included, or
+    // where its move waits.
+    const isElsewhere = reached.some(
+      ({ there }) => there !== category && (was === undefined || before?.waits?.(there) === true),
+    );
+    if (isElsewhere) return thrownAway(person);
+    const elsewhere = await followedFrom(person, category, reached, before?.waits);
+    if (elsewhere !== null) return elsewhere;
+    const [last, key] = await Promise.all([
+      lastCovering(person, category),
+      current(person, category),
+    ]);
+    if (key === null) return last === undefined ? kept(person, category) : thrownAway(person);
+    return last !== undefined && (at === null || last.timestamp > at)
+      ? thrownAway(person)
+      : { key, discarded: false };
+  };
 
   return {
     open: openSealedWith(keys),
-    noteEnded,
+    noteMoves,
     event: async (person, category, position, before, was) => {
-      const written = (one: Forgetting): boolean => one.position > position;
-      if (before !== undefined) return followed(person, category, before, written);
-      if (await forgottenWhere(person, category, was, written)) {
-        return thrownAway(person);
-      }
-      const first = firstCovering(await forgettingsOf(person), category, position);
-      if (first === null) return kept(person, category);
-      switch (first.cover) {
-        case "retained":
-          return retainedBy(person, category, first.forgetting);
-        case "forgot":
-          return thrownAway(person);
-      }
+      const chosen = await eventKey(person, category, position, before, was);
+      return before === undefined ? chosen : noting(person, category, chosen, before);
     },
     payload: async (person, category, at, before, was) => {
-      const written = (one: Forgetting): boolean => at === null || one.timestamp > at;
-      if (before !== undefined) return followed(person, category, before, written);
-      if (await forgottenWhere(person, category, was, written)) {
-        return thrownAway(person);
-      }
-      const [last, key] = await Promise.all([
-        lastCovering(person, category),
-        current(person, category),
-      ]);
-      if (key === null) return last === undefined ? kept(person, category) : thrownAway(person);
-      return last !== undefined && (at === null || last.timestamp > at)
-        ? thrownAway(person)
-        : { key, discarded: false };
+      const chosen = await payloadKey(person, category, at, before, was);
+      return before === undefined ? chosen : noting(person, category, chosen, before);
     },
     errorText: async (person, at) => {
       const [all, every] = await Promise.all([forgettingsOf(person), keys.heldAll(person)]);
@@ -845,11 +1071,19 @@ export interface FieldToSeal {
   readonly sources?: readonly CopySource[] | undefined;
   // For one the record held in the clear, in a copy restored.
   readonly was?: ClearWasFunction;
+  // For one an event stored in an older shape held in the clear: the names each value it is made of
+  // went by up to the field, `null` where nothing tells.
+  readonly namedAs?: () => readonly (readonly string[] | null)[];
   /**
    * For a value that gives another marked field too, the names it went by up to this one, and when
    * it was written.
    */
   readonly split?: { readonly names: readonly string[]; readonly written: string };
+  /**
+   * For a value of an event stored in an older shape: the names the event holds what it is made of
+   * under.
+   */
+  readonly heldAs?: readonly string[];
   /**
    * For what a stored command holds sealed: the names it holds it under, that of the field or, in an
    * older shape, others.
@@ -923,11 +1157,12 @@ const sealFields = async (
 ): Promise<Record<string, unknown>> => {
   const sealed: Record<string, unknown> = { ...payload };
   for (const { field, category, sealedIn, sources } of sealing) {
+    const key = keyOf(field);
     sealed[field] = await sealCopy({
-      key: keyOf(field),
+      key,
       place: places(field).place,
       person,
-      category,
+      category: key.category ?? category,
       sealedIn,
       sources,
       value: payload[field],
@@ -1189,9 +1424,10 @@ export const planEventReseal: PlanEventResealFunction = ({
           person: named,
           key: async (_person, category, field) => {
             const one = sealing.find((each) => each.field === field);
+            const key = keyOf(field);
             return {
-              key: await keyOf(field),
-              category,
+              key,
+              category: key.category ?? category,
               sealedIn: one?.sealedIn ?? [],
               sources: one?.sources,
             };
@@ -1488,18 +1724,25 @@ const upcastPlanOf = (
         all === null || pending.length === 0
           ? new Map<string, readonly string[]>()
           : fedFrom({ shape: older, payload, fields: [...all.from.keys()] });
+      const namesOf = (field: string, held: Readonly<Record<string, unknown>>) => {
+        const fields = Object.keys(held).filter((name) => holdsValue(held[name]));
+        const feeds = fedFrom({ shape: older, payload: held, fields }).get(field) ?? [];
+        return copiedFrom(isRecord(current) ? current[field] : undefined, feeds, held).map((one) =>
+          namesThrough({ shape: older, payload: held, stored: one, field }),
+        );
+      };
       const sealing = pending.map((field): FieldToSeal => {
         const made = copiedFrom(
           isRecord(current) ? current[field] : undefined,
           feeding.get(field) ?? [],
           payload,
         );
-        const [stored] = made;
+        const [first] = made;
         const splits =
-          stored !== undefined &&
+          first !== undefined &&
           made.length === 1 &&
-          marks.fields.some((other) => other !== field && feeding.get(other)?.includes(stored));
-        const names = splits ? namesThrough({ shape: older, payload, stored, field }) : null;
+          marks.fields.some((other) => other !== field && feeding.get(other)?.includes(first));
+        const names = splits ? namesThrough({ shape: older, payload, stored: first, field }) : null;
         const sources = mergedSources(made.flatMap((one) => all?.sources.get(one) ?? []));
         return {
           field,
@@ -1507,6 +1750,10 @@ const upcastPlanOf = (
           from: [...new Set(made.map((one) => all?.from.get(one) as string))],
           sealedIn: made.flatMap((one) => sealedInOf(held, one)),
           ...(sources.length === 0 ? {} : { sources }),
+          heldAs: made,
+          ...(made.length === 0 && isRecord(stored)
+            ? { namedAs: () => namesOf(field, stored) }
+            : {}),
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });

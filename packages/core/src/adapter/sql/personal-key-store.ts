@@ -1,4 +1,5 @@
 import { endedMovesOf } from "../storage/ended-moves.ts";
+import { keyOriginsOf } from "../storage/key-origins.ts";
 import type {
   DueKey,
   HeldPersonalKey,
@@ -45,20 +46,22 @@ const keyOf = (row: Record<string, unknown>): StoredPersonalKey => ({
 
 const heldOf = (row: Record<string, unknown>): HeldPersonalKey => {
   const endedMoves = endedMovesOf(JSON.parse(String(row.ended_moves)));
+  const origins = keyOriginsOf(JSON.parse(String(row.origins)));
   return {
     category: String(row.category),
     key: keyOf(row),
     retainedSince: text(row.retained_since),
     lastActiveAt: text(row.last_active_at),
     ...(endedMoves === null ? {} : { endedMoves }),
+    ...(origins === null ? {} : { origins }),
   };
 };
 
-const HELD = `"category", "key", "fingerprint", "kid", "retained_since", "last_active_at", "ended_moves"`;
+const HELD = `"category", "key", "fingerprint", "kid", "retained_since", "last_active_at", "ended_moves", "origins"`;
 
 // A superseded key `"s"` as `find` hands it out: with the category, retention and activity of the
 // key `"k"` in its place.
-const SUPERSEDED = `"k"."category", "s"."key", "s"."fingerprint", "s"."kid", "k"."retained_since", "k"."last_active_at", "k"."ended_moves", "k"."fingerprint" AS "successor"`;
+const SUPERSEDED = `"k"."category", "s"."key", "s"."fingerprint", "s"."kid", "k"."retained_since", "k"."last_active_at", "k"."ended_moves", "k"."origins", "k"."fingerprint" AS "successor"`;
 
 const supersededOf = (row: Record<string, unknown>): HeldPersonalKey => ({
   ...heldOf(row),
@@ -268,6 +271,12 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
         [JSON.stringify(endedMoves), person, fingerprint],
       );
     },
+    noteOrigins: async (person, fingerprint, origins) => {
+      await db.run(
+        `UPDATE ${table} SET "origins" = ${p(1)} WHERE "person" = ${p(2)} AND "fingerprint" = ${p(3)}`,
+        [origins.length === 0 ? null : JSON.stringify(origins), person, fingerprint],
+      );
+    },
     listDue: async ({ category, activeBefore, releasedBy, limit }) => {
       const conditions = [`"category" = ${p(1)}`, ACTIVE, unrestricted];
       const values: unknown[] = [category];
@@ -385,18 +394,18 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
       );
       return Number(row?.count ?? 0);
     },
-    // The key's place, its retention, activity, the moves that ended values under it and the hold of
-    // its retention pass to the new key;
-    // the rotation's hold does not, since the new key is wrapped under the version in force. Keys
-    // the old one superseded follow it, so each superseded key names the key in its place now.
+    // The key's place, its retention, activity, the moves that ended values under it, where what it
+    // seals was and the hold of its retention pass to the new key; the rotation's hold does not,
+    // since the new key is wrapped under the version in force. Keys the old one superseded follow it,
+    // so each superseded key names the key in its place now.
     supersede: async (person, from, to) => {
       const [old] = await db.all(
-        `DELETE FROM ${table} WHERE "person" = ${p(1)} AND "key" = ${p(2)} AND "fingerprint" = ${p(3)} RETURNING "category", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves"`,
+        `DELETE FROM ${table} WHERE "person" = ${p(1)} AND "key" = ${p(2)} AND "fingerprint" = ${p(3)} RETURNING "category", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves", "origins"`,
         [person, from.key, from.fingerprint],
       );
       if (old === undefined) return false;
       await db.run(
-        `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)})`,
+        `INSERT INTO ${table} ("person", "category", "key", "fingerprint", "kid", "last_active_at", "retained_since", "forget_held_until", "forget_attempts", "ended_moves", "origins") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)}, ${p(11)})`,
         [
           person,
           old.category,
@@ -408,6 +417,7 @@ export const createSqlPersonalKeyStore: CreateSqlPersonalKeyStoreFunction = ({
           old.forget_held_until,
           old.forget_attempts,
           old.ended_moves,
+          old.origins,
         ],
       );
       await db.run(
@@ -493,6 +503,15 @@ export interface EndedMovesStatementFunction {
 // without the column.
 export const endedMovesStatement: EndedMovesStatementFunction = (table, { name }) =>
   `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"ended_moves" TEXT`;
+
+export interface KeyOriginsStatementFunction {
+  (table: string, dialect: Pick<SqlDialect, "name">): string;
+}
+
+// Migration 25, on both engines: where what each key seals was before, `NULL` where nothing says. As
+// `endedMovesStatement`, its caller runs it on SQLite only on a table without the column.
+export const keyOriginsStatement: KeyOriginsStatementFunction = (table, { name }) =>
+  `ALTER TABLE ${table} ADD COLUMN ${name === "postgresql" ? "IF NOT EXISTS " : ""}"origins" TEXT`;
 
 export interface SupersededKeysTableStatementsFunction {
   (table: string): readonly string[];

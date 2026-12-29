@@ -79,13 +79,13 @@ const LATEST = [
 ];
 
 const CHECKPOINTS_LATEST = 6;
-const FORGET_LEDGER_LATEST = 23;
+const FORGET_LEDGER_LATEST = 24;
 
 // Each storage takes one the other does without: PostgreSQL's, the indexes that compare text by
 // bytes, as SQLite's do; SQLite's, the triggers that index its rows by person.
 const STORAGE_LATEST: Readonly<Record<StorageSchemaContractArgs["dialect"], number>> = {
-  sqlite: 24,
-  postgresql: 24,
+  sqlite: 25,
+  postgresql: 25,
 };
 
 // The storage migration that adds the counts of forgotten persons by recipient.
@@ -1524,6 +1524,7 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
         { scope: "forget-ledger", version: 21 },
         { scope: "forget-ledger", version: 22 },
         { scope: "forget-ledger", version: 23 },
+        { scope: "forget-ledger", version: 24 },
       ]);
     });
 
@@ -1870,6 +1871,48 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
       }
     });
 
+    it("keeps where what a forgetting's keys sealed was before from the twenty-fourth version, and nothing for an entry before", async () => {
+      const target = await create();
+      const table = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "forgetLedger" }),
+      );
+      const migrated = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        await migrated.read({ limit: 1 });
+      } finally {
+        await migrated.close?.();
+      }
+      await target.execute(`ALTER TABLE ${table} DROP COLUMN "origins"`);
+      await target.execute(
+        `INSERT INTO ${table} ("tenant", "event_id", "person", "forgotten_at") VALUES ('t-1', 'e-1', 'p-1', '2026-01-01T00:00:01.000Z')`,
+      );
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'forget-ledger' AND "version" >= 24`,
+      );
+      const ledger = await target.adapter.createForgetLedger({ tenant: "t-1" });
+      try {
+        const before = {
+          personId: "p-1",
+          eventId: "e-1",
+          forgottenAt: "2026-01-01T00:00:01.000Z",
+          categories: null,
+          reason: "requested" as const,
+        };
+        const since = {
+          ...before,
+          eventId: "e-2",
+          forgottenAt: "2026-01-01T00:00:02.000Z",
+          origins: [
+            { category: "contact", field: "event:order.Placed:address", from: [null, "f-0"] },
+          ],
+        };
+        await ledger.append([since]);
+        expect(await ledger.read({ limit: 10 })).toEqual([before, since]);
+      } finally {
+        await ledger.close?.();
+      }
+    });
+
     it("adds, at migration 24, what moves ended under each key, nothing for a key made before", async () => {
       const target = await create();
       const keys = quoteIdentifier(
@@ -1899,6 +1942,43 @@ export const storageSchemaContract: StorageSchemaContractFunction = ({
             ...kept,
             endedMoves: [
               { acceptedAt: "2025-12-01T00:00:00.000Z", category: "contact", records: ["e-0"] },
+            ],
+          },
+        ]);
+      } finally {
+        await close?.();
+      }
+    });
+
+    it("adds, at migration 25, where what each key seals was before, nothing for a key made before", async () => {
+      const target = await create();
+      const keys = quoteIdentifier(
+        storageTableNameFor({ prefix: target.prefix, table: "personalKeys" }),
+      );
+      const old = await target.adapter.createStorage();
+      await old.personalKeys.add("p-1", "profile", testPersonalKey("1"));
+      await old.close?.();
+      await target.execute(`ALTER TABLE ${keys} DROP COLUMN "origins"`);
+      await target.execute(
+        `DELETE FROM ${schemaMigrationsTableFor(target.prefix)} WHERE "scope" = 'storage' AND "version" >= 25`,
+      );
+      const { personalKeys, close } = await target.adapter.createStorage();
+      try {
+        const kept = {
+          category: "profile",
+          key: testPersonalKey("1"),
+          retainedSince: null,
+          lastActiveAt: null,
+        };
+        expect(await personalKeys.list("p-1")).toEqual([kept]);
+        await personalKeys.noteOrigins("p-1", "f-1", [
+          { category: "profile", field: "event:order.Placed:address", from: [null, "f-0"] },
+        ]);
+        expect(await personalKeys.list("p-1")).toEqual([
+          {
+            ...kept,
+            origins: [
+              { category: "profile", field: "event:order.Placed:address", from: [null, "f-0"] },
             ],
           },
         ]);
