@@ -7,7 +7,8 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   return (
     <>
       <h1>Orders</h1>
-      <OrderForm customerId={customerId} />
+      {/* One form for each customer, so what was typed for one never stays under another. */}
+      <OrderForm key={customerId} customerId={customerId} />
       <h2>
         {customerId}: {orders.length} order(s), {total} in total
       </h2>
