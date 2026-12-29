@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { type Shape, setup } from "./moves.test-support.ts";
+import { memory } from "../../memory/index.ts";
+import { type Category, ordersOf, type Shape, setup, unread } from "./moves.test-support.ts";
 
 type Step = Shape | { readonly pass: number } | "forget" | "accept";
 
-const address = (category: "contact" | "census", as: Shape["as"] = {}): Shape => ({
+const address = (category: Category, as: Shape["as"] = {}): Shape => ({
   fields: { address: category },
   as,
 });
@@ -100,5 +101,143 @@ describe("what a forgetting kept by a rule the code has shortened since, on SQLi
     );
     expect(live).toEqual({ address: null });
     expect(restored).toEqual(live);
+  });
+});
+
+describe("what a copy took elsewhere for a forgetting, on SQLite (node:sqlite)", () => {
+  type Deploy = ReturnType<typeof setup>["deploy"];
+  type Running = Awaited<ReturnType<Deploy>>;
+
+  // What both hold in the shape given, the copy once its two passes are over.
+  const bothIn = async (
+    { adapter, deploy }: Pick<ReturnType<typeof setup>, "adapter" | "deploy">,
+    before: Parameters<typeof ordersOf>[0],
+    last: Shape,
+  ) => {
+    const live = await deploy(adapter, last);
+    await live.pass(0.01);
+    await live.pass(0.01);
+    const held = await ordersOf(adapter);
+    await live.app.stop();
+    const restored = await deploy(before, last);
+    await restored.pass(0.01);
+    await restored.pass(0.01);
+    return [held, await ordersOf(before)];
+  };
+
+  const next = async (running: Running, deploy: () => Promise<Running>): Promise<Running> => {
+    await running.app.stop();
+    return deploy();
+  };
+
+  it("stays where its database had it kept, the key it left ended since", async () => {
+    const made = setup();
+    const { adapter, copy, deploy } = made;
+    let running = await deploy(adapter, address("receipts"));
+    await running.order();
+    const before = copy();
+    running = await next(running, () => deploy(adapter, address("archive")));
+    await running.app.forget("c-1");
+    running = await next(running, () => deploy(adapter, address("census", { census: "archive" })));
+    await running.pass(1500);
+    await running.app.stop();
+    const [live, restored] = await bothIn(
+      made,
+      before,
+      address("receipts", { census: "receipts" }),
+    );
+    expect(live).toEqual([["census, kept"]]);
+    // Where it was as the forgetting kept it: the move since still waits in its database.
+    expect(restored).toEqual([["archive, kept"]]);
+  });
+
+  it("is ended by a copy once a move back ended it in its database", async () => {
+    const made = setup();
+    const { adapter, copy, deploy } = made;
+    let running = await deploy(adapter, address("contact"));
+    await running.order();
+    running = await next(running, () => deploy(adapter, address("census")));
+    const before = copy();
+    await running.pass(31);
+    await running.forget("c-1", "census", "archive");
+    running = await next(running, () => deploy(adapter, address("contact")));
+    await running.app.acceptPersonalDataChanges();
+    await running.pass(0.01);
+    await running.app.stop();
+    const [live, restored] = await bothIn(made, before, address("archive", { census: "contact" }));
+    expect(live).toEqual([["gone"]]);
+    expect(restored).toEqual(live);
+  });
+
+  it.each([
+    ["read from its start", false],
+    ["read once it had started", true],
+  ])("is ended by a copy once its database has, the ledger %s", async (_, late) => {
+    const ledger = memory();
+    const made = setup(ledger);
+    const { adapter, copy, deploy } = made;
+    let running = await deploy(adapter, address("contact", { contact: "archive" }));
+    await running.order();
+    await running.pass(0.01);
+    running = await next(running, () => deploy(adapter, address("census", { census: "receipts" })));
+    await running.pass(0.01);
+    const before = copy();
+    await running.app.forget("c-1");
+    await running.app.acceptPersonalDataChanges();
+    await running.pass(1500);
+    await running.pass(0.01);
+    await running.app.stop();
+    if (late) {
+      const first = await deploy(before, address("census"), unread(ledger));
+      await first.pass(0.01);
+      await first.app.stop();
+    }
+    const [live, restored] = await bothIn(made, before, address("census"));
+    expect(live).toEqual([["gone"]]);
+    expect(restored).toEqual(live);
+  });
+
+  it("ends one of two a person was forgotten of, as its database did", async () => {
+    const made = setup();
+    const { adapter, copy, deploy } = made;
+    let running = await deploy(adapter, address("contact"));
+    await running.order();
+    await running.pass(0.01);
+    running = await next(running, () => deploy(adapter, address("census")));
+    await running.pass(0.01);
+    await running.app.forget("c-1");
+    await running.pass(300);
+    await running.order();
+    await running.app.forget("c-1");
+    await running.pass(0.01);
+    const before = copy();
+    await running.pass(1992);
+    await running.pass(0.01);
+    await running.app.stop();
+    const [live, restored] = await bothIn(made, before, address("census", { census: "archive" }));
+    expect(live).toEqual([["gone"], ["census, kept"]]);
+    expect(restored).toEqual(live);
+  });
+
+  it("keeps what a copy kept of its own past an objection made before it", async () => {
+    const ledger = memory();
+    const { adapter, copy, deploy } = setup(ledger);
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.pass(0.01);
+    const live = await next(first, () => deploy(adapter, address("census")));
+    await live.pass(0.01);
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    const before = copy();
+    await live.app.forget("c-1", { objection: true });
+    const used = await deploy(before, address("census"), unread(ledger));
+    await used.order();
+    await used.app.forget("c-1");
+    await used.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["census, kept"], ["census, kept"]]);
+    const again = await next(used, () => deploy(before, address("census")));
+    await again.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["gone"], ["census, kept"]]);
   });
 });

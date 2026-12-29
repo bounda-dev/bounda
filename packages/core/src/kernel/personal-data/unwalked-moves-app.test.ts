@@ -1086,6 +1086,33 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     },
   );
 
+  it("tells it apart from one left whole for the other field its only value gives", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast: Upcast = ({ email }) => ({ email, address: `${email}` });
+    const fields = { email: "contact", address: "contact" } as const;
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    const second = await deploy(adapter, { fields, upcast });
+    await first.order();
+    await second.order();
+    await second.order("c-2");
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, { fields: { email: "books", address: "offers" }, upcast });
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, { fields, upcast });
+    await back.app.forget("c-1");
+    await back.pass();
+    const live = await ordersOf(adapter);
+    await back.app.stop();
+    const restored = await deploy(before, { fields, upcast });
+    await restored.pass();
+    expect(live.map(([email]) => email)).toEqual(["gone", "books, kept", "gone"]);
+    expect((await ordersOf(before)).map(([email]) => email)).toEqual(live.map(([email]) => email));
+  });
+
   it("keeps what a walk moved though the ledger holds its place from before", async () => {
     const ledger = memory();
     const held = await movedAndBack(ledger, async (deploy, adapter) => {
