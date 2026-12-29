@@ -284,6 +284,23 @@ const eventsAlone = stamped({
   aggregates: { customer: { ...registry.aggregates.customer, policies: {}, processes: {} } },
   readModels: {},
 } as unknown as Registry);
+// As it was before it marked any field of a registration.
+const withoutMarks = stamped({
+  aggregates: {
+    customer: {
+      ...eventsAlone.aggregates.customer,
+      events: {
+        ...registry.aggregates.customer?.events,
+        customerRegistered: {
+          ...registry.aggregates.customer?.events.customerRegistered,
+          payload: ({ z, notPersonal }: EventPayloadArgs) =>
+            z.object({ email: notPersonal(z.string()), name: notPersonal(z.string()) }),
+        },
+      },
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
 const renamed = stamped({
   aggregates: {
     customer: {
@@ -4232,6 +4249,62 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await expectRedacted(openedAs(restored.app.config.storage), "ana", {
           values: [email, name],
           places: { export: exported },
+        });
+        expect((await restored.app.status()).forgetLedger).toMatchObject({
+          waiting: 0,
+          blocked: 0,
+        });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "seals again a redaction a restore undid of an event the copy holds from before its type marked any field, and leaves another person's",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: withoutMarks,
+        });
+        const { email, name } = valuesOf("ana");
+        await first.commands.registerCustomer?.({ customerId: "ana", email, name });
+        const bea = valuesOf("bea");
+        await first.commands.registerCustomer?.({
+          customerId: "bea",
+          email: bea.email,
+          name: bea.name,
+        });
+        await first.app.runUntilIdle();
+        await target.backUp();
+        await first.app.stop();
+
+        clock.advance(BACKFILL_LEASE_MS * 2);
+        const marked = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: eventsAlone,
+        });
+        await marked.app.runUntilIdle();
+        const events = (await holding(marked.app, "ana", email)).map((event) => ({
+          ...event,
+          fields: ["email"],
+        }));
+        const { eventIds } = await marked.app.redact("ana", { events });
+        await marked.app.stop();
+
+        const storage = await target.restore();
+        clock.advance(BACKFILL_LEASE_MS * 2);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: eventsAlone,
+        });
+        const read = async (person: string): Promise<unknown> =>
+          (await restored.app.exportPersonalData(person)).events[0]?.data;
+        expect(await read("ana")).toEqual({ email: null, name });
+        await restored.app.runUntilIdle();
+        expect(await redactions(restored.app, "ana")).toEqual(eventIds);
+        expect(await read("ana")).toEqual({ email: null, name });
+        expect(await read("bea")).toEqual({ email: bea.email, name: bea.name });
+        await expectRedacted(openedAs(restored.app.config.storage), "ana", {
+          values: [email],
+          places: { export: await restored.app.exportPersonalData("ana") },
         });
         expect((await restored.app.status()).forgetLedger).toMatchObject({
           waiting: 0,

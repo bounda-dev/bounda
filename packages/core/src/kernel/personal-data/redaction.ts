@@ -1,10 +1,13 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import type { AcceptedDeclarationStore } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { EventStore, ResealedEvent } from "../../adapter/storage/event-store.ts";
 import {
   DEFAULT_PERSONAL_CATEGORY,
+  type KeyedPerson,
   type PersonalKeyStore,
+  type ScanArgs,
   type SealedValue,
 } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
@@ -63,6 +66,7 @@ import type { EndedTold } from "./ended-told.ts";
 import {
   type ErrorText,
   type ErrorTextField,
+  failureText,
   type HeldText,
   letterText,
   type OpenTextFunction,
@@ -72,7 +76,7 @@ import {
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { recordAt, rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
-import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
   changedBy,
   fedBy,
@@ -93,10 +97,12 @@ import {
   needsUpcastRewrite,
   type OpenSealedFunction,
   openSealedWith,
+  personYetNamed,
   planUpcastRewrite,
   type ResealKeys,
   type UpcastPlan,
 } from "./resealing.ts";
+import { retains } from "./retention.ts";
 import { type CopySource, openCopy, sealCopy } from "./sealed-copy.ts";
 import { type FieldPlaces, unlessElsewhere } from "./sealed-place.ts";
 import { eventMarksOf } from "./stored-marks.ts";
@@ -221,6 +227,9 @@ export interface RedactWithinArgs {
   // back, and one that waits rejects, for its caller to try again.
   readonly kept: boolean;
   readonly rewrites: RewritesFunction;
+  // Whether the backfill has gone through every scheduled command and dead letter: until then, one
+  // applied again looks at those that name nobody too, which means reading them all.
+  readonly storesWalked?: RewritesFunction | undefined;
   // The ids of the events it leaves in the shape they are stored in, though it may write them in
   // their current one: another redaction names them so, and is still to apply.
   readonly heldBack?: ReadonlySet<string> | undefined;
@@ -354,15 +363,21 @@ interface Holding {
 }
 
 // The event the target names and what holds its fields, its payload or, for a process's lifecycle
-// event, the state it carries; or why it cannot be redacted for the person.
+// event, the state it carries; or why it cannot be redacted for the person. One that is not strict
+// takes an event that names nobody yet, stored before its type marked anything, as in a copy
+// restored from then, for whom the walk would name. Where this code cannot tell, since it marks
+// nothing there or its upcasts throw, it is the person's, as it was when they were redacted.
 const holdingOf = (
   event: StoredEvent | null,
   target: RedactedEvent,
   personId: string,
+  yetNamed: (event: StoredEvent) => string | null,
 ): Holding | string => {
   if (event === null) return "the store holds no such event";
   if (event.type !== target.type) return `it is a ${event.type}, not a ${target.type}`;
-  if (event.person !== personId) return `it does not name the person ${personId}`;
+  if ((event.person ?? yetNamed(event)) !== personId) {
+    return `it does not name the person ${personId}`;
+  }
   const holder = holderOf(event);
   return holder === null ? "it holds no fields" : { event, holder };
 };
@@ -388,8 +403,23 @@ export interface ReachedField {
 const markedCategory = (marks: PersonalMarks | null, field: string): string | null =>
   marks?.fields.includes(field) === true ? fieldCategory(marks, field) : null;
 
-const asNamed = (marks: PersonalMarks | null, fields: readonly string[]): ReachedField[] =>
-  fields.map((field) => ({ field, asked: field, category: markedCategory(marks, field) }));
+const asNamed = (
+  marks: PersonalMarks | null,
+  fields: readonly string[],
+  unmarked: string | null = null,
+): ReachedField[] =>
+  fields.map((field) => ({
+    field,
+    asked: field,
+    category: markedCategory(marks, field) ?? unmarked,
+  }));
+
+// The category of a value in the clear that nothing marks, `null` where it is left alone. An event
+// that names nobody yet holds it from before the marks the redaction was asked under, which this
+// code may not have all of: left alone, it would count as redacted, and be the person's again once
+// the code that marks it runs.
+const unmarkedCategory = ({ person }: StoredEvent): string | null =>
+  person === null ? DEFAULT_PERSONAL_CATEGORY : null;
 
 // Throws the refusal for the first field the event holds neither sealed for the person nor in the
 // clear where something marks it.
@@ -622,10 +652,17 @@ const reachOlder = async ({
   );
   if (shapes === null) {
     if (strict) throw refusal(target, "its upcasts cannot read what it holds");
-    return open === null ? anyValue : null;
+    if (open === null) return anyValue;
+    // Read as forgotten, what it held of the person may be what the upcasts throw on: nothing to
+    // redact is left there.
+    const gone = sealed.size > 0 && [...sealed].every((field) => !holdsValue(read[field]));
+    if (event.person !== null && gone) return null;
+    const why = "its upcasts cannot read what it holds";
+    return { blocked: runtimeText(refusal(target, why)), ahead: null, held: anyValue };
   }
   const current = shapes.at(-1);
   const last = shapes.length - 1;
+  const unmarked = unmarkedCategory(event);
   // With every field asked in the current shape, those; named in an earlier shape, a name the
   // current one holds may be another field's since.
   const naming =
@@ -652,7 +689,8 @@ const reachOlder = async ({
         ? why
         : `${why}, and the event stays in the shape it is stored in while what it holds in "${moving.from}" waits for its move to "${moving.into}" to be accepted: accept it${beside === undefined ? "" : `, or redact "${beside}" too`}`,
     );
-  if (rewrite !== null && naming !== null) return rewrite(asNamed(marks, naming), new Set());
+  if (rewrite !== null && naming !== null)
+    return rewrite(asNamed(marks, naming, unmarked), new Set());
   const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
   // A field of the current shape is personal whatever stored field its value comes from; a stored
   // field the current shape holds unmarked under its own name is not, whatever it feeds, nor one
@@ -695,8 +733,8 @@ const reachOlder = async ({
   };
   // Of the fields of the current shape a stored field gives, that of the first one marked: a field
   // renamed since is marked under its new name alone.
-  const givenCategory = (field: string): string | null =>
-    (fedFrom(older, read, shapes, 0, [field])?.fields ?? [])
+  const givenCategory = (field: string, at: number): string | null =>
+    (fedFrom(older, read, shapes, at, [field])?.fields ?? [])
       .map((given) => markedCategory(marks, given))
       .find((category) => category !== null) ?? null;
   const unreadable = (asked: string): string =>
@@ -708,9 +746,22 @@ const reachOlder = async ({
     if (at === 0) {
       return older.shapesOf(read, new Set([asked])) === null
         ? unreadable(asked)
-        : [{ field: asked, asked, category: categoryOf(asked, givenCategory(asked), []) }];
+        : [
+            {
+              field: asked,
+              asked,
+              category: categoryOf(asked, givenCategory(asked, 0), []) ?? unmarked,
+            },
+          ];
     }
-    const derived = at === last ? markedCategory(marks, asked) : null;
+    // Named in a shape between the stored one and the current, as an event that names nobody yet
+    // holds it in the clear, by what it gives in the current one.
+    const derived =
+      at === last
+        ? markedCategory(marks, asked)
+        : event.person === null
+          ? givenCategory(asked, at)
+          : null;
     const sources = sourcesOf({
       shape: older,
       payload: read,
@@ -730,6 +781,11 @@ const reachOlder = async ({
       if (sources.held) {
         throw refusal(target, `its upcasts make "${asked}" of nothing it holds for the person`);
       }
+    }
+    const holding = shapes[at];
+    const untold = event.person === null && derived === null;
+    if (untold && isRecord(holding) && holdsValue(holding[asked])) {
+      return `nothing marks "${asked}" in this code`;
     }
     return sources.fields.map((field) => ({
       field,
@@ -867,6 +923,7 @@ export const reachTarget = async (
     }),
     targetUnderCurrentName({ aggregates, processes }, args.target),
     personId,
+    (event) => (strict ? null : (personYetNamed({ event, aggregates, processes }) ?? personId)),
   );
   if (typeof holding === "string") {
     if (strict) throw refusal(args.target, holding);
@@ -880,9 +937,10 @@ export const reachTarget = async (
     redactionReach({ aggregates, processes, aggregateType: event.aggregateType, type: event.type })
       ?.marks ?? eventMarksOf({ aggregates, event });
   // Named by other code, its fields may be any of the event's that hold the person's data.
-  const held = () => heldValues(event, holder, markedNowOrThen(aggregates, event, marks));
+  const marked = markedNowOrThen(aggregates, event, marks);
+  const held = () => heldValues(event, holder, event.person === null ? () => true : marked);
   const reachedByName = (): ReachedTarget => {
-    const fields = asNamed(marks, target.fields);
+    const fields = asNamed(marks, target.fields, unmarkedCategory(event));
     if (strict) checkFields(holder, fields, target, personId);
     return reachedAs(event, holder, fields);
   };
@@ -1231,7 +1289,7 @@ const resealEvent = async (
     written: {
       position: event.position,
       payload: withHolder(event, done.holder),
-      person: event.person,
+      person: args.personId,
       ...(rewritten === null ? {} : { schemaVersion: rewritten }),
     },
     fields: done.fields,
@@ -1277,12 +1335,18 @@ const holdsRedacted = (
 ): boolean => isRecord(payload) && fields.some((field) => matcher.holds(payload[field]));
 
 export interface ScrubStoresArgs {
-  readonly transaction: Pick<StorageTransaction, "scheduler" | "deadLetterStore">;
+  readonly transaction: Pick<
+    StorageTransaction,
+    "scheduler" | "deadLetterStore" | "subscriberFailures" | "eventStore"
+  >;
   readonly keys: PersonalKeys;
   readonly aggregates: AggregatesRuntime;
   readonly personId: string;
   readonly matcher: RedactedMatcher;
   readonly disposable: PersonalKey;
+  // With `processes`, what names nobody in the stores is looked at too, as the walk may be yet to go
+  // through them.
+  readonly processes?: Pick<ProcessesRuntime, "byName"> | undefined;
 }
 
 export interface ScrubbedStores {
@@ -1304,17 +1368,23 @@ const payloadHolds = async (
   payload: unknown,
 ): Promise<boolean> => {
   const held = await unlessElsewhere(heldOpened(args, keyOf, stored, payload));
-  return held === null || holdsRedacted(held.payload, held.fields, args.matcher);
+  if (held === null) return true;
+  const theirs = stored.persons.length > 0 || held.person === args.personId;
+  return theirs && holdsRedacted(held.payload, held.fields, args.matcher);
 };
 
 // The fields of a stored command's payload that hold the person's data, opened, in the shape its
-// command takes now.
+// command takes now, and whom its marks give them to.
 const heldOpened = async (
   { keys, aggregates, personId }: ScrubStoresArgs,
   keyOf: KeyOfFunction,
   stored: StoredCommand,
   payload: unknown,
-): Promise<{ readonly payload: unknown; readonly fields: readonly string[] }> => {
+): Promise<{
+  readonly payload: unknown;
+  readonly fields: readonly string[];
+  readonly person: string | null;
+}> => {
   const opened = await openCommandPayload({
     payload,
     places: commandPlaces(stored),
@@ -1330,8 +1400,52 @@ const heldOpened = async (
   return {
     payload: held.payload,
     fields: heldCommandFields({ ...held, person: personId }),
+    person: held.unshaped
+      ? unshapedPerson(held.payload, stored.aggregateId, personId)
+      : personOfPayload(held.marks, held.payload, stored.aggregateId),
   };
 };
+
+// Its field that names the person may have another name there: any that names them counts.
+const unshapedPerson = (payload: unknown, aggregateId: string, personId: string): string | null =>
+  [aggregateId, ...(isRecord(payload) ? Object.values(payload) : [])].some(
+    (value) => personNamedBy(value) === personId,
+  )
+    ? personId
+    : null;
+
+const personOfPayload = (
+  marks: PersonalMarks | null,
+  payload: unknown,
+  aggregateId: string,
+): string | null => {
+  if (marks === null || marks.person === null) return marks === null ? null : aggregateId;
+  return isRecord(payload) ? personNamedBy(payload[marks.person]) : null;
+};
+
+// What the store lists as the person's and, while the walk may be yet to name whom the rest is
+// about, what names nobody.
+const theirsIn = async function* <Stored extends { readonly persons?: readonly KeyedPerson[] }>(
+  { personId, processes }: ScrubStoresArgs,
+  listed: (args: { readonly person: string }) => Promise<readonly Stored[]>,
+  scan: (args: ScanArgs) => Promise<readonly Stored[]>,
+  idOf: (stored: Stored) => string,
+  isNameless: (stored: Stored) => boolean,
+): AsyncGenerator<Stored> {
+  yield* await listed({ person: personId });
+  for (let after: string | undefined; processes !== undefined; ) {
+    const page = await scan({ after, limit: SCAN_LIMIT });
+    yield* page.filter(isNameless);
+    const last = page.at(-1);
+    if (last === undefined) break;
+    after = idOf(last);
+  }
+};
+
+const SCAN_LIMIT = 100;
+
+const namesNobody = ({ persons = [] }: { readonly persons?: readonly KeyedPerson[] }): boolean =>
+  persons.length === 0;
 
 // The scheduled commands whose fields of the person hold a redacted value are cancelled: a command
 // acting on a value its person said is wrong is what the redaction stops.
@@ -1339,9 +1453,17 @@ const cancelHolding = async (
   args: ScrubStoresArgs,
   keyOf: KeyOfFunction,
 ): Promise<readonly CancelledCommand[]> => {
-  const { transaction, personId } = args;
+  const { transaction } = args;
   const cancelled: CancelledCommand[] = [];
-  for (const entry of await transaction.scheduler.listByPerson({ person: personId })) {
+  const { scheduler } = transaction;
+  const entries = theirsIn(
+    args,
+    scheduler.listByPerson,
+    scheduler.scan,
+    ({ dedupeKey }) => dedupeKey,
+    namesNobody,
+  );
+  for await (const entry of entries) {
     const stored = scheduledCommandOf(entry);
     if (!(await payloadHolds(args, keyOf, stored, entry.command.payload))) continue;
     await transaction.scheduler.cancel(entry.dedupeKey);
@@ -1363,7 +1485,15 @@ const sealLetters = async (
   const { transaction, personId, matcher, disposable } = args;
   const open = openTextWith(keyOf);
   const removed: RemovedDeadLetter[] = [];
-  for (const letter of await transaction.deadLetterStore.listByPerson({ person: personId })) {
+  const { deadLetterStore } = transaction;
+  const letters = theirsIn(
+    args,
+    deadLetterStore.listByPerson,
+    deadLetterStore.scan,
+    ({ id }) => id,
+    isNamelessLetter,
+  );
+  for await (const letter of letters) {
     if (
       letter.kind === "scheduled" &&
       (await payloadHolds(args, keyOf, letterCommandOf(letter), letter.payload))
@@ -1374,9 +1504,63 @@ const sealLetters = async (
     }
     const text = await quotingText(letterText(letter), open, matcher, personId, disposable);
     if (text === null) continue;
+    const nameless = isNamelessLetter(letter);
+    if (nameless && isOfAnother(await personOfLetter(args, keyOf, letter), args)) continue;
     await transaction.deadLetterStore.reseal(letter.id, { ...letter, ...text });
   }
   return removed;
+};
+
+// Whether what a letter or a failure that names nobody yet tells of is another person's, whose text
+// is theirs.
+const isOfAnother = (person: string | null, { personId }: ScrubStoresArgs): boolean =>
+  person !== null && person !== personId;
+
+const personOfLetter = async (
+  args: ScrubStoresArgs,
+  keyOf: KeyOfFunction,
+  letter: StoredDeadLetter,
+): Promise<string | null> => {
+  if (letter.kind === "scheduled") {
+    const opening = heldOpened(args, keyOf, letterCommandOf(letter), letter.payload);
+    return (await unlessElsewhere(opening))?.person ?? null;
+  }
+  const { aggregateType, aggregateId, eventId } = letter;
+  return personOfNamed(
+    args,
+    await args.transaction.eventStore.readOne({ aggregateType, aggregateId, eventId }),
+  );
+};
+
+const personOfNamed = (
+  { aggregates, processes }: ScrubStoresArgs,
+  event: StoredEvent | null | undefined,
+): string | null => {
+  if (event === null || event === undefined || processes === undefined) return null;
+  return event.person ?? personYetNamed({ event, aggregates, processes });
+};
+
+const isNamelessLetter = (letter: StoredDeadLetter): boolean =>
+  namesNobody(letter) &&
+  letter.person === null &&
+  letter.statePerson === undefined &&
+  letter.readPersons === undefined;
+
+// The failures kept in the clear that quote a value redacted: one stored before the person held any
+// key leaves none for the scrub that settles the redaction to find it by.
+const sealFailures = async (args: ScrubStoresArgs): Promise<void> => {
+  const { transaction, keys, personId, matcher, disposable } = args;
+  const { subscriberFailures, eventStore } = transaction;
+  if (args.processes === undefined) return;
+  const open = openTextWith(sealedKeys(keys));
+  for (const failure of await subscriberFailures.list()) {
+    if (failure.person !== null || failure.readPersons !== undefined) continue;
+    const text = await quotingText(failureText(failure), open, matcher, personId, disposable);
+    if (text === null) continue;
+    const [event] = await eventStore.readAll({ afterPosition: failure.position - 1, limit: 1 });
+    if (event?.id === failure.eventId && isOfAnother(personOfNamed(args, event), args)) continue;
+    await subscriberFailures.reseal(failure.subscriber, { eventId: failure.eventId, ...text });
+  }
 };
 
 // What the person's scheduled commands and dead letters hold of the values redacted: a command
@@ -1385,6 +1569,7 @@ const sealLetters = async (
 // sealed for good.
 export const scrubStores: ScrubStoresFunction = async (args) => {
   const keyOf = sealedKeys(args.keys);
+  await sealFailures(args);
   return {
     cancelledCommands: await cancelHolding(args, keyOf),
     removedDeadLetters: await sealLetters(args, keyOf),
@@ -1466,8 +1651,9 @@ export const quotingText: QuotingTextFunction = async (
 
 // What the read models open to write over: each old value sealed in the scrub's entry, under the key
 // the event held it under, and one it held in the clear under the person's key in force of its
-// category, which any copy of it in a read model is under; none when they hold none, so no read
-// model holds it readable.
+// category, which any copy of it in a read model is under. They may hold none, and none is created: on
+// a copy restored from before the marks, the walk would seal under it what a forgetting still to be
+// applied again ends.
 const scrubbed = async (
   keys: PersonalKeys,
   { dedupeKey, personId }: { readonly dedupeKey: string; readonly personId: string },
@@ -1521,10 +1707,18 @@ const rewritingIn = (
     among,
     identity,
     categories,
+    strict,
     ...declared
   }: Pick<
     RedactWithinArgs,
-    "rewrites" | "heldBack" | "among" | "identity" | "categories" | "aggregates" | "processes"
+    | "strict"
+    | "rewrites"
+    | "heldBack"
+    | "among"
+    | "identity"
+    | "categories"
+    | "aggregates"
+    | "processes"
   >,
 ): Rewriting => ({
   allowed: allowedIn({
@@ -1536,7 +1730,9 @@ const rewritingIn = (
   }),
   waitsFor: waitingIn(transaction, categories),
   payload: async (plan, event) => {
-    const opened = await plan.opened(keys.open);
+    // One in the clear is the walk's to seal, by every forgetting of the ledger still to be applied
+    // again: under a key in force by then, none of those would reach it.
+    const opened = await plan.opened(keys.open, strict ? undefined : "left");
     const chosen = await chosenFor(
       opened.sealing,
       sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),
@@ -1668,6 +1864,18 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     return { held: parts.held };
   }
   await transaction.eventStore.reseal(resealed.map(({ done }) => done.written));
+  // Named only now, an event counts as its person's activity, as the walk that names one has it.
+  if (args.categories !== undefined && retains(args.categories)) {
+    for (const { event } of resealed.map(({ done }) => done)) {
+      if (event.person !== null) continue;
+      await transaction.persons.record({
+        person: personId,
+        position: event.position,
+        lastActiveAt: event.timestamp,
+        forgottenAt: null,
+      });
+    }
+  }
   await resealKeys.noteMoves();
   const events = resealed.map(({ target, done }) => redactedEventOf(args, target, done));
   // A snapshot folded from the old value would hand it to the next command. A process keeps none.
@@ -1684,10 +1892,14 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const { cancelledCommands, removedDeadLetters } = await scrubStores({
     transaction,
     keys: args.keys,
-    aggregates: args.aggregates,
+    aggregates: fresh.aggregates,
     personId,
     matcher: redactedMatcher(personId, values),
     disposable,
+    processes:
+      args.strict || (await args.storesWalked?.(checkpointStore)) === true
+        ? undefined
+        : args.processes,
   });
   const payload: PersonalDataRedactedPayload = {
     personId,

@@ -79,6 +79,7 @@ export interface Redactions {
   // from applying.
   readonly ledgered: boolean;
   readonly rewrites: RewritesFunction;
+  readonly storesWalked?: RedactWithinArgs["storesWalked"];
   readonly categories?: RedactWithinArgs["categories"];
   readonly retentionDue?: RedactWithinArgs["due"];
   readonly endedTold?: RedactWithinArgs["told"];
@@ -244,6 +245,7 @@ export const redactIntended: RedactIntendedFunction = async ({
             // One the ledger holds already was read there, by a reconciliation that applies it again.
             kept: !record || redactions.ledgered,
             rewrites: redactions.rewrites,
+            storesWalked: redactions.storesWalked,
             categories: redactions.categories,
             due: redactions.retentionDue,
             told: redactions.endedTold,
