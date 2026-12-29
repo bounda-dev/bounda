@@ -70,22 +70,26 @@ describe("clearSealedIn", () => {
 });
 
 describe("a seal of what a forgetting before it kept", () => {
-  it("counts as forgotten for the tables filled before it", async () => {
-    const { seal, sealKept, forget, read } = await stream();
-    await forget(2);
-    await sealKept(3);
-    expect((await read()).forgottenSince(TYPE, 1)).toBe(true);
-    expect((await read()).forgottenSince(TYPE, 4)).toBe(false);
-    await seal(6);
-    expect((await read()).forgottenSince(TYPE, 1)).toBe(true);
-    expect((await read()).forgottenSince(TYPE, 4)).toBe(false);
+  it("has a mark of its own, which no other seal of the type moves", async () => {
+    const { seal, sealKept, read } = await stream();
+    expect((await read()).kept).toEqual(new Map());
+    const mark = await sealKept(3);
+    await seal(3);
+    const { kept, marks } = await read();
+    expect(kept).toEqual(new Map([[TYPE, mark]]));
+    expect(marks.get(TYPE)).not.toBe(mark);
   });
 });
 
 describe("sealsOfTable", () => {
-  it("tells apart the seals of both kinds a table keeps", () => {
+  it("tells apart the seals of each kind a table keeps", () => {
     const forGood = new Map([[TYPE, 1]]);
-    const clear = new Map([[TYPE, 2]]);
-    expect(sealsOfTable(tableSeals(forGood, clear))).toEqual({ forGood, clear });
+    const marks = new Map([[TYPE, 2]]);
+    const kept = new Map([[TYPE, 3]]);
+    expect(sealsOfTable(tableSeals(forGood, { marks, kept }))).toEqual({
+      forGood,
+      clear: marks,
+      kept,
+    });
   });
 });

@@ -890,35 +890,38 @@ const notedBefore = registryOf({
   processes: {},
 });
 
-const notedAfter = registryOf({
-  state: { initialState: {} },
-  events: {
-    contactNoted: {
-      payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
-        z.object({
-          address: personal(z.string()).optional(),
-          phone: personal(z.string()).optional(),
-          label: notPersonal(z.string()),
-        }),
-      evolve: same,
+const notedWith = (label: "personal" | "notPersonal") =>
+  registryOf({
+    state: { initialState: {} },
+    events: {
+      contactNoted: {
+        payload: ({ z, ...marks }: EventPayloadArgs) =>
+          z.object({
+            address: marks.personal(z.string()).optional(),
+            phone: marks.personal(z.string()).optional(),
+            label: marks[label](z.string()),
+          }),
+        evolve: same,
+      },
     },
-  },
-  upcasts: {
-    contactNoted: {
-      upcasts: [
-        ({ value, kind }: { value: string | null; kind: string }) =>
-          kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
-      ],
+    upcasts: {
+      contactNoted: {
+        upcasts: [
+          ({ value, kind }: { value: string | null; kind: string }) =>
+            kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
+        ],
+      },
     },
-  },
-  commands: {
-    noteContact: command("contactNoted", ["customerId", "value", "kind"], ({ value, kind }) =>
-      kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
-    ),
-  },
-  policies: {},
-  processes: {},
-});
+    commands: {
+      noteContact: command("contactNoted", ["customerId", "value", "kind"], ({ value, kind }) =>
+        kind === "home" ? { address: value, label: kind } : { phone: value, label: kind },
+      ),
+    },
+    policies: {},
+    processes: {},
+  });
+
+const notedAfter = notedWith("notPersonal");
 
 describe("a redaction of an event stored in an older shape that holds in the clear what its upcast reads", () => {
   const noted = async (store: Store) => {
@@ -946,6 +949,26 @@ describe("a redaction of an event stored in an older shape that holds in the cle
     const [rewritten] = await contactOf(adapter);
     expect(rewritten).toMatchObject({ metadata: { schemaVersion: 2 } });
     expect(redactedIn(rewritten, "address")).toBe(true);
+  });
+
+  it("tells what else it sealed of what the event held in the clear, for the read models that copied it", async () => {
+    for (const [label, sealed] of [
+      ["personal", ["read-models:sealed-clear-at:", "read-models:sealed-clear:"]],
+      ["notPersonal", []],
+    ] as const) {
+      const store = inMemory();
+      await noted(store);
+      const { app, adapter } = await start(store, notedWith(label));
+      const [stored] = await contactOf(adapter);
+      await app.redact("c-1", { events: [asked(stored, ["address"])] } as never);
+      const rows = await (await adapter.createStorage()).checkpointStore.list();
+      expect(
+        rows
+          .map(({ subscriber }) => subscriber)
+          .filter((row) => /sealed-(clear|kept)/.test(row))
+          .sort(),
+      ).toEqual(sealed.map((prefix) => `${prefix}customer.ContactNoted`));
+    }
   });
 
   it("reaches a field asked as it was stored there alone, though one held in the clear has the same value", async () => {

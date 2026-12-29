@@ -2947,7 +2947,7 @@ describe("sealing where the database a copy was taken from had the values", () =
       byName: {},
     } as unknown as AggregatesRuntime);
     expect([...sealed]).toEqual([]);
-    expect(clear.forgottenSince("customer.CustomerRegistered", 1)).toBe(true);
+    expect(clear.kept).toEqual(clear.marks);
   });
 
   it("writes down nothing sealed for good when it sealed none so", async () => {
@@ -2959,5 +2959,6 @@ describe("sealing where the database a copy was taken from had the values", () =
     } as unknown as AggregatesRuntime);
     expect([...sealed]).toEqual([]);
     expect(clear.at("customer.CustomerRegistered")).toBe(1);
+    expect(clear.kept).toEqual(new Map());
   });
 });

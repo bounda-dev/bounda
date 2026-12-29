@@ -150,12 +150,13 @@ it, and a forgetting would miss the copy. So once the walk has sealed such value
 - **The read model goes on serving until the rebuild is done**, as it was.
 - **If someone is forgotten before it is done**, once events it copied from are sealed, its queries and
   exports are refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) until it is,
-  since it may show them. The rebuild then starts at once.
+  since it may show them. The rebuild then starts at once. So it is when a forgetting before the mark
+  [kept](/personal-data/forgetting/) what the events held.
 - **A forgetting that comes before the walk sealed the person's events** reaches the copy with them: the
   walk goes on at once, seals them for good, as above, and the read model is rebuilt. Until then the copy
   is shown, as what the events hold is.
 - **It rebuilds nothing** when the events named their person already and only gave their values to that
-  person's rows.
+  person's rows, in columns of the category the mark gives.
 - **In a rolling deploy**, it waits until the last instance of the previous code has stopped, about a
   minute after. What that code writes meanwhile is served by both, except for a person who had no key yet:
   the new code reads their values as `null` until the rebuild.

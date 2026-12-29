@@ -10,6 +10,7 @@ import {
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { sealedFromPrefix } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import { noteForgotten } from "./clear-seals.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
@@ -586,6 +587,18 @@ describe("createSettledScrubs", () => {
     expect(rebuilt).toEqual(["late", "late"]);
   });
 
+  it("refuses one filled before a seal of what a forgetting kept, not one filled after it", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4 });
+    const types = ["customer.late"];
+    await recordSealedClear({ checkpoints: stream, types, head: 4, kept: new Set(types) });
+    const { settled } = gate({ stream, readModels, sealedUpTo: async () => false });
+    const vouch = async () => settled.vouch(["late"], await settled.marks(["late"]));
+    await expect(vouch()).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await setSeals(stream, sealedFromPrefix("late"), await streamSeals(stream));
+    await recordSealedClear({ checkpoints: stream, types, head: 4 });
+    await vouch();
+  });
+
   it("rebuilds those it refuses before those it serves meanwhile", async () => {
     const { stream, readModels } = await sealedClear({ late: 4, soon: 4 });
     await noteForgotten(stream, 5);
@@ -605,7 +618,7 @@ describe("createSettledScrubs", () => {
     await settled.step();
     expect(rebuilt).toEqual([]);
     // By a batch that read the event before the seal and committed after.
-    await set(stream, { "read-model:gives:late:customer.late": 1 });
+    await set(stream, { "read-model:gives:late:others:customer.late": 1 });
     await settled.step();
     expect(rebuilt).toEqual(["late"]);
   });

@@ -142,27 +142,36 @@ describe("a forgetting while an event of the previous code is in the clear", () 
   });
 });
 
-describe("what a read model gave to others before a rebuild", () => {
-  it("asks for no other once the events are sealed", async () => {
-    const { deploy } = await world(["ana", "bo", "cy"]);
+describe("what a read model gave to others", () => {
+  it("asks for no rebuild when no event gave it before the seal", async () => {
+    const { deploy } = await world(["ana", "bo"]);
     const former = await deploy(before);
-    await former.refer("bo", "ana");
+    await former.refer("ana", "ana");
     await former.work();
     await former.app.stop();
     const next = await deploy(after);
     await next.work();
-    expect(next.rebuilt()).toBe(1);
-    await next.refer("cy", "bo");
+    await next.refer("bo", "ana");
     await next.work();
     await next.app.stop();
-    const again = await deploy(before);
-    await again.refer("bo", "bo");
+    const again = await deploy(after);
     await again.work();
-    await again.app.stop();
-    const last = await deploy(after);
-    await last.work();
-    expect(last.rebuilt()).toBe(0);
-    expect(await referrerOf(last, "cy")).toBe("bo Example");
+    expect([next.rebuilt(), again.rebuilt()]).toEqual([0, 0]);
+    await again.app.forget("ana");
+    expect(await referrerOf(again, "bo")).toBeNull();
+  });
+
+  it("asks for none once a rebuild filled it without giving it", async () => {
+    const { deploy, rebuild } = await world(["ana", "bo"]);
+    const former = await deploy(before);
+    await former.refer("bo", "ana");
+    await former.work();
+    await former.app.stop();
+    const columns: Marks = { name: "sealed", referrer: null };
+    await rebuild({ marks: nothing, columns });
+    const next = await deploy({ marks: sealed, columns });
+    await next.work();
+    expect(next.rebuilt()).toBe(0);
   });
 });
 

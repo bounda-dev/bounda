@@ -80,8 +80,8 @@ export interface PersonalWrite {
   readonly person: string;
   // Whether anyone holds the key it goes under.
   readonly held: boolean;
-  // Whom else it says it comes from.
-  readonly from: readonly string[];
+  // The column's.
+  readonly category: string;
 }
 
 export interface SealingContext {
@@ -310,8 +310,7 @@ export const sealedValues: SealedValuesFunction = async ({
         ? null
         : await context.keys.forOpen(person, key.fingerprint);
     if (person !== null && !isBlank(value)) {
-      const from = sources.map((source) => source.person);
-      context.onWrite?.({ person, held: own !== null, from });
+      context.onWrite?.({ person, held: own !== null, category });
     }
     // A clear value whose source's key is gone waits for the forgetting that took it, which finds it
     // by what is noted here.

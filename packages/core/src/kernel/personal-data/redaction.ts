@@ -320,8 +320,8 @@ interface Resealed {
   readonly widened: readonly string[];
   // The categories of `fields` where another redaction of the transaction sealed them.
   readonly sealedBeside: readonly string[];
-  // Whether writing it in its current shape sealed a value it held in the clear.
-  readonly clear: boolean;
+  // The keys of the values it held in the clear that writing it in its current shape sealed.
+  readonly clear: readonly string[];
 }
 
 export type CurrentNaming = NonNullable<RedactedEvent["current"]>;
@@ -1224,15 +1224,17 @@ const redactFields = async (
   return { holder: resealed, fields };
 };
 
-// Whether a field, but for those redacted, is sealed that was not under its name: one of a value held
-// in the clear, or renamed since, which asks a read model at most for a rebuild it does not need.
-const sealsClear = (
+// The keys of the fields, but for those redacted, sealed that were not under their name: of a value
+// held in the clear, or renamed since, which asks a read model at most for a rebuild it does not need.
+const sealedClearIn = (
   event: StoredEvent,
   { holder, fields }: Awaited<ReturnType<typeof redactFields>>,
-): boolean => {
+): readonly string[] => {
   const stored = holderOf(event) ?? {};
-  return Object.entries(holder).some(
-    ([field, value]) => isSealed(value) && !fields.includes(field) && !isSealed(stored[field]),
+  return Object.entries(holder).flatMap(([field, value]) =>
+    isSealed(value) && !fields.includes(field) && !isSealed(stored[field])
+      ? [value.$personal.key]
+      : [],
   );
 };
 
@@ -1311,7 +1313,7 @@ const resealEvent = async (
     current,
     widened: [...widened].filter((field) => done.fields.includes(field)),
     sealedBeside,
-    clear: rewritten !== null && sealsClear(event, done),
+    clear: rewritten === null ? [] : sealedClearIn(event, done),
   };
 };
 
@@ -1946,18 +1948,24 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     person: personId,
     identity: { id: parts.next, timestamp: identity.timestamp },
   });
-  const clearTypes = new Set(
-    resealed.flatMap(({ done: { clear, event: sealed } }) =>
-      clear ? [qualifiedEventType(sealed.aggregateType, sealed.type)] : [],
-    ),
-  );
+  const typesOf = (among: (key: string) => boolean): ReadonlySet<string> =>
+    new Set(
+      resealed.flatMap(({ done: { clear, event: sealed } }) =>
+        clear.some(among) ? [qualifiedEventType(sealed.aggregateType, sealed.type)] : [],
+      ),
+    );
+  const clearTypes = typesOf(() => true);
   if (clearTypes.size > 0) {
+    const inForce = new Set(
+      (await transaction.personalKeys.list(personId)).flatMap(({ retainedSince, key }) =>
+        retainedSince === null ? [key.fingerprint] : [],
+      ),
+    );
     await recordSealedClear({
       checkpoints: checkpointStore,
       types: [...clearTypes],
       head: event.position,
-      // The person may have been forgotten before, which nothing here tells.
-      kept: clearTypes,
+      kept: typesOf((key) => !inForce.has(key)),
     });
   }
   if (blocked !== null) await checkpointStore.set(blockedRow, Date.parse(identity.timestamp));

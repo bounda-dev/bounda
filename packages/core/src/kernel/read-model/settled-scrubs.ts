@@ -46,7 +46,7 @@ export interface StreamSealsFunction {
 // Those the stream's checkpoints hold, as a table keeps the ones it was filled after.
 export const streamSeals: StreamSealsFunction = async (checkpoints) => {
   const rows = await checkpoints.list();
-  return tableSeals(sealsUnder(rows, SEALED_TYPE_PREFIX), clearSealedIn(rows).marks);
+  return tableSeals(sealsUnder(rows, SEALED_TYPE_PREFIX), clearSealedIn(rows));
 };
 
 const raise = async (
@@ -179,25 +179,35 @@ interface CopiedClearArgs {
 
 // What the table may hold of values its events gave in the clear, sealed since it started to fill:
 // how far the backfill is to go before its rebuild reads them all sealed, and whether a forgetting
-// since may have missed a copy. `null` for one that holds none in the row of someone else.
+// since may have missed a copy, or one before kept what a seal reached, which no reader is shown. `null` for one that holds none in the row of someone else.
 const copiedClear = ({
   readModel,
   settled: { clear },
   from,
   aggregates,
-}: CopiedClearArgs): { readonly through: number; readonly missed: boolean } | null => {
-  const { clear: filledAfter } = sealsOfTable(from.sealed);
+}: CopiedClearArgs): {
+  readonly through: number;
+  readonly missed: boolean;
+} | null => {
+  const filledAfter = sealsOfTable(from.sealed);
   const types = [...clear.marks]
-    .filter(([stored, mark]) => filledAfter.get(stored) !== mark)
+    .filter(([stored, mark]) => filledAfter.clear.get(stored) !== mark)
     .map(([stored]) => stored)
     .filter((stored) => {
       const type = qualifiedUnderCurrentName(aggregates, stored);
-      return (readModel.projectionsByEvent[type]?.length ?? 0) > 0 && from.givesOthers(type);
+      return (
+        (readModel.projectionsByEvent[type]?.length ?? 0) > 0 &&
+        from.givesOthers(type, clear.at(stored))
+      );
     });
   if (types.length === 0) return null;
   return {
     through: Math.max(...types.map(clear.at)),
-    missed: types.some((type) => clear.forgottenSince(type, from.position)),
+    missed: types.some(
+      (type) =>
+        clear.forgottenSince(type, from.position) ||
+        clear.kept.get(type) !== filledAfter.kept.get(type),
+    ),
   };
 };
 
@@ -273,7 +283,7 @@ interface Filled extends FilledFrom {
   // What `givesOthers` goes by, as one text.
   readonly given: string;
   // As it says; never of one that keeps nothing personal.
-  readonly givesOthers: (type: string) => boolean;
+  readonly givesOthers: ReturnType<typeof givesOthers>;
 }
 
 // When a read model's table started to fill, `null` while the projection has yet to start it.
