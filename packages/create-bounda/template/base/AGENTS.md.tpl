@@ -1,7 +1,11 @@
 # Agent instructions
 
 This is a [Bounda](https://bounda.dev) app: event sourcing and CQRS for TypeScript. Business logic
-lives in small modules under `app/`, and a file's folder and name are its declaration.
+lives in small modules under {{moduleFolders}}, and a file's folder and name are its declaration.
+{{#nextjs}}
+The docs of Bounda write those folders as `app/domain/` and `app/read/`: here `app/` is only the
+routes of Next.js, where a module named `route.ts` or `page.tsx` would become an address.
+{{/nextjs}}
 
 - **Read the docs of the installed version before writing a module; do not guess the API.** They
   are in `node_modules/@bounda-dev/core/docs/`: start at `README.md`, then

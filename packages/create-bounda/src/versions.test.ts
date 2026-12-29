@@ -17,6 +17,7 @@ const TOOLS = [
   "typescript",
   "vitest",
   "@types/node",
+  "next",
   "react",
   "react-router",
   "vite",
@@ -87,6 +88,7 @@ describe("versions", () => {
     expect(versions.typescript).toBe(`~${await catalogVersion("typescript")}`);
     expect(versions.vitest).toBe(`^${await catalogVersion("vitest")}`);
     expect(versions.typesNode).toBe(`^${await catalogVersion("@types/node")}`);
+    expect(versions.next).toBe(`^${await catalogVersion("next")}`);
     expect(versions.react).toBe(`^${await catalogVersion("react")}`);
     expect(versions.reactRouter).toBe(`^${await catalogVersion("react-router")}`);
     expect(versions.vite).toBe(`^${await catalogVersion("vite")}`);

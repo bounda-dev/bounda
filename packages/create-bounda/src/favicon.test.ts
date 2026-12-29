@@ -6,6 +6,7 @@ const ROOT = resolve(import.meta.dirname, "../../..");
 
 const COPIES = [
   "packages/create-bounda/template/react-router/public",
+  "packages/create-bounda/template/nextjs/public",
   "examples/onboarding/public",
 ];
 
