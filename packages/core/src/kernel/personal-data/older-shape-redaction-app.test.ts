@@ -578,6 +578,125 @@ describe("a redaction recorded after the walk rewrote its event, restored from a
   });
 });
 
+describe("a redaction of a field an upcast carries along and no schema declares any more", () => {
+  const noted = (fields: readonly string[], more: object) =>
+    registryOf({
+      state: { initialState: {} },
+      events: {
+        contactSet: {
+          payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+            z.object(
+              Object.fromEntries(
+                fields.map((field) => [
+                  field,
+                  field === "source" ? notPersonal(z.string()) : personal(z.string()),
+                ]),
+              ),
+            ),
+          evolve: same,
+        },
+      },
+      commands: {
+        setContact: command(
+          "contactSet",
+          ["customerId", ...fields],
+          ({ customerId: _, ...rest }) => rest,
+        ),
+      },
+      policies: {},
+      processes: {},
+      ...more,
+    });
+  const was = noted(["mail", "note", "source"], {});
+  // The note stays beside, under its own name and under one that says more of it.
+  const now = noted(["email"], {
+    upcasts: {
+      contactSet: {
+        upcasts: [
+          ({ mail, ...rest }: Record<string, string | null>) => ({
+            ...rest,
+            email: mail,
+            hint: rest.note,
+          }),
+        ],
+      },
+    },
+  });
+  const written = async (store: Store) => {
+    const first = await start(store, was);
+    await send(first.app, "setContact", {
+      customerId: "c-1",
+      mail: "ada@example.com",
+      note: "ring twice",
+      source: "web",
+    });
+    const [event] = await contactOf(first.adapter);
+    const { app, stop } = first;
+    return { app, stop, naming: (fields: string[]) => ({ ...address(event), fields }) };
+  };
+
+  it.each([[["email", "note"]], [["note"]], [["hint"]]])(
+    "takes %j as the export gives them, before the event is written without them",
+    async (fields) => {
+      const store = onFile();
+      const { stop, naming } = await written(store);
+      await stop();
+      const { app, adapter } = await start(store, now);
+      expect(await contactData(app)).toMatchObject([
+        { data: { email: "ada@example.com", note: "ring twice", hint: "ring twice" } },
+      ]);
+
+      await app.redact("c-1", { events: [naming(fields)] } as never);
+
+      const email = fields.includes("email") ? null : "ada@example.com";
+      const redacted = Object.fromEntries(fields.map((field) => [field, null]));
+      expect(await redactedOf(adapter)).toEqual([[{ type: "ContactSet", fields }]]);
+      expect(await contactData(app)).toEqual([
+        { type: "ContactSet", data: { email, ...redacted }, redacted: expect.any(Array) },
+      ]);
+      await app.runUntilIdle();
+      const [walked] = await contactOf(adapter);
+      expect(walked).toMatchObject({ metadata: { schemaVersion: 2 } });
+      expect(Object.keys(walked?.payload as object).sort()).toEqual(
+        [...new Set(["email", ...fields])].sort(),
+      );
+      expect(fields.every((field) => redactedIn(walked, field))).toBe(true);
+    },
+  );
+
+  it("is refused for one held in the clear", async () => {
+    const store = onFile();
+    const { stop, naming } = await written(store);
+    await stop();
+    const { app } = await start(store, now);
+    await expect(
+      app.redact("c-1", { events: [naming(["email", "source"])] } as never),
+    ).rejects.toThrow(/"source"/);
+  });
+
+  it("is applied again on a copy from before it", async () => {
+    const store = onFile();
+    const { app, stop, naming } = await written(store);
+    const backup = store.copy?.() as Store;
+    await app.redact("c-1", { events: [naming(["note"])] } as never);
+    await stop();
+    const entries = await ledgerOf(store);
+    const copy = await start(backup, now, {
+      personalData: { ...store.personalData, forgetLedger: { store: memory() } },
+    });
+
+    expect(await copy.app.applyAgain(entries)).toEqual([
+      expect.objectContaining({ kind: "redaction", outcome: "applied" }),
+    ]);
+    expect(await redactedOf(copy.adapter)).toEqual([
+      [{ type: "ContactSet", fields: ["note", "hint"] }],
+    ]);
+    expect(await contactData(copy.app)).toMatchObject([
+      { data: { email: "ada@example.com", note: null, hint: null } },
+    ]);
+  });
+});
+
 // A person's name and the name they go by, renamed: what was `name` is `fullName`, and `name` is
 // what was `alias`.
 const personBefore = {

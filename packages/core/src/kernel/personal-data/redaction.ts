@@ -239,6 +239,9 @@ export interface RedactWithinArgs {
   // By the id of each event another of them may write in its current shape first, the fields of that
   // shape this one seals. It commits as having sealed those another sealed too.
   readonly beside?: ReadonlyMap<string, readonly ReachedField[]> | undefined;
+  // By the id of each such event, the fields of that shape any of them seals: the first to write it
+  // so leaves there, for the others, those no schema declares.
+  readonly keeping?: ReadonlyMap<string, readonly string[]> | undefined;
   // By which a move of a value waits; none does without, as in a store no app runs on.
   readonly categories?: PersonalCategories | undefined;
   // By which a value past its days where it was ends with them rather than moving; none does without.
@@ -342,7 +345,8 @@ export interface Rewriting {
     holder: Readonly<Record<string, unknown>>,
     marks: PersonalMarks | null,
   ): Promise<WaitingMove | null>;
-  payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
+  // With each of `redacting` sealed there, though the current schema may not declare it.
+  payload(plan: UpcastPlan, event: StoredEvent, redacting: readonly string[]): Promise<unknown>;
 }
 
 // As the walk tells it, of what the stores have accepted by the first event asked of: once a check,
@@ -607,7 +611,11 @@ const rewriteWith =
     rewriting: Rewriting,
   ): Rewrite =>
   async (fields, widened) => {
-    const payload = await rewriting.payload(plan, event);
+    const payload = await rewriting.payload(
+      plan,
+      event,
+      fields.map(({ field }) => field),
+    );
     const holder = holderOf({ aggregateType: event.aggregateType, payload }) as Readonly<
       Record<string, unknown>
     >;
@@ -1059,8 +1067,8 @@ export const checkReachable: CheckReachableFunction = async ({
   const rewriting: Rewriting = {
     allowed: once(() => rewrites(checkpoints)),
     waitsFor: waitingIn({ acceptedDeclaration }, categories),
-    payload: async (plan) => {
-      const opened = await plan.opened(open);
+    payload: async (plan, _, redacting) => {
+      const opened = await plan.opened(open, undefined, redacting);
       const key = await createDisposableKey();
       return opened.seal(() => key);
     },
@@ -1726,10 +1734,12 @@ const rewritingIn = (
     identity,
     categories,
     strict,
+    keeping,
     ...declared
   }: Pick<
     RedactWithinArgs,
     | "strict"
+    | "keeping"
     | "rewrites"
     | "heldBack"
     | "among"
@@ -1747,10 +1757,12 @@ const rewritingIn = (
     identity,
   }),
   waitsFor: waitingIn(transaction, categories),
-  payload: async (plan, event) => {
+  payload: async (plan, event, redacting) => {
     // One in the clear is the walk's to seal, by every forgetting of the ledger still to be applied
     // again: under a key in force by then, none of those would reach it.
-    const opened = await plan.opened(keys.open, strict ? undefined : "left");
+    const opened = await plan.opened(keys.open, strict ? undefined : "left", [
+      ...new Set([...redacting, ...(keeping?.get(event.id) ?? [])]),
+    ]);
     const chosen = await chosenFor(
       opened.sealing,
       sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),

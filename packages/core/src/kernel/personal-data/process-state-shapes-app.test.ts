@@ -341,9 +341,9 @@ describe.each([
     const handled = await handledOf(adapter);
     expect(handled.person).toBe("c-1");
     const state = stateIn(handled);
-    expect(Object.keys(state).sort()).toEqual(["contact", "customerId", "note", "phone"]);
+    expect(Object.keys(state).sort()).toEqual(["contact", "customerId", "phone"]);
     expect(state.contact).toMatchObject({ $personal: { person: "c-1" } });
-    expect(state).toMatchObject({ customerId: "c-1", phone: "+34 600", note: "ring twice" });
+    expect(state).toMatchObject({ customerId: "c-1", phone: "+34 600" });
     expect(await stateData(app)).toEqual([
       { type: PROCESS_EVENTS.handled, data: { contact: "ada@example.com" }, redacted: [] },
     ]);
@@ -375,11 +375,10 @@ describe.each([
     ]);
   });
 
-  it("is written by the walk in its current shape, keeping unopened the envelope of a key the schema no longer declares, and in the clear a field it declares unmarked", async () => {
+  it("is written by the walk in its current shape, without what the schema no longer declares, and in the clear a field it declares unmarked", async () => {
     const store = storeOf();
     await writtenBefore(store);
-    const note = stateIn(await handledOf(store.open())).note;
-    expect(isSealed(note)).toBe(true);
+    expect(isSealed(stateIn(await handledOf(store.open())).note)).toBe(true);
     const { app, adapter } = await start(store, renamed());
 
     await app.runUntilIdle();
@@ -387,14 +386,14 @@ describe.each([
     const handled = await handledOf(adapter);
     expect(handled).toMatchObject({ person: "c-1", metadata: { schemaVersion: 2 } });
     const state = stateIn(handled);
-    expect(state.note).toEqual(note);
+    expect(state).not.toHaveProperty("note");
     expect(state.contact).toMatchObject({ $personal: { person: "c-1" } });
     expect(state).toMatchObject({ customerId: "c-1", phone: "+34 600" });
     expect(state).not.toHaveProperty("email");
     expect(await stateData(app)).toEqual([
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: "ada@example.com", note: "ring twice" },
+        data: { contact: "ada@example.com" },
         redacted: [],
       },
     ]);
@@ -432,11 +431,10 @@ describe.each([
     expect(await redactedOf(adapter)).toEqual([
       [{ type: PROCESS_EVENTS.handled, fields: ["contact"], schemaVersion: 2 }],
     ]);
-    // The note it keeps sealed, undeclared, is still the buyer's.
     const redacted = [
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: null, note: "ring twice" },
+        data: { contact: null },
         redacted: ["contact"],
       },
     ];
@@ -481,7 +479,7 @@ describe.each([
     expect(await stateData(later.app)).toEqual([
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: null, note: "ring twice" },
+        data: { contact: null },
         redacted: ["contact"],
       },
     ]);
@@ -551,7 +549,7 @@ describe.each([
     expect(await stateData(later.app)).toEqual([
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: null, note: "ring twice" },
+        data: { contact: null },
         redacted: ["contact"],
       },
     ]);
@@ -592,7 +590,7 @@ describe.each([
     expect(await stateData(app)).toEqual([
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: "ada@example.com", note: "ring twice" },
+        data: { contact: "ada@example.com" },
         redacted: [],
       },
     ]);
@@ -603,7 +601,7 @@ describe.each([
     expect(await stateData(app)).toEqual([
       {
         type: PROCESS_EVENTS.handled,
-        data: { contact: null, note: "ring twice" },
+        data: { contact: null },
         redacted: ["contact"],
       },
     ]);

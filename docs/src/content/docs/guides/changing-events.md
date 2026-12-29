@@ -77,7 +77,8 @@ reason, rather than deriving them from today's event.
   in the store, but for an event of a type that marks
   [personal data](/personal-data/marking-later/): the worker rewrites it in its
   current shape, so the fields marked today are sealed under the names they have today, once no
-  instance of the previous code runs.
+  instance of the previous code runs. What the current schema does not declare is not written, so it
+  is gone from the store then: keep in the schema any field you still need.
 - An event written with a version this code does not know, because a newer deploy wrote it,
   is never read in a shape this code does not know: see
   [what the runtime checks](#what-the-runtime-checks). Roll forward, never back, once new events

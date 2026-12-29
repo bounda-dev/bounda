@@ -37,8 +37,9 @@ export interface MarkedLaterRegistryArgs {
   readonly projects?: boolean;
   // Looks people up by name, by the blind index of its column.
   readonly indexed?: boolean;
-  // Takes notes, in the clear, or marked behind an upcast that cannot read those before it.
-  readonly notes?: "first" | "unread";
+  // Takes notes, in the clear, or marked behind an upcast that cannot read those before it, or that
+  // gives them another name and leaves the old one behind it.
+  readonly notes?: "first" | "unread" | "renamed";
 }
 
 export interface MarkedLaterRegistryFunction {
@@ -109,19 +110,21 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
                   payload: ({ z, personal, person, notPersonal }: EventPayloadArgs) =>
                     z.object({
                       customerId: person(z.string()),
-                      note: notes === "first" ? notPersonal(z.string()) : personal(z.string()),
+                      [notes === "renamed" ? "text" : "note"]:
+                        notes === "first" ? notPersonal(z.string()) : personal(z.string()),
                     }),
                   evolve: () => ({}),
                 },
               }),
         },
-        ...(notes === "unread"
+        ...(notes === "unread" || notes === "renamed"
           ? {
               upcasts: {
                 noted: {
                   upcasts: [
-                    () => {
-                      throw new Error("cannot read the note");
+                    (payload: { readonly note: string }) => {
+                      if (notes === "unread") throw new Error("cannot read the note");
+                      return { ...payload, text: payload.note };
                     },
                   ],
                 },
@@ -423,6 +426,25 @@ export const markedLaterCases: MarkedLaterCasesFunction = ({ create }) => {
       await marked.work();
       expect((await marked.people()).bo).toEqual(["bo Example", null]);
       await expectForgotten(storage, "ana", { values: ["ana Example"] });
+    });
+
+    it("goes with the person it is of under the name an upcast leaves behind too", async () => {
+      const storage = await create();
+      const held = await storage.createStorage();
+      const { deploy, stopAll } = markedLaterWorld(storage);
+      stops.push(stopAll, () => held.close());
+      const marks: Marks = { name: "sealed", referrer: null };
+      const former = await deploy({ marks, notes: "first" });
+      await former.register("ana");
+      await former.note("ana", "lives in Bilbao");
+      await former.work();
+      await former.app.stop();
+
+      const marked = await deploy({ marks, notes: "renamed" });
+      await marked.work();
+      await marked.app.forget("ana");
+      await marked.work();
+      await expectForgotten(storage, "ana", { values: ["ana Example", "lives in Bilbao"] });
     });
   });
 };
