@@ -287,14 +287,15 @@ are created by the first request that uses Bounda.
 - **After a deployment**, what an earlier one had scheduled runs with the code in production. Each
   asks the production domain which deployment it is. A firewall or a protection that does not let it
   through leaves the work with the earlier code, and the log says so: with Vercel's own protection,
-  create its secret for automation. A `proxy.ts` that asks for a session changes none of it. A preview wakes itself, and runs what is due in the database it is given.
+  create its secret for automation. A `proxy.ts` that asks for a session changes none of it. A
+  preview wakes itself, and runs what is due in the database it is given.
 - **Keep Vercel's system variables exposed**, as they are by default: all of this needs them.
 - **If you delete a deployment**, what it was to wake waits for the next request that uses Bounda, of
   the same tenant.
 - **The message holds the tenant's name and a time**, and nothing else of yours. Vercel keeps it for
   up to seven days, so do not name a tenant after a person. A wake-up further away goes in steps.
-- **After `bounda unfreeze-tenant`**, what the tenant had pending runs within the hour, or with its next
-  request.
+- **After `bounda unfreeze-tenant`**, what the tenant had pending runs within the hour, or with its
+  next request.
 - The wake-up route keeps up to 100 tenants' apps in a process, whatever `tenantApps` says.
 - `runtime.role` is always `web` there. A read model rebuilt with `bounda rebuild`, and anything else
   of the CLI, runs from your computer or your CI.
