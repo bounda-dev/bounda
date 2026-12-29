@@ -269,7 +269,8 @@ const tookOverAnother = (
 
 // The field without the first places it was in since the value was `written` in an older shape where
 // another's move waited, but for the one it is in: a walk that could not seal it there left it in the
-// clear meanwhile, and nothing tells whether it did.
+// clear meanwhile, and nothing tells whether it did. Nor do those tell where a name the database does
+// not know was, once several went at once.
 const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
   const { before = [], ...now } = field;
   const since = before.findIndex(({ acceptedAt }) => acceptedAt > written);
@@ -302,7 +303,7 @@ const clearWasIn = (
       const through = first < 0 ? null : renamedThrough(accepted.slice(first), written);
       if (through === null) return [];
       return first > 0 && !tookOverAnother(declaration, owner, ids, through)
-        ? [through]
+        ? [pastWaiting(through, written)]
         : [sinceMarked(through)];
     });
   const all = (): readonly AcceptedField[] => {
