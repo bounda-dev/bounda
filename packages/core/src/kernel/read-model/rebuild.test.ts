@@ -24,7 +24,10 @@ import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../personal-data/tenant-key-source.ts";
+import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
+import { keylessWrapping } from "../personal-data/wrapped-keys.ts";
 import { redactedFromMark, sealedFromPrefix, tableMark } from "../projection/runner.ts";
+import { tracer } from "../telemetry.ts";
 import {
   createRecordingLogger,
   orderAggregateEntry,
@@ -34,6 +37,7 @@ import {
   pendingRebuilds,
   rebuildProgressOf,
   rebuildReadModel,
+  rebuildReadModelWith,
   rebuildsPassed,
   resealedMark,
   resetReadModel,
@@ -774,6 +778,55 @@ describe("rebuildReadModel", () => {
     ]);
     expect(await app.pendingRebuilds()).toEqual([]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(3);
+    await app.stop();
+  });
+
+  it("leaves the table as it is, and no rebuild pending, when it is no longer needed once it starts, and carries on with a paused one all the same", async () => {
+    mode = "halved";
+    const { app, config, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    mode = "ok";
+    const args = {
+      registry,
+      config,
+      name: "orderSummary",
+      tenant: DEFAULT_TENANT,
+      wrapping: keylessWrapping(),
+      pendingRecipients: [],
+      tracer,
+    };
+    const halved = [
+      { orderId: "o-1", total: 5 },
+      { orderId: "o-2", total: 10 },
+    ];
+
+    expect(await rebuildReadModelWith({ ...args, needed: async () => false })).toEqual({
+      events: 0,
+      position: 0,
+      done: true,
+    });
+    expect(await rows()).toEqual(halved);
+    expect(await app.pendingRebuilds()).toEqual([]);
+
+    expect(await rebuildReadModelWith({ ...args, maxEvents: 1, needed: async () => true })).toEqual(
+      {
+        events: 1,
+        position: 1,
+        done: false,
+      },
+    );
+    expect(await rows()).toEqual(halved);
+    expect(await rebuildReadModelWith({ ...args, needed: async () => false })).toEqual({
+      events: 1,
+      position: 2,
+      done: true,
+    });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+    ]);
     await app.stop();
   });
 

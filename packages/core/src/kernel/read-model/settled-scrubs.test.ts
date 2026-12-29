@@ -371,6 +371,55 @@ describe("createSettledScrubs", () => {
     expect(asked).toEqual([true, false]);
   });
 
+  it("spares it though another read model is left behind still", async () => {
+    const stream = await checkpoints();
+    const names = ["names", "cities"];
+    for (const name of names) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const asked: boolean[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name, { needed }) => {
+        await stream.set(unsourcedMark(name), 0);
+        asked.push(await needed());
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.step();
+    expect(asked[0]).toBe(false);
+  });
+
+  it("leaves alone the rows without a source of a read model that projects none of the app's events, which no rebuild would fill", async () => {
+    const stream = await checkpoints();
+    const mark = async (name: string) =>
+      set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    for (const name of ["none", "unprojected", "lifecycle", "both"]) await mark(name);
+    const unprojected = {
+      ...readModel("unprojected", stream, []),
+      projectionsByEvent: { "customer.NameSet": [] },
+    } as unknown as ReadModelRuntime;
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [
+        readModel("none", stream, []),
+        unprojected,
+        readModel("lifecycle", stream, ["bounda.PersonForgotten"]),
+        readModel("both", stream, ["bounda.PersonForgotten", "customer.NameSet"]),
+      ],
+      rebuild: async (name) => {
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["none", "unprojected", "lifecycle"]);
+    expect(rebuilt).toEqual([]);
+    await settled.pass(["both"]);
+    expect(rebuilt).toEqual(["both"]);
+  });
+
   // Rebuilds as `slices` says of each name, one after the other, and leaves the rest whole at once.
   const scripted = async (
     names: readonly string[],
