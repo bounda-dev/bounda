@@ -13,6 +13,7 @@ import {
   PERSONAL_DATA_REDACTED_EVENT,
   type PersonalDataRedactedPayload,
 } from "../../modules/bounda-events.ts";
+import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { readOrThrow } from "../aggregate/unread.ts";
 import {
   type CheckpointClaim,
@@ -25,6 +26,7 @@ import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
 import { takeTable } from "../read-model/newer-table.ts";
+import { projectsAny, unsealedAmong } from "../read-model/projected-events.ts";
 import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.ts";
@@ -38,7 +40,7 @@ import {
   type SealingKeySource,
   type SealingKeys,
 } from "../read-model/sealing-keys.ts";
-import { filledRows, noteBatch, setRows, unsourcedThrough } from "../read-model/sourced-columns.ts";
+import { filledRows, noteBatch, setRows, unsettledColumns } from "../read-model/sourced-columns.ts";
 import { withStoredMarks } from "../read-model/stored-marks.ts";
 import { markedCompareAndSet } from "../read-model/stream-marks.ts";
 import { tableIndexer } from "../read-model/table-indexer.ts";
@@ -94,9 +96,9 @@ export interface ProjectBatchArgs {
    * it read before, so it hides the person's values there as in the live table.
    */
   readonly rebuilding?: { readonly startedAt: number };
-  // Whether the table waits to be filled anew. Nothing reads it before, so what was written around
-  // the runtime stays as it is there: every row from before a column was marked looks so.
-  readonly replaced?: () => Promise<boolean>;
+  // The columns whose rows from before their mark wait in the clear for a rebuild, which would all
+  // be sealed here with what was written around the runtime.
+  readonly awaiting?: () => Promise<readonly string[]>;
 }
 
 export interface ProjectionBudget {
@@ -158,7 +160,7 @@ export const projectBatch: ProjectBatchFunction = async ({
   tracer,
   budget: { clock, maxMs },
   rebuilding,
-  replaced = async () => false,
+  awaiting = async () => [],
 }) => {
   const started = clock.now().getTime();
   let current: StoredEvent | null = null;
@@ -215,9 +217,9 @@ export const projectBatch: ProjectBatchFunction = async ({
   });
   const settleRaw = async (): Promise<void> => {
     if (raw.length === 0 || sealing.layout.personal.length === 0) return;
-    if (await replaced()) return;
+    const left = await awaiting();
     sealingRaw = true;
-    await settleUnsettled({ context, transaction });
+    await settleUnsettled({ context, transaction, awaiting: left });
     sealingRaw = false;
   };
   const settled = async (count: number): Promise<number> => {
@@ -381,6 +383,9 @@ export interface CreateProjectionSubscriberArgs {
   readonly stream: Pick<EventStore, "lastPosition">;
   // As `sealedForGood` reads them from the stream's checkpoints.
   readonly sealed: () => Promise<Seals>;
+  readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  // As `marksDigest` gives this code's.
+  readonly marks: number;
 }
 
 export interface CreateProjectionSubscriberFunction {
@@ -434,6 +439,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
   reached,
   stream,
   sealed,
+  aggregates,
+  marks,
 }) => {
   const name = projectionSubscriberName(readModel.name);
   const { storage, layout } = readModel;
@@ -502,6 +509,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           layout,
           indexer: tableIndex,
           events,
+          early: unsealedAmong(events, readModel, aggregates).at(-1) ?? 0,
+          marks,
         });
         return projectBatch({
           readModel,
@@ -517,8 +526,10 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           errorText,
           tracer,
           budget,
-          replaced: async () =>
-            unsourcedThrough(await transaction.checkpointStore.list(), layout) !== null,
+          awaiting: async () =>
+            projectsAny(readModel)
+              ? unsettledColumns(await transaction.checkpointStore.list(), layout)
+              : [],
         });
       },
       handles: (event) => reactsTo(qualifiedEventType(event.aggregateType, event.type)),

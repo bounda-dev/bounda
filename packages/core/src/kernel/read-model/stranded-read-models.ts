@@ -26,7 +26,7 @@ import {
 import { isForgetting } from "./sealed-forgetting.ts";
 import { isRedaction } from "./sealed-redaction.ts";
 import { settledMark } from "./sealed-settle.ts";
-import { sourcedPrefix } from "./sourced-columns.ts";
+import { markedWith, sourcedPrefix } from "./sourced-columns.ts";
 import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
 /**
@@ -161,6 +161,7 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     earlyMark(name),
     resealedMark(name),
     settledMark(name),
+    markedWith(name),
     epochMark(name),
   ]);
   const prefixes = [

@@ -150,7 +150,57 @@ describe("a rebuild before the backfill sealed the events a column marked later 
 });
 
 describe("an event the previous code writes before its mark, beside the code that marks it", () => {
-  it("has the read model rebuilt again when a rebuild under way projects it", async () => {
+  it("has the read model rebuilt again when the new code projects it", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: nothing });
+    await former.register("zoe", "nobody");
+    await former.refer("zoe", "zoe");
+    await former.work();
+    const next = await here.deploy({ marks: sealed });
+    await next.work();
+    expect(next.rebuilt()).toBe(1);
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.refer("bo", "ana");
+    await next.app.runUntilIdle({ maxPasses: 1 });
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await former.app.stop();
+    await next.work();
+    await next.app.forget("ana");
+    await next.work();
+    expect((await next.people()).bo).toEqual(["bo Example", null]);
+    await expectForgotten(here.adapter, "ana", { values: ["ana Example"] });
+  });
+
+  it("has it rebuilt again though a rebuild run before the deploy spared it the first", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: nothing });
+    await former.register("zoe", "nobody");
+    await former.refer("zoe", "zoe");
+    await former.work();
+    await here.rebuild({ marks: sealed });
+    const next = await here.deploy({ marks: sealed });
+    await next.work();
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.refer("bo", "ana");
+    await next.app.runUntilIdle({ maxPasses: 1 });
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+  });
+
+  it("refuses the read model on neither when the deploy marks the event alone", async () => {
+    const here = world();
+    const marks = { name: "none", referrer: "none" } as const;
+    const former = await here.deploy({ marks, columns: sealed });
+    const next = await here.deploy({ marks: sealed });
+    await former.register("ana", "nobody");
+    await next.app.runUntilIdle({ maxPasses: 1 });
+    expect(here.row(referrerMark)).toBe(SOURCED);
+    expect(Object.keys(await next.people())).toEqual(["ana"]);
+    expect(Object.keys(await former.people())).toEqual(["ana"]);
+  });
+
+  it("has it rebuilt again when a rebuild under way projects it", async () => {
     const here = world();
     const former = await here.deploy({ marks: nothing });
     await former.register("ana", "nobody");

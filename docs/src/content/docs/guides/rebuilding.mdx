@@ -91,11 +91,13 @@ to. A read model that holds personal data also keeps the mark a
 [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) draws as it starts rebuilding the
 read models, as the stream held it when the rebuild that put the table in place started, under
 `read-model:resealed:<read model>`. The start that finds rows from before 0.9.0 sets
-`read-model:unsourced:<read model>` to 1, and the table that takes their place removes it. Each column marked personal has a row of its own,
-`read-model:sourced:<read model>:<column>`: 1 while every value in it says whom it is of, and more once one may
-not: code that does not mark the column wrote to the table, or a rebuild filled it from an event written
-before its field was marked and not sealed yet. Each seal draws a mark of its own, which no seal made again on a
-copy of the stream draws: a table filled after a seal of a type it projects that the stream no
+`read-model:unsourced:<read model>` to 1, and the table that takes their place removes it. Each column
+marked personal has a row of its own, `read-model:sourced:<read model>:<column>`: 1 while every value in
+it says whom it is of, and more once one may not, because code that does not mark the column wrote to the
+table, or an event was projected into it that holds a field in the clear the code now marks. While the
+app runs, that last is noted only of the deploy that marked a column of the read model, which
+`read-model:marked-with:<read model>` names. Each seal draws a mark of its own, which no seal made again
+on a copy of the stream draws: a table filled after a seal of a type it projects that the stream no
 longer holds, or holds under another mark, as once the stream alone went back to a copy, is rebuilt
 too.
 

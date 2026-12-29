@@ -6,7 +6,6 @@ import {
   RebuildSupersededError,
   TenantFrozenError,
 } from "../../contracts/errors.ts";
-import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
@@ -17,8 +16,8 @@ import {
   sealedFromPrefix,
   tableMark,
 } from "../projection/runner.ts";
-import { qualifiedEventType } from "../shared/qualified-event.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
+import { projectsAny } from "./projected-events.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
 import type { Serving } from "./serving.ts";
@@ -265,19 +264,6 @@ const tableOf = (
     copiedThrough,
   };
 };
-
-const LIFECYCLE = qualifiedEventType(BOUNDA_AGGREGATE, "");
-
-export interface ProjectsAnyFunction {
-  (readModel: Pick<ReadModelRuntime, "projectionsByEvent">): boolean;
-}
-
-// The rows of a read model that projects none of the app's own events are the app's to write: no
-// rebuild fills them.
-export const projectsAny: ProjectsAnyFunction = ({ projectionsByEvent }) =>
-  Object.entries(projectionsByEvent).some(
-    ([type, projections]) => projections.length > 0 && !type.startsWith(LIFECYCLE),
-  );
 
 const sameTable = (left: Table, right: Table): boolean =>
   left === null || right === null

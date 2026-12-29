@@ -11,6 +11,7 @@ import { readersOf, readUnder } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
 import { sealedLayoutOf } from "../read-model/sealed-rows.ts";
 import { KeysMissingError } from "../read-model/sealing-keys.ts";
+import { SOURCED, sourcedMark, unsourcedSince } from "../read-model/sourced-columns.ts";
 import { tracer } from "../telemetry.ts";
 import { eachPerson } from "../test-support.ts";
 import { batchPersons, createProjectionSubscriber, projectBatch, withKeys } from "./runner.ts";
@@ -266,9 +267,9 @@ describe("projectBatch with a raw write", () => {
   });
 
   it.each([
-    [true, null],
-    [false, "sealed"],
-  ])("leaves the rows as they are when a rebuild is to replace them: %s", async (awaits, key) => {
+    [["phone"], null],
+    [[], "sealed"],
+  ])("seals no column that waits for a rebuild, of %j", async (awaits: readonly string[], key) => {
     const { layout, storage } = await setUp({
       customerId: f.string().primaryKey().person(),
       phone: f.string().optional().personal({ clear: true }),
@@ -299,7 +300,7 @@ describe("projectBatch with a raw write", () => {
           logger: silentLogger,
           errorText: "omit",
           budget,
-          replaced: async () => awaits,
+          awaiting: async () => awaits,
         }),
     });
     expect((await storage.table.findOne({ customerId: "ana" }))?.phone__key ?? null).toBe(
@@ -540,6 +541,8 @@ describe("createProjectionSubscriber", () => {
     ] as const) {
       const { layout, storage } = await setUp(viewFields);
       const subscriber = createProjectionSubscriber({
+        aggregates: { byName: {} },
+        marks: 1,
         tracer,
         readModel: {
           name: "customers",
@@ -570,6 +573,8 @@ describe("createProjectionSubscriber", () => {
     let head = 7;
     let seals = new Map([["customer.CustomerRegistered", 2]]);
     const subscriber = createProjectionSubscriber({
+      aggregates: { byName: {} },
+      marks: 1,
       tracer,
       readModel: {
         ...projecting(async ({ event, table }) => {
@@ -629,6 +634,62 @@ describe("createProjectionSubscriber", () => {
     expect(await deliver([registered(3)])).toEqual({ outcome: "advanced" });
     expect(steps).toEqual(["head", "sealed", "read after 0", "read after 2"]);
     expect(await from()).toEqual([7, 2]);
+  });
+
+  it.each([
+    ["is left for the rebuild to fill", "customer", false],
+    ["is sealed when the read model projects nothing a rebuild would fill it from", "bounda", true],
+  ])("a column marked later, beside what the driver wrote, %s", async (_, aggregateType, seals) => {
+    const viewFields = {
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+      email: f.string().optional().personal({ clear: true }),
+    };
+    const { layout, storage } = await setUp(viewFields);
+    const key = await createDisposableKey();
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101" });
+    await storage.table.upsert({ customerId: "bo", email: "bo@x" });
+    await storage.checkpointStore.set("projection:customers", 1);
+    await storage.checkpointStore.set(sourcedMark("customers", "phone"), unsourcedSince(0));
+    await storage.checkpointStore.set(sourcedMark("customers", "email"), SOURCED);
+    const written = { ...event("Written", aggregateType), position: 2 };
+    const [projection] = projecting(async ({ client }) => {
+      void (client as { readonly raw: unknown }).raw;
+    }).projectionsByEvent["customer.CustomerRegistered"] as readonly object[];
+    const subscriber = createProjectionSubscriber({
+      aggregates: { byName: {} },
+      marks: 1,
+      tracer,
+      readModel: {
+        name: "customers",
+        projectionsByEvent: { [`${aggregateType}.Written`]: [projection] },
+        fields: viewFields,
+        layout,
+        storage,
+        personalData: null,
+        queries: {},
+      } as unknown as ReadModelRuntime,
+      sealing: {
+        keys: eachPerson(() => [{ category: "default", key, retainedSince: null }]),
+        indexer: null,
+        redactions: async () => [],
+      },
+      reached: null,
+      stream: { lastPosition: async () => 2 },
+      sealed: async () => new Map(),
+      logger: silentLogger,
+      errorText: "omit",
+      budget,
+    });
+    await subscriber.deliver({
+      read: async () => ({ events: [written] }),
+      batchSize: 10,
+      wait: true,
+    });
+    const keyOf = async (customerId: string, field: string) =>
+      (await storage.table.findOne({ customerId }))?.[`${field}__key`] ?? null;
+    expect(await keyOf("ana", "phone")).toBe(seals ? key.fingerprint : null);
+    expect(await keyOf("bo", "email")).toBe(key.fingerprint);
   });
 });
 

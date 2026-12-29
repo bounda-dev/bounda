@@ -48,7 +48,6 @@ import {
 } from "../personal-data/categories.ts";
 import { checkClassification } from "../personal-data/classification.ts";
 import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
-import { holdsUnsealed } from "../personal-data/event-store.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
@@ -73,7 +72,6 @@ import {
 import { pendingCategories } from "../recipients/pending.ts";
 import { actedBy } from "../shared/causation.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
-import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { type TracerFunction, tracer } from "../telemetry.ts";
 import { tenantIdOf } from "../tenant.ts";
@@ -86,12 +84,13 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
+import { unsealedAmong } from "./projected-events.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
 import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
-import { filledRows } from "./sourced-columns.ts";
+import { filledRows, markedWith, marksDigest } from "./sourced-columns.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -417,9 +416,15 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
   // Asked once a rebuild that resumes none has fenced off every other: `false` ends it, done, with
   // the table in place as it is.
   readonly needed?: () => Promise<boolean>;
-  // Whether every event up to a position is sealed as this code marks it: what the backfill's rows
-  // say when omitted.
-  readonly sealedUpTo?: (position: number) => Promise<boolean>;
+  // The app's own; when omitted, what the backfill's rows say.
+  readonly walk?: Walk;
+}
+
+interface Walk {
+  // What the backfill walks for, `null` when nothing is marked.
+  readonly marks: string | null;
+  // Whether every event up to a position is sealed as this code marks it.
+  readonly sealedUpTo: (position: number) => Promise<boolean>;
 }
 
 // The kinds of event the catalogue held when the app started.
@@ -464,7 +469,7 @@ const checkedTypes = async (
   return stored;
 };
 
-interface SealedUpToInArgs {
+interface WalkInArgs {
   readonly storage: Pick<Storage, "checkpointStore" | "eventStore">;
   readonly registry: Registry;
   readonly config: ResolvedConfig;
@@ -472,50 +477,27 @@ interface SealedUpToInArgs {
   readonly lineage: StoredLineage;
 }
 
-// Whether the walk of this code's marks, which an app on it may have yet to begin, is through a
-// position, named as that app names it.
-const sealedUpToIn =
-  ({ storage, registry, config, built, lineage }: SealedUpToInArgs) =>
-  async (position: number): Promise<boolean> => {
-    const { eventStore, checkpointStore } = storage;
-    const marks = walkFingerprint({
-      aggregates: withStoredMarks(lineage.aggregates, await eventStore.marksOf()),
-      processes: withProcessIdentities(
-        buildProcesses({ registry, aggregates: built, config }),
-        lineage.aggregates,
-        lineage.processes,
-      ),
-    });
-    if (marks === null) return true;
-    const at = systemClock.now().getTime();
-    return walkSealedUpTo({ checkpointStore, eventStore, marks, position, at });
+// The walk of this code's marks, which an app on it may have yet to begin, named as that app names
+// it.
+const walkIn = async ({ storage, registry, config, built, lineage }: WalkInArgs): Promise<Walk> => {
+  const { eventStore, checkpointStore } = storage;
+  const marks = walkFingerprint({
+    aggregates: withStoredMarks(lineage.aggregates, await eventStore.marksOf()),
+    processes: withProcessIdentities(
+      buildProcesses({ registry, aggregates: built, config }),
+      lineage.aggregates,
+      lineage.processes,
+    ),
+  });
+  return {
+    marks,
+    sealedUpTo: async (position) => {
+      if (marks === null) return true;
+      const at = systemClock.now().getTime();
+      return walkSealedUpTo({ checkpointStore, eventStore, marks, position, at });
+    },
   };
-
-interface UnsealedAmongFunction {
-  (
-    events: readonly StoredEvent[],
-    readModel: Pick<ReadModelRuntime, "layout" | "projectionsByEvent">,
-    aggregates: Pick<AggregatesRuntime, "byName">,
-  ): readonly number[];
-}
-
-// The positions of the events the read model projects that hold in the clear what the code marks, as
-// those written before the mark: what a projection copies of one says of no one. None for a read
-// model that holds nothing personal.
-const unsealedAmong: UnsealedAmongFunction = (
-  events,
-  { layout, projectionsByEvent },
-  aggregates,
-) =>
-  layout.personal.length === 0
-    ? []
-    : events
-        .filter(
-          (event) =>
-            (projectionsByEvent[qualifiedEventType(event.aggregateType, event.type)]?.length ?? 0) >
-              0 && holdsUnsealed(aggregates, event),
-        )
-        .map(({ position }) => position);
+};
 
 // A shadow that started before a redaction of a type it projects whose scrub was settled, before
 // the backfill sealed for good what an event of such a type held, or before the stream went back to
@@ -541,7 +523,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     storage: given,
     resumeOnly = false,
     needed,
-    sealedUpTo: sealedUpToGiven,
+    walk,
   } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
@@ -596,8 +578,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
               args.pendingRecipients,
             ),
     });
-    const sealedUpTo =
-      sealedUpToGiven ?? sealedUpToIn({ storage, registry, config, built, lineage });
+    const { marks, sealedUpTo } =
+      walk ?? (await walkIn({ storage, registry, config, built, lineage }));
     const layout = sealedLayoutOf({
       readModel: name,
       fields: entry.view.fields({ f: fieldBuilder }),
@@ -780,6 +762,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const rows = await rebuild.checkpointStore.list();
       const held = sealsUnder(rows, sealedFromPrefix(name));
       const unsourced = unsourcedMark(name);
+      const layoutHeld = rows.find(({ subscriber: row }) => row === settledMark(name))?.position;
+      const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
         subscriber,
@@ -791,7 +775,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           ...(rows.some(({ subscriber: row }) => row === unsourced) ? { [unsourced]: 0 } : {}),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           ...filledRows({ rows, layout, early }),
-          [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
+          [settledMark(name)]: digest,
+          // Run before the start of the deploy that marks a column, which then finds nothing to do.
+          ...(!personal || layoutHeld === digest ? {} : { [markedWith(name)]: marksDigest(marks) }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
           ...(personal ? { [resealedMark(name)]: resealed } : {}),
           // Its start reads as none from here, through the fence: a write after the commit would

@@ -2,6 +2,7 @@ import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { BlindIndexer } from "../personal-data/blind-index.ts";
+import { digest } from "./fingerprint.ts";
 import { isForgetting } from "./sealed-forgetting.ts";
 import { isRedaction } from "./sealed-redaction.ts";
 import type { SealedLayout } from "./sealed-rows.ts";
@@ -53,6 +54,37 @@ export const unsourcedThrough: UnsourcedThroughFunction = (rows, { readModel, pe
     .map(({ position }) => position - unsourcedSince(0));
   return held.length === 0 ? null : Math.max(...held);
 };
+
+export interface UnsettledColumnsFunction {
+  (rows: readonly Checkpoint[], layout: Columns): readonly string[];
+}
+
+// The columns whose values from before the mark wait in the clear for the rebuild: none was settled,
+// where one filled since by this code has only what an event gave it.
+export const unsettledColumns: UnsettledColumnsFunction = (rows, { readModel, personal }) => {
+  const held = new Map(rows.map(({ subscriber, position }) => [subscriber, position]));
+  return personal
+    .map(({ field }) => field)
+    .filter((field) => held.get(sourcedMark(readModel, field)) === unsourcedSince(0));
+};
+
+export interface MarkedWithFunction {
+  (readModel: string): string;
+}
+
+// The checkpoint row that holds, as `marksDigest` gives them, the marks of the deploy that marked a
+// column of the read model after it held values. Beside the code before it, which writes events
+// without those marks, what the projection copies of one is noted as `unsourcedSince` words it. A
+// deploy that marks events alone notes nothing: it would refuse the read model on both codes.
+export const markedWith: MarkedWithFunction = (readModel) => `read-model:marked-with:${readModel}`;
+
+export interface MarksDigestFunction {
+  (marks: string | null): number;
+}
+
+// Of the marks the backfill walks for. Never 0, which a checkpoint never written reads as.
+export const marksDigest: MarksDigestFunction = (marks) =>
+  Number.parseInt(digest(marks ?? "").slice(0, 8), 16) || 1;
 
 export interface OtherColumnsFunction {
   (rows: readonly Checkpoint[], layout: Columns): readonly string[];
@@ -116,6 +148,10 @@ export interface NoteBatchArgs {
   readonly layout: SealedLayout;
   readonly indexer: Pick<BlindIndexer, "epoch"> | null;
   readonly events: readonly StoredEvent[];
+  // The last of them that gives a value it does not say yet whom it is of, `0` for none.
+  readonly early: number;
+  // As `marksDigest` gives this code's.
+  readonly marks: number;
 }
 
 export interface NoteBatchFunction {
@@ -124,27 +160,39 @@ export interface NoteBatchFunction {
 
 // Before a batch is projected into a table another layout took: what it writes to a column only
 // that layout marks does not say whom it is of, and a forgetting or a redaction it goes past did
-// not reach that column, whether this layout has it or not.
+// not reach that column, whether this layout has it or not. Nor does what an event of the code before
+// gives say it in any column, as `markedWith` tells.
 export const noteBatch: NoteBatchFunction = async ({
   checkpointStore,
   layout,
   indexer,
   events,
+  early,
+  marks,
 }) => {
-  const settled = await checkpointStore.get(settledMark(layout.readModel));
-  if (settled === 0 || settled === layoutDigest({ layout, epoch: indexer?.epoch ?? null })) return;
+  const { readModel } = layout;
+  const settled = await checkpointStore.get(settledMark(readModel));
+  const beside =
+    settled !== 0 && settled !== layoutDigest({ layout, epoch: indexer?.epoch ?? null });
+  const notes = early !== 0 && (await checkpointStore.get(markedWith(readModel))) === marks;
+  if (!beside && !notes) return;
   const rows = await checkpointStore.list();
   const erases = events.some((event) => isForgetting(event) || isRedaction(event));
-  const missed = otherColumns(rows, layout)
-    .filter((field) => erases || field in layout.stored)
-    .map((field) => sourcedMark(layout.readModel, field));
+  const missed = beside
+    ? otherColumns(rows, layout).filter((field) => erases || field in layout.stored)
+    : [];
   const held = new Map(rows.map(({ subscriber, position }) => [subscriber, position]));
+  const raised = (field: string, position: number): readonly [string, number] => {
+    const row = sourcedMark(readModel, field);
+    return [row, Math.max(held.get(row) ?? 0, unsourcedSince(position))];
+  };
   await setRows({
     checkpointStore,
     rows,
-    wanted: Object.fromEntries(
-      missed.map((row) => [row, Math.max(held.get(row) ?? 0, unsourcedSince(0))]),
-    ),
+    wanted: Object.fromEntries([
+      ...missed.map((field) => raised(field, 0)),
+      ...(notes ? layout.personal.map(({ field }) => raised(field, early)) : []),
+    ]),
   });
 };
 

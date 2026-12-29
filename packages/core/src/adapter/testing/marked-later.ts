@@ -31,6 +31,8 @@ export interface Person {
 
 export interface MarkedLaterRegistryArgs {
   readonly marks: Marks;
+  // What the read model's columns mark, where the events mark otherwise.
+  readonly columns?: Marks;
   // Left out, the app writes the rows itself.
   readonly projects?: boolean;
   // Looks people up by name, by the blind index of its column.
@@ -71,6 +73,7 @@ const emitting =
 // the event that says who referred them later gives it.
 export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
   marks,
+  columns = marks,
   projects = true,
   indexed = false,
   notes,
@@ -153,8 +156,8 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
         view: {
           fields: (args: FieldsArgs) => ({
             customerId: args.f.string().primaryKey().person(),
-            name: nameColumn(args, marks.name, indexed),
-            ...(marks.referrer === null ? {} : { referrer: column(args, marks.referrer) }),
+            name: nameColumn(args, columns.name, indexed),
+            ...(columns.referrer === null ? {} : { referrer: column(args, columns.referrer) }),
           }),
         },
         projections: projects
@@ -174,7 +177,7 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
                     await table.upsert({
                       customerId: payload.customerId,
                       name: payload.name,
-                      ...(marks.referrer === null ? {} : { referrer: referrer?.name ?? null }),
+                      ...(columns.referrer === null ? {} : { referrer: referrer?.name ?? null }),
                     });
                   },
                 },
@@ -188,7 +191,7 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
                   }) =>
                     table.update(
                       { customerId: payload.customerId },
-                      marks.referrer === null ? {} : { referrer: payload.name },
+                      columns.referrer === null ? {} : { referrer: payload.name },
                     ),
                 },
               },

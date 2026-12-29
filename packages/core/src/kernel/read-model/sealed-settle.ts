@@ -210,6 +210,8 @@ export const settledPatch: SettledPatchFunction = async ({
 export interface SettleUnsettledArgs {
   readonly context: SealingContext;
   readonly transaction: Pick<ReadModelTransaction, "table" | "unsettled">;
+  // Columns left as they are, for a rebuild to fill.
+  readonly awaiting?: readonly string[];
 }
 
 export interface SettleUnsettledFunction {
@@ -218,10 +220,16 @@ export interface SettleUnsettledFunction {
 
 // Seals, in the transaction, what a projection wrote through `client.raw` into a personal field,
 // so nothing it wrote in the clear commits.
-export const settleUnsettled: SettleUnsettledFunction = async ({ context, transaction }) => {
+export const settleUnsettled: SettleUnsettledFunction = async ({
+  context,
+  transaction,
+  awaiting = [],
+}) => {
   const key = context.layout.primaryKey;
-  const sealed = context.layout.personal.filter((field) => field.sealed).map(({ field }) => field);
-  const keyed = context.layout.personal.map(({ field, keyField }) => ({ field, keyField }));
+  const personal = context.layout.personal.filter(({ field }) => !awaiting.includes(field));
+  if (personal.length === 0) return;
+  const sealed = personal.filter((field) => field.sealed).map(({ field }) => field);
+  const keyed = personal.map(({ field, keyField }) => ({ field, keyField }));
   for (;;) {
     const rows = await transaction.unsettled({ sealed, keyed, limit: SETTLE_BATCH });
     let settled = 0;
