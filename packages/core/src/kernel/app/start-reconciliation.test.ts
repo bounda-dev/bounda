@@ -33,6 +33,7 @@ const startTold = async (
   declared: unknown,
   again?: unknown,
   kept = 1,
+  unprojected = false,
 ): Promise<{
   readonly projected: number;
   readonly settled: number;
@@ -59,6 +60,7 @@ const startTold = async (
       reconcile: async () => results.shift(),
       behindRestore: () => again !== undefined && results.length > 0,
     },
+    unprojected: { settle: async () => unprojected },
     checkUnreadAgain: async () => undefined,
     // None waits as it starts; what is read once it failed is what it kept.
     written: {
@@ -89,6 +91,14 @@ describe("reconcileAtStart", () => {
     expect(await startTold(1, 0)).toEqual({ projected: 1, settled: 1, failed: null });
     expect(await startTold(0, 1)).toEqual({ projected: 1, settled: 1, failed: null });
     expect(await startTold(0, 0, 1)).toEqual({ projected: 1, settled: 1, failed: null });
+  });
+
+  it("projects what another start committed again and no read model projected yet", async () => {
+    expect(await startTold(0, 0, undefined, 1, true)).toEqual({
+      projected: 1,
+      settled: 1,
+      failed: null,
+    });
   });
 
   it("fails when the ledger cannot be read again after a restore it told", async () => {
@@ -128,6 +138,7 @@ describe("reconcileAtStart", () => {
           },
         },
         restoring: {},
+        unprojected: { settle: async () => false },
         reconciliation: { reconcile: async () => ({ failed: new Error("the ledger is down") }) },
         checkUnreadAgain: async () => undefined,
         written: { checkpointStore: { get: async () => kept } },

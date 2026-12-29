@@ -11,12 +11,14 @@ import type { ScheduledCommandWorker } from "../scheduler/worker.ts";
 import type { RestoreWatch } from "../shared/restores.ts";
 import type { RestoreSettlement } from "./restore-settlement.ts";
 import type { Thaw } from "./thaw.ts";
+import type { Unprojected } from "./unprojected.ts";
 
 export interface ReconcileAtStartArgs {
   readonly frozenAtStart: boolean;
   readonly thaw: Pick<Thaw, "defer" | "deferNext">;
   readonly restores: RestoreWatch;
   readonly restoring: Pick<RestoreSettlement, "declareUndone" | "learnt" | "reconciled">;
+  readonly unprojected: Pick<Unprojected, "settle">;
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly checkUnreadAgain: () => Promise<void>;
   readonly written: Pick<GuardedStorage, "checkpointStore">;
@@ -37,6 +39,7 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
   thaw,
   restores,
   restoring,
+  unprojected,
   reconciliation,
   checkUnreadAgain,
   written,
@@ -72,6 +75,8 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
       const unsettled = (await written.checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0;
       if (unsettled && !foundAtStart) await reconciliation?.restored(false);
       const result = await reconciliation?.reconcile(clock.now());
+      // What a start that died before the freeze left unprojected, for the pass or the watch.
+      await unprojected.settle();
       // One neither reconciled nor kept is looked for again before the next pass.
       if (typeof result !== "object" || !foundAtStart) await restores.settled();
       else if (!(await settleKept())) throw result.failed;
@@ -106,7 +111,9 @@ export const reconcileAtStart: ReconcileAtStartFunction = async ({
     await taken(await declareUndone());
     // Another found meanwhile.
     if (reconciliation.behindRestore()) await taken(await reconciliation.reconcile(clock.now()));
-    if (forgotten > 0) await projected();
+    // What a start that died, or another instance starting beside this one, committed again may be
+    // projected by none yet: this one finds nothing left to forget, and projects it all the same.
+    if ((await unprojected.settle()) || forgotten > 0) await projected();
     restoring.reconciled(restoring.learnt());
   }
   // Nor before a read model whose database of its own was restored apart from the stream is back

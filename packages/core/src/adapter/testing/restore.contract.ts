@@ -681,6 +681,59 @@ const stoppingPast = (adapter: Adapter, position: number): Adapter => {
   };
 };
 
+// A storage whose process dies as soon as it commits an event of Bounda's own, as a start that
+// forgets someone again does: it writes nothing after.
+const dyingOnceCommitted = (adapter: Adapter): Adapter => {
+  const { encryptedFile } = adapter;
+  return {
+    ...adapter,
+    ...(encryptedFile === undefined
+      ? {}
+      : {
+          encryptedFile: {
+            ...encryptedFile,
+            open: async (args) => dyingOnceCommitted(await encryptedFile.open(args)),
+          },
+        }),
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      let dead = false;
+      const alive = async <Result>(write: () => Promise<Result>): Promise<Result> => {
+        if (dead) throw new Error("the process died");
+        return write();
+      };
+      return {
+        ...opened,
+        checkpointStore: {
+          ...opened.checkpointStore,
+          set: (...row) => alive(() => opened.checkpointStore.set(...row)),
+          compareAndSet: (...row) => alive(() => opened.checkpointStore.compareAndSet(...row)),
+          remove: (row) => alive(() => opened.checkpointStore.remove(row)),
+        },
+        transact: (work) =>
+          alive(async () => {
+            let committed = false;
+            const result = await opened.transact((transaction) =>
+              work({
+                ...transaction,
+                eventStore: {
+                  ...transaction.eventStore,
+                  append: (appended) => {
+                    committed ||= appended.aggregateType === "bounda";
+                    return transaction.eventStore.append(appended);
+                  },
+                },
+              }),
+            );
+            if (!committed) return result;
+            dead = true;
+            throw new Error("the process died");
+          }),
+      };
+    },
+  };
+};
+
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,
   taxId: `${person}-TAX-2026-0001`,
@@ -3772,6 +3825,57 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           (payload: unknown, options?: unknown) => Promise<unknown>
         >
       ).contactOf?.({ customerId: person }, options) ?? Promise.resolve(undefined);
+
+    it.each([
+      { did: "forgot", role: "all" },
+      { did: "forgot", role: "web" },
+      { did: "redacted", role: "web" },
+    ] as const)(
+      "shows in no read model whom a start that died $did again, before the next one, in the $role role, resolves",
+      async ({ did, role }) => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const options = { registry: clear } as const;
+        const first = await start(
+          target.storage,
+          target.forgetLedger,
+          BEFORE_ROTATION,
+          clock,
+          options,
+        );
+        await write(first, "ana");
+        await write(first, "bob");
+        await target.backUp();
+        if (did === "forgot") await first.app.forget("ana");
+        else {
+          const { email } = valuesOf("ana");
+          const events = (await holding(first.app, "ana", email)).filter(
+            ({ type }) => type === "CustomerRegistered",
+          );
+          await first.app.redact("ana", { events });
+        }
+        await first.app.runUntilIdle();
+        const after = did === "forgot" ? null : { customerId: "ana" };
+        expect(await contactOf(first, "ana")).toEqual(after);
+        await first.app.stop();
+
+        const storage = await target.restore();
+        clock.advance(60_000);
+        await expect(
+          start(dyingOnceCommitted(storage), target.forgetLedger, BEFORE_ROTATION, clock, options),
+        ).rejects.toThrow(ForgetLedgerUnreconciledError);
+        const next = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          ...options,
+          role,
+        });
+        expect(await contactOf(next, "ana")).toEqual(after);
+        expect(await contactOf(next, "bob")).toEqual({
+          customerId: "bob",
+          email: valuesOf("bob").email,
+        });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
 
     // ana and bob registered before the copy of the stream; eve after it, ana was forgotten and bob
     // restricted after it: the read model's database holds what the stream the restore undoes
