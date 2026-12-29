@@ -52,7 +52,8 @@ With everything under `src/`, it is `--app-dir src`. `.bounda/`, `bounda.persona
 `bounda.audit.ts` stay at the project root in every case.
 
 The generator reads and cleans only `domain/` and `read/`, whatever is beside them, so it never enters
-`node_modules`.
+`node_modules`. The `bounda()` plugin of [`@bounda-dev/react-router`](/guides/react-router/) runs it on
+`app/` alone: with that package, keep `domain/` and `read/` there.
 
 ## What it writes
 
@@ -104,7 +105,9 @@ or declare initialState in state.ts
 `bounda.personal-data.ts` or `bounda.audit.ts`. It ignores `+types` and `.bounda`. `Ctrl-C` ends it.
 With `--app-dir .` it watches `domain/` and `read/` instead of everything at the root, each from the
 moment it is created. A module beside them that shapes a state, such as one in `lib/` that an event
-imports, starts no regeneration there: run `bounda generate` after changing it.
+imports, starts no regeneration there. Run `bounda generate` after changing it: until then the registry
+keeps the state's old fingerprint, and [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for)
+taken before the change are still used.
 
 - It makes its first run only once it is listening, so a module saved during that run is regenerated
   right after. It then prints `watching app/, bounda.personal-data.ts and bounda.audit.ts for

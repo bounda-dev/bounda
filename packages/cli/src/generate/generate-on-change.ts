@@ -30,7 +30,8 @@ export interface WatchFunction {
 /**
  * Runs the generator, and again after each burst of changes to `appDir`, `bounda.personal-data.ts`
  * or `bounda.audit.ts`, until `signal` aborts: for a host whose development server regenerates by
- * itself. When `appDir` is the root, only its `domain/` and `read/` are watched. No change is lost between the first run and the watch.
+ * itself. When `appDir` is the root, only its `domain/` and `read/` are watched: a module beside
+ * them that shapes a state starts no run. No change is lost between the first run and the watch.
  * Resolves when it ends; rejects when the first run fails with anything but a `ConventionError`,
  * and when the file system stops the watch, as it does when the application directory is missing.
  */
