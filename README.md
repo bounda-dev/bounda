@@ -2,7 +2,7 @@
   <a href="https://bounda.dev">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/public/wordmark-dark.svg" />
-      <img src="docs/public/wordmark-light.svg" alt="Bounda" width="320" />
+      <img src="docs/public/wordmark-light.svg" alt="Bounda" width="380" />
     </picture>
   </a>
 </p>
