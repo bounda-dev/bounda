@@ -232,7 +232,7 @@ jobs:
             esac
             echo "$file"
           done)
-          all="core sqlite postgresql cli react-router create-bounda cloudflare test-containers"
+          all="core sqlite postgresql cli react-router nextjs create-bounda cloudflare test-containers"
           if echo "$changed" | grep -qE '^(pnpm-workspace\.yaml|pnpm-lock\.yaml|patches/|\.github/workflows/(ci|mutation)\.yml|\.github/actions/|\.github/scripts/mutation|scripts/stryker/|tsconfig\.base\.json)'; then
             selected="$all"
           else
@@ -298,6 +298,9 @@ jobs:
       - name: react-router
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @bounda-dev/react-router test
+      - name: nextjs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @bounda-dev/nextjs test
       - name: create-bounda
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter create-bounda exec vitest run --exclude src/run.e2e.test.ts
@@ -332,7 +335,7 @@ jobs:
       - run: >-
           bun --bun node_modules/vitest/vitest.mjs run
           --project core --project sqlite --project postgresql --project cli
-          --project react-router --project create-bounda
+          --project react-router --project nextjs --project create-bounda
 
   # Mutation testing of the packages the change reaches, held to each one's break threshold: only
   # what the change can have made worse is tested (mutation.yml, where the nightly and weekly runs

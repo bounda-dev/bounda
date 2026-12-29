@@ -67,7 +67,7 @@ a deploy that changes the fold retires them on its own;
 | `@bounda-dev/core/adapter` | The interfaces an adapter implements |
 | `@bounda-dev/core/adapter/sql` | Helpers shared by the SQL adapters |
 | `@bounda-dev/core/adapter/sqlite` | The storage and read models over any SQLite, for a host that brings the connection: `createSqliteAdapter` |
-| `@bounda-dev/core/host` | What a package that ties Bounda to a web framework needs: the apps it serves requests from, idempotency keys, refusals and export responses |
+| `@bounda-dev/core/host` | What a package that ties Bounda to a web framework needs: the apps it serves requests from, who acts in each, idempotency keys, refusals and export responses |
 | `@bounda-dev/core/register` | Where the generator registers your registry type |
 
 ## Status

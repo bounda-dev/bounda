@@ -1,6 +1,6 @@
 import { type BoundaClient, ConfigurationError, type Registry } from "@bounda-dev/core";
+import { actAs } from "@bounda-dev/core/host";
 import { createContext } from "react-router";
-import { actAs } from "../actor.ts";
 import type { Bounda, BoundaMiddlewareFunction } from "../create-bounda.ts";
 import type { HandleBoundaErrorFunction } from "../handle-error.ts";
 import type { RefuseRequestFunction } from "../host-log.ts";
@@ -49,9 +49,11 @@ export const serve: ServeFunction = <R extends Registry>({
       );
     }
     return async (args, next) => {
-      const client = await actAs((await clients())(args, tenant, refuse), actor, args, (reason) =>
-        refuse(args, reason),
-      );
+      const client = await actAs({
+        client: (await clients())(args, tenant, refuse),
+        actor: actor === undefined ? undefined : () => actor(args),
+        refuse: (reason) => refuse(args, reason),
+      });
       args.context.set(bounda, await withIdempotencyKey(client, args.request));
       return next();
     };

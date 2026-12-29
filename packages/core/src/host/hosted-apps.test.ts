@@ -18,6 +18,7 @@ interface HostOptions {
   readonly consistency?: Consistency;
   readonly tenantApps?: TenantAppsOptions;
   readonly errorText?: ErrorText;
+  readonly takeover?: boolean;
   // What a boot, or a stop, of the app named waits for.
   readonly booting?: (name: string) => Promise<void> | undefined;
   readonly stopping?: (name: string) => Promise<void> | undefined;
@@ -29,6 +30,7 @@ const hosted = ({
   consistency = "eventual",
   tenantApps,
   errorText = "omit",
+  takeover,
   booting = () => undefined,
   stopping = () => undefined,
 }: HostOptions = {}) => {
@@ -37,6 +39,7 @@ const hosted = ({
     key,
     consistency,
     tenantApps,
+    ...(takeover === undefined ? {} : { takeover }),
     boot: async (tenant) => {
       const name = tenant ?? "shared";
       timeline.push(`boot ${name}`);
@@ -266,6 +269,60 @@ describe("createHostedApps, an app per tenant", () => {
     expect(() => hosted({ consistency: "immediate" as Consistency })).toThrow(ConfigurationError);
     expect(DEFAULT_TENANT_APPS).toBe(100);
     expect(DEFAULT_TENANT_IDLE_MS).toBe(15 * 60_000);
+  });
+});
+
+describe("createHostedApps, without takeover", () => {
+  it("serves the apps an earlier host under the same key runs, booting none of its own", async () => {
+    const key = uniqueKey();
+    const first = hosted({ key, takeover: false, errorText: "include" });
+    const shared = await first.apps.shared();
+    await first.serve("acme");
+    const second = hosted({ key, takeover: false });
+    await settled();
+    expect(await second.apps.shared()).toBe(shared);
+    await second.serve("acme");
+    expect(second.apps.errorText()).toBe("include");
+    expect(second.timeline).toEqual([]);
+    expect(first.timeline).toEqual(["boot shared", "start shared", "boot acme", "start acme"]);
+    await second.apps.dispose();
+    expect(first.timeline.slice(-2).sort()).toEqual(["stop acme", "stop shared"]);
+  });
+
+  it("joins a boot in flight, and boots what an earlier host could not", async () => {
+    const key = uniqueKey();
+    const boot = Promise.withResolvers<void>();
+    const first = hosted({ key, takeover: false, booting: () => boot.promise });
+    const booting = first.apps.shared();
+    const second = hosted({ key, takeover: false });
+    const joining = second.apps.shared();
+    boot.reject(new Error("no database"));
+    await expect(booting).rejects.toThrow("no database");
+    await expect(joining).rejects.toThrow("no database");
+    expect(second.timeline).toEqual([]);
+    await second.apps.shared();
+    expect(second.timeline).toEqual(["boot shared", "start shared"]);
+    await second.apps.dispose();
+  });
+
+  it("waits on dispose for a tenant's app an earlier host is stopping", async () => {
+    const key = uniqueKey();
+    const stop = Promise.withResolvers<void>();
+    const first = hosted({
+      key,
+      takeover: false,
+      tenantApps: { max: 1 },
+      stopping: (name) => (name === "acme" ? stop.promise : undefined),
+    });
+    await first.serve("acme");
+    await first.serve("globex");
+    const second = hosted({ key, takeover: false });
+    const disposing = second.apps.dispose().then(() => first.timeline.push("disposed"));
+    await settled();
+    expect(first.timeline).not.toContain("disposed");
+    stop.resolve();
+    await disposing;
+    expect(first.timeline.slice(-2)).toEqual(["stop acme", "disposed"]);
   });
 });
 

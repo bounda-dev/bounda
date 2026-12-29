@@ -1,0 +1,204 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { NextConfig } from "next";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { withBounda } from "./with-bounda.ts";
+
+const DEVELOPMENT = "phase-development-server";
+const BUILD = "phase-production-build";
+const SERVER = "phase-production-server";
+const context = { defaultConfig: {} };
+const EVENT = "export const payload = ({ z }) => z.object({ total: z.number() });\n";
+const directories: string[] = [];
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const directory of directories.splice(0)) {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+interface ProjectOptions {
+  readonly next?: string;
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+// A project `next` runs in, with the version of Next.js named installed.
+const project = async ({ next = "16.5.3", files = {} }: ProjectOptions = {}): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), "bounda-nextjs-"));
+  directories.push(root);
+  const all = {
+    "package.json": "{}",
+    "tsconfig.json": "{}",
+    "node_modules/next/package.json": JSON.stringify({ name: "next", version: next }),
+    "bounda.config.ts": "export default {};\n",
+    ...files,
+  };
+  for (const [path, content] of Object.entries(all)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  vi.spyOn(process, "cwd").mockReturnValue(root);
+  return root;
+};
+
+const registryOf = (root: string): Promise<string> =>
+  readFile(join(root, ".bounda/registry.ts"), "utf8");
+
+describe("withBounda, the configuration", () => {
+  it("adds what Bounda needs to the project's own, and points its modules at the project's files", async () => {
+    await project();
+    const own: NextConfig = {
+      reactStrictMode: true,
+      serverExternalPackages: ["pg"],
+      instrumentationInject: ["tracing"],
+      turbopack: { root: "/repo", resolveAlias: { a: "b" } },
+    };
+    const config = await withBounda(own)(SERVER, context);
+    expect(config).toEqual({
+      reactStrictMode: true,
+      serverExternalPackages: [
+        "pg",
+        "@bounda-dev/core",
+        "@bounda-dev/postgresql",
+        "@bounda-dev/sqlite",
+      ],
+      instrumentationInject: ["tracing", "@bounda-dev/nextjs/instrumentation"],
+      turbopack: {
+        root: "/repo",
+        resolveAlias: {
+          a: "b",
+          "@bounda-dev/nextjs/registry": "./.bounda/registry.ts",
+          "@bounda-dev/nextjs/config": "./bounda.config.ts",
+        },
+      },
+      webpack: expect.any(Function),
+    });
+  });
+
+  it("takes a function, which it calls as Next.js does, and no configuration at all", async () => {
+    await project();
+    const own = vi.fn(async () => ({ poweredByHeader: false }));
+    expect((await withBounda(own)(SERVER, context)).poweredByHeader).toBe(false);
+    expect(own).toHaveBeenCalledWith(SERVER, context);
+    expect((await withBounda()(SERVER, context)).instrumentationInject).toEqual([
+      "@bounda-dev/nextjs/instrumentation",
+    ]);
+  });
+
+  it("sets the aliases on webpack before the project's own function, whose result it returns", async () => {
+    const root = await project();
+    const aliases = {
+      kept: "k",
+      "@bounda-dev/nextjs/registry$": join(root, ".bounda/registry.ts"),
+      "@bounda-dev/nextjs/config$": join(root, "bounda.config.ts"),
+    };
+    const run = async (own: NextConfig) => {
+      const { webpack } = await withBounda(own)(SERVER, context);
+      return webpack?.({ resolve: { alias: { kept: "k" } } }, "options" as never);
+    };
+    expect(await run({})).toEqual({ resolve: { alias: aliases } });
+    expect(await run({ webpack: null })).toEqual({ resolve: { alias: aliases } });
+    expect(await run({ webpack: (config, options) => ({ config, options }) })).toEqual({
+      config: { resolve: { alias: aliases } },
+      options: "options",
+    });
+  });
+
+  it.each([
+    ["15.5.31", false],
+    ["16.4.9", false],
+    ["16.5.0", true],
+    ["16.10.0-canary.1", true],
+    ["17.0.0", true],
+  ])("has Next.js %s start the app with the server: %s", async (next, injects) => {
+    await project({ next });
+    const config = await withBounda()(SERVER, context);
+    expect("instrumentationInject" in config).toBe(injects);
+  });
+});
+
+describe("withBounda, generating", () => {
+  it.each([DEVELOPMENT, BUILD])("runs bounda generate in %s, once per process", async (phase) => {
+    const root = await project({
+      files: { "app/page.tsx": "", "domain/order/order-placed.ts": EVENT },
+    });
+    const configure = withBounda();
+    await Promise.all([configure(phase, context), configure(phase, context)]);
+    expect(await registryOf(root)).toContain("../domain/order/order-placed.ts");
+    const { mtimeMs } = await stat(join(root, ".bounda/registry.ts"));
+    await rm(join(root, "domain"), { recursive: true });
+    await withBounda()(phase, context);
+    expect((await stat(join(root, ".bounda/registry.ts"))).mtimeMs).toBe(mtimeMs);
+  });
+
+  it("reads src/ when the routes are there, and the root when both could be", async () => {
+    const files = {
+      "src/app/page.tsx": "",
+      "src/domain/order/order-placed.ts": EVENT,
+      "domain/invoice/invoice-sent.ts": EVENT,
+    };
+    const inSource = await project({ files });
+    await withBounda()(BUILD, context);
+    expect(await registryOf(inSource)).toContain("../src/domain/order/order-placed.ts");
+    const atRoot = await project({ files: { ...files, "app/page.tsx": "" } });
+    await withBounda()(BUILD, context);
+    expect(await registryOf(atRoot)).toContain("../domain/invoice/invoice-sent.ts");
+  });
+
+  it("generates nothing for a server that runs what is built, which needs no bounda.config.ts", async () => {
+    const root = await project();
+    await rm(join(root, "bounda.config.ts"));
+    await withBounda()(SERVER, context);
+    expect(existsSync(join(root, ".bounda"))).toBe(false);
+  });
+
+  it("stops next where there is no bounda.config.ts", async () => {
+    const root = await project();
+    await rm(join(root, "bounda.config.ts"));
+    await expect(withBounda()(BUILD, context)).rejects.toThrow(
+      `There is no bounda.config.ts in ${root}`,
+    );
+  });
+
+  it("stops next with the conventions the project breaks", async () => {
+    await project({ files: { "domain/order/commands/Place_Order.ts": "" } });
+    await expect(withBounda()(BUILD, context)).rejects.toThrow(
+      /^\[bounda\] error: 1 problem in the project layout\n {2}domain\/order\/commands\/Place_Order\.ts: /,
+    );
+  });
+
+  it("prints the generator's warnings", async () => {
+    const root = await project({ files: { "domain/order/order-placed.ts": EVENT } });
+    // Without it, the generator cannot infer the aggregate's state.
+    await rm(join(root, "tsconfig.json"));
+    const written = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await withBounda()(BUILD, context);
+    expect(written.mock.calls.join("\n")).toMatch(/^\[bounda\] warning: /m);
+  });
+});
+
+describe("withBounda, a webpack function under Turbopack", () => {
+  const webpack = (config: unknown) => config;
+
+  it("stops next when it runs Turbopack by default, as Next.js does without withBounda", async () => {
+    await project();
+    vi.stubEnv("TURBOPACK", "auto");
+    await expect(withBounda({ webpack })(BUILD, context)).rejects.toThrow("pass --webpack to next");
+    await expect(withBounda({ webpack })(SERVER, context)).resolves.toBeDefined();
+  });
+
+  it("goes on when the bundler was chosen, or Turbopack configured", async () => {
+    await project();
+    vi.stubEnv("TURBOPACK", "auto");
+    await withBounda({ webpack, turbopack: {} })(BUILD, context);
+    await withBounda({ webpack: null })(BUILD, context);
+    vi.stubEnv("TURBOPACK", "1");
+    await withBounda({ webpack })(BUILD, context);
+    vi.stubEnv("TURBOPACK", undefined);
+    await withBounda({ webpack })(BUILD, context);
+  });
+});
