@@ -388,6 +388,56 @@ describe("scaffoldProject", () => {
     expect(gitignore).toMatch(/^\/data\/\n\/keys\/\n\/ledger\/$/m);
   });
 
+  it("gives Vercel what wakes the app to Next.js on PostgreSQL alone, whose README says how to deploy it", async () => {
+    const scaffolded = async (
+      framework: CreateOptions["framework"],
+      database: CreateOptions["database"],
+    ) => {
+      const target = await directory();
+      const { files } = await scaffoldProject({
+        templateRoot,
+        options: {
+          directory: target,
+          name: "shop",
+          runtime: "node",
+          framework,
+          database,
+          packageManager: "npm",
+          install: true,
+          git: true,
+        },
+        versions,
+      });
+      return { target, files, readme: await readFile(join(target, "README.md"), "utf8") };
+    };
+    const route = "app/api/bounda/route.ts";
+    const forVercel = [".vercelignore", route, "vercel.json"];
+
+    const { target, files, readme } = await scaffolded("nextjs", "postgresql");
+    expect(files).toEqual(expect.arrayContaining(forVercel));
+    expect(JSON.parse(await readFile(join(target, "vercel.json"), "utf8"))).toMatchObject({
+      framework: "nextjs",
+      functions: { [route]: { experimentalTriggers: [{ type: "queue/v2beta", topic: "bounda" }] } },
+    });
+    // The master key of development never leaves the computer.
+    expect(await readFile(join(target, ".vercelignore"), "utf8")).toMatch(/^\.env\*$/m);
+    const deploying = readme.slice(readme.indexOf("## Deploy to Vercel"));
+    const config = await readFile(join(target, "bounda.config.ts"), "utf8");
+    const variables = new Set(config.match(/\b(?:[A-Z_]+_URL|BOUNDA_MASTER_KEY)\b/g));
+    expect(variables.size).toBe(4);
+    for (const variable of variables) expect(deploying).toContain(`\`${variable}\``);
+
+    for (const [framework, database] of [
+      ["nextjs", "sqlite"],
+      ["react-router", "postgresql"],
+      ["none", "postgresql"],
+    ] as const) {
+      const other = await scaffolded(framework, database);
+      expect(other.files.filter((file) => forVercel.includes(file))).toEqual([]);
+      expect(other.readme).not.toContain("Vercel");
+    }
+  });
+
   it.each(["react-router", "nextjs"] as const)(
     "writes the favicon of %s byte for byte",
     async (framework) => {

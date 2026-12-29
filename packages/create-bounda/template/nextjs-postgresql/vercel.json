@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "functions": {
+    "app/api/bounda/route.ts": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "bounda" }]
+    }
+  }
+}
