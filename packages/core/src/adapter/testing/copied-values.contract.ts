@@ -6,6 +6,7 @@ import { createTestApp, expectForgotten, expectRedacted } from "../../testing/in
 import { stamped } from "../../testing/stamped.ts";
 import type { Adapter } from "../adapter.ts";
 import type { Table } from "../storage/table.ts";
+import { markedLaterCases } from "./marked-later.ts";
 
 export interface CopiedValuesContractArgs {
   /**
@@ -324,6 +325,8 @@ const worldOf = async (adapter: Adapter) => {
  */
 export const copiedValuesContract: CopiedValuesContractFunction = ({ create }) => {
   describe("copied values contract", () => {
+    markedLaterCases({ create });
+
     const stops: (() => Promise<void>)[] = [];
 
     afterEach(async () => {

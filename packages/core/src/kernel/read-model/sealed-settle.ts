@@ -273,6 +273,13 @@ export interface SettledMarkFunction {
 // settled for.
 export const settledMark: SettledMarkFunction = (readModel) => `read-model:settled:${readModel}`;
 
+export interface SettlingForFunction {
+  (digest: number): number;
+}
+
+// What the row holds while the rows are settled for a layout, which none reads as its own yet.
+export const settlingFor: SettlingForFunction = (digest) => digest + 2 ** 32;
+
 export interface LayoutDigestArgs extends Pick<SealingContext, "layout"> {
   /**
    * The epoch of the blind indexes, `null` without any.

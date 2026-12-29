@@ -66,7 +66,7 @@ export const createDueTimes: CreateDueTimesFunction = ({
       reconciliation?.nextDueAt() ?? null,
       backfill?.nextDueAt() ?? null,
       stranded.nextDueAt(clock.now()),
-      settledScrubs.due() ? clock.now() : null,
+      settledScrubs.due().then((left) => (left ? clock.now() : null)),
     ]);
     return due.reduce<Date | null>(
       (earliest, at) =>

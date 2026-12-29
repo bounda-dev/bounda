@@ -8,10 +8,12 @@ import {
   TenantFrozenError,
 } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
+import { fieldBuilder as f } from "../../modules/view.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, setSeals } from "./seal-marks.ts";
+import { sealedLayoutOf } from "./sealed-rows.ts";
 import {
   createSettledScrubs,
   recordSealedForGood,
@@ -19,6 +21,7 @@ import {
   sealedForGood,
   settledTypes,
 } from "./settled-scrubs.ts";
+import { SOURCED, sourcedMark, UNSOURCED } from "./sourced-columns.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -87,6 +90,10 @@ const readModel = (
 ): ReadModelRuntime =>
   ({
     name,
+    layout: sealedLayoutOf({
+      readModel: name,
+      fields: { customerId: f.string().primaryKey().person(), note: f.string().personal() },
+    }),
     storage: { checkpointStore: store },
     projectionsByEvent: Object.fromEntries(projects.map((type) => [type, [{}]])),
   }) as unknown as ReadModelRuntime;
@@ -104,6 +111,7 @@ interface GateArgs {
   readonly aggregates?: AggregatesRuntime;
   readonly rebuild?: Rebuild;
   readonly served?: () => number | null;
+  readonly backfilled?: () => Promise<boolean>;
 }
 
 // A rebuild that takes the table's place at once, the stream standing at 1000.
@@ -119,7 +127,14 @@ const done =
     return { events: 0, position: 1_000, done: true };
   };
 
-const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served }: GateArgs) => {
+const gate = ({
+  stream,
+  readModels,
+  aggregates = NO_AGGREGATES,
+  rebuild,
+  served,
+  backfilled = async () => true,
+}: GateArgs) => {
   const clock = createFixedClock(START);
   const rebuilt: string[] = [];
   let reads = 0;
@@ -144,6 +159,7 @@ const gate = ({ stream, readModels, aggregates = NO_AGGREGATES, rebuild, served 
     maxEvents: 10,
     databaseOf: (name) =>
       readModels.find((readModel) => readModel.name === name)?.storage.checkpointStore,
+    backfilled,
     clock,
   });
   return { settled, rebuilt, clock, reads: () => reads, lists: () => lists };
@@ -466,7 +482,7 @@ describe("createSettledScrubs", () => {
     asked.length = 0;
     await step();
     expect(asked).toEqual(["first"]);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
   });
 
   it("holds nothing against the read models a frozen tenant kept from being rebuilt, due once it thaws", async () => {
@@ -475,13 +491,13 @@ describe("createSettledScrubs", () => {
       first: [frozen(), frozen()],
     });
     await expect(settled.pass(["first"])).rejects.toBeInstanceOf(TenantFrozenError);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
     await expect(settled.step()).rejects.toBeInstanceOf(TenantFrozenError);
     expect(asked).toEqual(["first", "first"]);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
     await step();
     expect(asked).toEqual(["first", "first", "first"]);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
   });
 
   it("has a step due once a read was refused, until it ran", async () => {
@@ -494,11 +510,49 @@ describe("createSettledScrubs", () => {
         throw new RebuildSupersededError("names");
       },
     });
-    expect(settled.due()).toBe(false);
+    expect(await settled.due()).toBe(false);
     await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
     await settled.step();
-    expect(settled.due()).toBe(false);
+    expect(await settled.due()).toBe(false);
+  });
+
+  it("rebuilds one whose column was marked later only once the backfill is through, due then, and the others meanwhile", async () => {
+    const stream = await checkpoints();
+    const names = readModel("names", stream, ["customer.NameSet"]);
+    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
+    await set(stream, {
+      "projection:names": 5,
+      "projection:lengths": 5,
+      [sourcedMark("names", "note")]: UNSOURCED,
+      [sourcedMark("lengths", "other")]: UNSOURCED,
+    });
+    let backfilled = false;
+    const rebuilt: string[] = [];
+    const readModels = [names, lengths];
+    const { settled } = gate({
+      stream,
+      readModels,
+      backfilled: async () => backfilled,
+      rebuild: async (name, options) => {
+        await stream.set(sourcedMark(name, "note"), SOURCED);
+        return done(readModels, rebuilt, stream)(name, options);
+      },
+    });
+    await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(await settled.due()).toBe(false);
+    // One of a column this code does not mark is none of its business.
+    await settled.pass(["lengths"]);
+    await settle(stream, 7, ["customer.AddressSet"]);
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths"]);
+    expect(await settled.due()).toBe(false);
+    backfilled = true;
+    expect(await settled.due()).toBe(true);
+    await settled.step();
+    expect(rebuilt).toEqual(["lengths", "names"]);
+    expect(await settled.due()).toBe(false);
+    await settled.pass(["names", "lengths"]);
   });
 
   it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {
@@ -518,15 +572,15 @@ describe("createSettledScrubs", () => {
         return { events: 0, position: 5, done: true };
       },
     });
-    expect(settled.due()).toBe(false);
+    expect(await settled.due()).toBe(false);
     await expect(settled.step()).rejects.toThrow("its projection fails");
     expect(rebuilt).toEqual(["first"]);
-    expect(settled.due()).toBe(true);
+    expect(await settled.due()).toBe(true);
     await settled.step();
     expect(rebuilt).toEqual(["first", "second"]);
-    expect(settled.due()).toBe(false);
+    expect(await settled.due()).toBe(false);
     await expect(settled.step()).rejects.toThrow("its projection fails");
-    expect(settled.due()).toBe(false);
+    expect(await settled.due()).toBe(false);
   });
 
   it("gives every slice to the others once one's rebuild failed, though it fails late", async () => {

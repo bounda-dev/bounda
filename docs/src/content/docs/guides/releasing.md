@@ -106,6 +106,10 @@ event types tells each instance which events it can read
   table is dropped by the first forgetting or correction it misses, once the previous code has been gone for
   an hour ([a read model renamed or
   deleted](/personal-data/read-models/#a-read-model-renamed-or-deleted)).
+- A deploy that marks a column of a read model personal, which held values, rolls too, but the new
+  code refuses that read model with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring)
+  until it has rebuilt it, and rebuilds it again for what the previous code projects meanwhile
+  ([a column marked later](/personal-data/read-models/#a-column-marked-later)).
 - A deploy that adds a personal-data category rolls the same way: an instance of the previous code
   never forgets keys the new code gave in it, refusing a forget with `SCHEMA_AHEAD` and holding
   its reactions and retention until the new code runs

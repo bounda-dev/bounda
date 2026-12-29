@@ -22,6 +22,7 @@ import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
 import type { Serving } from "./serving.ts";
+import { holdsUnsourced } from "./sourced-columns.ts";
 
 // Rows of the stream's checkpoints, per type as stored: the position of the last redaction a
 // settled scrub reached, and the mark of the last seal for good of what an event of it held; and
@@ -155,7 +156,7 @@ export interface TableMarks extends ReadonlyMap<string, number> {}
 // instance of it comes back after its row lapsed, and about the values the backfill sealed for
 // good, which wait for no code: it rebuilds each read model left holding what was made unreadable
 // before it serves it, and each whose rows do not say whom they were copied from, as those of a copy
-// from before 0.9.0, which no forgetting of that person reaches. A read model found past them all is
+// from before 0.9.0 or from before a column was marked, which no forgetting of that person reaches. A read model found past them all is
 // judged again once the stream settles more, or its table is found filled otherwise, as when its
 // database went back to a copy that no watch for a restore tells.
 export interface SettledScrubs {
@@ -176,7 +177,8 @@ export interface SettledScrubs {
   step(): Promise<void>;
   // Whether a `step` has work since the last: that one left behind another it had not come to, nor
   // failed to rebuild, or one was held back since, by a read refused or a frozen tenant.
-  due(): boolean;
+  // One that waits for the backfill is no work until that is through.
+  due(): Promise<boolean>;
   // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
   wrote(): boolean;
@@ -201,6 +203,9 @@ export interface CreateSettledScrubsArgs {
   readonly maxEvents: number;
   // The same for read models that share a database, whose checkpoints one list reads.
   readonly databaseOf: (readModel: string) => unknown;
+  // Whether the backfill sealed everything written before the marks: a rebuild before then projects
+  // events that name no one yet, whose values it could leave to nobody.
+  readonly backfilled: () => Promise<boolean>;
   readonly clock: Clock;
 }
 
@@ -209,7 +214,7 @@ export interface CreateSettledScrubsFunction {
 }
 
 interface Filled extends FilledFrom {
-  // As `unsourcedMark` says.
+  // As `unsourcedMark` says of the whole table, or `sourcedMark` of a column this code marks.
   readonly unsourced: boolean;
 }
 
@@ -242,22 +247,29 @@ interface Due {
   readonly tables: ReadonlyMap<string, Table>;
 }
 
-const tableOf = (rows: readonly Checkpoint[], name: string): Table => {
+const tableOf = (
+  rows: readonly Checkpoint[],
+  { name, layout }: Pick<ReadModelRuntime, "name" | "layout">,
+): Table => {
   const at = (row: string): number =>
     rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
   if (at(projectionSubscriberName(name)) === 0) return null;
   return {
     position: at(redactedFromMark(name)),
     sealed: sealsUnder(rows, sealedFromPrefix(name)),
-    unsourced: at(unsourcedMark(name)) !== 0,
+    unsourced: at(unsourcedMark(name)) !== 0 || holdsUnsourced(rows, layout),
   };
 };
 
 const LIFECYCLE = qualifiedEventType(BOUNDA_AGGREGATE, "");
 
+export interface ProjectsAnyFunction {
+  (readModel: Pick<ReadModelRuntime, "projectionsByEvent">): boolean;
+}
+
 // The rows of a read model that projects none of the app's own events are the app's to write: no
 // rebuild fills them.
-const projectsAny = ({ projectionsByEvent }: Pick<ReadModelRuntime, "projectionsByEvent">) =>
+export const projectsAny: ProjectsAnyFunction = ({ projectionsByEvent }) =>
   Object.entries(projectionsByEvent).some(
     ([type, projections]) => projections.length > 0 && !type.startsWith(LIFECYCLE),
   );
@@ -278,17 +290,27 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   rebuild,
   maxEvents,
   databaseOf,
+  backfilled,
   clock,
 }) => {
   const passed = new Map<string, Passed>();
   let slicing = false;
   let sliced = false;
   let left = false;
+  // Whether one waits for the backfill alone.
+  let waiting = false;
   // Those left behind whose rebuild failed, in the order they did, which wait for every other.
   const failed = new Set<string>();
 
+  // Those whose rebuild can go on now.
+  const rebuildable = async (behind: readonly Behind[]): Promise<readonly Behind[]> => {
+    const waits = behind.some(({ reason }) => reason === "unsourced") && !(await backfilled());
+    if (waits) waiting = true;
+    return waits ? behind.filter(({ reason }) => reason !== "unsourced") : behind;
+  };
+
   const refuse = ({ name, reason }: Behind): never => {
-    left = true;
+    if (!waiting) left = true;
     throw new ReadModelRestoringError(name, reason);
   };
 
@@ -315,11 +337,12 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   ): Promise<ReadonlyMap<string, Table>> => {
     const lists = new Map<unknown, Promise<readonly Checkpoint[]>>();
     const tables = new Map<string, Table>();
-    for (const { name, storage } of among) {
+    for (const readModel of among) {
+      const { name, storage } = readModel;
       const database = databaseOf(name);
       const rows = lists.get(database) ?? storage.checkpointStore.list();
       lists.set(database, rows);
-      tables.set(name, tableOf(await rows, name));
+      tables.set(name, tableOf(await rows, readModel));
     }
     return tables;
   };
@@ -425,7 +448,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       if (pending === null) return;
       let judged = pending;
       let found = await behindAmong(judged);
-      const [first] = found.behind;
+      const [first] = await rebuildable(found.behind);
       if (first !== undefined && !slicing && (await slice(first.name))) {
         judged = { ...pending, tables: await tablesOf(pending.readModels) };
         found = await behindAmong(judged);
@@ -450,9 +473,10 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
     step: async () => {
       if (slicing) return;
       left = false;
+      waiting = false;
       const pending = await due(readModels, true);
       if (pending === null) return;
-      const behind = await judge(pending);
+      const behind = await rebuildable(await judge(pending));
       const names = behind.map(({ name }) => name);
       for (const name of [...failed]) if (!names.includes(name)) failed.delete(name);
       const ordered = [...names.filter((name) => !failed.has(name)), ...failed];
@@ -472,7 +496,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       }
       if (failures.length > 0) throw failures[0];
     },
-    due: () => left,
+    due: async () => left || (waiting && (await backfilled())),
     wrote: () => {
       const wrote = sliced;
       sliced = false;

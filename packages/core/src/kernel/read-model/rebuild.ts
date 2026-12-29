@@ -86,6 +86,7 @@ import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
 import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
+import { filledRows } from "./sourced-columns.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -698,6 +699,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           [tableMark(name)]: freshMark(),
           ...(rows.some(({ subscriber: row }) => row === unsourced) ? { [unsourced]: 0 } : {}),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
+          ...filledRows(rows, layout),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
           ...(personal ? { [resealedMark(name)]: resealed } : {}),

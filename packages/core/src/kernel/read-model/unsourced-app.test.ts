@@ -277,30 +277,3 @@ describe("a table whose rows do not say whom they were copied from", () => {
     expect(rebuilt()).toBe(0);
   });
 });
-
-describe("a deploy that changes what a read model marks", () => {
-  const unmarked: Fields = ({ f }) => ({
-    customerId: f.string().primaryKey().person(),
-    name: f.string().optional().personal(),
-    referrer: f.string().optional().notPersonal(),
-  });
-  const without: Fields = ({ f }) => ({
-    customerId: f.string().primaryKey().person(),
-    name: f.string().optional().personal(),
-  });
-
-  it.each([
-    ["adds a personal column", without],
-    ["marks a column it had", unmarked],
-  ])("rebuilds nothing when it %s", async (_deploy, before) => {
-    const { start, name, people, mark, rebuilt } = world();
-    const former = await start({ fields: before });
-    await name(former, "ana", "bob");
-    await former.stop();
-    const app = await start();
-    await app.runUntilIdle();
-    expect(await people(app)).toHaveLength(2);
-    expect(mark()).toBe(0);
-    expect(rebuilt()).toBe(0);
-  });
-});

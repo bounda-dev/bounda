@@ -38,6 +38,7 @@ import {
   type SealingKeySource,
   type SealingKeys,
 } from "../read-model/sealing-keys.ts";
+import { filledRows, noteBatch, setRows } from "../read-model/sourced-columns.ts";
 import { withStoredMarks } from "../read-model/stored-marks.ts";
 import { markedCompareAndSet } from "../read-model/stream-marks.ts";
 import { tableIndexer } from "../read-model/table-indexer.ts";
@@ -481,7 +482,22 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           await checkpointStore.remove(unsourcedMark(readModel.name));
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
+          const rows = await checkpointStore.list();
+          await setRows({ checkpointStore, rows, wanted: filledRows(rows, layout) });
         }
+        const tableIndex = await tableIndexer({
+          indexer,
+          readModel: readModel.name,
+          checkpoints: transaction.checkpointStore,
+          table: transaction.table,
+          writes: true,
+        });
+        await noteBatch({
+          checkpointStore: transaction.checkpointStore,
+          layout,
+          indexer: tableIndex,
+          events,
+        });
         return projectBatch({
           readModel,
           events,
@@ -489,13 +505,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           sealing: {
             layout,
             keys,
-            indexer: await tableIndexer({
-              indexer,
-              readModel: readModel.name,
-              checkpoints: transaction.checkpointStore,
-              table: transaction.table,
-              writes: true,
-            }),
+            indexer: tableIndex,
             redacted,
           },
           logger,

@@ -1719,6 +1719,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stored,
         ...options,
       });
+    // The backfill is built further down; nothing is rebuilt before the app is assembled.
+    const sealedBeforeMarks = async (): Promise<boolean> =>
+      backfill === undefined || (await backfill.status()).caughtUp;
     const settledScrubs = createSettledScrubs({
       checkpointStore: written.checkpointStore,
       readModels: scrubbed,
@@ -1727,6 +1730,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       rebuild,
       maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
       databaseOf: readModelAdapter,
+      backfilled: sealedBeforeMarks,
       clock,
     });
     const { recordsActivity, retention, retentionDue } = createRetention({
@@ -2033,12 +2037,16 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stranded.startOver();
         readModelDatabases.restored();
         restoring.restored(found);
-        const settleTables = (): Promise<void> =>
-          settleNewerTables({
-            readModels: Object.values(readModels.byName),
+        // The copy may be from before a field was marked, as a start on it would find.
+        const settleTables = async (): Promise<void> => {
+          const restoredModels = Object.values(readModels.byName);
+          await settleNewerTables({
+            readModels: restoredModels,
             adapterOf: readModelAdapter,
             logger,
           });
+          await settleReadModels({ readModels: restoredModels, sealing, logger });
+        };
         // Left for the next pass when it fails, as while the tenant is frozen: the restore is
         // handled once, whatever comes of it.
         await settleTables().catch(() => thaw.defer(settleTables));
