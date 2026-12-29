@@ -598,7 +598,7 @@ describe("a copy from before a value changed place, its person forgotten since, 
     expect(copy).toEqual(live);
   });
 
-  it("goes on keeping one its event held whole while another field waited, whatever it was marked in then", async () => {
+  it("destroys one marked first where nothing is kept, though its event was held whole while another field waited", async () => {
     const both = (email: Category): Shape => ({
       fields: { email, street: "offers" },
       upcast: ({ address: street, ...rest }) => ({ ...rest, street }),
@@ -608,8 +608,9 @@ describe("a copy from before a value changed place, its person forgotten since, 
       ["copied", { forget: [] }, { to: both("offers") }, { to: both("invoices") }, "accept"],
       both("invoices"),
     );
+    // The database seals the `null` it left there; the copy, the value itself, under no key kept.
     expect(live).toEqual([["invoices, kept", "gone"]]);
-    expect(copy).toEqual(live);
+    expect(copy).toEqual([["gone", "gone"]]);
   });
 
   describe("under a new name, its move waiting for the operator", () => {

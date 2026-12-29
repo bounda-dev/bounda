@@ -441,3 +441,45 @@ export const unread = (store: Adapter): Adapter => ({
     read: async () => [],
   }),
 });
+
+// A database whose process dies right after the walk sealed the first values it moved.
+export const dyingOnceSealed = (adapter: Adapter): Adapter => {
+  let sealed = false;
+  const unlessDead = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (sealed) throw new Error("the process died");
+    return work();
+  };
+  return {
+    ...adapter,
+    createStorage: async (...args) => {
+      const opened = await adapter.createStorage(...args);
+      const { checkpointStore } = opened;
+      return {
+        ...opened,
+        transact: (work) =>
+          unlessDead(async () => {
+            let sealing = false;
+            const done = await opened.transact((transaction) =>
+              work({
+                ...transaction,
+                eventStore: {
+                  ...transaction.eventStore,
+                  reseal: (events) => {
+                    sealing ||= events.length > 0;
+                    return transaction.eventStore.reseal(events);
+                  },
+                },
+              }),
+            );
+            sealed ||= sealing;
+            return done;
+          }),
+        checkpointStore: {
+          ...checkpointStore,
+          set: (...given) => unlessDead(() => checkpointStore.set(...given)),
+          compareAndSet: (...given) => unlessDead(() => checkpointStore.compareAndSet(...given)),
+        },
+      };
+    },
+  };
+};

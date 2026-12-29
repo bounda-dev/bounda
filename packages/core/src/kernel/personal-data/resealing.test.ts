@@ -186,6 +186,10 @@ const sealedWith = async <Value>(plan: ResealPlanOf<Value>) => {
   };
 };
 
+const raise = (): never => {
+  throw new Error("no value");
+};
+
 describe("walkFingerprint", () => {
   it("names the schema version of a marked event with upcasts too, which the marks alone do not", () => {
     const marks = { person: null, fields: ["email"], categories: {} };
@@ -2010,7 +2014,7 @@ describe("planUpcastReseal", () => {
           from: opens ? [key.fingerprint] : [],
           sealedIn: opens ? ["default"] : [],
           heldAs: opens ? ["mail"] : [],
-          ...(opens ? {} : { namedAs: expect.any(Function) }),
+          ...(opens ? {} : { namedAs: expect.any(Function), leftInClear: expect.any(Function) }),
         },
       ]);
       const rewritten = (await opened?.seal(() => key)) as Record<string, unknown>;
@@ -2021,6 +2025,32 @@ describe("planUpcastReseal", () => {
       );
     }
   });
+
+  it.each([
+    ["goes", (mail: unknown) => mail, ["mail"], []],
+    [
+      "stays, as its upcast throws on a null",
+      (mail: unknown) => String(mail ?? raise()),
+      [],
+      ["mail"],
+    ],
+  ])(
+    "tells whether one held in the clear %s where it is stored",
+    async (_, email, giving, left) => {
+      const planned = plan(
+        upcasting(marked, ({ mail, ...rest }) => ({ ...rest, email: email(mail) })),
+        { person: "c-1", payload: { customerId: "c-1", mail: "ana@example.com" } },
+      );
+      if (planned === null || planned === "unsealable" || "bare" in planned) {
+        throw new Error("no plan");
+      }
+      const opened = await planned.opened(async () => null);
+      const clear = opened.inPlace?.();
+      expect([...(clear?.giving.keys() ?? [])]).toEqual(giving);
+      expect([...(clear?.left.keys() ?? [])]).toEqual(left);
+      expect(opened.sealing.map(({ leftInClear }) => leftInClear?.())).toEqual([left.length > 0]);
+    },
+  );
 
   it("has nothing to seal of a payload that is no object", async () => {
     const planned = plan(

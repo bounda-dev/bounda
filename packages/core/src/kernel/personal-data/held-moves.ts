@@ -2,7 +2,6 @@ import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type {
   AcceptedDeclaration,
   AcceptedField,
-  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
@@ -22,7 +21,14 @@ import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { STORED_AT } from "./field-categories.ts";
-import { markedIn, placesOf, renamedThrough, takenBy } from "./field-moves.ts";
+import {
+  markedIn,
+  placesOf,
+  renamedThrough,
+  sealedThrough,
+  sinceMarked,
+  takenBy,
+} from "./field-moves.ts";
 import type { DatabaseMove, FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -192,7 +198,7 @@ const wasIn = (
   owner: string,
   { names, written }: NonNullable<FieldToSeal["split"]>,
 ): SealedBefore["was"] => {
-  const through = renamedThrough(
+  const through = sealedThrough(
     names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`)),
     written,
   );
@@ -244,23 +250,6 @@ const joined = (
   );
 };
 
-// The field from when it was marked itself, without the places of the names the code dropped then,
-// which may have been another value's.
-const sinceMarked = (field: AcceptedField): AcceptedField => {
-  const places = placesOf(field);
-  const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
-  const { renamed, ...first } = places[at] ?? {};
-  if (renamed === undefined) return field;
-  const [now, ...before] = [
-    { ...(first as AcceptedFieldPlace), acceptedAt: renamed },
-    ...places.slice(at + 1),
-  ].reverse();
-  return {
-    ...(now as AcceptedFieldPlace),
-    ...(before.length === 0 ? {} : { before: before.reverse() }),
-  };
-};
-
 // Whether the places the field took over were of another name the database accepted, which it tells
 // of as `ids` do not.
 const tookOverAnother = (
@@ -279,8 +268,9 @@ const tookOverAnother = (
 };
 
 // The field without the first places it was in since the value was `written` in an older shape where
-// another's move waited, but for the one it is in: a walk leaves such an event whole meanwhile, and
-// nothing tells whether it did.
+// another's move waited, but for the one it is in: a walk that could not seal it there left it in the
+// clear meanwhile, and nothing tells whether it did. Nor do those tell where a name the database does
+// not know was, once several went at once.
 const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
   const { before = [], ...now } = field;
   const since = before.findIndex(({ acceptedAt }) => acceptedAt > written);
@@ -289,6 +279,11 @@ const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
   return { ...now, before: [...before.slice(0, since), ...(taken < 0 ? [] : before.slice(taken))] };
 };
 
+interface ClearNames {
+  readonly namedAs: FieldToSeal["namedAs"];
+  readonly leftInClear: FieldToSeal["leftInClear"];
+}
+
 // Where each value a clear one is made of was at a time, by the names it went by: nowhere until the
 // first the code marked, and nothing where they do not tell. One whose earlier name the database
 // knows nothing of was where that name was, unless what the next took over was of another.
@@ -296,7 +291,7 @@ const clearWasIn = (
   declaration: AcceptedDeclaration | null,
   owner: string,
   field: string,
-  namedAs: FieldToSeal["namedAs"],
+  { namedAs, leftInClear }: ClearNames,
   { written, position }: RecordAt,
 ): Required<Pick<SealedBefore, "clearWas" | "clearWent">> => {
   let known: readonly AcceptedField[] | undefined;
@@ -308,11 +303,12 @@ const clearWasIn = (
       const through = first < 0 ? null : renamedThrough(accepted.slice(first), written);
       if (through === null) return [];
       return first > 0 && !tookOverAnother(declaration, owner, ids, through)
-        ? [through]
+        ? [pastWaiting(through, written)]
         : [sinceMarked(through)];
     });
   const all = (): readonly AcceptedField[] => {
-    known ??= namedAs === undefined ? fields() : fields().map((one) => pastWaiting(one, written));
+    known ??=
+      leftInClear?.() === true ? fields().map((one) => pastWaiting(one, written)) : fields();
     return known;
   };
   return {
@@ -337,7 +333,7 @@ const clearWasIn = (
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner, record, started) =>
-  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs }) => {
+  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs, leftInClear }) => {
     const others = heldAs.filter((name) => name !== field);
     const of = owner();
     const declaration = await declarationOf(transaction);
@@ -365,7 +361,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
         ...taken,
         ...(moved
           ? {
-              ...clearWasIn(declaration, of, field, namedAs, record),
+              ...clearWasIn(declaration, of, field, { namedAs, leftInClear }, record),
               waits: (there: string) =>
                 accepted.unanswered === true || accepted.categories.includes(there),
             }

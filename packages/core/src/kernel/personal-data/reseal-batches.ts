@@ -25,7 +25,7 @@ import {
 } from "../process/lifecycle.ts";
 import { recordSealedClear, recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { walkedAhead } from "./accepted-declaration.ts";
+import { keepsAsMuch, walkedAhead } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
@@ -66,6 +66,7 @@ import type { RetentionDueFunction } from "./reconciliation.ts";
 import {
   type ChosenKey,
   type ClearInFunction,
+  type ClearInPlace,
   type ClearWasFunction,
   createResealKeys,
   type FieldToSeal,
@@ -77,6 +78,7 @@ import {
   type ResealKeys,
   type ResealPlan,
   type SealedBefore,
+  type SealedIn,
 } from "./resealing.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
@@ -372,6 +374,18 @@ const unsealable = (count: number, types: Iterable<string>): Sealed => ({
   unsealableTypes: new Set(types),
 });
 
+// A category a value held in the clear may go in, and the field it gives there: none for one made of
+// sealed values too, which goes with them, where they wait.
+interface GoesIn {
+  readonly category: string;
+  readonly giving?: FieldToSeal;
+}
+
+const goesIn = (value: FieldToSeal): readonly GoesIn[] =>
+  value.from.length === 0
+    ? [{ category: value.category, giving: value }]
+    : [...new Set(value.sealedIn)].map((category) => ({ category }));
+
 // Leaves where it is a value sealed elsewhere, as one whose key is gone, and tells `met`.
 const leavingElsewhere =
   (open: OpenSealedFunction, met: (error: SealedElsewhereError) => void): OpenSealedFunction =>
@@ -484,6 +498,38 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         marks.fields.map((field) => fieldCategory(marks, field)),
       )) !== null
     );
+  };
+
+  // What an event that stays in an older shape holds in the clear, sealed where it is: of the
+  // categories a value may go in, in the one kept the most of those no forgetting has reached.
+  // `null` for none.
+  const sealedInPlace = async (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    clear: ClearInPlace | undefined,
+    choose: (goes: GoesIn) => Promise<ChosenKey>,
+  ): Promise<{ readonly payload: unknown; readonly discarded: boolean } | null> => {
+    if (categories === null || clear === undefined || clear.giving.size === 0) return null;
+    const declaration = await transaction.acceptedDeclaration.get();
+    // Fewer keep as much as the one that keeps the most.
+    const keeping = ({ category: from }: GoesIn, all: readonly GoesIn[]): number =>
+      all.filter(({ category: into }) => keepsAsMuch({ declaration, categories, from, into }))
+        .length;
+    const sealing = new Map<string, SealedIn>();
+    let discarded = false;
+    for (const [name, giving] of clear.giving) {
+      const all = giving.flatMap(goesIn);
+      const [first, ...rest] = all.toSorted((a, b) => keeping(a, all) - keeping(b, all));
+      let goes = first as GoesIn;
+      let chosen = await choose(goes);
+      for (const next of rest) {
+        if (!chosen.discarded) break;
+        goes = next;
+        chosen = await choose(goes);
+      }
+      sealing.set(name, { category: goes.category, key: chosen.key });
+      discarded ||= chosen.discarded;
+    }
+    return { payload: await clear.seal(sealing), discarded };
   };
 
   // Each person's records go in a transaction of their own, with every key they hold unwrapped
@@ -636,39 +682,62 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           });
         };
         const leaving = leavingElsewhere(holding.open, warnElsewhere({ eventId: event.id }));
-        // Rewritten in its current shape, an event is sealed anew whole.
-        if (
+        // Rewritten in its current shape, an event is sealed anew whole. One that waits stays, and
+        // what it holds in the clear is sealed where it is, so a forgetting reaches it meanwhile.
+        const stays =
           plan.schemaVersion !== undefined &&
-          (await holdsMoveIn(event, { ...holding, open: leaving }, transaction))
-        ) {
-          await hold(true);
-          continue;
-        }
+          (await holdsMoveIn(event, { ...holding, open: leaving }, transaction));
+        if (stays) await hold(true);
         const opened = await openedOrUnread(
           plan,
           plan.schemaVersion === undefined ? leaving : holding.open,
         );
-        if (holding.held()) await hold(false);
+        if (holding.held() && !stays) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
           continue;
         }
         if (opened === null) continue;
+        const before = sealedBeforeIn(
+          transaction,
+          () => eventOwner({ aggregates, processes }, event),
+          recordAt(event),
+        );
+        const choose: Parameters<ChosenForFunction>[2] = (category, sealed, was) =>
+          keys.event(plan.person, category, event.position, sealed, was);
+        if (stays) {
+          const clear = opened.inPlace?.();
+          if (clear !== undefined && clear.left.size > 0) {
+            logger.warn(
+              "an event stored in an older shape keeps in the clear, until the move it waits for is accepted, what a forgetting would take with a field nothing marks, or leave as a null its upcasts throw on",
+              { eventId: event.id, fields: [...clear.left.keys()] },
+            );
+          }
+          const inPlace = await sealedInPlace(transaction, clear, async ({ category, giving }) =>
+            choose(category, giving && (await before(giving)), giving?.was),
+          );
+          if (inPlace === null) continue;
+          resealed.push({
+            event,
+            person: plan.person,
+            moved: [],
+            written: {
+              position: event.position,
+              payload: inPlace.payload,
+              person: plan.person,
+              from: fromOf(event),
+            },
+            discarded: inPlace.discarded,
+          });
+          continue;
+        }
         if (opened.guessed !== undefined) {
           logger.warn(
             "the upcasts of an event a redaction reached in an older shape do not tell which fields of its current shape what it sealed gives: every marked field left null is sealed for good",
             { eventId: event.id, fields: opened.guessed },
           );
         }
-        const chosen = await chosenFor(
-          opened.sealing,
-          sealedBeforeIn(
-            transaction,
-            () => eventOwner({ aggregates, processes }, event),
-            recordAt(event),
-          ),
-          (category, before, was) => keys.event(plan.person, category, event.position, before, was),
-        );
+        const chosen = await chosenFor(opened.sealing, before, choose);
         resealed.push({
           event,
           person: plan.person,

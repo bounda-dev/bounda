@@ -187,6 +187,12 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   `invoices`, which lets it go only once `contact` would too: the retention waits for the later end,
   and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
   alone, as do the values written since under the new marks.
+- **A field you mark meanwhile does not wait with them.** An event stored in an older shape stays in
+  it while a value of it waits, and what it holds in the clear of a field you just marked is sealed
+  there, in that field's category, so a forgetting reaches it at once. One an upcast joins to the
+  value that waits goes where that one is until you accept the move. Two kinds stay in the clear
+  until then, and the app logs a warning that names them: a value the upcast throws on once it reads
+  `null`, and one that also gives a field you did not mark. Accept the move soon if you see it.
 - **Once you accept it, the values move.** The worker walks back to them and seals them in
   `contact`, and from then on they live by its rules: they go once its 30 days from when the person
   was last active end. What a forgetting had kept goes at once, as `contact` keeps nothing past one;
