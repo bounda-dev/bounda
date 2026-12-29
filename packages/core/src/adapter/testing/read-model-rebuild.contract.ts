@@ -346,7 +346,7 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
       await afterAbort.abort();
     });
 
-    it("starts from a fresh shadow when the paused one lacks a field, as one an older version left", async () => {
+    it("starts from a fresh shadow when the paused one has other fields, as one an older version left", async () => {
       const older = await open<ContractRow>();
       await project(older, [live("1")], 1);
       await older.pause();
@@ -362,7 +362,10 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
       expect(await newer.checkpointStore.get(PROGRESS)).toBe(0);
       await project(newer, [{ ...live("2"), from: "c-2" }], 2);
       expect(await newer.table.findMany()).toEqual([{ ...live("2"), from: "c-2" }]);
-      await newer.abort();
+      await newer.pause();
+      const without = await open<ContractRow>();
+      expect(without.resumed).toBe(false);
+      await without.abort();
     });
 
     it("forgets every rebuild's progress of the read model with the shadow it replaces, so none resumes on the fresh one", async () => {

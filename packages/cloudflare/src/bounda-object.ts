@@ -472,7 +472,8 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       ]);
       const now = clock.now().getTime();
       const at = nextWake({
-        idle,
+        // A frozen tenant has nothing to do until lifting the freeze wakes the object again.
+        idle: idle || lag.frozen,
         settled,
         ...wakeLagOf(lag),
         rebuild: rebuilds.length === 0 ? "none" : rebuildFailed ? "held" : "next",

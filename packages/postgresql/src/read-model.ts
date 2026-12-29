@@ -20,13 +20,13 @@ import {
   type ExistingColumn,
   emptyReadModelStatements,
   evolveTableStatements,
-  holdsColumns,
   lacksSources,
   postgresqlDialect,
   quoteIdentifier,
   rebuildTablesFor,
   runInOrder,
   type SqlExecutor,
+  sameColumns,
   selectUnsettled,
   shadowTableStatements,
   storageTableNameFor,
@@ -361,9 +361,9 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
         rows.find((row) => row.subscriber === subscriber)?.position ?? 0;
       const generation = positionOf(fencing.generation) + 1;
       const saved = positionOf(progress);
-      // A shadow without every column is one an older version left, whose rows lack them.
+      // A shadow of other columns is one an older version left, or code from before a field changed.
       const held = saved > 0 ? await existingColumns(tx, schema, shadow) : [];
-      const resumed = saved > 0 && holdsColumns({ columns, existing: held });
+      const resumed = saved > 0 && sameColumns({ columns, existing: held });
       await store.set(fencing.generation, generation);
       if (!resumed) {
         await runInOrder(

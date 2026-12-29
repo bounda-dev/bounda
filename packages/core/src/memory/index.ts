@@ -529,6 +529,7 @@ export const memory: MemoryFunction = (options = {}) => {
         const paused = saved > 0 ? shadows.get(name) : undefined;
         const left =
           paused !== undefined &&
+          paused.columns.length === Object.keys(fields).length &&
           Object.keys(fields).every((field) => paused.columns.some((held) => held.field === field))
             ? paused
             : undefined;

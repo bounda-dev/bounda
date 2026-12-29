@@ -199,9 +199,9 @@ export {
   dropShadowTableStatements,
   emptyReadModelStatements,
   evolveTableStatements,
-  holdsColumns,
   lacksSources,
   rebuildTablesFor,
+  sameColumns,
   shadowTableStatements,
   swapTableStatements,
 } from "./read-model-schema.ts";

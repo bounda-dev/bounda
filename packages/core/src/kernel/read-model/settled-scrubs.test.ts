@@ -413,6 +413,28 @@ describe("createSettledScrubs", () => {
     expect(settled.due()).toBe(false);
   });
 
+  it("gives every slice to the others once one's rebuild failed, though it fails late", async () => {
+    const stream = await checkpoints();
+    for (const name of ["broken", "good"]) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const sliced: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: ["broken", "good"].map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        sliced.push(name);
+        const slices = sliced.filter((other) => other === name).length;
+        if (name === "broken" && slices % 2 === 0) throw new Error("its projection fails");
+        const done = name === "good" && slices === 3;
+        if (done) await stream.set(unsourcedMark(name), 0);
+        return { events: 1, position: slices, done };
+      },
+    });
+    for (let step = 0; step < 5; step += 1) await settled.step().catch(() => undefined);
+    expect(sliced).toEqual(["broken", "broken", "good", "good", "good", "broken"]);
+  });
+
   it("rebuilds a slice on each step of the worker, and passes the last settling once none is left behind", async () => {
     const { stream, lengths } = await leftBehind();
     const results: (() => RebuildReadModelResult)[] = [

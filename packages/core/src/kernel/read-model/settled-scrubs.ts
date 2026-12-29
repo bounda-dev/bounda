@@ -172,9 +172,9 @@ export interface SettledScrubs {
   vouch(names: readonly string[], marks: TableMarks): Promise<void>;
   // A slice of such a rebuild, on a pass of the worker, which also finds those a seal left behind
   // while this instance served them, and those whose table went back. One whose rebuild fails lets
-  // the next have its slice, and rejects then.
+  // the next have its slice, rejects then, and waits for the others from there.
   step(): Promise<void>;
-  // Whether the last `step` left behind another it had not come to.
+  // Whether the last `step` left behind another it had not come to, nor failed to rebuild.
   due(): boolean;
   // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
@@ -283,6 +283,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   let slicing = false;
   let sliced = false;
   let left = false;
+  // Those whose rebuild failed last, which wait for every other.
+  const failed = new Set<string>();
 
   const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
 
@@ -392,7 +394,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
-  // stood next time, or while the tenant is frozen, which nothing is written of. Called only while `slicing` is false, which it sets before it awaits.
+  // stood next time, or while the tenant is frozen, which nothing is written of. Called only while
+  // `slicing` is false, which it sets before it awaits.
   const slice = async (name: string): Promise<boolean> => {
     slicing = true;
     try {
@@ -446,14 +449,19 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await judge(pending);
+      const ordered = [
+        ...behind.filter(({ name }) => !failed.has(name)),
+        ...behind.filter(({ name }) => failed.has(name)),
+      ];
       const failures: unknown[] = [];
-      for (const [index, { name }] of behind.entries()) {
+      for (const [index, { name }] of ordered.entries()) {
         if (slicing) return;
         try {
-          await slice(name);
-          left = index < behind.length - 1;
+          if (await slice(name)) failed.delete(name);
+          left = ordered.slice(index + 1).some((other) => !failed.has(other.name));
           break;
         } catch (error) {
+          failed.add(name);
           failures.push(error);
         }
       }

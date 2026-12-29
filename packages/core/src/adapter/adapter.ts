@@ -222,7 +222,7 @@ export interface ReadModelRebuild<Row extends object = Record<string, unknown>, 
   readonly client: StoredReadClient<Row, Raw>;
   /**
    * Whether `table` is the shadow a paused rebuild left under the same `progress`, rows included,
-   * rather than a fresh one, as when that shadow lacks one of `fields`.
+   * rather than a fresh one, as when that shadow has other fields than `fields`.
    */
   readonly resumed: boolean;
   /**

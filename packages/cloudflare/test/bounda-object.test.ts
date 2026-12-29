@@ -1371,6 +1371,13 @@ describe("a Bounda Durable Object", () => {
         refusal: { code: "READ_MODEL_RESTORING" },
       });
       expect(await state.storage.getAlarm()).not.toBeNull();
+      await instance.freezeTenant(state.id.toString());
+      expect(await instance.query("getCustomer", { customer: "ada" })).toMatchObject({
+        ok: false,
+        refusal: { code: "READ_MODEL_RESTORING" },
+      });
+      expect(await state.storage.getAlarm()).toBeNull();
+      await instance.unfreezeTenant(state.id.toString());
       for (let alarms = 0; alarms < 50 && (await state.storage.getAlarm()) !== null; alarms += 1) {
         await instance.alarm();
       }

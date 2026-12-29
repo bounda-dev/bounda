@@ -282,16 +282,16 @@ export const lacksSources: LacksSourcesFunction = ({ columns, existing }) => {
   });
 };
 
-export interface HoldsColumnsFunction {
+export interface SameColumnsFunction {
   (args: Pick<EvolveTableStatementsArgs, "columns" | "existing">): boolean;
 }
 
 /**
- * Whether an existing table has every one of the columns.
+ * Whether an existing table has the columns, and no other.
  */
-export const holdsColumns: HoldsColumnsFunction = ({ columns, existing }) => {
+export const sameColumns: SameColumnsFunction = ({ columns, existing }) => {
   const held = new Set(existing.map(({ name }) => name));
-  return columns.every(({ name }) => held.has(name));
+  return held.size === columns.length && columns.every(({ name }) => held.has(name));
 };
 
 // `retired` is the name the live table takes for the instant between the swap and its drop.
