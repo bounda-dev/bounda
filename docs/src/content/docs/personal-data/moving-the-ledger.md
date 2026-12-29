@@ -177,7 +177,9 @@ by hand.
   that row back as it held it ([how the runtime reads the
   ledger](/personal-data/forget-ledger/#how-it-works)).
 - It reads them together, each entry in the turn its ledger took it. So what someone asked for before
-  a move is applied before what they asked for after it, a move back included.
+  a move is applied before what they asked for after it, a move back included. The clock of each
+  store tells that turn: keep them in step, as a store minutes behind the one it replaces may
+  have a forgetting applied before the disclosures it should name.
 - A store the configuration names for the first time is read from its first entry.
 - `bounda forget-ledger stranded` reaches a store that a tenant's own definition does not open for
   it through [another tenant's ledger](/personal-data/ledger-upkeep/#a-store-for-each-tenant).

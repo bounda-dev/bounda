@@ -1782,7 +1782,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         try {
           for (const entry of await entriesOfPerson(store, personId)) entries.set(entry, store);
         } catch (error) {
-          stoppedInForce ||= inForce;
+          if (inForce) {
+            stoppedInForce = true;
+            // Read whole before a carry: its own read stopped wherever its turn left it.
+            stopped.set(store, { at: undefined, inForce });
+          }
           if (inForce || store === reading) throw error;
           open.delete(store);
           failure ??= { error };
@@ -1839,6 +1843,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       return { entry: own, kind };
     };
 
+    // Once an entry of the ledger in force met newer code, what landed after it in any store waits
+    // behind it. One of a former store holds back that store alone.
+    let metInForce = false;
     // Reads the store through, giving where each entry landed before it is applied.
     const read = async function* ({
       ledger: store,
@@ -1895,7 +1902,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               leftLift(entry);
               continue;
             }
-            if (met) {
+            if (met || metInForce) {
               if (await applicable(entry, store)) leaveFor(entry, unapplied);
               continue;
             }
@@ -1934,6 +1941,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;
+              metInForce ||= inForce;
               failure ??= { error };
               if (await applicable(entry, store)) leaveFor(entry, unapplied);
               continue;
@@ -1965,7 +1973,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           }
           const last = page.at(-1);
           // A round that met newer code reads every entry again from there.
-          if (last !== undefined && !met) {
+          if (last !== undefined && !met && !metInForce) {
             if (inForce) {
               const latest = Math.max(...page.map(({ forgottenAt }) => Date.parse(forgottenAt)));
               if (Number.isFinite(latest)) await advance(FORGET_LEDGER_CURSOR, latest);
@@ -1973,7 +1981,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             if (inForce) await advance(FORGET_LEDGER_LANDED, last.landed);
             if (row !== null) await advance(row, leftAt ?? last.landed);
           }
-          if (pageWentBack && !met) {
+          if (pageWentBack && !met && !metInForce) {
             wentBack = true;
             reachedPast = Math.max(reachedPast, pageReachedPast);
             for (const eventId of pageTold) {

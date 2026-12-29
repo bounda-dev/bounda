@@ -17,6 +17,7 @@ const entry = (eventId: string, minute: number, personId = "c-1"): ForgetLedgerE
   forgottenAt: at(minute),
   categories: null,
   reason: "requested",
+  fingerprints: [],
 });
 
 const others = [
@@ -61,6 +62,8 @@ describe("the entries of a person in a ledger", () => {
       second,
     ]);
     expect(askedBefore([first, second], carried)).toEqual([]);
+    const { fingerprints: _, ...nameless } = first;
+    expect(askedBefore([nameless], second)).toEqual([]);
   });
 
   it("are left where they landed when never read committed, or when the database stood further by then, whatever the clocks say", () => {

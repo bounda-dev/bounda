@@ -52,15 +52,17 @@ const stoodPast = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): boolean => {
   return (one.generation - other.generation || one.position - other.position) > 0;
 };
 
-// Of a person's entries, the forgettings and redactions the ledger read committed that were asked
-// for before the one given, earliest first. An intention lands as it is asked, so none lands out of
-// turn. One is left where it landed when the database stood further by then: the clocks of the
-// instances asked run apart.
+// Of a person's entries, what a forgetting asked for later has to find done, earliest first: the
+// forgettings and redactions the ledger read committed. An intention lands as it is asked, so none
+// lands out of turn. One is left where it landed when the database stood further by
+// then, as the clocks of the instances asked run apart, and a forgetting that names no key too: it
+// would take one given to the person since.
 export const askedBefore: AskedBeforeFunction = (entries, entry) =>
   entries
     .filter(
       (one) =>
-        (forgets(one) || one.redaction !== undefined) &&
+        (one.redaction !== undefined ||
+          (forgets(one) && appliedEntryOf(one).fingerprints !== undefined)) &&
         appliedEntryOf(one).committed !== false &&
         askedAt(one) < askedAt(entry) &&
         !stoodPast(one, entry),
