@@ -12,6 +12,7 @@ import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.t
 import { type Hold, isReleasedBy } from "../../adapter/storage/hold.ts";
 import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import {
@@ -506,14 +507,15 @@ const someStored = async <Stored>(
   return false;
 };
 
-// Whether the app wrote an event, or scheduled a command, after `asked`. Of whom it was, one stored
-// before anything was marked does not tell.
+// Whether the app wrote an event, or scheduled a command that names nobody else, after `asked`. Of
+// whom it was, one stored before anything was marked does not tell.
 const isWrittenSince = async (
   {
     eventStore,
     scheduler,
     deadLetterStore,
   }: Pick<DueStores, "eventStore" | "scheduler" | "deadLetterStore">,
+  person: string,
   asked: string,
   batchSize: number,
 ): Promise<boolean> => {
@@ -527,18 +529,24 @@ const isWrittenSince = async (
     if (written.some(({ timestamp }) => timestamp > asked)) return true;
     break;
   }
-  const isSince = (type: string, scheduledAt: string | undefined): boolean =>
-    scheduledAt !== undefined && scheduledAt > asked && isCommandType(type);
+  const isSince = (
+    type: string,
+    { scheduledAt, persons = [] }: Pick<ScheduledCommand, "scheduledAt" | "persons">,
+  ): boolean =>
+    scheduledAt !== undefined &&
+    scheduledAt > asked &&
+    isCommandType(type) &&
+    (persons.length === 0 || persons.some((named) => named.person === person));
   return (
     (await someStored(
       (after) => scheduler.scan({ after, limit: batchSize }),
       ({ dedupeKey }) => dedupeKey,
-      ({ command, scheduledAt }) => isSince(command.type, scheduledAt),
+      (entry) => isSince(entry.command.type, entry),
     )) ||
     someStored(
       (after) => deadLetterStore.scan({ after, limit: batchSize }),
       ({ id }) => id,
-      ({ eventType, scheduledAt }) => isSince(eventType, scheduledAt),
+      (letter) => isSince(letter.eventType, letter),
     )
   );
 };
@@ -579,6 +587,10 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     scope.kind !== "keys" && keeping.keeps(category, reason ?? "requested");
   const declaration = await stores.acceptedDeclaration.get();
   const requested = reason !== "retention";
+  // One after another that kept something names no key either: what it found is what that one left.
+  const foundKept =
+    (entry.outcome?.retained.length ?? 0) > 0 &&
+    held.some(({ retainedSince }) => retainedSince !== null);
   // It was done, and found no key: all there was of the person was in the clear, of no field marked by
   // then.
   const beforeMarks =
@@ -586,6 +598,7 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     entry.outcome !== undefined &&
     scope.kind === "whole" &&
     entry.fingerprints?.length === 0 &&
+    !foundKept &&
     Object.keys(declaration?.fields ?? {}).length > 0;
   const told = [...(requested ? clearBy(declaration, origins) : [])].filter(
     (category) =>
@@ -597,7 +610,7 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
   const isClear =
     (beforeMarks || told.length > 0) &&
     (await isUnwalked(stores, personId, args)) &&
-    !(await isWrittenSince(stores, forgottenAt, args.batchSize));
+    !(await isWrittenSince(stores, personId, forgottenAt, args.batchSize));
   // What it did keep tells more than the origins do, which an earlier version noted none of, and which
   // a second forgetting, finding no key in force, does not name.
   const inClear = isClear ? [...new Set([...told, ...(entry.outcome?.retained ?? [])])] : [];

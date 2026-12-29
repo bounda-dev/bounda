@@ -1436,6 +1436,45 @@ describe("createResealKeys", () => {
         });
       });
 
+      it("discards a key when the forgetting that kept a part of it forgot another", async () => {
+        const { reseal, keep, forget } = await forgettings("eve");
+        const kept = await keep("profile");
+        const position = await forget(
+          { retained: ["profile"], categories: ["invoices"], fingerprints: [kept.fingerprint] },
+          day(2),
+        );
+        const before = waiting(() => ["profile", "invoices"]);
+        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+          discarded: true,
+        });
+      });
+
+      it("keeps it there though a later forgetting forgot what the person was given since", async () => {
+        const { reseal, keep, forget } = await forgettings("eve");
+        const kept = await keep("profile");
+        const position = await forget(
+          { retained: ["profile"], fingerprints: [kept.fingerprint] },
+          day(2),
+        );
+        await forget({ retained: ["profile"], categories: ["profile"] }, day(3));
+        const before = waiting(() => ["profile"]);
+        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+          discarded: false,
+          key: { fingerprint: kept.fingerprint, category: "profile" },
+        });
+      });
+
+      it("discards a key for what a payload holds of it, whatever tells where it was", async () => {
+        const { reseal, keep, forget } = await forgettings("eve");
+        const kept = await keep("profile");
+        await forget({ retained: ["profile"], fingerprints: [kept.fingerprint] }, day(2));
+        const before = waiting(() => ["profile"]);
+        const was = (): string => "profile";
+        expect(await reseal().payload("eve", "invoices", day(1), before, was)).toMatchObject({
+          discarded: true,
+        });
+      });
+
       it("keeps it where it was, under the key that kept it there", async () => {
         const { reseal, keep, forget } = await forgettings("eve");
         const kept = await keep("profile");
@@ -1446,8 +1485,7 @@ describe("createResealKeys", () => {
         const before = waiting(() => ["profile"]);
         expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
           discarded: false,
-          category: "profile",
-          key: { fingerprint: kept.fingerprint },
+          key: { fingerprint: kept.fingerprint, category: "profile" },
         });
       });
     });

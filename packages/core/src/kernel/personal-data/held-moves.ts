@@ -321,10 +321,11 @@ const clearWasIn = (
       all().flatMap((one) =>
         (one.before ?? [])
           .filter(({ acceptedAt }) => acceptedAt > asked)
-          .flatMap(({ acceptedAt }) => clearAt(one, written, position, acceptedAt) ?? [])
-          .map((category) => {
-            const rule = acceptedOf(declaration, category);
-            return { category, ...(rule === undefined ? {} : { rule }) };
+          .flatMap(({ acceptedAt }) => {
+            const category = clearAt(one, written, position, acceptedAt);
+            return category === undefined
+              ? []
+              : [{ category, rule: rulesOver(declaration)(category, acceptedAt) }];
           }),
       ),
   };

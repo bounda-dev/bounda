@@ -27,6 +27,11 @@ export interface PersonalKey {
    * opens is held under.
    */
   readonly successor?: string;
+  /**
+   * For a key chosen for a value of a field that waits in another category: that one, which the
+   * value goes on being sealed in.
+   */
+  readonly category?: string;
 }
 
 export interface HeldFingerprintFunction {

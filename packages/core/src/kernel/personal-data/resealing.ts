@@ -1,7 +1,10 @@
 import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import type { AcceptedCategory } from "../../adapter/storage/accepted-declaration-store.ts";
+import type {
+  AcceptedCategory,
+  AcceptedRule,
+} from "../../adapter/storage/accepted-declaration-store.ts";
 import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import {
@@ -198,10 +201,6 @@ export const walkFingerprint: MarksFingerprintFunction = (args) => fingerprintOf
 export interface ChosenKey {
   readonly key: PersonalKey;
   readonly discarded: boolean;
-  /**
-   * The category of the key, when it is not the one it was asked for.
-   */
-  readonly category?: string;
 }
 
 /**
@@ -255,11 +254,11 @@ export interface SealedBefore {
   readonly clearWas?: (asked: string) => readonly string[];
   /**
    * Beside it, where the database took them from then on, but for where the field is now, with what
-   * was accepted of each category.
+   * each category was held to by then.
    */
   readonly clearWent?: (
     asked: string,
-  ) => readonly { readonly category: string; readonly rule?: AcceptedCategory }[];
+  ) => readonly { readonly category: string; readonly rule: AcceptedRule | undefined }[];
   /**
    * Whether what is in the category given waits there, as its move has yet to be accepted. Left out
    * where nothing says.
@@ -464,7 +463,7 @@ export const resealElsewhere: ResealElsewhereFunction = async ({ sealed, from, t
 
 // Whether the rule keeps what the forgetting reached.
 const survives = (
-  rule: NonNullable<SealedBefore["rule"]>,
+  rule: Pick<AcceptedRule, "survivesObjection" | "survivesRequest">,
   { payload }: Pick<Forgetting, "payload">,
 ): boolean => {
   if (payload?.reason === "objection") return rule.survivesObjection;
@@ -824,7 +823,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
         ...into,
         person,
         key: chosen.discarded ? null : fingerprint,
-        category: chosen.category ?? category,
+        category: chosen.key.category ?? category,
         from: from.length === 0 ? [null] : from,
         silent,
       });
@@ -950,18 +949,25 @@ export const createResealKeys: CreateResealKeysFunction = ({
   ): Promise<ChosenKey | null> => {
     let waiting = false;
     let keptThere = false;
+    let stays: ChosenKey | null = null;
+    let staysIn: string | undefined;
     for (const { by, there } of reached) {
       // Once kept in the category, any other of the category is for the first of those to tell.
       if (there === category && (keptThere || coverOf(by, there) === "retained")) {
         keptThere = true;
         continue;
       }
+      // Its key still stands, so a later one ended only what the person was given there since.
+      if (there === staysIn) continue;
       if (coverOf(by, there) === "forgot") return thrownAway(person);
       const kept = await retainedBy(person, there, by);
       // It stays where it was until the operator accepts its move, as in the database.
       if (waits?.(there)) {
-        if (!kept.discarded) return { ...kept, category: there };
-        waiting = true;
+        if (kept.discarded) waiting = true;
+        else if (stays === null) {
+          stays = { ...kept, key: { ...kept.key, category: there } };
+          staysIn = there;
+        }
         continue;
       }
       const source = kept.discarded ? null : await sourceOf(person, kept.key.fingerprint);
@@ -969,6 +975,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
       if (source === null || !isKeptSource(source)) continue;
       return { key: await keptAs(person, category, source), discarded: false };
     }
+    if (stays !== null) return stays;
     return waiting && !keptThere ? kept(person, category) : null;
   };
 
@@ -997,10 +1004,12 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (before !== undefined && before.from.length > 0)
       return followed(person, category, before, written);
     const reached = await reachedOnItsWay(person, before, was, written);
-    // As one in the clear is where its field is, one a forgetting kept what is there of included.
-    if (was === undefined && reached.some(({ there }) => there !== category)) {
-      return thrownAway(person);
-    }
+    // As one in the clear is where its field is, one a forgetting kept what is there of included, or
+    // where its move waits.
+    const isElsewhere = reached.some(
+      ({ there }) => there !== category && (was === undefined || before?.waits?.(there) === true),
+    );
+    if (isElsewhere) return thrownAway(person);
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
     const [last, key] = await Promise.all([
@@ -1148,11 +1157,12 @@ const sealFields = async (
 ): Promise<Record<string, unknown>> => {
   const sealed: Record<string, unknown> = { ...payload };
   for (const { field, category, sealedIn, sources } of sealing) {
+    const key = keyOf(field);
     sealed[field] = await sealCopy({
-      key: keyOf(field),
+      key,
       place: places(field).place,
       person,
-      category,
+      category: key.category ?? category,
       sealedIn,
       sources,
       value: payload[field],
@@ -1414,9 +1424,10 @@ export const planEventReseal: PlanEventResealFunction = ({
           person: named,
           key: async (_person, category, field) => {
             const one = sealing.find((each) => each.field === field);
+            const key = keyOf(field);
             return {
-              key: await keyOf(field),
-              category,
+              key,
+              category: key.category ?? category,
               sealedIn: one?.sealedIn ?? [],
               sources: one?.sources,
             };

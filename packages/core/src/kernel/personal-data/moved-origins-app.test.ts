@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { memory } from "../../memory/index.ts";
+import { isSealed } from "./crypto.ts";
 import {
   address,
   type Category,
@@ -18,6 +19,16 @@ const unmarked: Shape = { fields: { address: null } };
 const entriesOf = async (ledger: Adapter) => {
   const opened = await ledger.createForgetLedger({ tenant: "default" } as never);
   return opened.read({ limit: 100 });
+};
+
+const markedIn = async (adapter: Adapter): Promise<readonly string[]> => {
+  const { eventStore } = await adapter.createStorage();
+  const events = await eventStore.readAll({ afterPosition: 0, limit: 100 });
+  return events
+    .filter(({ type }) => type === "Ordered")
+    .flatMap(({ payload }) => Object.values(payload as object))
+    .filter(isSealed)
+    .map(({ $personal }) => $personal.category ?? "default");
 };
 
 type Step =
@@ -44,7 +55,14 @@ describe("a copy from before a value changed place, its person forgotten since, 
       copyAlone = false,
       busy,
       older,
-    }: { half?: boolean; copyAlone?: boolean; busy?: Shape; older?: Shape } = {},
+      accepted = false,
+    }: {
+      half?: boolean;
+      copyAlone?: boolean;
+      busy?: Shape;
+      older?: Shape;
+      accepted?: boolean;
+    } = {},
   ) => {
     const ledger = memory();
     const { adapter, copy, deploy, stopped } = setup(ledger);
@@ -76,6 +94,10 @@ describe("a copy from before a value changed place, its person forgotten since, 
     if (!copyAlone) {
       const after = await deploy(adapter, last);
       await after.pass(1);
+      if (accepted) {
+        await after.app.acceptPersonalDataChanges();
+        await after.pass(1);
+      }
       await after.app.stop();
     }
     if (half) {
@@ -99,9 +121,15 @@ describe("a copy from before a value changed place, its person forgotten since, 
     }
     const restored = await deploy(before, last);
     await restored.pass(1);
+    if (accepted) {
+      await restored.app.acceptPersonalDataChanges();
+      await restored.pass(1);
+    }
     return {
       live: await ordersOf(adapter),
       copy: await ordersOf(before),
+      // What its values say they are in, whatever key they are under.
+      markedIn: await markedIn(before),
       reads: await restored.exports("the address"),
       entries: await entriesOf(ledger),
     };
@@ -359,16 +387,76 @@ describe("a copy from before a value changed place, its person forgotten since, 
         fields: { street: category },
         upcast: ({ address: value }) => ({ street: value }),
       });
-      const { live, copy, reads } = await ended(
+      const { live, copy, markedIn, reads } = await ended(
         unmarked,
         [{ to: street("invoices") }, "accept", { forget }],
         street("contact"),
       );
       expect(live).toEqual([["invoices, kept"]]);
       expect(copy).toEqual(live);
+      expect(markedIn).toEqual(["invoices"]);
       expect(reads).toBe(true);
     },
   );
+
+  it("ends one a forgetting kept once the operator accepts the move it waited for", async () => {
+    const street = (category: Category): Shape => ({
+      fields: { street: category },
+      upcast: ({ address: value }) => ({ street: value }),
+    });
+    const { live, copy } = await ended(
+      unmarked,
+      [{ to: street("archive") }, "accept", { forget: [] }],
+      street("offers"),
+      { accepted: true },
+    );
+    expect(live).toEqual([["gone"]]);
+    expect(copy).toEqual(live);
+  });
+
+  it("destroys one though someone else scheduled a command in the copy since", async () => {
+    const reminding: Shape = { fields: { address: null }, reminding: "archive" };
+    const { adapter, copy, deploy } = setup();
+    const live = await deploy(adapter, reminding);
+    await live.order();
+    await live.pass(0.01);
+    const before = copy();
+    await live.app.forget("c-1");
+    await live.app.stop();
+    const back = await deploy(before, reminding);
+    await back.pass(0.01);
+    await (back.app.commands as unknown as Reminding).remind(
+      { customerId: "c-2", address: "the reminder" },
+      { delay: "900d" },
+    );
+    await back.app.stop();
+    const marked = await deploy(before, { ...address("offers"), reminding: "archive" });
+    await marked.pass(1);
+    expect(await ordersOf(before)).toEqual([["gone"]]);
+    expect(await marked.exports("the reminder")).toBe(false);
+  });
+
+  it("ends one an objection ended, once two requests had kept it in the category it left", async () => {
+    const parts = (street: Category): Shape => ({
+      fields: { street, town: "census" },
+      upcast: ({ address: value }) => ({ street: value, town: value }),
+    });
+    const { live, copy } = await ended(
+      address("archive"),
+      [
+        { forget: ["archive"] },
+        { to: parts("census") },
+        "accept",
+        { forget: [] },
+        { to: parts("archive") },
+        "accept",
+        { forget: [], objection: true },
+      ],
+      parts("archive"),
+    );
+    expect(live).toEqual([["archive, kept", "gone"]]);
+    expect(copy).toEqual(live);
+  });
 
   it("destroys what a scheduled command holds of what the forgetting kept", async () => {
     const reminding = (category: Category | null): Shape => ({
