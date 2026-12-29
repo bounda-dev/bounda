@@ -51,8 +51,8 @@ export interface CreateBoundaFunction {
  * In production, Next.js logs the message of what a call throws, and a message may quote personal
  * data: an error nobody expected keeps its class, its `code` and where it happened, and loses its
  * message, its `cause` and what else it carries, unless `runtime.telemetry.errorText` is
- * `"include"`. What refuses a command, as `failure` tells it, and what `actor` throws are left as
- * they are.
+ * `"include"`. What refuses a command keeps its message, for `failure`, and what `actor` throws is
+ * left as it is. Under `next dev` every error is whole.
  *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there.

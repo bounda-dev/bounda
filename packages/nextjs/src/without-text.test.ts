@@ -5,6 +5,7 @@ import {
   DomainError,
   ForgetLedgerUnavailableError,
   type Rejection,
+  RestoreUnreconciledError,
   ValidationError,
 } from "@bounda-dev/core";
 import { runtimeText } from "@bounda-dev/core/adapter";
@@ -62,7 +63,9 @@ describe("withoutText", () => {
   it("finds the lines of the stack whatever the message looks like, and when it changed since", () => {
     const multiline = new Error("no\n    at ada@example.com (/a.ts:1:2)\nada@example.com");
     expect(everythingIn(omitted(multiline))).not.toContain("ada@example.com");
-    const reworded = new Error("ada@example.com\n    at ada@example.com");
+    const reworded = new Error("no\n    at ada@example.com (/a.ts:1:2)\nend");
+    // Written the first time it is read.
+    expect(reworded.stack).toContain("ada@example.com");
     reworded.message = "it failed";
     const bare = omitted(reworded);
     expect(everythingIn(bare)).not.toContain("ada@example.com");
@@ -93,6 +96,18 @@ describe("withoutText", () => {
     new DomainError({ code: "Taken", message: "ada is taken" } as Rejection),
   ])("leaves a refusal as it is: %s", (refusal) => {
     expect(withoutText(refusal, "omit")).toBe(refusal);
+  });
+
+  it("leaves out why a refusal came about, which a store may word, and nothing else of it", () => {
+    const refusal = Object.assign(new RestoreUnreconciledError(new Error("ada@example.com")), {
+      issues: [{ message: "for the caller" }],
+    });
+    const bare = omitted(refusal);
+    expect(bare).toBeInstanceOf(RestoreUnreconciledError);
+    expect(bare.message).toBe(refusal.message);
+    expect(bare).toMatchObject({ code: "RESTORE_UNRECONCILED", issues: refusal.issues });
+    expect(bare.stack).toContain("without-text.test.ts");
+    expect(everythingIn(bare)).not.toContain("ada@example.com");
   });
 
   it("keeps the message and the fields of what Bounda words from names and ids, without its cause", () => {

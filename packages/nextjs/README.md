@@ -112,8 +112,12 @@ tracker. A message can quote personal data, which a forgetting does not reach th
 nobody expected leaves `bounda` with its class, its `code` and the lines where it happened, and
 without its message, its `cause` or its other fields.
 
-- **What a command is refused with** keeps its message, as `failure` shows it, and so does an error
-  Bounda words from names and ids alone, such as `ConcurrencyError`.
+- **What a command is refused with** keeps its message, for `failure` to show it, and so does an
+  error Bounda words from names and ids alone, such as `ConcurrencyError`. A refusal no action
+  catches is logged with it, so word your rejections without personal data.
+- **To tell an outcome apart in a page or an action**, reject the command with a code instead of
+  throwing a class of your own: outside `next dev` such an error is still an `instanceof` its class,
+  but its fields are gone.
 - **To see the messages**, set `BOUNDA_ERROR_TEXT=include`, or
   [`runtime.telemetry.errorText: "include"`](https://docs.bounda.dev/reference/observability/#error-text)
   in `bounda.config.ts`. When the app cannot start, only the variable counts.
