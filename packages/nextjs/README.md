@@ -61,8 +61,8 @@ export default async function OrderPage({ params }: PageProps<"/orders/[orderId]
 
 - A command resolves once the read models reflect it, so the page a redirect lands on does too.
 - Every call waits for a request, so what it reads is never prerendered, and a call inside
-  `"use cache"` fails the build. `dynamic = "force-static"` is the exception Next.js makes: do not
-  set it on a route that reads from Bounda.
+  `"use cache"` fails the build. On a route with `dynamic = "force-static"` it rejects: the page
+  would keep what it read, where a forgetting does not reach.
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
 - In a script or a seed, outside a request, use `boot()` from `@bounda-dev/core/node`.
 
@@ -75,6 +75,14 @@ needs nothing for it. Before 16.5, add a file, or the app starts on the first re
 // instrumentation.ts, beside app/
 export { register } from "@bounda-dev/nextjs/instrumentation";
 ```
+
+## What to know
+
+- `next dev` generates once, when it starts: restart it after you add, rename or remove a module.
+- Next.js logs the message and the stack of what your code and Bounda throw, and a message can quote
+  personal data.
+- Next.js ends the process once its requests are done. Background work it cuts short runs again at
+  the next start, as [after a crash](https://docs.bounda.dev/concepts/delivery-guarantees/).
 
 ## The types, outside Next.js
 

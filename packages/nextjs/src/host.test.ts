@@ -27,13 +27,4 @@ describe("runningApp", () => {
     expect(reloaded).not.toBe(app);
     await reloaded.stop();
   });
-
-  it("starts nothing while next build prerenders", async () => {
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("NEXT_PHASE", "phase-production-build");
-    const { runningApp } = await evaluated();
-    const { boots } = await import("./test-support/config.ts");
-    await expect(runningApp()).rejects.toThrow('remove dynamic = "force-static" from the route');
-    expect(boots.count).toBe(0);
-  });
 });

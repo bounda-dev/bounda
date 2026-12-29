@@ -57,7 +57,7 @@ describe("withBounda, the configuration", () => {
       instrumentationInject: ["tracing"],
       turbopack: { root: "/repo", resolveAlias: { a: "b" } },
     };
-    const config = await withBounda(own)(SERVER, context);
+    const config = await withBounda(own)(BUILD, context);
     expect(config).toEqual({
       reactStrictMode: true,
       serverExternalPackages: [
@@ -82,9 +82,9 @@ describe("withBounda, the configuration", () => {
   it("takes a function, which it calls as Next.js does, and no configuration at all", async () => {
     await project();
     const own = vi.fn(async () => ({ poweredByHeader: false }));
-    expect((await withBounda(own)(SERVER, context)).poweredByHeader).toBe(false);
-    expect(own).toHaveBeenCalledWith(SERVER, context);
-    expect((await withBounda()(SERVER, context)).instrumentationInject).toEqual([
+    expect((await withBounda(own)(BUILD, context)).poweredByHeader).toBe(false);
+    expect(own).toHaveBeenCalledWith(BUILD, context);
+    expect((await withBounda()(BUILD, context)).instrumentationInject).toEqual([
       "@bounda-dev/nextjs/instrumentation",
     ]);
   });
@@ -97,7 +97,7 @@ describe("withBounda, the configuration", () => {
       "@bounda-dev/nextjs/config$": join(root, "bounda.config.ts"),
     };
     const run = async (own: NextConfig) => {
-      const { webpack } = await withBounda(own)(SERVER, context);
+      const { webpack } = await withBounda(own)(BUILD, context);
       return webpack?.({ resolve: { alias: { kept: "k" } } }, "options" as never);
     };
     expect(await run({})).toEqual({ resolve: { alias: aliases } });
@@ -116,7 +116,7 @@ describe("withBounda, the configuration", () => {
     ["17.0.0", true],
   ])("has Next.js %s start the app with the server: %s", async (next, injects) => {
     await project({ next });
-    const config = await withBounda()(SERVER, context);
+    const config = await withBounda()(BUILD, context);
     expect("instrumentationInject" in config).toBe(injects);
   });
 });
@@ -149,11 +149,12 @@ describe("withBounda, generating", () => {
     expect(await registryOf(atRoot)).toContain("../domain/invoice/invoice-sent.ts");
   });
 
-  it("generates nothing for a server that runs what is built, which needs no bounda.config.ts", async () => {
+  it("leaves the configuration as it is for a server that runs what is built, from any directory", async () => {
     const root = await project();
-    await rm(join(root, "bounda.config.ts"));
-    await withBounda()(SERVER, context);
-    expect(existsSync(join(root, ".bounda"))).toBe(false);
+    await rm(root, { recursive: true });
+    const own: NextConfig = { reactStrictMode: true };
+    expect(await withBounda(own)(SERVER, context)).toBe(own);
+    expect(existsSync(root)).toBe(false);
   });
 
   it("stops next where there is no bounda.config.ts", async () => {

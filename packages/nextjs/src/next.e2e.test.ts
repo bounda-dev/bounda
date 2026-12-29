@@ -150,6 +150,15 @@ describe.skipIf(ON_BUN).each(["--turbopack", "--webpack"])(
       await server.stop();
     });
 
+    it("refuses a page forced static, which would keep what it read after a forgetting", async () => {
+      const server = await serve(app, "start", database);
+      const { orderId } = await postOrder(server.url, "tea");
+      expect((await fetch(`${server.url}/orders/${orderId}`)).status).toBe(200);
+      expect((await fetch(`${server.url}/forced/${orderId}`)).status).toBe(500);
+      expect(server.output()).toContain("Bounda was called from a route forced static");
+      await server.stop();
+    });
+
     it("runs one app however many routes load it, and with the server, what was pending without a visit", async () => {
       const server = await serve(app, "start", database);
       expect(await postOrder(server.url, "tea")).toMatchObject({

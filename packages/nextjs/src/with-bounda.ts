@@ -69,16 +69,16 @@ export const withBounda: WithBoundaFunction =
   (config = {}) =>
   async (phase, context) => {
     const next = typeof config === "function" ? await config(phase, context) : config;
+    // A server that runs what is built needs none of it, nor to run in the project's directory.
+    if (phase !== PHASE_DEVELOPMENT_SERVER && phase !== PHASE_PRODUCTION_BUILD) return next;
+    checkBundler(next);
     const root = process.cwd();
-    if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
-      checkBundler(next);
-      if (!existsSync(join(root, CONFIG_FILE))) {
-        throw new ConfigurationError(
-          `There is no ${CONFIG_FILE} in ${root}: write it there, or run next from the project's directory`,
-        );
-      }
-      await generateOnce(root);
+    if (!existsSync(join(root, CONFIG_FILE))) {
+      throw new ConfigurationError(
+        `There is no ${CONFIG_FILE} in ${root}: write it there, or run next from the project's directory`,
+      );
     }
+    await generateOnce(root);
     return {
       ...next,
       serverExternalPackages: [...(next.serverExternalPackages ?? []), ...EXTERNAL],

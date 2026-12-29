@@ -1,6 +1,5 @@
 import {
   type BoundaApp,
-  ConfigurationError,
   type HostRejectionReason,
   hostLogOf,
   type Registry,
@@ -8,7 +7,6 @@ import {
 import { createHostedApps } from "@bounda-dev/core/host";
 import { boot, createConsoleLogger } from "@bounda-dev/core/node";
 import { registry } from "@bounda-dev/nextjs/registry";
-import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
 const apps = createHostedApps<Registry>({
   key: "bounda.app",
@@ -29,18 +27,9 @@ const apps = createHostedApps<Registry>({
 
 /**
  * The app the server runs, booted and started by whoever asks first, and again by the next one
- * after a boot that failed. Rejects with `ConfigurationError` while `next build` runs.
+ * after a boot that failed.
  */
-export const runningApp = async (): Promise<BoundaApp<Registry>> => {
-  // `connection()` holds a build back, except on a route forced static, whose page would keep what
-  // it read, personal data included, where a forgetting does not reach.
-  if (process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) {
-    throw new ConfigurationError(
-      'Bounda was called while next build prerenders a route, which would keep what it read in a static page: remove dynamic = "force-static" from the route',
-    );
-  }
-  return apps.shared();
-};
+export const runningApp = (): Promise<BoundaApp<Registry>> => apps.shared();
 
 /**
  * Records in the host log a request refused before the app served its call to `target`.
