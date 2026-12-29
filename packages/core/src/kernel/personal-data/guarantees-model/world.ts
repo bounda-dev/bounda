@@ -232,7 +232,8 @@ export const createWorld = async (
         return command("visit", { customerId: step.who, said });
       }
       case "remind":
-        return command("remind", { customerId: step.who, ...texts }, { delay: "12h" });
+      case "greet":
+        return command(step.do, { customerId: step.who, ...texts }, { delay: "12h" });
       case "forget":
         await app.forget(step.who, {
           ...(step.only === null ? {} : { categories: step.only as never }),

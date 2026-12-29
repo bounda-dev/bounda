@@ -13,7 +13,8 @@ export type Basis = "erasure-exemption" | "legal-claims" | null;
 export type Change = Partial<Declaration>;
 
 export type Step =
-  | { readonly do: "register" | "invoice" | "file" | "visit" | "remind"; readonly who: Person }
+  | { readonly do: "register" | "invoice" | "file" | "visit"; readonly who: Person }
+  | { readonly do: "remind" | "greet"; readonly who: Person }
   | {
       readonly do: "forget";
       readonly who: Person;
@@ -276,8 +277,8 @@ export interface State {
 }
 
 /**
- * The values a step writes, with the event that holds them: none for a reminder, which holds them
- * in its payload.
+ * The values a step writes, with the event that holds them: none for a reminder or a greeting, which
+ * holds them in its payload.
  */
 export interface Written {
   readonly event: string;
@@ -292,11 +293,17 @@ export const FIELDS = {
   },
   file: { type: "RecordFiled", fields: { note: "records" } },
   remind: { type: null, fields: { email: "contact", taxId: "invoices" } },
+  greet: { type: null, fields: { name: "default" } },
 } as const;
 
 export type Write = Extract<
   Step,
-  { readonly do: "register" | "invoice" | "file" | "visit" | "remind" }
+  { readonly do: "register" | "invoice" | "file" | "visit" | "remind" | "greet" }
 >;
+
+export type Scheduling = Extract<Write, { readonly do: "remind" | "greet" }>;
+
+export const isScheduling = (step: Step): step is Scheduling =>
+  step.do === "remind" || step.do === "greet";
 
 export const isWrite = (step: Step): step is Write => step.do in FIELDS || step.do === "visit";

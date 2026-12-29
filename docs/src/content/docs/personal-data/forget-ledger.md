@@ -191,8 +191,11 @@ no [restore](/personal-data/restores/) for it.
   Calling it again forgets them at once, and is never an error.
 - **A forgetting the retention made**, by this database or by another on the same ledger, is
   committed only if the retention would have forgotten the person when it was made, by the
-  retention the database had accepted then and all the activity this database holds now. Someone who came back, or whose processing was restricted, keeps
-  their data. Who became due only since is left to this database's own
+  retention the database had accepted then and all the activity this database holds now. Someone
+  who came back here, or whose processing was restricted, keeps their data. A restored
+  database that holds someone as forgotten, or never saw them active, lacks what they did after its
+  backup: what the entry names of them goes, once its commit is known and unless a command was
+  scheduled for them here since. Who became due only since is left to this database's own
   [retention](/personal-data/retention/).
 - **A forgetting a policy or a process asked for** is not committed while a
   [restriction](/personal-data/restricting/#a-forget-of-your-code) covers what it would forget, nor

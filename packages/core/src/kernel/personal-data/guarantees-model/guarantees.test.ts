@@ -74,7 +74,7 @@ const CHANGE = fc.oneof(
 );
 
 const STEP: fc.Arbitrary<Step> = fc.oneof(
-  stepOf(9, fc.constantFrom("invoice", "invoice", "file", "register", "visit", "remind"), {
+  stepOf(9, fc.constantFrom("invoice", "invoice", "file", "register", "visit", "remind", "greet"), {
     who: PERSON,
   }),
   stepOf(3, "forget", {
@@ -156,6 +156,7 @@ const KINDS: Readonly<Record<Step["do"], readonly AdapterName[]>> = {
   file: ADAPTERS,
   visit: ADAPTERS,
   remind: ADAPTERS,
+  greet: ADAPTERS,
   forget: ADAPTERS,
   restrict: ADAPTERS,
   lift: ADAPTERS,
@@ -309,7 +310,7 @@ interface Pinned {
   readonly declaration?: Declaration;
 }
 
-const by = <Do extends "register" | "invoice" | "file" | "visit" | "remind" | "lift">(
+const by = <Do extends "register" | "invoice" | "file" | "visit" | "remind" | "greet" | "lift">(
   what: Do,
   who: Person = "ana",
 ) => ({ do: what, who });
@@ -1122,6 +1123,31 @@ const PINNED: readonly Pinned[] = [
       wait(400),
       { do: "restore" },
     ],
+  },
+  {
+    name: "the app's retention replayed ends what a command holds of a forgotten person, who came back since the copy",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, idle: "3y" },
+    steps: [
+      by("invoice"),
+      forget(),
+      by("greet"),
+      { do: "backUp" },
+      by("invoice"),
+      wait(1200),
+      { do: "restore" },
+    ],
+  },
+  {
+    name: "the app's retention replayed ends what a command holds of a person never active in the copy",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, idle: "3y" },
+    steps: [by("greet"), { do: "backUp" }, by("visit"), wait(1200), { do: "restore" }],
+  },
+  {
+    name: "a retention replayed ends what a command holds of a person never active in the copy",
+    adapters: ["sqlite"],
+    steps: [by("remind"), { do: "backUp" }, by("visit"), wait(400), { do: "restore" }],
   },
   {
     name: "what a law no longer kept is not back with a copy, the person restricted since",

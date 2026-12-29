@@ -51,7 +51,7 @@ export interface Shape {
   // Whether a read model copies the address of each order, in `contact` wherever the event's is.
   readonly copied?: boolean;
   // The category of the address a command `remind` takes, which nobody handles.
-  readonly reminding?: Category | null;
+  readonly reminding?: Category | "default" | null;
   // The category of the address a process keeps of each order in its state.
   readonly noting?: Category | null;
   // The one an obligation of law keeps through a forgetting the person asks for.

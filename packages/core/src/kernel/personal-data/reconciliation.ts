@@ -430,8 +430,27 @@ const keptEnded = async ({
   );
 };
 
+const isScheduledSince = (
+  type: string,
+  { scheduledAt }: Pick<ScheduledCommand, "scheduledAt">,
+  asked: string,
+): boolean => scheduledAt !== undefined && scheduledAt > asked && isCommandType(type);
+
+// Whether a command that names the person was scheduled after `asked`, waiting still or failed.
+const isGivenSince = async (
+  { scheduler, deadLetterStore }: Pick<DueStores, "scheduler" | "deadLetterStore">,
+  person: string,
+  asked: string,
+): Promise<boolean> =>
+  (await scheduler.listByPerson({ person })).some((entry) =>
+    isScheduledSince(entry.command.type, entry, asked),
+  ) ||
+  (await deadLetterStore.listByPerson({ person })).some((letter) =>
+    isScheduledSince(letter.eventType, letter, asked),
+  );
+
 interface JudgedAgainArgs
-  extends Pick<DueKeysOfArgs, "entry" | "retentionDue" | "clock" | "batchSize"> {
+  extends Pick<DueKeysOfArgs, "entry" | "categories" | "retentionDue" | "clock" | "batchSize"> {
   readonly stores: DueStores;
   readonly keeping: Keeping;
   readonly scope: ForgetScope;
@@ -444,7 +463,8 @@ interface JudgedAgainFunction {
 // Whether the retention would have forgotten the keys when it was made, by what the stores hold today.
 const judgedAgain: JudgedAgainFunction = ({
   stores,
-  entry: { personId, eventId, forgottenAt, committed },
+  entry: { personId, eventId, forgottenAt, committed, fingerprints = [], origins = [] },
+  categories,
   keeping,
   scope,
   retentionDue,
@@ -457,19 +477,32 @@ const judgedAgain: JudgedAgainFunction = ({
   // have dated it past now, when what falls due in between is not due yet.
   const now = clock.now();
   const judgedAt = asked === undefined ? now : new Date(Math.min(Date.parse(asked), now.getTime()));
+  const named = new Set([...fingerprints, ...origins.flatMap(({ from }) => from)]);
   return async (keys) => {
     if (scope.kind === "keys") {
       return keptEnded({ stores, keeping, personId, keys, at: judgedAt.getTime() });
     }
-    if (scope.kind === "whole") return retentionDue(stores, personId, judgedAt, null, asked, done);
-    if (await retentionDue(stores, personId, judgedAt, keys, asked, done)) return true;
-    if (asked === undefined) return false;
-    // A copy from before its retention recorded what it holds: the events tell the last activity.
+    const whole = scope.kind === "whole";
+    const due = await retentionDue(stores, personId, judgedAt, whole ? null : keys, asked, done);
+    if (due || asked === undefined) return due;
+    // The activity it counted from may be missing here, in a copy from before it, whose person is
+    // still forgotten, or was never active: that it did destroy these keys tells there was some.
+    const told = done && keys.every(({ key }) => named.has(key.fingerprint));
+    if (whole && !told) return false;
     const { persons, eventStore } = stores;
+    const restrictions = await persons.restrictions(personId);
+    const judged = whole ? [categories.default.name] : keys.map(({ category }) => category);
+    if (whole ? restrictions.length > 0 : judged.some((name) => covers(restrictions, name))) {
+      return false;
+    }
+    // Read from the events, as a copy may not have recorded yet what it holds.
     const last = await lastActivity({ persons, eventStore, person: personId, batchSize });
-    if (last === null) return false;
-    const told = keys.map((key) => ({ ...key, retainedSince: asked, lastActiveAt: last }));
-    return retentionDue(stores, personId, judgedAt, told, asked, done);
+    if (last === null && !told) return false;
+    // A command is no activity, but one scheduled here since may be sealed under a key it names.
+    if ((whole || last === null) && (await isGivenSince(stores, personId, asked))) return false;
+    const from = last === null ? 0 : Date.parse(last);
+    const rules = await keepingOf(stores, categories, asked, done);
+    return judged.every((name) => rules.endOf(name, from) <= judgedAt.getTime());
   };
 };
 
@@ -532,11 +565,9 @@ const isWrittenSince = async (
   }
   const isSince = (
     type: string,
-    { scheduledAt, persons = [] }: Pick<ScheduledCommand, "scheduledAt" | "persons">,
+    { persons = [], ...command }: Pick<ScheduledCommand, "scheduledAt" | "persons">,
   ): boolean =>
-    scheduledAt !== undefined &&
-    scheduledAt > asked &&
-    isCommandType(type) &&
+    isScheduledSince(type, command, asked) &&
     (persons.length === 0 || persons.some((named) => named.person === person));
   return (
     (await someStored(
@@ -687,6 +718,7 @@ export const dueKeysOf: DueKeysOfFunction =
     const isDue = judgedAgain({
       stores,
       entry,
+      categories,
       keeping,
       scope,
       retentionDue,
