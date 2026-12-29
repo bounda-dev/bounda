@@ -29,6 +29,7 @@
     "@cloudflare/vite-plugin": "{{cloudflareVitePluginVersion}}",
     "@cloudflare/vitest-plugin": "{{cloudflareVitestPluginVersion}}",
     "@react-router/dev": "{{reactRouterVersion}}",
+    "@types/node": "{{typesNodeVersion}}",
     "@types/react": "{{typesReactVersion}}",
     "@types/react-dom": "{{typesReactDomVersion}}",
     "typescript": "{{typescriptVersion}}",

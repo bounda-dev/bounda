@@ -22,7 +22,9 @@
   "devDependencies": {
     "@bounda-dev/cli": "{{boundaVersion}}",
     "@cloudflare/vitest-plugin": "{{cloudflareVitestPluginVersion}}",
+    "@types/node": "{{typesNodeVersion}}",
     "typescript": "{{typescriptVersion}}",
+    "vite": "{{viteVersion}}",
     "vitest": "{{vitestVersion}}",
     "wrangler": "{{wranglerVersion}}"
   }
