@@ -14,6 +14,7 @@ import {
 } from "../projection/runner.ts";
 import { LEASE_MS } from "../shared/lease.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
+import { openedMark } from "./newer-table.ts";
 import { rebuildProgressOf, resealedMark, startedMark, startedSealedPrefix } from "./rebuild.ts";
 import { isForgetting } from "./sealed-forgetting.ts";
 import { isRedaction } from "./sealed-redaction.ts";
@@ -146,6 +147,7 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     behindMarkOf(subscriber),
     redactedFromMark(name),
     tableMark(name),
+    openedMark(name),
     startedMark(name),
     resealedMark(name),
     settledMark(name),

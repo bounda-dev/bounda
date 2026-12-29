@@ -7,6 +7,7 @@ import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { markUnread } from "../aggregate/unread.ts";
 import { createReactiveHarness } from "../reactive-harness.ts";
+import { openedMark } from "../read-model/newer-table.ts";
 import { tracer } from "../telemetry.ts";
 import { createRecordingLogger, orderRegistry } from "../test-support.ts";
 import { projectBatch } from "./runner.ts";
@@ -133,6 +134,22 @@ describe("projection subscriber", () => {
     await harness.dispatcher.runUntilIdle();
     expect(await (await table(harness)).count()).toBe(1);
     expect(await harness.storage.checkpointStore.get("projection:orderSummary")).toBe(2);
+  });
+
+  it.each([
+    ["empties with its first batch a table its database never opened", 0, ["o-1", "o-2"]],
+    ["keeps with its first batch the rows of a table opened before", 1, ["o-1", "o-2", "own"]],
+  ] as const)("%s", async (_what, opened, held) => {
+    failProjection = false;
+    const harness = await createReactiveHarness({ registry });
+    const rows = await table(harness);
+    await rows.upsert({ orderId: "own", status: "paid", total: 1, touched: 0 });
+    await harness.storage.checkpointStore.set(openedMark("orderSummary"), opened);
+    for (const orderId of ["o-1", "o-2"]) {
+      await harness.pipeline.dispatch({ type: "PlaceOrder", payload: { orderId, total: 42 } });
+      await harness.dispatcher.runUntilIdle();
+    }
+    expect((await rows.findMany({})).map(({ orderId }) => orderId).sort()).toEqual(held);
   });
 
   it("holds the checkpoint while a projection fails and catches up when it recovers", async () => {

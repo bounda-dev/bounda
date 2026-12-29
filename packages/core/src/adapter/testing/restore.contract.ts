@@ -341,6 +341,63 @@ const clear = stamped({
   },
 } as unknown as Registry);
 
+// The customers of an app that declares no personal data, with the read models given.
+const named = (readModels: object): Registry =>
+  stamped({
+    aggregates: {
+      customer: {
+        stateFingerprint: "restore-contract-named",
+        state: { initialState: {} },
+        events: {
+          customerRegistered: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ email: notPersonal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+        },
+        commands: {
+          registerCustomer: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({
+                  customerId: notPersonal(z.string()),
+                  email: notPersonal(z.string()),
+                  name: notPersonal(z.string()),
+                }),
+              handler: ({
+                command,
+                events,
+              }: {
+                command: { payload: { email: string } };
+                events: Builders;
+              }) => [events.customerRegistered?.({ email: command.payload.email })],
+            },
+          },
+        },
+        policies: {},
+        processes: {},
+      },
+    },
+    readModels,
+  } as unknown as Registry);
+
+const directory = {
+  contacts: {
+    view: {
+      fields: ({ f }: FieldsArgs) => ({
+        customerId: f.string().primaryKey().notPersonal(),
+        email: f.string().notPersonal(),
+      }),
+    },
+    projections: {
+      customer: {
+        customerRegistered: clear.readModels.contacts?.projections.customer?.customerRegistered,
+      },
+    },
+    queries: clear.readModels.contacts?.queries,
+  },
+};
+
 // Tallies that name nobody: an app that declares no personal data, which needs no forget ledger,
 // and whose restores are counted all the same.
 const unmarked = stamped({
@@ -4084,6 +4141,126 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect(tape.handed).toContain(`process:${valuesOf("bob").email}`);
         expect(tape.handed).toContain(`note:${valuesOf("bob").note}`);
         expect(await first.app.deadLetters.list()).toEqual([]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // A database copied before its app declared the read model, whose table is then newer than the
+    // copy: the restore tools of some engines leave a table the copy does not hold as it is.
+    const newerThanTheCopy = async (
+      before: readonly string[],
+      ledger: "with a ledger" | "without one",
+    ) => {
+      const target = await create();
+      const clock = createFixedClock(START);
+      const forgetLedger = ledger === "with a ledger" ? target.forgetLedger : null;
+      const former = await start(target.storage, forgetLedger, BEFORE_ROTATION, clock, {
+        registry: ledger === "with a ledger" ? registry : named({}),
+      });
+      for (const person of before) await register(former, person);
+      await target.backUp();
+      await former.app.stop();
+      const openAgain = (storage: Adapter): Promise<Started> =>
+        start(storage, forgetLedger, BEFORE_ROTATION, clock, {
+          registry: ledger === "with a ledger" ? clear : named(directory),
+        });
+      const first = await openAgain(target.storage);
+      await register(first, "ana");
+      expect(await contactOf(first, "ana")).toEqual({
+        customerId: "ana",
+        email: valuesOf("ana").email,
+      });
+      return { target, first, openAgain };
+    };
+    const register = async ({ app, commands }: Started, person: string): Promise<void> => {
+      const { email, name } = valuesOf(person);
+      await commands.registerCustomer?.({ customerId: person, email, name });
+      await app.runUntilIdle();
+    };
+    const expectOnlyOfTheCopy = async (
+      restored: Started,
+      before: readonly string[],
+    ): Promise<void> => {
+      expect(await contactOf(restored, "ana")).toBeNull();
+      for (const person of before) {
+        expect(await contactOf(restored, person)).toEqual({
+          customerId: person,
+          email: valuesOf(person).email,
+        });
+      }
+      const tables = await openedAs(restored.app.config.storage).inspect();
+      const contacts = tables.find(({ name }) => name.endsWith("rm_contacts"));
+      expect(contacts?.rows).toHaveLength(before.length);
+    };
+
+    // With nobody in the copy, the stream holds nothing the read model projects.
+    const newer: readonly (readonly ["with a ledger" | "without one", readonly string[]])[] = [
+      ["with a ledger", ["bob"]],
+      ["with a ledger", []],
+      ["without one", ["bob"]],
+      ["without one", []],
+    ];
+
+    it.each(newer)(
+      "leaves in a read model newer than the copy only what the copy's stream projects, at the next start (%s, holding %j)",
+      async (ledger, before) => {
+        const { target, first, openAgain } = await newerThanTheCopy(before, ledger);
+        await first.app.stop();
+        const restored = await openAgain(await target.restore());
+        await restored.app.runUntilIdle();
+        await expectOnlyOfTheCopy(restored, before);
+        await register(restored, "eve");
+        await expectOnlyOfTheCopy(restored, [...before, "eve"]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // Restored in place. An engine whose restore drops the table answers no query of it until a pass
+    // opens it again.
+    const restoredUnder = async (target: RestoreTarget, { app }: Started): Promise<void> => {
+      const storage = openedAs(app.config.storage);
+      await target.restore(storage);
+      const left = (await storage.inspect()).some(({ name }) => name.endsWith("rm_contacts"));
+      if (!left) await app.runUntilIdle();
+    };
+
+    it.skipIf(!hot).each(newer)(
+      "leaves in a read model newer than a copy restored under the app only what the copy's stream projects (%s, holding %j)",
+      async (ledger, before) => {
+        const { target, first } = await newerThanTheCopy(before, ledger);
+        await restoredUnder(target, first);
+        if (ledger === "without one") {
+          // A pass before anyone says so projects the copy's stream from the start.
+          await first.app.runUntilIdle();
+          await first.app.restored();
+        }
+        // Refused, or answered from the copy: never from what the restore undid.
+        expect(await contactOf(first, "ana").catch(() => null)).toBeNull();
+        await first.app.runUntilIdle();
+        await expectOnlyOfTheCopy(first, before);
+        await register(first, "eve");
+        await expectOnlyOfTheCopy(first, [...before, "eve"]);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "empties a read model newer than a copy restored under a frozen tenant once it thaws",
+      async () => {
+        const { target, first } = await newerThanTheCopy([], "with a ledger");
+        await restoredUnder(target, first);
+        // The fence alone: freezing through the app finds the restore first.
+        const storage = await openedAs(first.app.config.storage).createStorage();
+        await storage.fence.set({
+          state: "frozen",
+          tenant: DEFAULT_TENANT,
+          since: START.toISOString(),
+        });
+        await storage.close();
+        await first.app.runUntilIdle();
+        await first.app.unfreezeTenant(DEFAULT_TENANT);
+        await first.app.runUntilIdle();
+        await expectOnlyOfTheCopy(first, []);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

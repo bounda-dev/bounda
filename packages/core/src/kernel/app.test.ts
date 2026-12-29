@@ -19,6 +19,7 @@ import { createApp } from "./app.ts";
 import { DEFAULT_TENANT } from "./personal-data/tenant-keys.ts";
 import { PROCESS_EVENTS } from "./process/lifecycle.ts";
 import { redactedFromMark } from "./projection/runner.ts";
+import { openedMark } from "./read-model/newer-table.ts";
 import { readYourWrites } from "./read-your-writes.ts";
 import { unreadableParts } from "./status.ts";
 import {
@@ -1080,9 +1081,10 @@ describe("policies and processes follow the stream from when they are deployed",
     ]);
     expect(lag.maxLag).toBe(0);
     const { checkpointStore } = await storage.createStorage();
-    // The generation the restore watch moved after the pass that projected the order, and where
+    // The table opened, the generation the restore watch moved after the pass that projected the order, and where
     // the stream stood when the read model's table started to fill, nothing being sealed for good.
     expect((await checkpointStore.list()).map((checkpoint) => checkpoint.subscriber)).toEqual([
+      openedMark("orderSummary"),
       "runtime:generation",
       redactedFromMark("orderSummary"),
       "projection:orderSummary",
@@ -1102,6 +1104,7 @@ describe("policies and processes follow the stream from when they are deployed",
       { subscriber: "policies", position: 3 },
       { subscriber: "processes", position: 3 },
       { subscriber: "projection:orderSummary", position: 3 },
+      { subscriber: openedMark("orderSummary"), position: 1 },
     ]);
     await app.stop();
   });
