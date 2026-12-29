@@ -13,9 +13,14 @@ interface Manifest {
 
 // What the manifests do not say. create-bounda's end-to-end test installs every published
 // package's tarball into the projects it scaffolds; the tests of core and create-bounda read pages
-// and assets of the docs.
+// and assets of the docs, and those of create-bounda the app code of the front page and the example
+// it comes from.
 const TESTS_INSTALL_EVERY_PUBLISHED_PACKAGE = ["create-bounda"];
-const DOCS_READ_BY = ["@bounda-dev/core", "create-bounda"];
+const READ_BY: Readonly<Record<string, readonly string[]>> = {
+  docs: ["@bounda-dev/core", "create-bounda"],
+  "examples/storefront": ["create-bounda"],
+  "examples/onboarding": ["create-bounda"],
+};
 
 const git = (root: string, args: readonly string[]): string =>
   execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -61,7 +66,7 @@ export const readUnits: ReadUnitsFunction = (root) => {
       name: manifest.name,
       ...(project === undefined ? {} : { project }),
       dependsOn: [...new Set([...declared, ...installed])],
-      readBy: dir === "docs" ? DOCS_READ_BY : [],
+      readBy: READ_BY[dir] ?? [],
     };
   });
   return [
@@ -73,6 +78,7 @@ export const readUnits: ReadUnitsFunction = (root) => {
       dependsOn: [],
       readBy: [],
     },
+    { dir: "README.md", name: "front-page", dependsOn: [], readBy: ["create-bounda"] },
   ];
 };
 

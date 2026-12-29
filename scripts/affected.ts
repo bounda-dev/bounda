@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 
 export interface Unit {
-  // From the repository's root, with `/`.
+  // From the repository's root, with `/`. A file, for one that only others' tests read.
   readonly dir: string;
   readonly name: string;
   // Its Vitest project, if it has tests.
@@ -48,8 +48,8 @@ export const planCheck: PlanCheckFunction = (changed, units) => {
     for (const other of units) if (other.dependsOn.includes(unit.name)) reach(other);
   };
   for (const file of changed) {
-    if (INERT.some((pattern) => pattern.test(file))) continue;
-    const unit = units.find(({ dir }) => file.startsWith(`${dir}/`));
+    const unit = units.find(({ dir }) => file === dir || file.startsWith(`${dir}/`));
+    if (unit === undefined && INERT.some((pattern) => pattern.test(file))) continue;
     if (unit === undefined) return { kind: "full", reason: `${file} is toolchain or root config` };
     if (isTestFile(file)) tested.add(unit);
     else reach(unit);

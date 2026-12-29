@@ -51,7 +51,7 @@ describe("planCheck", () => {
     expect(
       planCheck(
         [
-          "README.md",
+          "CONTRIBUTING.md",
           ".agents/AGENTS.md",
           ".claude/settings.json",
           ".changeset/quick-fox.md",
@@ -122,6 +122,14 @@ describe("readUnits", () => {
     );
     expect(plan.kind === "affected" && plan.projects).not.toContain("test-containers");
   });
+
+  it.each(["README.md", "examples/storefront/app/read/my-orders/view.ts"])(
+    "tests create-bounda, which holds the READMEs to code that compiles, when %s changed",
+    (file) => {
+      const plan = planCheck([file], units);
+      expect(plan.kind === "affected" && plan.projects).toContain("create-bounda");
+    },
+  );
 
   it("tests the CI scripts when they change", () => {
     expect(planCheck([".github/scripts/mutation/plan.ts"], units)).toEqual({
