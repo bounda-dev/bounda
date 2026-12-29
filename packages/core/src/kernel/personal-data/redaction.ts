@@ -63,7 +63,6 @@ import {
   sealedKeys,
 } from "./commands.ts";
 import { categoryOf, createDisposableKey, isSealed, type PersonalKey, seal } from "./crypto.ts";
-import { declaredIn } from "./declared.ts";
 import type { EndedTold } from "./ended-told.ts";
 import {
   type ErrorText,
@@ -343,7 +342,8 @@ export interface Rewriting {
     holder: Readonly<Record<string, unknown>>,
     marks: PersonalMarks | null,
   ): Promise<WaitingMove | null>;
-  payload(plan: UpcastPlan, event: StoredEvent): Promise<unknown>;
+  // With each of `redacting` sealed there, though the current schema may not declare it.
+  payload(plan: UpcastPlan, event: StoredEvent, redacting: readonly string[]): Promise<unknown>;
 }
 
 // As the walk tells it, of what the stores have accepted by the first event asked of: once a check,
@@ -608,7 +608,11 @@ const rewriteWith =
     rewriting: Rewriting,
   ): Rewrite =>
   async (fields, widened) => {
-    const payload = await rewriting.payload(plan, event);
+    const payload = await rewriting.payload(
+      plan,
+      event,
+      fields.map(({ field }) => field),
+    );
     const holder = holderOf({ aggregateType: event.aggregateType, payload }) as Readonly<
       Record<string, unknown>
     >;
@@ -664,20 +668,15 @@ const reachOlder = async ({
     const why = "its upcasts cannot read what it holds";
     return { blocked: runtimeText(refusal(target, why)), ahead: null, held: anyValue };
   }
-  // What the event holds once written in its current shape, which leaves out what no schema declares,
-  // where something writes it so.
-  const current = needsUpcastRewrite({ event, aggregates })
-    ? declaredIn(moduleOf(aggregates, event)?.schema ?? null, shapes.at(-1))
-    : shapes.at(-1);
+  const current = shapes.at(-1);
   const last = shapes.length - 1;
   const unmarked = unmarkedCategory(event);
-  const writtenIn = (field: string): boolean => isRecord(current) && current[field] !== undefined;
   // With every field asked in the current shape, those; named in an earlier shape, a name the
   // current one holds may be another field's since.
   const naming =
     upTo < last
       ? mappedOnto(older, read, shapes, upTo, target.fields)
-      : target.fields.every(writtenIn)
+      : isRecord(current) && target.fields.every((field) => current[field] !== undefined)
         ? target.fields
         : null;
   // Not while code before it runs, which may read only the stored shape, nor while a value it holds
@@ -698,7 +697,7 @@ const reachOlder = async ({
         ? why
         : `${why}, and the event stays in the shape it is stored in while what it holds in "${moving.from}" waits for its move to "${moving.into}" to be accepted: accept it${beside === undefined ? "" : `, or redact "${beside}" too`}`,
     );
-  if (rewrite && naming?.every(writtenIn))
+  if (rewrite !== null && naming !== null)
     return rewrite(asNamed(marks, naming, unmarked), new Set());
   const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
   // A field of the current shape is personal whatever stored field its value comes from; a stored
@@ -706,11 +705,16 @@ const reachOlder = async ({
   // that only selects where the value goes.
   const categoryOf = (field: string, derived: string | null, selectors: readonly string[]) =>
     markedCategory(marks, field) ??
-    (writtenIn(field) || selectors.includes(field) ? null : derived);
+    ((isRecord(current) && current[field] !== undefined) || selectors.includes(field)
+      ? null
+      : derived);
   // Nor is such a field, held in the clear, taken for what it feeds: written in the current shape,
   // it stays readable there.
   const candidates = values.filter(
-    (field) => sealed.has(field) || marked.has(field) || !writtenIn(field),
+    (field) =>
+      sealed.has(field) ||
+      marked.has(field) ||
+      !(isRecord(current) && current[field] !== undefined),
   );
   // A wait ends once no code before it runs, and this redaction writes the event in its current
   // shape. A target `naming` cannot map seals there every field its fields give, those other fields
@@ -718,10 +722,9 @@ const reachOlder = async ({
   // writes so, nor one whose fields it cannot tell that of.
   const waits = async (why: string): Promise<ReachedTarget | Unapplied> => {
     const held = heldValues(event, holder, (field) => candidates.includes(field));
+    // With `rewrite`, `naming` is `null` here: the two together returned above.
     if (rewrite !== null) {
       const fed = fedFrom(older, read, shapes, upTo, target.fields);
-      // Written so, the event holds nothing of it: the walk ends it.
-      if (fed !== null && !fed.fields.some(writtenIn)) return { blocked: null, ahead: null, held };
       if (fed !== null) {
         const fields = fed.fields.map((field) => ({
           field,
@@ -819,7 +822,7 @@ const reachOlder = async ({
       payload: read,
       at,
       nulled: new Set(fields.map(({ field }) => field)),
-    }).find((field) => !target.fields.includes(field) && (at < last || writtenIn(field)));
+    }).find((field) => !target.fields.includes(field));
     if (other !== undefined) {
       const why = `redacting "${asked}" would also change "${other}"`;
       if (strict) throw refused(why, other);
@@ -1061,8 +1064,8 @@ export const checkReachable: CheckReachableFunction = async ({
   const rewriting: Rewriting = {
     allowed: once(() => rewrites(checkpoints)),
     waitsFor: waitingIn({ acceptedDeclaration }, categories),
-    payload: async (plan) => {
-      const opened = await plan.opened(open);
+    payload: async (plan, _, redacting) => {
+      const opened = await plan.opened(open, undefined, redacting);
       const key = await createDisposableKey();
       return opened.seal(() => key);
     },
@@ -1749,10 +1752,10 @@ const rewritingIn = (
     identity,
   }),
   waitsFor: waitingIn(transaction, categories),
-  payload: async (plan, event) => {
+  payload: async (plan, event, redacting) => {
     // One in the clear is the walk's to seal, by every forgetting of the ledger still to be applied
     // again: under a key in force by then, none of those would reach it.
-    const opened = await plan.opened(keys.open, strict ? undefined : "left");
+    const opened = await plan.opened(keys.open, strict ? undefined : "left", redacting);
     const chosen = await chosenFor(
       opened.sealing,
       sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),

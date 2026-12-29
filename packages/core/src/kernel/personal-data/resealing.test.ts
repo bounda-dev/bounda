@@ -2141,6 +2141,7 @@ describe("planUpcastReseal", () => {
               schema: z.object({
                 customerId: z.string(),
                 email: z.string().nullable(),
+                contact: z.object({ phone: z.string() }).optional(),
                 ...Object.fromEntries(marks.fields.map((field) => [field, z.string().nullable()])),
               }),
               schemaVersion: 2,
@@ -2289,9 +2290,11 @@ describe("planUpcastReseal", () => {
         mail: await sealed("ana@example.com"),
         note: await sealed("call after 5"),
         source: "web",
+        contact: { phone: "600", address: "Gran Via 1" },
       }),
     );
-    expect(Object.keys(rewritten).sort()).toEqual(["customerId", "email"]);
+    expect(Object.keys(rewritten).sort()).toEqual(["contact", "customerId", "email"]);
+    expect(rewritten.contact).toEqual({ phone: "600" });
     expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
       "ana@example.com",
     );

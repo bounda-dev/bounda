@@ -5,7 +5,7 @@ import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
-import { declaredIn } from "./declared.ts";
+import { declaredIn, prunedIn } from "./declared.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
@@ -176,7 +176,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     schemaVersion: of.command.schemaVersion,
     sealing,
     current: {
-      ...current,
+      ...prunedIn(of.command.schema, current),
       ...Object.fromEntries(Object.entries(kept).map(([field, { sealed }]) => [field, sealed])),
     },
     renamed: Object.fromEntries(Object.entries(kept).filter(([field, { from }]) => field !== from)),

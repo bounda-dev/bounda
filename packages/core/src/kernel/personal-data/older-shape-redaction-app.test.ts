@@ -584,8 +584,15 @@ describe("a redaction of a field an upcast carries along and no schema declares 
       state: { initialState: {} },
       events: {
         contactSet: {
-          payload: ({ z, personal }: EventPayloadArgs) =>
-            z.object(Object.fromEntries(fields.map((field) => [field, personal(z.string())]))),
+          payload: ({ z, personal, notPersonal }: EventPayloadArgs) =>
+            z.object(
+              Object.fromEntries(
+                fields.map((field) => [
+                  field,
+                  field === "source" ? notPersonal(z.string()) : personal(z.string()),
+                ]),
+              ),
+            ),
           evolve: same,
         },
       },
@@ -600,7 +607,7 @@ describe("a redaction of a field an upcast carries along and no schema declares 
       processes: {},
       ...more,
     });
-  const was = noted(["mail", "note"], {});
+  const was = noted(["mail", "note", "source"], {});
   // The note stays beside, under its own name and under one that says more of it.
   const now = noted(["email"], {
     upcasts: {
@@ -621,6 +628,7 @@ describe("a redaction of a field an upcast carries along and no schema declares 
       customerId: "c-1",
       mail: "ada@example.com",
       note: "ring twice",
+      source: "web",
     });
     const [event] = await contactOf(first.adapter);
     const { app, stop } = first;
@@ -641,13 +649,30 @@ describe("a redaction of a field an upcast carries along and no schema declares 
       await app.redact("c-1", { events: [naming(fields)] } as never);
 
       const email = fields.includes("email") ? null : "ada@example.com";
-      expect(await contactData(app)).toMatchObject([{ data: { email, note: null, hint: null } }]);
+      const redacted = Object.fromEntries(fields.map((field) => [field, null]));
+      expect(await redactedOf(adapter)).toEqual([[{ type: "ContactSet", fields }]]);
+      expect(await contactData(app)).toEqual([
+        { type: "ContactSet", data: { email, ...redacted }, redacted: expect.any(Array) },
+      ]);
       await app.runUntilIdle();
       const [walked] = await contactOf(adapter);
-      expect(Object.keys(walked?.payload as object)).toEqual(["email"]);
-      expect(await contactData(app)).toMatchObject([{ data: { email } }]);
+      expect(walked).toMatchObject({ metadata: { schemaVersion: 2 } });
+      expect(Object.keys(walked?.payload as object).sort()).toEqual(
+        [...new Set(["email", ...fields])].sort(),
+      );
+      expect(fields.every((field) => redactedIn(walked, field))).toBe(true);
     },
   );
+
+  it("is refused for one held in the clear", async () => {
+    const store = onFile();
+    const { stop, naming } = await written(store);
+    await stop();
+    const { app } = await start(store, now);
+    await expect(
+      app.redact("c-1", { events: [naming(["email", "source"])] } as never),
+    ).rejects.toThrow(/"source"/);
+  });
 
   it("is applied again on a copy from before it", async () => {
     const store = onFile();
@@ -663,7 +688,9 @@ describe("a redaction of a field an upcast carries along and no schema declares 
     expect(await copy.app.applyAgain(entries)).toEqual([
       expect.objectContaining({ kind: "redaction", outcome: "applied" }),
     ]);
-    expect(await redactedOf(copy.adapter)).toEqual([[{ type: "ContactSet", fields: ["note"] }]]);
+    expect(await redactedOf(copy.adapter)).toEqual([
+      [{ type: "ContactSet", fields: ["note", "hint"] }],
+    ]);
     expect(await contactData(copy.app)).toMatchObject([
       { data: { email: "ada@example.com", note: null, hint: null } },
     ]);

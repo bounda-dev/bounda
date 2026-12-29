@@ -261,6 +261,44 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("keeps in its envelope an object that holds what no schema declares, and leaves that out of one held in the clear", () => {
+    const of = {
+      ...renaming,
+      command: {
+        ...renaming.command,
+        schema: z.object({
+          customerId: z.string(),
+          email: z.string(),
+          contact: z.object({ phone: z.string() }),
+          other: z.object({ phone: z.string() }),
+        }),
+      },
+    } as CommandOf;
+    const held = { phone: "600", address: "Gran Via 1" };
+    expect(
+      planCommandRewrite({
+        of,
+        stored,
+        payload: { customerId: "c-1", mail: "ada@example.com", contact: ADA, other: held },
+        opened: opened(
+          { customerId: "c-1", mail: "ada@example.com", contact: held, other: held },
+          { contact: { person: "c-1", category: "default" } },
+        ),
+      }),
+    ).toMatchObject({ current: { contact: ADA, other: { phone: "600" } } });
+    const plan = planCommandRewrite({
+      of,
+      stored,
+      payload: { customerId: "c-1", mail: "ada@example.com", other: held },
+      opened: opened({ customerId: "c-1", mail: "ada@example.com", other: held }),
+    });
+    expect((plan as { current: object }).current).toEqual({
+      customerId: "c-1",
+      email: "ada@example.com",
+      other: { phone: "600" },
+    });
+  });
+
   it("writes a payload whose upcasts join the values of several persons in a field no schema declares", () => {
     const theirs = testSealedValue("c-2", "2");
     const joining = commandOf([

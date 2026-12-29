@@ -36,7 +36,7 @@ import {
   type PersonalKey,
   seal,
 } from "./crypto.ts";
-import { declaredIn } from "./declared.ts";
+import { declaredIn, prunedIn } from "./declared.ts";
 import { endedUnder, mergedEnded } from "./ended-moves.ts";
 import { type EndedTold, endedDigest } from "./ended-told.ts";
 import {
@@ -1540,8 +1540,14 @@ export interface BareRewrite {
  */
 export interface UpcastPlan extends ResealPlan<unknown> {
   readonly schemaVersion: number;
-  // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear.
-  opened(open: OpenSealedFunction, clear?: "left"): Promise<OpenedReseal<unknown>>;
+  // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear. The
+  // fields of `keeping` that the current schema does not declare, which it is written without, stay
+  // sealed there where they are made of one the event held sealed: a redaction is to end them.
+  opened(
+    open: OpenSealedFunction,
+    clear?: "left",
+    keeping?: readonly string[],
+  ): Promise<OpenedReseal<unknown>>;
 }
 
 export interface PlanUpcastResealFunction {
@@ -1682,11 +1688,19 @@ const upcastPlanOf = (
   return {
     person,
     schemaVersion: runtime.schemaVersion,
-    opened: async (open, clear) => {
+    opened: async (open, clear, keeping = []) => {
       const all = isRecord(held) ? await openedAll(held, open, person, places) : null;
       const stored = all?.fields ?? held;
       const shape = shaped(stored);
-      const current = declaredIn(runtime.schema, shape);
+      const declared = declaredIn(runtime.schema, shape);
+      const beside = keeping.filter(
+        (field) =>
+          isRecord(shape) &&
+          isRecord(declared) &&
+          !Object.hasOwn(declared, field) &&
+          holdsValue(shape[field]),
+      );
+      const current = beside.length === 0 ? declared : declaredIn(runtime.schema, shape, beside);
       // What a redaction sealed for good reads `null` once opened: what it gives in the current
       // shape is sealed for good again there, never for the person. What holds fields it sealed is
       // a record.
@@ -1705,7 +1719,7 @@ const upcastPlanOf = (
       const gone = feeds.fields.filter(unsealed);
       // A marked field is one the schema declares, so the upcasts carry no envelope there; one
       // that held one all the same is left as it is, not sealed again.
-      const pending = marks.fields.filter(
+      const pending = [...marks.fields, ...beside].filter(
         (field) => isRecord(current) && sealable(current[field]) && !gone.includes(field),
       );
       // What each value is made of, which it follows: a redaction's feeds are gone, not followed.
@@ -1751,7 +1765,12 @@ const upcastPlanOf = (
         const sources = mergedSources(made.flatMap((one) => all?.sources.get(one) ?? []));
         return {
           field,
-          category: fieldCategory(marks, field),
+          category: beside.includes(field)
+            ? (made
+                .map((one) => (held as Record<string, unknown>)[one])
+                .filter(isSealed)
+                .map(categoryOf)[0] ?? DEFAULT_PERSONAL_CATEGORY)
+            : fieldCategory(marks, field),
           from: [...new Set(made.map((one) => all?.from.get(one) as string))],
           sealedIn: made.flatMap((one) => sealedInOf(held, one)),
           ...(sources.length === 0 ? {} : { sources }),
@@ -1766,7 +1785,11 @@ const upcastPlanOf = (
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });
-      const sealing = clear === "left" ? given.filter(({ from }) => from.length > 0) : given;
+      const unmade = given.filter(({ field, from }) => from.length === 0 && beside.includes(field));
+      const sealing =
+        clear === "left"
+          ? given.filter(({ from }) => from.length > 0)
+          : given.filter((one) => !unmade.includes(one));
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
@@ -1788,7 +1811,11 @@ const upcastPlanOf = (
         }),
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
-          const written = await sealFields(current, sealing, places, person, keyOf);
+          const written = prunedIn(
+            runtime.schema,
+            await sealFields(current, sealing, places, person, keyOf),
+          );
+          for (const { field } of unmade) delete written[field];
           if (gone.length === 0) return withHolder(event, written);
           const disposable = await createDisposableKey();
           for (const field of gone) {
@@ -1847,7 +1874,15 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
       return marked(current).length > 0
         ? "unsealable"
         : {
-            bare: withHolder(event, declaredIn(runtime.schema, current)),
+            bare: withHolder(
+              event,
+              isRecord(current)
+                ? prunedIn(
+                    runtime.schema,
+                    declaredIn(runtime.schema, current) as Record<string, unknown>,
+                  )
+                : current,
+            ),
             schemaVersion: runtime.schemaVersion,
           };
     }
