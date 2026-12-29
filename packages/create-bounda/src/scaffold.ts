@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, posix } from "node:path";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, posix, resolve } from "node:path";
 import type { CreateOptions } from "./options.ts";
 import { runCommand } from "./steps.ts";
 import type { Versions } from "./versions.ts";
@@ -95,6 +95,29 @@ const isEmptyDirectory = async (directory: string): Promise<boolean> => {
   }
 };
 
+const PNPM_WORKSPACE = "pnpm-workspace.yaml";
+
+const isInsidePnpmWorkspace = async (directory: string): Promise<boolean> => {
+  const parent = dirname(directory);
+  if (parent === directory) return false;
+  const found = await access(join(parent, PNPM_WORKSPACE)).then(
+    () => true,
+    () => false,
+  );
+  return found || isInsidePnpmWorkspace(parent);
+};
+
+// pnpm reads its settings only from a workspace's root: a file of the project's own would cut it off
+// from the workspace it is created in.
+const takesPnpmSettings = async ({
+  runtime,
+  packageManager,
+  directory,
+}: CreateOptions): Promise<boolean> =>
+  runtime === "cloudflare" &&
+  packageManager === "pnpm" &&
+  !(await isInsidePnpmWorkspace(resolve(directory)));
+
 export const scaffoldProject: ScaffoldProjectFunction = async ({
   templateRoot,
   options,
@@ -133,6 +156,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
     ...(options.framework === "none"
       ? [options.runtime]
       : [options.framework, `${options.runtime}-${options.framework}`]),
+    ...((await takesPnpmSettings(options)) ? ["cloudflare-pnpm"] : []),
   ].map((layer) => join(templateRoot, layer));
   const sources = new Map<string, string>();
   for (const layer of layers) {

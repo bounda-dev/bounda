@@ -20,6 +20,7 @@ import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Database, Framework, Runtime } from "./options.ts";
 import { runCreate } from "./run.ts";
+import { realExec } from "./steps.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const templateRoot = resolve(import.meta.dirname, "../template");
@@ -814,6 +815,47 @@ describe("a project created by create-bounda", () => {
       await production.stop();
     }
   }, 300_000);
+
+  // The other tests link the tools, so only this one sees a dependency's install script that the
+  // project does not allow. Bounda's own packages are left out: this version is not on npm yet.
+  it.each<Framework>(["none", "react-router"])(
+    "installs a Cloudflare app's tools with pnpm, framework %s",
+    async (framework) => {
+      const cwd = await mkdtemp(join(tmpdir(), "create-bounda-e2e-"));
+      temporary.push(cwd);
+      const args = ["--runtime", "cloudflare", "--framework", framework, "--pm", "pnpm"];
+      await runCreate({
+        argv: ["edge", ...args, "--yes", "--no-git", "--no-install"],
+        cwd,
+        stdout: { write: () => undefined },
+        stderr: { write: (text: string) => process.stderr.write(text) },
+        templateRoot,
+        prompts: null,
+      });
+      const project = join(cwd, "edge");
+      const path = join(project, "package.json");
+      const manifest = JSON.parse(await readFile(path, "utf8")) as Record<
+        "dependencies" | "devDependencies",
+        Readonly<Record<string, string>>
+      >;
+      // The exact version, not the newest in its range, so a release on npm cannot fail this.
+      const tools = (group: Readonly<Record<string, string>>) =>
+        Object.fromEntries(
+          Object.entries(group)
+            .filter(([name]) => !name.startsWith("@bounda-dev/"))
+            .map(([name, range]) => [name, range.replace(/^[\^~]/, "")]),
+        );
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...manifest,
+          dependencies: tools(manifest.dependencies),
+          devDependencies: tools(manifest.devDependencies),
+        }),
+      );
+      await expect(realExec("pnpm", ["install"], project)).resolves.toBeUndefined();
+    },
+  );
 
   it("scaffolds a Cloudflare app that generates, type-checks, tests and serves its store", async ({
     skip,
