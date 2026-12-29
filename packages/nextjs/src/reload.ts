@@ -14,17 +14,27 @@ export interface CreateReloadArgs {
   readonly generation: GenerationFunction | undefined;
   readonly isOnDisk: IsOnDiskFunction;
   /**
-   * Stops the running app, so that the next one boots from this evaluation.
+   * Has every app boot from this evaluation from now on, those an outdated one asks for included,
+   * and, when it `replaces` another, stops the ones that run.
    */
-  readonly takeOver: () => void;
+  readonly takeOver: (replaces: boolean) => void;
 }
 
 export interface CreateReloadFunction {
   /**
    * Called once per evaluation of the project's modules. What it returns gives the app to use,
-   * from `shared`, which boots one from this evaluation when none runs.
+   * from `running`, which boots it when it does not run, and rejects only when it cannot.
    */
-  (args: CreateReloadArgs): <App>(shared: () => Promise<App>) => Promise<App>;
+  (args: CreateReloadArgs): <App>(running: () => Promise<App>) => Promise<App>;
+}
+
+interface Serving {
+  readonly evaluation: number;
+  readonly version: string;
+  /**
+   * The calls that got an app of it or wait for one: at none, nothing of it runs.
+   */
+  uses: number;
 }
 
 interface Evaluations {
@@ -34,9 +44,9 @@ interface Evaluations {
    */
   environment?: string;
   /**
-   * What the running app was booted from.
+   * What the running apps were booted from.
    */
-  serving?: { readonly evaluation: number; readonly version: string } | undefined;
+  serving?: Serving | undefined;
 }
 
 const KEY = Symbol.for("bounda.nextjs:evaluations");
@@ -94,10 +104,10 @@ export const createReload: CreateReloadFunction = ({
       );
     }
     const replaces = evaluations.serving !== undefined;
-    evaluations.serving = { evaluation, version: own };
-    if (replaces) takeOver();
+    evaluations.serving = { evaluation, version: own, uses: 0 };
+    takeOver(replaces);
   };
-  return async (shared) => {
+  return async (running) => {
     if (!isServed()) {
       settling ??= settle().finally(() => {
         settling = undefined;
@@ -105,11 +115,14 @@ export const createReload: CreateReloadFunction = ({
       await settling;
     }
     const { serving } = evaluations;
+    if (serving !== undefined) serving.uses += 1;
     try {
-      return await shared();
+      return await running();
     } catch (error) {
+      if (serving !== undefined) serving.uses -= 1;
       // Nothing runs: the next evaluation to ask has to be the one on disk, whatever this one was.
-      if (evaluations.serving === serving) evaluations.serving = undefined;
+      // While another tenant's app does, a change still has to stop it.
+      if (serving?.uses === 0 && evaluations.serving === serving) evaluations.serving = undefined;
       throw error;
     }
   };

@@ -5,8 +5,12 @@ import {
   type Registry,
   resolveErrorText,
 } from "@bounda-dev/core";
-import type { ErrorText } from "@bounda-dev/core/config";
-import { type CreateHostedAppsArgs, createHostedApps } from "@bounda-dev/core/host";
+import { DEFAULT_TENANT, type ErrorText } from "@bounda-dev/core/config";
+import {
+  type CreateHostedAppsArgs,
+  createHostedApps,
+  type TenantAppsOptions,
+} from "@bounda-dev/core/host";
 import { boot, createConsoleLogger } from "@bounda-dev/core/node";
 import * as generated from "@bounda-dev/nextjs/registry";
 import { digest } from "./digest.ts";
@@ -16,21 +20,31 @@ import { isOnDisk, type ProjectVersion } from "./version.ts";
 
 const { registry } = generated;
 
+type Boot = CreateHostedAppsArgs<Registry>["boot"];
+
+const ownBoot: Boot = (tenant) =>
+  boot({
+    registry,
+    importConfig: () => import("@bounda-dev/nextjs/config"),
+    ...(tenant === undefined ? {} : { tenant }),
+    // Next.js has loaded its own `.env` files, `.env.local` and `.env.production` among them.
+    loadEnv: false,
+    // Next.js finishes the requests in flight before it exits, and they need the app.
+    signals: false,
+  });
+
+// The boot of the evaluation that `reload` chose. One from before a change may still be the first
+// to ask for a tenant, and what it boots serves every later request.
+const BOOT = Symbol.for("bounda.nextjs:boot");
+const store = globalThis as unknown as Record<symbol, Boot | undefined>;
+
 const hosted: CreateHostedAppsArgs<Registry> = {
   key: "bounda.app",
   consistency: "read-your-writes",
   // Next.js evaluates this module more than once per process: one evaluation that stopped the
   // running app would fail the requests it is serving.
   takeover: false,
-  boot: () =>
-    boot({
-      registry,
-      importConfig: () => import("@bounda-dev/nextjs/config"),
-      // Next.js has loaded its own `.env` files, `.env.local` and `.env.production` among them.
-      loadEnv: false,
-      // Next.js finishes the requests in flight before it exits, and they need the app.
-      signals: false,
-    }),
+  boot: (tenant) => (store[BOOT] ?? ownBoot)(tenant),
 };
 const apps = createHostedApps<Registry>(hosted);
 
@@ -43,16 +57,73 @@ const reload =
         environment: digest(JSON.stringify(Object.entries(process.env).sort())),
         generation: sharedGeneration(),
         isOnDisk,
-        takeOver: () => void createHostedApps<Registry>({ ...hosted, takeover: true }),
+        takeOver: (replaces) => {
+          store[BOOT] = ownBoot;
+          if (replaces) createHostedApps<Registry>({ ...hosted, takeover: true });
+        },
       })
     : undefined;
+
+const fromCurrent = <App>(start: () => Promise<App>): Promise<App> =>
+  reload === undefined ? start() : reload(start);
 
 /**
  * The app the server runs, booted and started by whoever asks first, and again by the next one
  * after a boot that failed or, under `next dev`, after a change to what it was booted from.
  */
-export const runningApp = (): Promise<BoundaApp<Registry>> =>
-  reload === undefined ? apps.shared() : reload(apps.shared);
+export const runningApp = (): Promise<BoundaApp<Registry>> => fromCurrent(apps.shared);
+
+export interface HeldApp {
+  readonly app: BoundaApp<Registry>;
+  /**
+   * Lets the app be stopped, which it is not before.
+   */
+  readonly release: () => void;
+}
+
+/**
+ * The app of a tenant, booted and started by whoever asks first, as `runningApp` is. It rejects
+ * only when the app does not boot.
+ */
+export interface HoldAppFunction {
+  (tenant: string): Promise<HeldApp>;
+}
+
+export interface TenantHolderFunction {
+  (tenantApps: TenantAppsOptions | undefined): HoldAppFunction;
+}
+
+// The tenant the environment names for `runningApp`, as `boot` reads it.
+const namedTenant = (): string | undefined => process.env.BOUNDA_TENANT?.trim() || undefined;
+
+export const tenantHolder: TenantHolderFunction = (tenantApps) => {
+  const { withTenant } = createHostedApps<Registry>({ ...hosted, tenantApps });
+  return async (tenant) => {
+    // It has an app already when the server started one, and two would work on one database.
+    if (tenant === (namedTenant() ?? DEFAULT_TENANT)) {
+      const app = await runningApp();
+      // Under `next dev`, one from before `BOUNDA_TENANT` changed may still run.
+      if (app.tenant === tenant) return { app, release: () => {} };
+    }
+    return fromCurrent(
+      () =>
+        new Promise<HeldApp>((resolve, reject) => {
+          const work = (app: BoundaApp<Registry>) =>
+            new Promise<void>((release) => resolve({ app, release }));
+          withTenant(tenant, work).catch(reject);
+        }),
+    );
+  };
+};
+
+/**
+ * Whether the server knows which app to start before a visit: not when `bounda.config.ts` is a
+ * function of the tenant, unless `BOUNDA_TENANT` names one.
+ */
+export const startsWithServer = async (): Promise<boolean> => {
+  const { default: config } = await import("@bounda-dev/nextjs/config");
+  return typeof config !== "function" || namedTenant() !== undefined;
+};
 
 /**
  * Whether what `app` throws at a request keeps its text, or, without one, what kept it from
@@ -71,7 +142,7 @@ export const errorTextOf = (app?: BoundaApp<Registry>): ErrorText => {
  */
 export const refuseRequest = async (
   reason: HostRejectionReason,
-  { tenant, target }: { readonly tenant: string; readonly target: string },
+  { tenant, target }: { readonly tenant: string | null; readonly target: string },
 ): Promise<void> => {
   const record = hostLogOf({ registry, env: process.env, logger: createConsoleLogger() });
   await record({ tenant, reason, target, actor: null });

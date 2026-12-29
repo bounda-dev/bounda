@@ -9,14 +9,19 @@ import {
   type Witness,
 } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
-import { actAs, createHostedApps, type TenantAppsOptions } from "@bounda-dev/core/host";
+import {
+  actAs,
+  createHostedApps,
+  type TenantAppsOptions,
+  tenantOfRequest,
+} from "@bounda-dev/core/host";
 import { createContext, type MiddlewareFunction, type RouterContext } from "react-router";
 import type { ActorFunction } from "./actor.ts";
 import { createHandleError, type HandleBoundaErrorFunction } from "./handle-error.ts";
 import { requestRefusals } from "./host-log.ts";
 import { withIdempotencyKey } from "./idempotency-key.ts";
 import { checkMiddlewareOptions } from "./middleware-options.ts";
-import { type TenantFunction, tenantOfRequest } from "./tenant.ts";
+import type { TenantFunction } from "./tenant.ts";
 
 export interface BootBoundaArgs {
   /**
@@ -231,13 +236,10 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   const tenantMiddleware =
     (actor: ActorFunction | undefined, tenant: TenantFunction): BoundaMiddleware =>
     async (args, next) => {
-      let name: string;
-      try {
-        name = await tenantOfRequest(tenant, args);
-      } catch (error) {
-        await refuse(args, "tenant-unresolved");
-        throw error;
-      }
+      const name = await tenantOfRequest({
+        tenant: () => tenant(args),
+        refuse: (reason) => refuse(args, reason),
+      });
       return apps.withTenant(name, async (app) => {
         const client = await actAs({
           client: app,

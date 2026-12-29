@@ -25,23 +25,25 @@ const evaluate = (options: EvaluationOptions = {}) => {
   const { complete = true, environment = "e1", generation } = options;
   const compiled = "compiled" in options ? options.compiled : disk;
   const takeOver = vi.fn();
+  const becomes = vi.fn();
   const reload = createReload({
     version: compiled === undefined ? undefined : { files: [["module.ts", compiled]], complete },
     environment,
     generation,
     isOnDisk: async ({ files }) => files[0]?.[1] === disk,
-    takeOver,
+    takeOver: (replaces) => (replaces ? takeOver : becomes)(),
   });
-  return { use: () => reload(async () => "app"), reload, takeOver };
+  return { use: () => reload(async () => "app"), reload, takeOver, becomes };
 };
 
 describe("createReload", () => {
   it("keeps the running app while nothing it was booted from changes", async () => {
     const generation = vi.fn(async () => true);
     for (let route = 0; route < 3; route += 1) {
-      const { use, takeOver } = evaluate({ generation });
+      const { use, takeOver, becomes } = evaluate({ generation });
       expect(await use()).toBe("app");
       expect(takeOver).not.toHaveBeenCalled();
+      expect(becomes).toHaveBeenCalledTimes(route === 0 ? 1 : 0);
     }
     expect(generation).toHaveBeenCalledExactlyOnceWith(["module.ts"]);
   });
@@ -128,6 +130,38 @@ describe("createReload", () => {
     const third = evaluate();
     await third.use();
     expect(third.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it("still takes over from the apps that run after another, as a second tenant's, failed", async () => {
+    const first = evaluate();
+    const slow = Promise.withResolvers<string>();
+    const booting = first.reload(() => slow.promise);
+    const down = () => Promise.reject(new Error("no database for globex"));
+    await expect(first.reload(down)).rejects.toThrow("no database for globex");
+    slow.resolve("acme");
+    expect(await booting).toBe("acme");
+    await expect(first.reload(down)).rejects.toThrow("no database for globex");
+    // Asked first after the failure: nothing else has to notice that acme's still runs.
+    disk = "b";
+    const second = evaluate();
+    await second.use();
+    expect(first.takeOver).not.toHaveBeenCalled();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it("goes on with what took over while a boot from before it was failing", async () => {
+    const first = evaluate();
+    const slow = Promise.withResolvers<string>();
+    const booting = first.reload(() => slow.promise);
+    await vi.waitFor(() => expect(first.becomes).toHaveBeenCalledOnce());
+    disk = "b";
+    const second = evaluate();
+    await second.use();
+    slow.reject(new Error("wrong database"));
+    await expect(booting).rejects.toThrow("wrong database");
+    await second.use();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+    expect(second.becomes).not.toHaveBeenCalled();
   });
 
   it("forgets a boot that failed though the environment has changed since", async () => {

@@ -12,9 +12,10 @@ import {
   type Registry,
 } from "@bounda-dev/core";
 import type { Config } from "@bounda-dev/core/config";
+import { tenantOfRequest } from "@bounda-dev/core/host";
 import type { RequestArgs } from "../actor.ts";
 import type { RefuseRequestFunction } from "../host-log.ts";
-import { type TenantFunction, tenantOfRequest } from "../tenant.ts";
+import type { TenantFunction } from "../tenant.ts";
 
 export type { TenantFunction } from "../tenant.ts";
 
@@ -86,13 +87,10 @@ export const cloudflareClients: CloudflareClientsFunction = <R extends Registry>
   return (args, tenant, refuse) => {
     let stub: Promise<BoundaStub> | undefined;
     const stubOf = (): Promise<BoundaStub> => {
-      stub ??= tenantOfRequest(tenant, args).then(
-        (name) => namespace.get(namespace.idFromName(name)) as unknown as BoundaStub,
-        async (error: unknown) => {
-          await refuse(args, "tenant-unresolved");
-          throw error;
-        },
-      );
+      stub ??= tenantOfRequest({
+        tenant: () => tenant(args),
+        refuse: (reason) => refuse(args, reason),
+      }).then((name) => namespace.get(namespace.idFromName(name)) as unknown as BoundaStub);
       return stub;
     };
     return connect<R>(lazyStub(stubOf), { consistency });

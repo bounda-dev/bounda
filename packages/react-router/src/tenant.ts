@@ -1,4 +1,3 @@
-import { ConfigurationError } from "@bounda-dev/core";
 import type { RequestArgs } from "./actor.ts";
 
 /**
@@ -9,17 +8,3 @@ import type { RequestArgs } from "./actor.ts";
 export interface TenantFunction {
   (args: RequestArgs): string | Promise<string>;
 }
-
-export interface TenantOfRequestFunction {
-  (tenant: TenantFunction, args: RequestArgs): Promise<string>;
-}
-
-export const tenantOfRequest: TenantOfRequestFunction = async (tenant, args) => {
-  const name: unknown = await tenant(args);
-  if (typeof name !== "string" || name === "") {
-    throw new ConfigurationError(
-      `tenant must name the store of a request with a non-empty string, got ${JSON.stringify(name)}`,
-    );
-  }
-  return name;
-};

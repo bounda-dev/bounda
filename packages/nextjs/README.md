@@ -94,6 +94,44 @@ export default async function OrderPage({ params }: PageProps<"/orders/[orderId]
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
 - In a script or a seed, outside a request, use `boot()` from `@bounda-dev/core/node`.
 
+## Serve several tenants
+
+Give each tenant its own database, with a configuration that is a function of the tenant, and name
+the tenant of each request:
+
+```ts
+// bounda.config.ts
+export default defineConfig(({ tenant }) => ({
+  storage: postgresql({ url: process.env.DATABASE_URL!, schema: tenant }),
+}));
+```
+
+```ts
+// lib/bounda.ts
+export const bounda = createBounda({
+  actor: async () => (await auth())?.user?.id,
+  tenant: async () => (await requireSession()).workspace,
+});
+```
+
+- **Read the tenant from the session**, or check there that the user belongs to it. A header, the
+  host or a part of the address is the caller's to write: taken as it comes, anyone reads any
+  tenant's data, or creates databases by asking for them.
+- **When the address names the workspace**, as in `/[workspace]/orders`, `tenant` does not receive the
+  route's `params`. Have `proxy.ts` write the workspace in a request header, over whatever the caller
+  sent, and check in `tenant` that the user belongs to it.
+- `tenant` is asked once per page rendered, and once per call in a Server Action or a route handler,
+  for `bounda.as(…)` too. If it throws, or gives no name, the request is refused and the
+  [host log](https://docs.bounda.dev/personal-data/host-log/) records it.
+- A tenant's app starts on its first request, not with the server, so what it had pending when the
+  server stopped waits for that. With `BOUNDA_TENANT` set, the server starts that tenant's
+  and keeps it.
+- At most 100 tenants' apps run at once, and one without a request for 15 minutes stops at the next
+  request of any tenant. Its next request starts it again; until then nothing runs for it, a
+  scheduled command included. `tenantApps: { max, idleMs }` changes both.
+- A `force-static` page is stored by its address, and `tenant` sees no cookies or headers there: let
+  it throw rather than fall back to a tenant, whose data every other would see.
+
 ## Show what went wrong
 
 `failure(error)` turns what a command is expected to throw into what the form shows, and rethrows
@@ -121,7 +159,8 @@ without its message, its `cause` or its other fields.
 - **To see the messages**, set `BOUNDA_ERROR_TEXT=include`, or
   [`runtime.telemetry.errorText: "include"`](https://docs.bounda.dev/reference/observability/#error-text)
   in `bounda.config.ts`. When the app cannot start, only the variable counts.
-- **What your own code throws outside Bounda**, in a page, an action or `actor`, reaches the logs
+- **What your own code throws outside Bounda**, in a page, an action, `actor` or `tenant`,
+  reaches the logs
   whole: Next.js has no option to stop it.
 
 ## Send the same request twice
@@ -147,7 +186,8 @@ without its message, its `cause` or its other fields.
 
 ## What runs without a visit
 
-The app starts with the server, so what was pending when it stopped goes on by itself. Next.js 16.5
+The app starts with the server, so what was pending when it stopped goes on by itself. With
+[several tenants](#serve-several-tenants) each starts on its first request. Next.js 16.5
 needs nothing for it. Before 16.5, add a file, or the app starts on the first request that uses it:
 
 ```ts
