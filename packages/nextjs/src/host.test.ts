@@ -3,9 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoundaApp, Registry } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
+import { createHostedApps } from "@bounda-dev/core/host";
+import { memory } from "@bounda-dev/core/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deployed } from "./test-support/vercel.ts";
 
 afterEach(() => {
+  vi.doUnmock("@bounda-dev/nextjs/config");
   vi.unstubAllEnvs();
   vi.resetModules();
 });
@@ -53,6 +57,25 @@ describe("runningApp", () => {
     const reloaded = await (await evaluated()).runningApp();
     expect(reloaded).not.toBe(app);
     await reloaded.stop();
+  });
+});
+
+describe("runningApp, on Vercel", () => {
+  it("runs no background work, whatever the configuration says, and keeps the rest of it", async () => {
+    vi.doMock("@bounda-dev/nextjs/config", () => ({
+      default: { storage: memory(), runtime: { role: "all", telemetry: { errorText: "include" } } },
+      tenants: undefined,
+    }));
+    // What an earlier test booted is not this one's.
+    const boot = () => Promise.reject(new Error("no app"));
+    await createHostedApps({ key: "bounda.app", consistency: "eventual", boot }).dispose();
+    deployed();
+    const app = await (await evaluated()).runningApp();
+    expect(app.config.runtime).toMatchObject({
+      role: "web",
+      telemetry: { errorText: "include" },
+    });
+    await app.stop();
   });
 });
 

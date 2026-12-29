@@ -1,8 +1,11 @@
 import { errorFields, resolveErrorText } from "@bounda-dev/core";
 import { createConsoleLogger } from "@bounda-dev/core/node";
 import { runningApp, startsWithServer } from "./host.ts";
+import { onVercel } from "./on-vercel.ts";
 
 export const startWithServer = async (): Promise<void> => {
+  // A function starts for any request, whether it uses Bounda or not.
+  if (onVercel()) return;
   try {
     if (await startsWithServer()) {
       await runningApp();

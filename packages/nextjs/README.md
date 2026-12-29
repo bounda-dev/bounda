@@ -3,7 +3,8 @@
 The Next.js integration of [Bounda](https://github.com/bounda-dev/bounda), the event sourcing and
 CQRS framework for TypeScript. It is not on npm yet.
 
-For the App Router, on Next.js 16 or newer, with Turbopack or webpack, in a server that stays up.
+For the App Router, on Next.js 16 or newer, with Turbopack or webpack, in a server that stays up or
+[on Vercel](#on-vercel).
 
 ## Set it up
 
@@ -245,6 +246,51 @@ needs nothing for it. Before 16.5, add a file, or the app starts on the first re
 // instrumentation.ts, beside app/
 export { register } from "@bounda-dev/nextjs/instrumentation";
 ```
+
+On Vercel no server stays up: [see below](#on-vercel).
+
+## On Vercel
+
+Vercel stops the process between requests. So what a command leaves for later runs right after the
+response, and for what is due at a time, such as a scheduled command, a deadline of a process or a
+retry, Bounda leaves a message in [Vercel's queues](https://vercel.com/docs/queues) that wakes the
+app then, with or without visits. It takes a route and its trigger, and no secret:
+
+```ts
+// app/api/bounda/route.ts, or src/app/api/bounda/route.ts
+export { POST } from "@bounda-dev/nextjs/vercel";
+```
+
+```json
+// vercel.json; with src/, the path starts there
+{
+  "functions": {
+    "app/api/bounda/route.ts": {
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "bounda" }]
+    }
+  }
+}
+```
+
+Use PostgreSQL, whose address and master key go in the project's environment variables. The tables
+are created by the first request that uses Bounda.
+
+- **`next build` warns when nothing wakes the app.** It still works, but what is due waits for the
+  next visit.
+- **Nobody can call the route from outside.** Vercel answers 404 for a route with a trigger, and
+  without one the route does, as it does on a server of your own, where it is not needed.
+- **It wakes a few seconds late**, between one and five in our tests. Use a deadline to cancel an
+  unpaid order, not to time a second.
+- **After a deployment**, what an earlier one had scheduled runs with the code in production. Each
+  asks the production domain which deployment it is, so keep Vercel's system variables exposed, as
+  they are by default. A preview wakes itself, and runs what is due in the database it is given.
+- **If you delete a deployment**, what it was to wake waits for the next request that uses Bounda, of
+  the same tenant.
+- **If `proxy.ts` asks for a session**, leave `/api/bounda` out of it.
+- **The message holds the tenant's name and a time**, and nothing else of yours. Vercel keeps it for
+  up to seven days, so do not name a tenant after a person. A wake-up further away goes in steps.
+- `runtime.role` is always `web` there. A read model rebuilt with `bounda rebuild`, and anything else
+  of the CLI, runs from your computer or your CI.
 
 ## What to know
 

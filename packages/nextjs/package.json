@@ -38,6 +38,10 @@
       "types": "./dist/instrumentation.d.ts",
       "default": "./dist/instrumentation.js"
     },
+    "./vercel": {
+      "types": "./dist/vercel.d.ts",
+      "default": "./dist/vercel.js"
+    },
     "./registry": {
       "types": "./dist/registry.d.ts",
       "default": "./dist/registry.js"
@@ -66,6 +70,7 @@
     "test:mutation": "node ../../scripts/heavy-run.ts stryker run"
   },
   "dependencies": {
+    "@vercel/queue": "catalog:",
     "server-only": "catalog:"
   },
   "peerDependencies": {

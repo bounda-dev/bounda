@@ -29,6 +29,7 @@ catalog:
   "@types/picomatch": 4.0.3
   "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
+  "@vercel/queue": 0.12.1
   "@vitest/coverage-v8": 5.1.2
   astro: 7.5.3
   commander: 15.1.0
