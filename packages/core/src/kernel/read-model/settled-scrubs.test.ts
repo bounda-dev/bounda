@@ -2,11 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import {
-  ReadModelRestoringError,
-  RebuildSupersededError,
-  TenantFrozenError,
-} from "../../contracts/errors.ts";
+import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
@@ -371,14 +367,14 @@ describe("createSettledScrubs", () => {
     expect(asked).toEqual([true, false]);
   });
 
-  it("refuses a read as one of a read model being rebuilt while the frozen tenant holds the rebuild", async () => {
+  it("has a step due once a read was refused, until it ran", async () => {
     const stream = await checkpoints();
     await set(stream, { "projection:names": 5, [unsourcedMark("names")]: 1 });
     const { settled } = gate({
       stream,
       readModels: [readModel("names", stream, ["customer.NameSet"])],
       rebuild: async () => {
-        throw new TenantFrozenError("default", START.toISOString());
+        throw new RebuildSupersededError("names");
       },
     });
     expect(settled.due()).toBe(false);

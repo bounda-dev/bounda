@@ -1,11 +1,7 @@
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import {
-  ReadModelRestoringError,
-  RebuildSupersededError,
-  TenantFrozenError,
-} from "../../contracts/errors.ts";
+import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -160,8 +156,8 @@ export interface TableMarks extends ReadonlyMap<string, number> {}
 // database went back to a copy that no watch for a restore tells.
 export interface SettledScrubs {
   // Before the read models named are read: rejects, serving nothing, with
-  // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild, or
-  // cannot be while the tenant is frozen, and with the rebuild's error when it fails.
+  // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild,
+  // and with the rebuild's error when it fails.
   pass(names: readonly string[]): Promise<void>;
   // Once they passed, before they are read: what `vouch` holds the read to.
   marks(names: readonly string[]): Promise<TableMarks>;
@@ -400,17 +396,14 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
-  // stood next time, or while the tenant is frozen, which nothing is written of. Called only while
-  // `slicing` is false, which it sets before it awaits.
+  // stood next time. Called only while `slicing` is false, which it sets before it awaits.
   const slice = async (name: string): Promise<boolean> => {
     slicing = true;
     try {
       return (await rebuild(name, { maxEvents, needed: () => needed(name) })).done;
     } catch (error) {
-      if (error instanceof RebuildSupersededError || error instanceof TenantFrozenError) {
-        return false;
-      }
-      throw error;
+      if (!(error instanceof RebuildSupersededError)) throw error;
+      return false;
     } finally {
       slicing = false;
       // Once it wrote: a read's slice under way when the worker asks counts on its next pass.

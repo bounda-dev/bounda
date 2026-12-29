@@ -256,9 +256,9 @@ describe("a table whose rows do not say whom they were copied from", () => {
     await former.stop();
     dropSources();
     const app = await start();
-    await expect(people(app)).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    await expect(people(app)).rejects.toMatchObject({ code: "TENANT_FROZEN" });
     await expect(app.exportPersonalData("bob")).rejects.toMatchObject({
-      code: "READ_MODEL_RESTORING",
+      code: "TENANT_FROZEN",
     });
     await app.unfreezeTenant("default");
     expect(await people(app)).toEqual([ana, row("bob")]);

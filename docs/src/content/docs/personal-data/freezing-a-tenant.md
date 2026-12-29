@@ -106,8 +106,8 @@ holds already starts. A read model in a database of its own that
 a restore left behind the stream serves nothing until then, when it catches up. Nor does one that
 waits for a rebuild, such as one whose rows are [from before
 0.9.0](/personal-data/read-models/#rows-from-before-090): its queries, and every export that holds it,
-are refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring), so upgrade and let
-it be rebuilt before you freeze. Bounda's own migrations still run on a frozen tenant: they
+are refused with `TENANT_FROZEN`, since the rebuild is a write. So upgrade, and let it be rebuilt,
+before you freeze. Bounda's own migrations still run on a frozen tenant: they
 change the tables' shape, never what a row means, so an export reads the same before and after.
 `bounda restore` refuses a frozen tenant, and keeps the fence the database holds whatever the copy's
 says. `forgetTenant` still forgets a frozen tenant, which then stays forgotten.
