@@ -2696,6 +2696,7 @@ describe("forgetAgain", () => {
     });
     await storage.personalKeys.add("c-1", "default", testPersonalKey("1"));
     await storage.personalKeys.add("c-1", "invoices", testPersonalKey("3"));
+    await storage.persons.record({ person: "c-1", position: 1, lastActiveAt: at(0) });
     const asked: (readonly string[] | null)[] = [];
     let due = false;
     const ids = createSequentialIdGenerator();
