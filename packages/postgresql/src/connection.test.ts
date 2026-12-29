@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { ConfigurationError, silentLogger } from "@bounda-dev/core";
 import { contractFields, pendingEvent } from "@bounda-dev/core/adapter/testing";
@@ -232,8 +233,10 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
   it("gets its schema where the server's own default is none", async () => {
     const { url } = await pooler(dropping);
     const sql = direct();
-    const role = `nowhere_${schemas}`;
+    // Roles belong to the server, which other runs may share.
+    const role = `nowhere_${randomUUID().replaceAll("-", "")}`;
     await sql.unsafe(`CREATE ROLE ${role} LOGIN SUPERUSER PASSWORD 'p'`);
+    closers.push(() => sql.unsafe(`DROP OWNED BY ${role}; DROP ROLE ${role}`));
     await sql.unsafe(`ALTER ROLE ${role} SET search_path = missing`);
     const from = new URL(url);
     from.username = role;
@@ -241,9 +244,13 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
     const schema = newSchema();
     await openStorage(postgresql({ url: from.toString(), schema }));
     expect(await schemasWithTables()).toContain(schema);
+    const obeyed = await pooler({ drops: [] });
     await expect(
-      postgresql({ url: `${from}?options=-c%20search_path%3Dmissing` }).createStorage(),
-    ).rejects.toThrow('uses no schema instead of "public"');
+      postgresql({ url: `${obeyed.url}?search_path=missing`, schema }).createStorage(),
+    ).rejects.toThrow(`uses no schema instead of "${schema}"`);
+    // Nobody chose another here, so `public` is asked for too.
+    await openStorage(postgresql({ url: from.toString(), tablePrefix: "unnamed_" }));
+    expect(await schemasWithTables("unnamed_")).toEqual(["public"]);
   });
 
   it("refuses, instead of moving to `public`, an app whose URL chose another schema", async () => {
@@ -257,6 +264,17 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
     expect(asked.map(({ options }) => options)).toEqual([`-c search_path=${schema}`]);
     await openStorage(postgresql({ url: from, schema, tablePrefix: "moved_" }));
     expect(await schemasWithTables("moved_")).toEqual([schema]);
+    await openStorage(postgresql({ url: from, schema: "public", tablePrefix: "named_" }));
+    expect(await schemasWithTables("named_")).toEqual(["public"]);
+  });
+
+  it("takes a URL whose `search_path` starts with the schema before it exists", async () => {
+    for (const rest of ['"', '",missing']) {
+      const schema = newSchema();
+      const from = `${url}?search_path=${encodeURIComponent(`"${schema}${rest}`)}`;
+      await openStorage(postgresql({ url: from, schema }));
+      expect(await schemasWithTables()).toContain(schema);
+    }
   });
 
   it("refuses a name PostgreSQL would read as another schema", async () => {

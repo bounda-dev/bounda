@@ -2,7 +2,7 @@ import { ConfigurationError } from "@bounda-dev/core";
 import { quoteIdentifier } from "@bounda-dev/core/adapter/sql";
 import postgres, { type Sql } from "postgres";
 import { createPostgresqlDatabase, type PostgresqlDatabase } from "./database.ts";
-import { DEFAULT_SCHEMA, type ResolvedPostgresqlOptions } from "./options.ts";
+import type { ResolvedPostgresqlOptions } from "./options.ts";
 
 export interface PostgresqlPool {
   readonly sql: Sql;
@@ -49,6 +49,7 @@ const withoutOptions = (url: string): { readonly url: string; readonly given: st
 export const connectPostgresql: ConnectPostgresqlFunction = ({
   url,
   schema,
+  isSchemaNamed,
   tablePrefix: _,
   maxConnections,
   ...parts
@@ -89,7 +90,8 @@ export const connectPostgresql: ConnectPostgresqlFunction = ({
       `SELECT current_schema() AS "at", current_setting('search_path') AS "path"`,
     );
     const at = row?.at ?? null;
-    const isOurs = at === schema || (at === null && row?.path === schema);
+    const asked = row?.path.split(",")[0]?.trim().replaceAll('"', "");
+    const isOurs = at === schema || (at === null && asked === schema);
     return isOurs ? undefined : { at };
   };
 
@@ -97,8 +99,8 @@ export const connectPostgresql: ConnectPostgresqlFunction = ({
     const missed = await elsewhere(first);
     // A pool closed meanwhile answers for itself, and opens no other.
     if (missed === undefined || closed) return first;
-    // Whoever is not in the default schema chose theirs by other means, and has their tables there.
-    if (schema === DEFAULT_SCHEMA) throw refusal(missed.at);
+    // An app that names no schema and is in another chose it by other means, and has its tables there.
+    if (!isSchemaNamed && missed.at !== null) throw refusal(missed.at);
     const second = poolWithOptions();
     pools.add(second);
     try {
