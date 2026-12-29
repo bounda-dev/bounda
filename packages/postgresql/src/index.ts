@@ -27,8 +27,8 @@ import {
   runInOrder,
   type SqlTransaction,
 } from "@bounda-dev/core/adapter/sql";
-import postgres, { type Sql } from "postgres";
-import { createPostgresqlDatabase, type PostgresqlDatabase } from "./database.ts";
+import { connectPostgresql, type PostgresqlConnection, type PostgresqlPool } from "./connection.ts";
+import type { PostgresqlDatabase } from "./database.ts";
 import { createPostgresqlDeadLetterStore } from "./dead-letter-store.ts";
 import { createPostgresqlEventNotifier } from "./event-notifier.ts";
 import { createPostgresqlEventStore } from "./event-store.ts";
@@ -59,55 +59,46 @@ export interface PostgresqlFunction {
   (options: PostgresqlOptions): PostgresqlAdapter;
 }
 
-interface Connection {
-  readonly sql: Sql;
-  readonly db: PostgresqlDatabase;
+interface Shared {
+  readonly connection: PostgresqlConnection;
   uses: number;
 }
 
 /**
  * PostgreSQL storage through Postgres.js. Storage and read models opened from the same adapter
  * share one pool, closed when the last of them closes. Every table lives in `schema`, which is
- * created on first use.
+ * created on first use. Opening it throws `ConfigurationError` when the server uses another schema,
+ * as behind a connection pooler that ignores the one asked for.
  */
 export const postgresql: PostgresqlFunction = (options) => {
-  const { url, schema, tablePrefix, maxConnections, ...connection } =
-    resolvePostgresqlOptions(options);
+  const resolved = resolvePostgresqlOptions(options);
+  const { schema, tablePrefix } = resolved;
   const tables = storageTablesFor({ prefix: tablePrefix, schema });
-  let shared: Connection | null = null;
+  let shared: Shared | null = null;
 
-  const open = (): Connection => {
-    if (shared === null) {
-      const settings = {
-        max: maxConnections,
-        connection: { search_path: schema },
-        onnotice: () => undefined,
-      };
-      const sql =
-        url === undefined ? postgres({ ...connection, ...settings }) : postgres(url, settings);
-      shared = { sql, db: createPostgresqlDatabase(sql), uses: 0 };
-    }
+  const open = (): PostgresqlConnection => {
+    shared ??= { connection: connectPostgresql(resolved), uses: 0 };
     shared.uses += 1;
-    return shared;
+    return shared.connection;
   };
 
   const release = async (): Promise<void> => {
     if (shared === null) return;
     shared.uses -= 1;
     if (shared.uses > 0) return;
-    const { sql } = shared;
+    const { connection } = shared;
     shared = null;
-    await sql.end({ timeout: 5 });
+    await connection.close();
   };
 
   /**
    * Opens what `work` builds on a use of the pool, and hands the use back when `work` throws: the
    * stores whose `close` would release it never reach the caller.
    */
-  const using = async <T>(work: (connection: Connection) => Promise<T>): Promise<T> => {
+  const using = async <T>(work: (pool: PostgresqlPool) => Promise<T>): Promise<T> => {
     const connection = open();
     try {
-      return await work(connection);
+      return await work(await connection.ready());
     } catch (error) {
       await release().catch(() => undefined);
       throw error;
@@ -116,10 +107,10 @@ export const postgresql: PostgresqlFunction = (options) => {
 
   const scopes = postgresqlSchemaScopesFor({ schema, tables });
   // A use of the pool for one call, handed back whatever the call does.
-  const briefly = async <T>(work: (connection: Connection) => Promise<T>): Promise<T> => {
+  const briefly = async <T>(work: (pool: PostgresqlPool) => Promise<T>): Promise<T> => {
     const connection = open();
     try {
-      return await work(connection);
+      return await work(await connection.ready());
     } finally {
       await release();
     }
