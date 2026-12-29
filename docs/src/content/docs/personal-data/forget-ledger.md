@@ -271,12 +271,11 @@ read as a forgetting, it would forget the person as a whole.
 - An intention names the keys it covers, of those the person held when it was written, and is
   committed only while they still hold one. A key it does not name was given to them after, as when
   they come back and register again, and is kept.
-- A person forgotten more than once is forgotten again in the order they asked, whatever the order
-  their entries landed in, and those a [former ledger](/personal-data/moving-the-ledger/) holds
-  included. The order counts: a field may have moved between the two to a category the law keeps, and
-  the later forgetting would keep what the earlier one destroyed. If a former ledger cannot be read,
-  the entries of the others are applied without waiting for it, and the reconciliation fails until
-  it answers.
+- A person forgotten more than once is forgotten again in the order they asked, though the commit of
+  an earlier one reached the ledger after a later one. The order counts: a field may have moved
+  between the two to a category the law keeps, and the later forgetting would keep what the earlier
+  one destroyed. Neither waits for the other: an earlier one that newer code has to apply, or that is
+  in a [former ledger](/personal-data/moving-the-ledger/) that cannot be read, is applied after.
 - The check and the forgetting are one transaction, so instances starting together forget a person
   once.
 

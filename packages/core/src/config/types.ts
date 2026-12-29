@@ -224,7 +224,7 @@ export interface PersonalDataConfig {
   /**
    * The forget ledgers the tenant's entries were kept in before `forgetLedger.store`, as a move to
    * another store leaves them, holding its entries until they are pruned or the tenant is
-   * forgotten: nothing else names them. The app's reconciliation reads each after the ledger in
+   * forgotten: nothing else names them. The app's reconciliation reads each before the ledger in
    * force, at the start, at its periodic pass and wherever it finds a restore, and applies what the
    * database lacks; one that cannot be opened or read fails the reconciliation, held and tried
    * again; after its periodic reconciliation the app prunes each that prunes past

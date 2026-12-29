@@ -1270,7 +1270,7 @@ export interface ForgetLedgerReconciliationStatus {
 
 export interface ForgetLedgerReconciliation {
   /**
-   * Reads the ledger past the database's cursor, then each former store past its own, and commits
+   * Reads each former store past its own cursor, then the ledger in force past the database's, and commits
    * again what `forgetAgain` finds due,
    * leaving entries younger than `FORGET_LEDGER_GRACE_MS` to a reconciliation due once they are
    * not; then moves the cursor. Resolves to how many persons it forgot, or to why it could not read
@@ -1353,7 +1353,7 @@ export interface CreateForgetLedgerReconciliationArgs {
   // Where the database reads the ledger's store from, as `landingLedger` tells it for the ledger
   // the app appends to; one of the reconciliation's own when omitted.
   readonly landing?: Landing;
-  // The former stores, each opened once and the same every call after, read after the ledger in
+  // The former stores, each opened once and the same every call after, read before the ledger in
   // force; none when omitted.
   readonly formers?: () => Promise<FormerLedgersOpened>;
   // Prunes a former store past `keepFor` as the database has applied it, resolving where it
@@ -1525,7 +1525,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // says, and resolves what it committed, `null` for nothing.
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
-    ledger: ForgetLedger | null,
+    ledger: ForgetLedger,
   ): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -1682,10 +1682,6 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // it names count once.
     const waiting = new Set<string>();
     const blocked = new Set<string>();
-    // Once an entry met newer code, the round fails, and each entry read after it that the
-    // database lacks is only carried, as one this code cannot apply is: the round never reads its
-    // events.
-    let met = false;
     const unapplied = new Set<string>();
     // Of each entry left, and of each young one, the latest entry read that stands for it: a copy
     // carried a moment ago is young.
@@ -1772,35 +1768,29 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone += 1;
     };
 
-    // A committed entry's event committed before the entry was written: only an intention may be of
-    // a forgetting still committing.
-    const isYoung = ({ committed, forgottenAt }: ForgetLedgerEntry): boolean =>
-      graced && committed === false && Date.parse(forgottenAt) + FORGET_LEDGER_GRACE_MS > at;
     // The forgettings read that the database lacks and nothing of them was due.
     const notDue = new Set<string>();
-    // Commits again first the forgettings of the person asked for before this one that the pass is
-    // yet to read, as one whose commit reached the ledger late, or that a former store holds: this
-    // one keeps what a law keeps of the values it finds, and they would no longer reach those.
-    const applyAskedBefore = async (entry: ForgetLedgerEntry): Promise<void> => {
-      const entries =
-        named === null ? [] : [...(await entriesOfPerson(named.ledger, entry.personId))];
-      for (const former of (await formers?.())?.ledgers ?? []) {
-        // One that cannot be read holds back no forgetting, and fails the pass.
-        try {
-          entries.push(...(await entriesOfPerson(former.ledger, entry.personId)));
-        } catch (error) {
-          failure ??= { error };
-        }
-      }
-      for (const earlier of askedBefore(entries, entry)) {
+    // Commits again first the forgettings of the person asked for before this one whose commit
+    // reached the store after it, which the pass is yet to read: this one keeps what a law keeps of
+    // the values it finds, and they would no longer reach those.
+    const applyAskedBefore = async (
+      entry: ForgetLedgerEntry,
+      store: ForgetLedger,
+    ): Promise<void> => {
+      for (const earlier of askedBefore(await entriesOfPerson(store, entry.personId), entry)) {
         const leftWhereItIs =
-          isYoung(earlier) ||
           entryAheadError(earlier) !== null ||
           categoriesOfEntry(earlier).some((name) => categories.of(name) === undefined) ||
           notDue.has(appliedEntryOf(earlier).eventId);
         if (leftWhereItIs || (await heldNow(earlier))) continue;
-        // No store is asked for a forgetting's withdrawal: only a redaction has one.
-        const kind = await appliedAgain(earlier, null);
+        let kind: Awaited<ReturnType<typeof appliedAgain>>;
+        try {
+          kind = await appliedAgain(earlier, store);
+        } catch (error) {
+          // It waits where it landed, and holds back nothing that landed before it.
+          if (!metNewerCode(error)) throw error;
+          continue;
+        }
         if (kind !== "forgetting") continue;
         tally.add(earlier, kind);
         applied(earlier);
@@ -1808,6 +1798,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     };
 
     const read = async ({ ledger: store, row: own, inForce }: PassStore): Promise<void> => {
+      // Once an entry met newer code, the round fails, and each entry of the store read after it
+      // that the database lacks is only carried, as one this code cannot apply is: the round never
+      // reads its events.
+      let met = false;
       let from = 0;
       let row: string | null = null;
       if (own !== null) {
@@ -1842,8 +1836,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             pageReachedPast = ahead;
           }
           for (const entry of page) {
-            if (isYoung(entry)) {
-              const time = Date.parse(entry.forgottenAt);
+            const time = Date.parse(entry.forgottenAt);
+            // A committed entry's event committed before the entry was written: only an intention
+            // may be of a forgetting still committing.
+            if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
               youngest = Math.max(youngest ?? time, time);
               youngRedaction ||= entry.redaction !== undefined;
               leave(entry);
@@ -1884,7 +1880,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
             try {
               const lacked = forgets(entry) && !(await heldNow(entry));
-              if (lacked) await applyAskedBefore(entry);
+              if (lacked) await applyAskedBefore(entry, store);
               kind = await appliedAgain(entry, store);
               if (lacked && kind === null) notDue.add(appliedEntryOf(entry).eventId);
             } catch (error) {
@@ -1947,23 +1943,53 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       }
     };
 
+    // The former stores, the one that took its first entry first ahead, before the ledger in force:
+    // what each holds was mostly asked before what the next does. One that shares the row of the
+    // ledger in force, a copy of it, goes after, as that ledger alone moves the row.
+    const formerStores = async (
+      own: string | null,
+    ): Promise<{ readonly before: readonly PassStore[]; readonly after: readonly PassStore[] }> => {
+      if (formers === undefined) return { before: [], after: [] };
+      const opened = await formers();
+      failure ??= opened.failure;
+      const stores: { readonly store: PassStore; readonly first: number }[] = [];
+      for (const former of opened.ledgers) {
+        try {
+          const [first] =
+            opened.ledgers.length === 1 ? [] : await former.ledger.readLanded({ limit: 1 });
+          stores.push({
+            store: { ledger: former.ledger, row: await former.landing.row(), inForce: false },
+            first: first?.landed ?? 0,
+          });
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+      const ordered = stores.sort((a, b) => a.first - b.first).map(({ store }) => store);
+      const shares = (store: PassStore): boolean => own !== null && store.row === own;
+      return {
+        before: ordered.filter((store) => !shares(store)),
+        after: ordered.filter(shares),
+      };
+    };
+    // One that fails is left for the others, and fails the pass once they are read.
+    const readFormers = async (stores: readonly PassStore[]): Promise<void> => {
+      for (const store of stores) {
+        try {
+          await read(store);
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+    };
+
     // What the pages read through tell of a restore is kept though a later one fails: the rows moved
     // past them.
     try {
+      const { before, after } = await formerStores(row);
+      await readFormers(before);
       if (named !== null) await read({ ledger: named.ledger, row, inForce: true });
-      // A former store that fails is left for the others, and fails the pass once they are read.
-      if (formers !== undefined) {
-        const opened = await formers();
-        failure ??= opened.failure;
-        for (const former of opened.ledgers) {
-          try {
-            const formerRow = await former.landing.row();
-            await read({ ledger: former.ledger, row: formerRow, inForce: false });
-          } catch (error) {
-            failure ??= { error };
-          }
-        }
-      }
+      await readFormers(after);
     } catch (error) {
       failure ??= { error };
     } finally {

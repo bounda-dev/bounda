@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
+import { CategoryAheadError } from "../../contracts/errors.ts";
 import { createSequentialIdGenerator } from "../../contracts/ids.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
@@ -9,11 +10,7 @@ import { NO_RECIPIENTS } from "../recipients/build.ts";
 import { NEVER_DUE, withoutLedger } from "../test-support.ts";
 import { buildPersonalCategories } from "./categories.ts";
 import { landingOf } from "./landing.ts";
-import {
-  createForgetLedgerReconciliation,
-  FORGET_LEDGER_GRACE_MS,
-  type RetentionDueFunction,
-} from "./reconciliation.ts";
+import { createForgetLedgerReconciliation, type RetentionDueFunction } from "./reconciliation.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
@@ -32,9 +29,12 @@ const entry = (
   ...rest,
 });
 
-const ledgerOf = async (entries: readonly ForgetLedgerEntry[]): Promise<ForgetLedger> => {
+const ledgerOf = async (
+  entries: readonly ForgetLedgerEntry[],
+  landedAfter = 0,
+): Promise<ForgetLedger> => {
   const ledger = await memory().createForgetLedger({ tenant: "default" });
-  for (const each of entries) await ledger.append([each]);
+  for (const each of entries) await ledger.append([each], { landedAfter });
   return ledger;
 };
 
@@ -109,12 +109,12 @@ describe("the forgettings of a person a reconciliation commits again", () => {
     expect(reconciliation.undone()).toBe(3);
   });
 
-  it("commit those of every store the ledger was kept in before first, with no ledger in force too", async () => {
+  it("commit those of every store the ledger was kept in before first, the store kept earliest ahead, with no ledger in force too", async () => {
     const stores = () =>
       Promise.all([
-        ledgerOf([entry("last", 10)]),
-        ledgerOf([entry("middle", 20)]),
-        ledgerOf([entry("first", 30)]),
+        ledgerOf([entry("last", 10)], 4e15),
+        ledgerOf([entry("middle", 20)], 3e15),
+        ledgerOf([entry("first", 30)], 2e15),
       ]);
     const keys = ["first", "middle", "last"];
     const [inForce, ...formers] = await stores();
@@ -126,11 +126,11 @@ describe("the forgettings of a person a reconciliation commits again", () => {
     expect(await alone.committed()).toEqual(keys);
   });
 
-  it("commit though a store the ledger was kept in before cannot be read for the earlier ones, and the reconciliation fails", async () => {
+  it("commit though a store the ledger was kept in before cannot be read, and the reconciliation fails", async () => {
     const down = new Error("former down");
     const former: ForgetLedger = {
       ...(await ledgerOf([entry("first", 30)])),
-      read: async () => {
+      readLanded: async () => {
         throw down;
       },
     };
@@ -140,24 +140,39 @@ describe("the forgettings of a person a reconciliation commits again", () => {
       keys: ["first", "last"],
     });
     expect(await reconciliation.reconcile(NOW)).toEqual({ failed: down });
-    expect(await committed()).toEqual(["last", "first"]);
+    expect(await committed()).toEqual(["last"]);
   });
 
-  it("leave where it is an earlier one that may be committing, or that this code cannot apply", async () => {
-    const graced = FORGET_LEDGER_GRACE_MS / 60_000;
+  it("leave where it landed an earlier one that may never have committed, or that this code cannot apply", async () => {
     const { reconciliation, committed } = await setUp({
       ledger: await ledgerOf([
-        entry("last", graced / 4),
-        entry("young", graced / 2, { committed: false }),
+        entry("last", 10),
+        entry("intended", 15, { committed: false }),
         entry("unknown", 20, { categories: ["newer"] }),
         { ...entry("ahead", 30), scope: {} } as ForgetLedgerEntry,
       ]),
-      keys: ["last", "young", "unknown", "ahead"],
+      keys: ["last", "intended", "unknown", "ahead"],
     });
-    expect(await reconciliation.reconcile(NOW)).toBe(1);
-    expect(await committed()).toEqual(["last"]);
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await committed()).toEqual(["last", "intended"]);
     expect((await reconciliation.status()).waiting).toBe(2);
-    expect(reconciliation.nextDueAt()).not.toBeNull();
+  });
+
+  it("commit though an earlier one meets newer code, and the reconciliation fails once it reaches it", async () => {
+    const newer = new CategoryAheadError("newer");
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([
+        entry("last", 10),
+        entry("other", 5),
+        entry("first", 30, { reason: "retention" }),
+      ]),
+      keys: ["first", "last", "other"],
+      retentionDue: async () => {
+        throw newer;
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: newer });
+    expect(await committed()).toEqual(["last", "other"]);
   });
 
   it("judge an earlier one that was not due once, though a later one commits after it", async () => {

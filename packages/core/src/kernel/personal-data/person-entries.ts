@@ -40,12 +40,26 @@ export interface AskedBeforeFunction {
   (entries: readonly ForgetLedgerEntry[], entry: ForgetLedgerEntry): readonly ForgetLedgerEntry[];
 }
 
-// Of a person's entries, the forgettings asked for before the one given, earliest first: by when
-// each was asked for first, whatever the time of a copy carried or a record of a hand application.
-export const askedBefore: AskedBeforeFunction = (entries, entry) => {
-  const askedAt = (one: ForgetLedgerEntry): number => Date.parse(appliedEntryOf(one).forgottenAt);
-  const at = askedAt(entry);
-  return entries
-    .filter((one) => forgets(one) && askedAt(one) < at)
-    .sort((a, b) => askedAt(a) - askedAt(b));
+const askedAt = (entry: ForgetLedgerEntry): number => Date.parse(appliedEntryOf(entry).forgottenAt);
+
+// Where the database stood tells which was asked first whatever the clocks of the instances asked;
+// an entry standing for another says where it stood as that one was made.
+const isBefore = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): boolean => {
+  const [one, other] = [a, b].map(({ appliedAgain, reached }) =>
+    appliedAgain === undefined ? reached : undefined,
+  );
+  const stood =
+    one === undefined || other === undefined
+      ? 0
+      : one.generation - other.generation || one.position - other.position;
+  return stood === 0 ? askedAt(a) < askedAt(b) : stood < 0;
 };
+
+// Of a person's entries, the forgettings the ledger read committed that were asked for before the
+// one given, earliest first. An intention lands as it is asked, so none lands out of turn.
+export const askedBefore: AskedBeforeFunction = (entries, entry) =>
+  entries
+    .filter(
+      (one) => forgets(one) && appliedEntryOf(one).committed !== false && isBefore(one, entry),
+    )
+    .sort((a, b) => Number(isBefore(b, a)) - Number(isBefore(a, b)));

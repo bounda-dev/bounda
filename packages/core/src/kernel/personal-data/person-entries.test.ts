@@ -61,4 +61,29 @@ describe("the entries of a person in a ledger", () => {
     ]);
     expect(askedBefore([first, second], carried)).toEqual([]);
   });
+
+  it("that forget are ordered by where the database stood when each was asked, over clocks that run apart, and only those the ledger read committed count", () => {
+    const stood = (eventId: string, minute: number, generation: number, position: number) => ({
+      ...entry(eventId, minute),
+      reached: { generation, position },
+    });
+    const [first, second, third] = [
+      stood("e-1", 9, 1, 5),
+      stood("e-2", 1, 1, 6),
+      stood("e-3", 5, 2, 1),
+    ];
+    expect(askedBefore([third, second, first], third)).toEqual([first, second]);
+    expect(askedBefore([third, second], first)).toEqual([]);
+    // Where nothing tells them apart, by time.
+    const same = stood("e-4", 8, 1, 5);
+    expect(askedBefore([same], first)).toEqual([same]);
+    expect(askedBefore([entry("e-5", 2)], first)).toHaveLength(1);
+    // One standing for another stood there as it was made.
+    const carried = {
+      ...entryAgain(second, { eventId: "again", forgottenAt: at(20) }),
+      reached: { generation: 9, position: 9 },
+    };
+    expect(askedBefore([carried], first)).toEqual([carried]);
+    expect(askedBefore([{ ...entry("e-6", 0), committed: false }], first)).toEqual([]);
+  });
 });

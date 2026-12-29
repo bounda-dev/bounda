@@ -29,7 +29,7 @@ refused with `ConfigurationError`.
 
 | When | What it does |
 | --- | --- |
-| At the start, at each periodic round and wherever it finds a [restore](/personal-data/restores/) | Reads it after the ledger in force, and commits what the database lacks. A committed entry the database lacks tells a restore, counted once though the ledger in force holds a copy of it |
+| At the start, at each periodic round and wherever it finds a [restore](/personal-data/restores/) | Reads it before the ledger in force, and commits what the database lacks. A committed entry the database lacks tells a restore, counted once though the ledger in force holds a copy of it |
 | After a periodic round, with `keepFor` | [Prunes it](#how-it-is-pruned) |
 | When the tenant is [frozen](/personal-data/freezing-a-tenant/) | Applies every entry the database lacks first, so it has to be readable |
 | When the tenant is [forgotten](/personal-data/forgetting-a-tenant/) | Records again the disclosures it holds that the database lost, so their recipients are told. Once every recipient is told, it clears the tenant's entries and marks there, behind its fence, as in the ledger in force |
@@ -176,6 +176,8 @@ by hand.
   writes, from the row the database keeps of where it last read that store. A copy restored brings
   that row back as it held it ([how the runtime reads the
   ledger](/personal-data/forget-ledger/#how-it-works)).
+- Former ledgers are read before the one in force, the one that took its first entry first ahead,
+  so what someone asked for before the move is applied before what they asked for after it.
 - A store the configuration names for the first time is read from its first entry.
 - `bounda forget-ledger stranded` reaches a store that a tenant's own definition does not open for
   it through [another tenant's ledger](/personal-data/ledger-upkeep/#a-store-for-each-tenant).
