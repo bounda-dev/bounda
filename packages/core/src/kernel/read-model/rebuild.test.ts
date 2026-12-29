@@ -623,7 +623,7 @@ describe("rebuildReadModel", () => {
     }
   });
 
-  it("seals the rows it wrote in the clear once a later deploy marks their field personal again", async () => {
+  it("is rebuilt, what it wrote in the clear sealed, once a later deploy marks the field personal again", async () => {
     mode = "ok";
     const labelled = (personal: boolean) =>
       stamped({
@@ -687,6 +687,7 @@ describe("rebuildReadModel", () => {
     expect(labels()).toEqual(["total 10"]);
 
     const again = await createApp({ registry: labelled(true), config, env });
+    await again.runUntilIdle();
     expect(labels()).not.toContain("total 10");
     await again.stop();
   });

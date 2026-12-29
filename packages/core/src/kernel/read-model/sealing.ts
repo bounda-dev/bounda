@@ -1,3 +1,5 @@
+import type { Adapter, ReadModelTransaction } from "../../adapter/adapter.ts";
+import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Scheduler } from "../../adapter/storage/scheduler.ts";
 import type { SealedElsewhereError } from "../../contracts/errors.ts";
@@ -10,9 +12,20 @@ import { type RedactionScrubPayload, redactionScrubKey } from "../personal-data/
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { projectionSubscriberName, type SealingSource, withKeys } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
+import { projectsAny } from "./projected-events.ts";
 import type { SealedLayout } from "./sealed-rows.ts";
-import { layoutDigest, settledMark, settlePage } from "./sealed-settle.ts";
+import { layoutDigest, settledMark, settlePage, settlingFor } from "./sealed-settle.ts";
 import type { SealingKeySource } from "./sealing-keys.ts";
+import {
+  markedWith,
+  marksDigest,
+  otherColumns,
+  SOURCED,
+  setRows,
+  sourcedMark,
+  supersedeRebuilds,
+  unsourcedSince,
+} from "./sourced-columns.ts";
 import { tableIndexer } from "./table-indexer.ts";
 
 export interface OpenReadModelSealingArgs extends SealingKeySourceArgs {
@@ -100,9 +113,117 @@ export const openReadModelSealing: OpenReadModelSealingFunction = async ({
   },
 });
 
+type Settled = Pick<ReadModelRuntime, "name" | "layout" | "storage" | "projectionsByEvent">;
+
+interface OpenSettlingArgs {
+  readonly readModel: Settled;
+  readonly digest: number;
+  readonly marks: string | null;
+}
+
+interface Opened {
+  // Whether its rows are left to settle.
+  readonly settles: boolean;
+  // Whether a rebuild it fenced off left a table half filled.
+  readonly shadow: boolean;
+}
+
+const NOT_OPENED: Opened = { settles: false, shadow: false };
+
+// Takes the table for these marks, in one transaction of its projection: which of its columns hold
+// values from before their mark, and that code on other marks writes beside these from here on. A
+// value from before the mark does not say whom it was copied from, and only its projection knows:
+// those rows are not settled, but projected again.
+const openSettling = async ({ readModel, digest, marks }: OpenSettlingArgs): Promise<Opened> => {
+  const { name, layout, storage } = readModel;
+  const subscriber = projectionSubscriberName(name);
+  const work = async ({ checkpointStore, unsettled }: ReadModelTransaction): Promise<Opened> => {
+    const rows = await checkpointStore.list();
+    const at = (row: string): number =>
+      rows.find((checkpoint) => checkpoint.subscriber === row)?.position ?? 0;
+    // Another instance of this code went through it meanwhile.
+    if (at(settledMark(name)) === digest) return NOT_OPENED;
+    // One of other marks under way would put in place a table these know nothing of.
+    await supersedeRebuilds(checkpointStore, name);
+    const markOf = (field: string): string => sourcedMark(name, field);
+    const unknown = layout.personal.filter(({ field }) => at(markOf(field)) === 0);
+    // The rows no projection wrote are the app's own, which no rebuild brings back.
+    const filled = at(subscriber) !== 0 && projectsAny(readModel);
+    const before =
+      filled &&
+      (
+        await unsettled({
+          sealed: [],
+          keyed: unknown.map(({ field, keyField }) => ({ field, keyField })),
+          limit: 1,
+        })
+      ).length > 0;
+    const unsourced = layout.personal.filter(
+      (column) =>
+        filled && (at(markOf(column.field)) > SOURCED || (before && unknown.includes(column))),
+    );
+    await setRows({
+      checkpointStore,
+      rows,
+      wanted: Object.fromEntries([
+        ...layout.personal.map((column) => [
+          markOf(column.field),
+          unsourced.includes(column)
+            ? Math.max(at(markOf(column.field)), unsourcedSince(0))
+            : SOURCED,
+        ]),
+        ...otherColumns(rows, layout).map((field) => [markOf(field), unsourcedSince(0)]),
+      ]),
+    });
+    const settles = unsourced.length === 0;
+    for (const { field } of unsourced) {
+      await checkpointStore.set(markedWith(name, field), marksDigest(marks));
+    }
+    await checkpointStore.set(settledMark(name), settles ? settlingFor(digest) : digest);
+    const { progress } = rebuildFencing(name);
+    return { settles, shadow: rows.some((row) => row.subscriber.startsWith(progress)) };
+  };
+  for (;;) {
+    const opened = await storage.transact({ subscriber, wait: true, work });
+    if (opened.acquired) return opened.value;
+  }
+};
+
+// A table settled before its columns had rows of their own says whom every value is of, and tells
+// later code so.
+const noteSettled = async ({ name, layout, storage }: Settled): Promise<void> => {
+  const rows = await storage.checkpointStore.list();
+  const known = new Set(rows.map(({ subscriber }) => subscriber));
+  for (const { field } of layout.personal) {
+    const row = sourcedMark(name, field);
+    if (!known.has(row)) await storage.checkpointStore.compareAndSet(row, 0, SOURCED);
+  }
+};
+
+interface DropShadowArgs {
+  readonly readModel: Settled;
+  readonly adapter: Pick<Adapter, "rebuildReadModel">;
+  readonly logger: Logger;
+}
+
+const dropShadow = async ({ readModel, adapter, logger }: DropShadowArgs): Promise<void> => {
+  const { name, layout } = readModel;
+  const { progress } = rebuildFencing(name);
+  const rebuild = await adapter.rebuildReadModel({
+    name,
+    fields: layout.stored,
+    logger,
+    progress,
+  });
+  await rebuild.abort();
+};
+
 export interface SettleReadModelsArgs {
-  readonly readModels: readonly Pick<ReadModelRuntime, "name" | "layout" | "storage">[];
+  readonly readModels: readonly Settled[];
+  readonly adapterOf: (readModel: string) => Pick<Adapter, "rebuildReadModel">;
   readonly sealing: SealingSource;
+  // What the backfill walks for, `null` when nothing is marked.
+  readonly marks: string | null;
   readonly logger: Logger;
 }
 
@@ -114,15 +235,20 @@ export interface SettleReadModelsFunction {
 // are computed under, changed since it last did, a page per transaction of its projection: a value
 // in the clear in a field now sealed is sealed, one sealed in a field now in the clear is opened, a
 // missing key field filled and every blind index computed anew. A read model's rows are then as if
-// written by this version, before anything reads them.
+// written by this version, before anything reads them. One that holds values from before a column was
+// marked is left to its rebuild instead, which nothing of it is served before.
 export const settleReadModels: SettleReadModelsFunction = async ({
   readModels,
+  adapterOf,
   sealing,
+  marks,
   logger,
 }) => {
-  for (const { name, layout, storage } of readModels) {
-    if (layout.personal.length === 0) continue;
+  for (const readModel of readModels) {
+    const { name, layout, storage } = readModel;
     const mark = settledMark(name);
+    const held = await storage.checkpointStore.get(mark);
+    if (held === 0 && layout.personal.length === 0) continue;
     // Under the key its rows are indexed under, which a reseal's rebuild alone changes.
     const indexer = layout.indexed
       ? await tableIndexer({
@@ -134,7 +260,14 @@ export const settleReadModels: SettleReadModelsFunction = async ({
         })
       : null;
     const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-    if ((await storage.checkpointStore.get(mark)) === digest) continue;
+    if (held === digest) {
+      await noteSettled(readModel);
+      continue;
+    }
+    const { settles, shadow } = await openSettling({ readModel, digest, marks });
+    if (!settles) continue;
+    // Nothing goes on with it, and what it copied is in the clear.
+    if (shadow) await dropShadow({ readModel, adapter: adapterOf(name), logger });
     let after: unknown;
     for (;;) {
       // Of the run that settled the page: one that lacks a key runs again.
@@ -168,7 +301,8 @@ export const settleReadModels: SettleReadModelsFunction = async ({
       after = page.last;
       if (page.done) break;
     }
-    await storage.checkpointStore.set(mark, digest);
+    // Unless code on other marks took the table since.
+    await storage.checkpointStore.compareAndSet(mark, settlingFor(digest), digest);
     logger.info("read model settled", { readModel: name });
   }
 };

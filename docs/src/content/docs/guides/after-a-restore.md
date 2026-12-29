@@ -12,7 +12,7 @@ after.
 | --- | --- | --- |
 | A read refused with [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled) | The database went back to a copy, and the [forget ledger](/personal-data/forget-ledger/) was not reconciled with it when the read ran | [Try again](#reads-after-a-restore) |
 | A command refused with `RESTORE_UNRECONCILED` | The database went back to a copy, and the ledger cannot be read | Try again once the ledger answers: [the command did nothing](#commands-and-pending-work) |
-| A read refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) | The read model's rows are not from the same moment as the stream, or are [from before 0.9.0](#a-copy-from-before-090) | Try again once it [caught up](#read-models-in-another-database) or was rebuilt |
+| A read refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) | The read model's rows are not from the same moment as the stream, or are from before a column was [marked personal](/personal-data/read-models/#a-column-marked-later) or [from before 0.9.0](#a-copy-from-before-090) | Try again once it [caught up](#read-models-in-another-database) or was rebuilt |
 | An email sent twice | [What ran after the copy was taken runs again](#what-runs-again) | Deduplicate at the receiver |
 
 How the runtime finds a restore, and what each job does then, is in [restoring a
@@ -50,6 +50,11 @@ export of one is refused with `READ_MODEL_RESTORING` meanwhile.
 A copy taken after 0.9.0 upgraded that database, and before its read models were rebuilt, does not
 tell. Run [`bounda rebuild`](/guides/rebuilding/) for each once it is restored.
 
+A copy from before a deploy [marked a column](/personal-data/read-models/#a-column-marked-later) of a
+read model personal is found too, and that read model rebuilt, whichever version wrote the copy. When
+the read model has a database of its own and only that one goes back, restart the app: its table has the
+columns of the code from before, which a running app does not add.
+
 ## Reads after a restore
 
 In an app with a [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it),
@@ -60,13 +65,13 @@ that:
 - the database did not go back meanwhile;
 - the read model's database of its own stands where it did;
 - the read model's table was filled after every seal for good the stream holds;
-- its rows are not from before 0.9.0.
+- its rows are not from before 0.9.0, nor from before a column was marked personal.
 
 | The read | Is refused with |
 | --- | --- |
 | Finds a restore, or ran while the instance learnt of one, or while the ledger is not reconciled with one yet | [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), the ledger's error as its `cause` when it could not be read |
 | Is of a read model whose own database was found behind or emptied while it ran | [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) |
-| Is of a read model whose table lacks a seal, has rows [from before 0.9.0](#a-copy-from-before-090), or was replaced by another while it ran | `READ_MODEL_RESTORING` |
+| Is of a read model whose table lacks a seal, has rows [from before 0.9.0](#a-copy-from-before-090) or from before a column was [marked personal](/personal-data/read-models/#a-column-marked-later), or was replaced by another while it ran | `READ_MODEL_RESTORING` |
 
 **Try again.** A read refused with `RESTORE_UNRECONCILED` runs the reconciliation at once, and the
 read models project what it committed again before anything is served. A read under way when the

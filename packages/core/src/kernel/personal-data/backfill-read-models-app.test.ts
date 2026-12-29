@@ -13,6 +13,7 @@ import { stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { GENERATION_INTERVAL_MS } from "../shared/restores.ts";
 import { ledgerFor } from "../test-support.ts";
+import { BACKFILL_FOLLOW_INTERVAL_MS } from "./backfill.ts";
 
 const START = new Date("2026-05-01T00:00:00.000Z");
 
@@ -322,7 +323,11 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
     const { adapter } = createNodeSqliteAdapter();
     await forgottenBeforeMarks(adapter);
 
-    const after = await start({ storage: adapter, marks: MARKED, directory: "clear" });
+    const clock = createFixedClock(START);
+    const after = await start({ storage: adapter, marks: MARKED, directory: "clear", clock });
+    await after.app.runUntilIdle();
+    // The code before may still run until then, and its table waits for the events it may write.
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await after.app.runUntilIdle();
 
     expect(await after.queries.everyone?.()).toEqual([
@@ -338,12 +343,18 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
     await forgottenBeforeMarks(adapter);
     const checkpoints = (await adapter.createStorage()).checkpointStore;
 
-    const after = await start({ storage: adapter, marks: MARKED, directory: "clear" });
+    const clock = createFixedClock(START);
+    const after = await start({ storage: adapter, marks: MARKED, directory: "clear", clock });
     for (let pass = 0; (await checkpoints.get("read-models:last-settled")) === 0; pass += 1) {
       expect(pass).toBeLessThan(20);
       await after.app.runUntilIdle({ maxPasses: 1 });
     }
 
+    await expect(after.queries.everyone?.()).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+    });
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
+    await after.app.runUntilIdle();
     expect(await after.queries.everyone?.()).toEqual([
       { customerId: "c-2", name: "Grace", email: "grace@again.example", phone: "333" },
     ]);
@@ -368,12 +379,16 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
     await phone.app.stop();
     restore(stream.db, copy);
 
+    const clock = createFixedClock(START);
     const both = await start({
       storage: stream.adapter,
       own,
       marks: { email: true, phone: true },
       directory: "plain",
+      clock,
     });
+    await both.app.runUntilIdle();
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await both.app.runUntilIdle();
 
     expect(JSON.stringify(await both.queries.everyone?.())).not.toContain("ada@example.com");

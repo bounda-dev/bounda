@@ -176,6 +176,7 @@ import {
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
+import { marksDigest } from "./read-model/sourced-columns.ts";
 import {
   createStrandedReadModels,
   dropStrandedReadModels,
@@ -1589,7 +1590,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
     }
     await thaw.unlessFrozen(() =>
-      settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
+      settleReadModels({
+        readModels: Object.values(readModels.byName),
+        adapterOf: readModelAdapter,
+        sealing,
+        marks: walked,
+        logger,
+      }),
     );
     const declaredRecipients = await declareRecipients({
       recipients,
@@ -1717,8 +1724,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
         wrapping,
         stored,
+        walk: { marks: walked, sealedUpTo },
         ...options,
       });
+    // The backfill is built further down; nothing is rebuilt before the app is assembled.
+    const sealedUpTo = async (position: number): Promise<boolean> =>
+      backfill === undefined || (await backfill.sealedUpTo(position));
     const settledScrubs = createSettledScrubs({
       checkpointStore: written.checkpointStore,
       readModels: scrubbed,
@@ -1727,6 +1738,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       rebuild,
       maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
       databaseOf: readModelAdapter,
+      sealedUpTo,
       clock,
     });
     const { recordsActivity, retention, retentionDue } = createRetention({
@@ -1921,6 +1933,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ownDatabase,
       following,
       aggregates,
+      marks: marksDigest(walked),
       storage,
       sealing,
       loader,
@@ -2033,16 +2046,27 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stranded.startOver();
         readModelDatabases.restored();
         restoring.restored(found);
-        const settleTables = (): Promise<void> =>
-          settleNewerTables({
-            readModels: Object.values(readModels.byName),
+        // The copy may be from before a field was marked, as a start on it would find.
+        const settleTables = async (): Promise<void> => {
+          const restoredModels = Object.values(readModels.byName);
+          await settleNewerTables({
+            readModels: restoredModels,
             adapterOf: readModelAdapter,
             logger,
           });
+          await settleReadModels({
+            readModels: restoredModels,
+            adapterOf: readModelAdapter,
+            sealing,
+            marks: walked,
+            logger,
+          });
+        };
+        // Before the tables, whose blind indexes are computed under the key the copy holds.
+        await takeIn();
         // Left for the next pass when it fails, as while the tenant is frozen: the restore is
         // handled once, whatever comes of it.
         await settleTables().catch(() => thaw.defer(settleTables));
-        await takeIn();
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,

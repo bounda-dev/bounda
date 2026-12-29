@@ -355,6 +355,32 @@ a text or a list that holds it. So:
 To show the value while it exists without keeping a copy, store the other person's id and read their
 row in the query.
 
+### A column marked later
+
+A copy written while its column was `.notPersonal()` does not say whom it came from, so a forgetting would
+miss it. The first start of the code that marks the column finds such values and has the read model
+rebuilt, by itself:
+
+- **Until the rebuild is done, a query or export of it is refused** with
+  [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring). The rest of the app serves. A small
+  read model is back within a read or two; a large one takes as long as projecting its events.
+- **It waits for the events.** When the same deploy marks a field of an event, the rebuild starts once
+  [what was written before is sealed](/personal-data/marking-later/), which in a rolling deploy is about a
+  minute after the last instance of the previous code stops. A
+  [rebuild you run](/guides/rebuilding/) before then does not spare the app its own.
+- **It rebuilds nothing** when the column is new, or held no value.
+- **In a rolling deploy**, the previous code goes on projecting into the table without the mark. The new
+  code then rebuilds it again, so the read model may be refused more than once until the last instance of
+  the previous code stops. The previous code goes on serving, and may show in the column what the new one
+  sealed. That takes both on this version of Bounda: when you upgrade, mark columns in a later deploy, or
+  stop the previous code first.
+- **Rows your own SQL wrote** into a read model with projections go, as in any
+  [rebuild](/guides/rebuilding/). One that projects no event of your app keeps its rows, and its values
+  are sealed where they are, as the row's person's.
+
+Code that marks a column and starts on a [frozen tenant](/personal-data/freezing-a-tenant/) serves the
+read model, with `null` in the column unless it is `clear`, and rebuilds it once the tenant is unfrozen.
+
 ### Rows from before 0.9.0
 
 Rows written by 0.8.0 and earlier do not say whom, or which category, a value was copied from, so a

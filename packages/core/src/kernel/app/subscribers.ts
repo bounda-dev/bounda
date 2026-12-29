@@ -29,6 +29,7 @@ export interface SubscribersOfArgs {
   readonly ownDatabase: (name: string) => boolean;
   readonly following: readonly Subscriber[];
   readonly aggregates: AggregatesRuntime;
+  readonly marks: CreateProjectionSubscriberArgs["marks"];
   readonly storage: AppStorage;
   readonly sealing: CreateProjectionSubscriberArgs["sealing"];
   readonly loader: AggregateLoader;
@@ -53,6 +54,7 @@ export const subscribersOf: SubscribersOfFunction = ({
   ownDatabase,
   following,
   aggregates,
+  marks,
   storage,
   sealing,
   loader,
@@ -78,6 +80,8 @@ export const subscribersOf: SubscribersOfFunction = ({
         reached: ownDatabase(readModel.name) ? storage.checkpointStore : null,
         stream: storage.eventStore,
         sealed: () => sealedForGood(storage.checkpointStore),
+        aggregates,
+        marks,
       }),
     ),
     ...hosts.map((readModel) =>

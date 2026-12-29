@@ -280,6 +280,8 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
       subscribers: [
         ...Object.values(readModels.byName).map((readModel) =>
           createProjectionSubscriber({
+            aggregates,
+            marks: 1,
             tracer: tracer,
             readModel,
             sealing,

@@ -394,9 +394,11 @@ describe("settleReadModels", () => {
     };
     const plain = sealedLayoutOf({ readModel: "plans", fields: { plan: f.string().primaryKey() } });
     await settleReadModels({
+      adapterOf: () => memory(),
+      marks: null,
       readModels: [
-        { name: "customers", layout, storage: busy },
-        { name: "plans", layout: plain, storage },
+        { name: "customers", layout, storage: busy, projectionsByEvent: {} },
+        { name: "plans", layout: plain, storage, projectionsByEvent: {} },
       ],
       sealing,
       logger,
@@ -410,7 +412,9 @@ describe("settleReadModels", () => {
       layoutDigest({ layout, epoch: indexer.epoch }),
     );
     await settleReadModels({
-      readModels: [{ name: "customers", layout, storage }],
+      adapterOf: () => memory(),
+      marks: null,
+      readModels: [{ name: "customers", layout, storage, projectionsByEvent: {} }],
       sealing,
       logger,
     });
@@ -432,7 +436,9 @@ describe("settleReadModels", () => {
     await storage.table.upsert({ customerId: "cy", email: "c@x", ...rest });
     const warnings: unknown[] = [];
     await settleReadModels({
-      readModels: [{ name: "customers", layout, storage }],
+      adapterOf: () => memory(),
+      marks: null,
+      readModels: [{ name: "customers", layout, storage, projectionsByEvent: {} }],
       sealing: {
         keys: eachPerson(async (person: string) => [
           { category: "default", key: await keyOf(person), retainedSince: null },

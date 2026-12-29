@@ -16,10 +16,17 @@ import {
 import { LEASE_MS } from "../shared/lease.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import { openedMark } from "./newer-table.ts";
-import { rebuildProgressOf, resealedMark, startedMark, startedSealedPrefix } from "./rebuild.ts";
+import {
+  earlyMark,
+  rebuildProgressOf,
+  resealedMark,
+  startedMark,
+  startedSealedPrefix,
+} from "./rebuild.ts";
 import { isForgetting } from "./sealed-forgetting.ts";
 import { isRedaction } from "./sealed-redaction.ts";
 import { settledMark } from "./sealed-settle.ts";
+import { markedWithPrefix, sourcedPrefix } from "./sourced-columns.ts";
 import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
 /**
@@ -151,11 +158,18 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     openedMark(name),
     unsourcedMark(name),
     startedMark(name),
+    earlyMark(name),
     resealedMark(name),
     settledMark(name),
     epochMark(name),
   ]);
-  const prefixes = [progress, sealedFromPrefix(name), startedSealedPrefix(name)];
+  const prefixes = [
+    progress,
+    sealedFromPrefix(name),
+    startedSealedPrefix(name),
+    sourcedPrefix(name),
+    markedWithPrefix(name),
+  ];
   for (const { subscriber: row } of await store.list()) {
     if (rows.has(row) || prefixes.some((prefix) => row.startsWith(prefix))) await store.remove(row);
   }
