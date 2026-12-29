@@ -1,5 +1,5 @@
 ---
-"@bounda-dev/core": minor
+"@bounda-dev/core": patch
 "@bounda-dev/cloudflare": patch
 ---
 
