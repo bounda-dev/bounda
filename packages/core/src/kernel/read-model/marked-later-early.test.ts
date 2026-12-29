@@ -390,8 +390,9 @@ describe("a copy from before a column was marked and the keys changed", () => {
     "is looked up by a blind index of the key it holds",
     async () => {
       const directory = await mkdtemp(join(tmpdir(), "bounda-marked-later-"));
-      stops.push(() => rm(directory, { recursive: true, force: true }));
       const here = world(join(directory, "store.db"));
+      // After the database is closed: Windows removes no open file.
+      stops.push(() => rm(directory, { recursive: true, force: true }));
       const former = await here.deploy({ marks: unmarked, indexed: true });
       await former.register("ana", "nobody");
       await former.work();
