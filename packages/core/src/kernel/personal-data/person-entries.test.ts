@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import type {
+  ForgetLedgerEntry,
+  LedgerDisclosure,
+  LedgerRestriction,
+  ReadForgetLedgerArgs,
+} from "../../adapter/storage/forget-ledger.ts";
+import { memory } from "../../memory/index.ts";
+import { entryAgain } from "./applied-record.ts";
+import { askedBefore, entriesOfPerson, forgets, PERSON_PAGE } from "./person-entries.ts";
+
+const at = (minute: number): string => new Date(Date.UTC(2026, 2, 1, 0, minute)).toISOString();
+
+const entry = (eventId: string, minute: number, personId = "c-1"): ForgetLedgerEntry => ({
+  personId,
+  eventId,
+  forgottenAt: at(minute),
+  categories: null,
+  reason: "requested",
+  fingerprints: [],
+});
+
+const others = [
+  { ...entry("restriction", 0), restriction: {} as LedgerRestriction },
+  { ...entry("redaction", 0), redaction: { events: [] } },
+  { ...entry("disclosure", 0), disclosure: {} as LedgerDisclosure },
+];
+
+describe("the entries of a person in a ledger", () => {
+  it("are read to the last page, theirs alone though the ledger hands out others'", async () => {
+    const ledger = await memory().createForgetLedger({ tenant: "default" });
+    const theirs = Array.from({ length: PERSON_PAGE }, (_, index) => entry(`e-${index}`, index));
+    await ledger.append([...theirs, entry("o-1", 0, "c-2"), entry("o-2", 5_000, "c-2")]);
+    const reads: ReadForgetLedgerArgs[] = [];
+    const whole = {
+      read: async ({ personId: _, ...args }: ReadForgetLedgerArgs) => {
+        reads.push(args);
+        return ledger.read(args);
+      },
+    };
+    expect(await entriesOfPerson(whole, "c-1")).toEqual(theirs);
+    expect(reads).toHaveLength(2);
+    expect(await entriesOfPerson(ledger, "c-2")).toHaveLength(2);
+  });
+
+  it("forget when they record no other thing", () => {
+    expect(forgets(entry("e-1", 0))).toBe(true);
+    expect(others.map(forgets)).toEqual([false, false, false]);
+  });
+
+  it("that forget or redact are given up to one of them by when each was asked for, a copy carried by the time of what it stands for", () => {
+    const [first, second, third, same] = [
+      entry("e-1", 1),
+      entry("e-2", 2),
+      entry("e-3", 3),
+      entry("e-0", 3),
+    ];
+    const carried = entryAgain(first, { eventId: "again", forgottenAt: at(9) });
+    expect(askedBefore([...others, second, third, same, carried], third)).toEqual([
+      others[1],
+      carried,
+      second,
+    ]);
+    expect(askedBefore([first, second], carried)).toEqual([]);
+    const { fingerprints: _, ...nameless } = first;
+    expect(askedBefore([nameless], second)).toEqual([]);
+  });
+
+  it("are left where they landed when never read committed, or when the database stood further by then, whatever the clocks say", () => {
+    const stood = (eventId: string, minute: number, generation: number, position: number) => ({
+      ...entry(eventId, minute),
+      reached: { generation, position },
+    });
+    const given = stood("e-1", 9, 1, 5);
+    const behind = [stood("e-2", 1, 1, 4), stood("e-3", 2, 0, 9), stood("e-4", 3, 1, 5)];
+    const past = [stood("e-5", 1, 1, 6), stood("e-6", 1, 2, 1)];
+    // Asked later by the clock, wherever it stood.
+    const later = stood("e-7", 10, 0, 1);
+    expect(askedBefore([...past, ...behind, later], given)).toEqual(behind);
+    expect(askedBefore([entry("e-8", 2)], given)).toHaveLength(1);
+    // One standing for another stood there as it was made.
+    const carried = {
+      ...entryAgain(entry("e-9", 1), { eventId: "again", forgottenAt: at(20) }),
+      reached: { generation: 9, position: 9 },
+    };
+    expect(askedBefore([carried], given)).toEqual([carried]);
+    expect(askedBefore([{ ...entry("e-10", 0), committed: false }], given)).toEqual([]);
+  });
+});

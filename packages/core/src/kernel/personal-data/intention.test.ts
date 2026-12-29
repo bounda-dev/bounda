@@ -24,11 +24,8 @@ import { called, createRecordingLogger, unrecordedCategories } from "../test-sup
 import { entryAgain } from "./applied-record.ts";
 import type { ForgetScope } from "./forget.ts";
 import { type BoundedForgetLedger, boundForgetLedger } from "./forget-ledger.ts";
-import {
-  ASKED_PAGE,
-  type CreateForgetIntentionsArgs,
-  createForgetIntentions,
-} from "./intention.ts";
+import { type CreateForgetIntentionsArgs, createForgetIntentions } from "./intention.ts";
+import { PERSON_PAGE } from "./person-entries.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
@@ -648,7 +645,7 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
       asked("c-1", "e-1"),
       asked("c-1", "e-8"),
     ]);
-    expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
+    expect(reads).toStrictEqual([{ personId: "c-1", limit: PERSON_PAGE }]);
   });
 
   it("wait for newer code while the ledger holds an entry of the person, or a copy of one, that records a field or a change of restrictions only that code knows, never for another person's", async () => {
@@ -677,7 +674,7 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
   });
 
   it("are read a page at a time, each from the last entry of the one before, until one comes short", async () => {
-    const full = Array.from({ length: ASKED_PAGE }, (_, index) => asked("c-2", `e-${index}`));
+    const full = Array.from({ length: PERSON_PAGE }, (_, index) => asked("c-2", `e-${index}`));
     const [first, last] = [asked("c-1", "first", "2026-03-01T00:00:01.000Z"), asked("c-1", "last")];
     const pages = holding([...full.slice(1), first, last]);
     expect(await (await setUp({ ledger: pages.ledger })).intentions.asked("c-1")).toEqual([
@@ -685,11 +682,11 @@ describe("the changes of a person's restrictions the ledger holds for a lift to 
       last,
     ]);
     expect(pages.reads).toEqual([
-      { personId: "c-1", limit: ASKED_PAGE },
+      { personId: "c-1", limit: PERSON_PAGE },
       {
         after: { forgottenAt: first.forgottenAt, eventId: "first" },
         personId: "c-1",
-        limit: ASKED_PAGE,
+        limit: PERSON_PAGE,
       },
     ]);
     // A page that comes full is not the last, though nothing follows it.
@@ -901,8 +898,8 @@ describe("the changes of a person's restrictions the former stores hold for a li
       announced("e-3"),
       asked("c-1", "e-1"),
     ]);
-    expect(reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
-    expect(former.reads).toStrictEqual([{ personId: "c-1", limit: ASKED_PAGE }]);
+    expect(reads).toStrictEqual([{ personId: "c-1", limit: PERSON_PAGE }]);
+    expect(former.reads).toStrictEqual([{ personId: "c-1", limit: PERSON_PAGE }]);
     const alone = await setUp({ ledger: null, formers: opened([announced("e-3")]) });
     expect(await alone.intentions.asked("c-1")).toEqual([announced("e-3")]);
   });

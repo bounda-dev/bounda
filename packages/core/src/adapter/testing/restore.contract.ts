@@ -895,8 +895,14 @@ interface Started {
  * A ledger whose reads fail while `failing` is set.
  */
 const faultyLedger = (source: ForgetLedgerSource) => {
-  // `marksFailing` fails the raised marks alone, `entriesFailing` the reads of entries alone.
-  const state = { failing: false, marksFailing: false, entriesFailing: false };
+  // `marksFailing` fails the raised marks alone, `entriesFailing` the reads of entries alone, and
+  // `commitsFailing` what tells it that an entry it holds committed.
+  const state = {
+    failing: false,
+    marksFailing: false,
+    entriesFailing: false,
+    commitsFailing: false,
+  };
   // Each ledger the apps opened, as it is, for what a test writes to it directly.
   const opened: ForgetLedger[] = [];
   const down = (): void => {
@@ -912,6 +918,9 @@ const faultyLedger = (source: ForgetLedgerSource) => {
       ...inner,
       append: async (entries, options) => {
         down();
+        if (state.commitsFailing && entries.some(({ committed }) => committed !== false)) {
+          throw new Error("the ledger takes no commit");
+        }
         return inner.append(entries, options);
       },
       read: async (readArgs) => {
@@ -3750,6 +3759,63 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           values: [newsletter],
         });
         expect(await newsletterOf(restored, "bob")).toBe(billOf("bob").newsletter);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.each([
+      { where: "told of its commit after the later one's", moved: false },
+      { where: "kept in the store the ledger moved from", moved: true },
+    ])(
+      "destroys what a forgetting destroyed before a later one the law keeps more from, the earlier $where, though the process dies half way",
+      async ({ moved }) => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const { definition: first, state } = faultyLedger(target.forgetLedger);
+        const last = moved ? target.formerForgetLedger : first;
+        const formers = moved ? [first] : [];
+        const open = (storage: Adapter) =>
+          start(storage, last, BEFORE_ROTATION, clock, { registry: billedIn("invoices"), formers });
+        const { newsletter } = billOf("ana");
+
+        const live = await start(target.storage, first, BEFORE_ROTATION, clock, {
+          registry: billedIn("marketing"),
+        });
+        await live.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await live.app.runUntilIdle();
+        await target.backUp();
+        clock.advance(60_000);
+        state.commitsFailing = !moved;
+        await live.app.forget("ana");
+        await live.app.stop();
+        clock.advance(DAY_MS);
+        // Her newsletter address is kept by law from here on, as her second bill has it.
+        const later = await open(target.storage);
+        await later.commands.billCustomer?.({ customerId: "ana", ...billOf("ana again") });
+        state.commitsFailing = false;
+        await later.app.forget("ana");
+        clock.advance(DAY_MS);
+        await later.app.runUntilIdle();
+        await expectForgotten(openedAs(later.app.config.storage), "ana", { values: [newsletter] });
+        await later.app.stop();
+
+        const copy = await target.restore();
+        clock.advance(60_000);
+        await open(stoppingPast(copy, 0))
+          .then(async ({ app }) => {
+            await app.runUntilIdle().catch(() => undefined);
+            await app.stop();
+          })
+          .catch(() => undefined);
+        clock.advance(BACKFILL_LEASE_MS);
+        const restored = await open(copy);
+        await restored.app.runUntilIdle();
+        expect(JSON.stringify(await restored.app.exportPersonalData("ana"))).not.toContain(
+          newsletter,
+        );
+        await expectForgotten(openedAs(restored.app.config.storage), "ana", {
+          values: [newsletter],
+        });
       },
       RESTORE_CASE_TIMEOUT_MS,
     );
