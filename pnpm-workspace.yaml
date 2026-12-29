@@ -25,6 +25,7 @@ catalog:
   "@stryker-mutator/vitest-runner": 10.2.0
   "@testcontainers/postgresql": 12.2.3
   "@types/node": 26.6.12
+  "@types/picomatch": 4.0.3
   "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
   "@vitest/coverage-v8": 5.1.2
@@ -35,6 +36,7 @@ catalog:
   github-slugger: 2.0.0
   isbot: 5.2.8
   lefthook: 2.3.3
+  picomatch: 4.0.7
   pkg-pr-new: 0.0.96
   postgres: 3.4.11
   publint: 0.3.25
@@ -52,6 +54,7 @@ catalog:
   vite: 8.4.6
   vitest: 5.1.2
   wrangler: 4.177.0
+  yaml: 2.9.1
   zod: 4.6.7
 
 catalogs:
