@@ -151,6 +151,9 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
     expect(await schemasWithTables()).not.toContain("public");
     // The pool that landed elsewhere is not left open.
     expect(open()).toBeLessThanOrEqual(4);
+    await Promise.all(storages.map(({ close }) => close()));
+    closers.splice(-tenants.length);
+    await expect.poll(open).toBe(0);
   });
 
   it("asks a server that takes `search_path` for nothing else", async () => {
@@ -275,6 +278,13 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
       await openStorage(postgresql({ url: from, schema }));
       expect(await schemasWithTables()).toContain(schema);
     }
+  });
+
+  it("refuses a URL that names the schema before another that exists, which holds until it is created", async () => {
+    const schema = newSchema();
+    await expect(
+      postgresql({ url: `${url}?search_path=${schema},public`, schema }).createStorage(),
+    ).rejects.toThrow(`uses schema "public" instead of "${schema}"`);
   });
 
   it("refuses a name PostgreSQL would read as another schema", async () => {
