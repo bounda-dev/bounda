@@ -64,7 +64,8 @@ describe("withoutText", () => {
     const multiline = new Error("no\n    at ada@example.com (/a.ts:1:2)\nada@example.com");
     expect(everythingIn(omitted(multiline))).not.toContain("ada@example.com");
     const reworded = new Error("no\n    at ada@example.com (/a.ts:1:2)\nend");
-    // Written the first time it is read.
+    // Reading it writes it, with the message it has then.
+    reworded.stack += "\n";
     expect(reworded.stack).toContain("ada@example.com");
     reworded.message = "it failed";
     const bare = omitted(reworded);
@@ -151,6 +152,23 @@ describe("withoutText", () => {
     expect(aborted.name).toBe("AbortError");
     expect(aborted).toBeInstanceOf(DOMException);
     expect(everythingIn(aborted)).not.toContain("ada@example.com");
+  });
+
+  it("leaves out a code or a digest that is no plain value, and adds none the error lacks", () => {
+    const odd = Object.assign(new Error("boom"), {
+      code: { email: "ada@example.com" },
+      digest: ["ada@example.com"],
+    });
+    expect(everythingIn(omitted(odd))).not.toContain("ada@example.com");
+    expect(Object.keys(omitted(new Error("boom")))).toEqual([]);
+    expect(Object.keys(omitted("boom"))).toEqual([]);
+  });
+
+  it("throws an error whoever receives it can add to, as Next.js does, with its code in sight", () => {
+    const bare = omitted(Object.assign(new Error("boom"), { code: "E1", digest: "mine" }));
+    expect(JSON.parse(JSON.stringify(bare))).toEqual({ code: "E1", digest: "mine" });
+    Object.assign(bare, { digest: "theirs", stack: "mapped" });
+    expect(bare).toMatchObject({ digest: "theirs", stack: "mapped" });
   });
 
   it("keeps what tells Next.js a redirect", () => {
