@@ -130,6 +130,23 @@ describe("createReload", () => {
     expect(third.takeOver).toHaveBeenCalledOnce();
   });
 
+  it("still takes over from the apps that run after another, as a second tenant's, failed", async () => {
+    const first = evaluate();
+    const slow = Promise.withResolvers<string>();
+    const booting = first.reload(() => slow.promise);
+    const down = () => Promise.reject(new Error("no database for globex"));
+    await expect(first.reload(down)).rejects.toThrow("no database for globex");
+    slow.resolve("acme");
+    expect(await booting).toBe("acme");
+    await expect(first.reload(down)).rejects.toThrow("no database for globex");
+    expect(await first.use()).toBe("app");
+    expect(first.takeOver).not.toHaveBeenCalled();
+    disk = "b";
+    const second = evaluate();
+    await second.use();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+  });
+
   it("forgets a boot that failed though the environment has changed since", async () => {
     const first = evaluate();
     const booting = Promise.withResolvers<string>();

@@ -55,6 +55,29 @@ describe("runningApp", () => {
   });
 });
 
+describe("tenantHolder", () => {
+  it("stops every tenant's app, in development, for an evaluation of another version", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const holding = async () => {
+      const { tenantHolder } = await evaluated();
+      const { boots } = await import("./test-support/config.ts");
+      return { hold: tenantHolder(undefined), stopped: boots.stopped };
+    };
+    const { hold, stopped } = await holding();
+    const [acme, globex] = await Promise.all([hold("acme"), hold("globex")]);
+    acme.release();
+    const next = await holding();
+    const reloaded = await next.hold("acme");
+    expect(reloaded.app).not.toBe(acme.app);
+    // One still held stops once it is let go.
+    await vi.waitFor(() => expect(stopped).toEqual(["acme"]));
+    globex.release();
+    await vi.waitFor(() => expect(stopped).toEqual(["acme", "globex"]));
+    reloaded.release();
+    await reloaded.app.stop();
+  });
+});
+
 describe("errorTextOf", () => {
   it("follows the app's rule, the environment's without an app, and shows it all under next dev", async () => {
     const { errorTextOf } = await evaluated();

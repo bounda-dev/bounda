@@ -7,6 +7,7 @@ import {
 } from "@bounda-dev/core";
 import { runtimeText } from "@bounda-dev/core/adapter";
 import type { ErrorText } from "@bounda-dev/core/config";
+import { heldUntilRead } from "./held-until-read.ts";
 import { partsWithoutText, withoutText } from "./without-text.ts";
 
 export interface FoundClient<R extends Registry> {
@@ -15,6 +16,10 @@ export interface FoundClient<R extends Registry> {
    * Whether what a call throws keeps its text.
    */
   readonly errorText: ErrorText;
+  /**
+   * Called once the call no longer needs the app.
+   */
+  readonly release: () => void;
 }
 
 export interface LazyClientArgs<R extends Registry> {
@@ -47,13 +52,15 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
   const clientAs = (actor: string | undefined): BoundaClient<R> => {
     const of = async <T>(
       target: string,
-      call: (client: BoundaClient<R>, errorText: ErrorText) => Promise<T>,
+      call: (client: BoundaClient<R>) => Promise<T>,
     ): Promise<T> => {
-      const { client, errorText } = await clientFor(target, actor);
+      const { client, errorText, release } = await clientFor(target, actor);
       try {
-        return await call(client, errorText);
+        return await call(client);
       } catch (error) {
         throw withoutText(error, errorText);
+      } finally {
+        release();
       }
     };
     // A method of the client under its own name, its arguments and its type untouched.
@@ -62,17 +69,20 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
     ): BoundaClient<R>[Name] =>
       ((...args: readonly unknown[]) =>
         of(name, (client) => (client[name] as Call)(...args))) as BoundaClient<R>[Name];
-    // One that resolves to what is read later, and may fail then.
+    // One that resolves to what is read later, which needs the app and may fail then.
     const streaming = <Name extends "streamPersonalData" | "exportTenant">(
       name: Name,
     ): BoundaClient<R>[Name] =>
-      ((...args: readonly unknown[]) =>
-        of(name, async (client, errorText) =>
-          partsWithoutText(
-            (await (client[name] as Call)(...args)) as AsyncIterable<unknown>,
-            errorText,
-          ),
-        )) as BoundaClient<R>[Name];
+      (async (...args: readonly unknown[]) => {
+        const { client, errorText, release } = await clientFor(name, actor);
+        try {
+          const parts = (await (client[name] as Call)(...args)) as AsyncIterable<unknown>;
+          return heldUntilRead(partsWithoutText(parts, errorText), release);
+        } catch (error) {
+          release();
+          throw withoutText(error, errorText);
+        }
+      }) as unknown as BoundaClient<R>[Name];
     const facade = <
       Name extends "commands" | "queries" | "subscriberFailures" | "events" | "deadLetters",
     >(

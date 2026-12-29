@@ -1,5 +1,10 @@
-export type { ActAsArgs, ActAsFunction } from "./act-as.ts";
-export { actAs } from "./act-as.ts";
+export type {
+  ActAsArgs,
+  ActAsFunction,
+  ActorOfRequestArgs,
+  ActorOfRequestFunction,
+} from "./act-as.ts";
+export { actAs, actorOfRequest } from "./act-as.ts";
 export type {
   CreateHostedAppsArgs,
   CreateHostedAppsFunction,
@@ -19,3 +24,5 @@ export type { Refusal, RefusalOfFunction } from "./refusal.ts";
 export { refusalOf } from "./refusal.ts";
 export type { TenantExportResponseFunction } from "./tenant-export-response.ts";
 export { tenantExportResponse } from "./tenant-export-response.ts";
+export type { TenantOfRequestArgs, TenantOfRequestFunction } from "./tenant-of-request.ts";
+export { tenantOfRequest } from "./tenant-of-request.ts";

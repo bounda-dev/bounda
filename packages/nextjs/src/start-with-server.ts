@@ -1,10 +1,10 @@
 import { errorFields, resolveErrorText } from "@bounda-dev/core";
 import { createConsoleLogger } from "@bounda-dev/core/node";
-import { runningApp } from "./host.ts";
+import { runningApp, startsWithServer } from "./host.ts";
 
 export const startWithServer = async (): Promise<void> => {
   try {
-    await runningApp();
+    if (await startsWithServer()) await runningApp();
   } catch (error) {
     // The configuration may be what failed, so its `errorText` is not known here.
     const errorText = resolveErrorText({
