@@ -1,3 +1,7 @@
+/* eslint-disable */
+// biome-ignore-all lint: written by bounda generate
+// biome-ignore-all format: written by bounda generate
+// biome-ignore-all assist/source/organizeImports: written by bounda generate
 import type { Registry } from "@bounda-dev/core";
 // @ts-ignore
 import * as payOrder from "../app/domain/order/commands/pay-order.ts";
