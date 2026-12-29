@@ -25,9 +25,10 @@ export interface FailureFunction {
  * Turns what a command is expected to throw into what a Server Action returns, for the form to
  * show: a payload that does not validate, with the messages of each field in `errors`; the
  * command's rejection, with its code in `rejected`; and what else refuses a command, such as an
- * idempotency key reused for another one, a person whose processing is restricted, or a tenant
- * frozen or forgotten, with its message alone. Anything else is rethrown, for `error.tsx`, and so
- * is what `redirect()` and `notFound()` throw, so they may be called inside the `try`.
+ * idempotency key reused for another one, a person whose processing is restricted, a tenant frozen
+ * or forgotten, or a stream that newer code wrote, with its message alone. Anything else is
+ * rethrown, for `error.tsx`, and so is what `redirect()` and `notFound()` throw, so they may be
+ * called inside the `try`.
  *
  * @example
  * try {

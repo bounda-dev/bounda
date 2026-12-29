@@ -106,9 +106,11 @@ anything else, what `redirect()` throws included:
 
 ## Send the same request twice
 
-- **From a script or another service**, the `Idempotency-Key` header is enough: every command the
-  request dispatches takes [a key of its own](https://docs.bounda.dev/guides/idempotent-commands/)
-  from it, under `bounda.as(…)` too.
+- **From a script or another service**, send an `Idempotency-Key` header. Each command the request
+  dispatches takes a key from it and from its own name, under `bounda.as(…)` too. The retry has to
+  send the same payload, so the id of what it creates comes from the caller, not from the route. A
+  request that dispatches one command twice passes
+  [a key for each](https://docs.bounda.dev/guides/idempotent-commands/#two-dispatches-of-one-command).
 - **From a form**, a browser sends no such header. Carry the key in a hidden field, and the id of
   what the form creates with it, and pass the key in the action:
 

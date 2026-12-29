@@ -42,9 +42,10 @@ export interface CreateBoundaFunction {
  * asking `actor`. A command resolves once the read models reflect it, so the page a `redirect`
  * lands on does too.
  *
- * A request's `Idempotency-Key` header keys each command it dispatches, the client `as` returns
- * included, unless the call passes an `idempotencyKey` of its own. A browser sends no such header
- * with a form: there the Server Action passes the option.
+ * Every command takes an idempotency key from the request's `Idempotency-Key` header and its own
+ * name, on the client `as` returns too, unless the call passes an `idempotencyKey`, as each must
+ * when a request dispatches one command twice. A browser sends no such header with a form: there
+ * the Server Action passes the option.
  *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there.
