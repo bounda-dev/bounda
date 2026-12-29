@@ -149,7 +149,81 @@ describe("a rebuild before the backfill sealed the events a column marked later 
   });
 });
 
+describe("an event the previous code writes before its mark, beside the code that marks it", () => {
+  it("has the read model rebuilt again when the new code projects it", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: nothing });
+    const next = await here.deploy({ marks: sealed });
+    await next.work();
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.refer("bo", "ana");
+    await next.app.runUntilIdle({ maxPasses: 1 });
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await former.app.stop();
+    await expectForgets(here, next);
+  });
+
+  it("has it rebuilt again when a rebuild under way projects it", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: nothing });
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.work();
+    const next = await here.deploy({ marks: sealed, batchSize: 1 });
+    await next.work();
+    expect((await next.app.rebuildReadModel("people", { maxEvents: 1 })).done).toBe(false);
+    await former.refer("bo", "ana");
+    expect((await next.app.rebuildReadModel("people")).done).toBe(true);
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await former.app.stop();
+    await expectForgets(here, next);
+  });
+});
+
+describe("a walk that rests short of the head", () => {
+  // Events written sealed since its last pass.
+  const resting = async (here: World): Promise<void> => {
+    const former = await here.leave({ marks: unmarked });
+    await former.register("cy", "nobody");
+    await former.app.stop();
+  };
+  const all = { ...copied, cy: ["cy Example", null] };
+
+  it("holds back no rebuild of a column marked alone", async () => {
+    const here = world();
+    await resting(here);
+    const next = await here.deploy({ marks: sealed });
+    expect(await next.people()).toMatchObject(copied);
+    expect(next.rebuilt()).toBe(1);
+  });
+
+  it("does not keep a rebuild run before the deploy from sparing it one", async () => {
+    const here = world();
+    await resting(here);
+    await here.rebuild({ marks: sealed });
+    const next = await here.deploy({ marks: sealed });
+    await next.work();
+    expect(await next.people()).toEqual(all);
+    expect(next.rebuilt()).toBe(0);
+  });
+});
+
 describe("the backfill a column marked later waits for", () => {
+  it("is due at once for an event it rests short of", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: nothing });
+    const next = await here.deploy({ marks: sealed });
+    await next.work();
+    await former.register("ana", "nobody");
+    await former.app.stop();
+    await next.app.rebuildReadModel("people");
+    expect(await next.people().catch(({ code }) => code)).toBe("READ_MODEL_RESTORING");
+    expect(await next.app.nextDueAt()).toEqual(here.clock.now());
+    await next.app.runUntilIdle();
+    expect(await next.people()).toEqual({ ana: ["ana Example", null] });
+  });
+
   it("is through what was written after a deploy was gone back on, once the same comes again", async () => {
     const here = world();
     const first = await here.deploy({ marks: sealed });

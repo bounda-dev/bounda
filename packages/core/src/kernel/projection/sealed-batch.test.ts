@@ -498,6 +498,7 @@ describe("createProjectionSubscriber", () => {
     ] as const) {
       const { layout, storage } = await setUp(viewFields);
       const subscriber = createProjectionSubscriber({
+        aggregates: { byName: {} },
         tracer,
         readModel: {
           name: "customers",
@@ -528,6 +529,7 @@ describe("createProjectionSubscriber", () => {
     let head = 7;
     let seals = new Map([["customer.CustomerRegistered", 2]]);
     const subscriber = createProjectionSubscriber({
+      aggregates: { byName: {} },
       tracer,
       readModel: {
         ...projecting(async ({ event, table }) => {

@@ -370,8 +370,9 @@ rebuilt, by itself:
   [rebuild you run](/guides/rebuilding/) before then does not spare the app its own.
 - **It rebuilds nothing** when the column is new, or held no value.
 - **In a rolling deploy**, the previous code goes on projecting into the table without the mark. The new
-  code then rebuilds it again, so the read model may be refused more than once until the last instance of
-  the previous code stops. The previous code goes on serving, and may show in the column what the new one
+  code then rebuilds it again, as it does when it projects an event the previous code wrote before the
+  event's field was marked, so the read model may be refused more than once until the last instance of the
+  previous code stops. The previous code goes on serving, and may show in the column what the new one
   sealed. That takes both on this version of Bounda: when you upgrade, mark columns in a later deploy, or
   stop the previous code first.
 - **Rows your own SQL wrote** into a read model with projections go, as in any

@@ -23,7 +23,7 @@ import {
   seal,
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
-import { fieldCategory, type PersonalMarks } from "./marks.ts";
+import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
@@ -280,6 +280,27 @@ export const openedFieldsOf: OpenedFieldsOfFunction = (event) => {
       },
     );
   });
+};
+
+export interface HoldsUnsealedFunction {
+  (aggregates: Pick<AggregatesRuntime, "byName">, event: StoredEvent): boolean;
+}
+
+/**
+ * Whether `event`, as handed out, holds a value the code marks that the store held in the clear,
+ * though it names whom it is of: one written before the mark, which `openedFieldsOf` does not tell.
+ */
+export const holdsUnsealed: HoldsUnsealedFunction = (aggregates, event) => {
+  const marks = aggregates.byName[event.aggregateType]?.eventsByType[event.type]?.personal ?? null;
+  const { payload } = event;
+  if (marks === null || !isRecord(payload)) return false;
+  const holding = marks.fields.filter(
+    (field) => payload[field] !== undefined && payload[field] !== null,
+  );
+  if (holding.length === 0) return false;
+  if (marks.person !== null && personNamedBy(payload[marks.person]) === null) return false;
+  const { envelopes: fed, givers } = fedIn(event);
+  return holding.some((field) => fed[field] === undefined && givers[field] === undefined);
 };
 
 export interface CopiesOfKeptFunction {

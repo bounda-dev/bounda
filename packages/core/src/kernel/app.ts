@@ -105,7 +105,7 @@ import {
 } from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
-import { sealsUpTo, walkAgain } from "./personal-data/backfill.ts";
+import { walkAgain } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import {
   type PersonalDataChangesPreview,
@@ -1592,7 +1592,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       settleReadModels({
         readModels: Object.values(readModels.byName),
         adapterOf: readModelAdapter,
-        eventStore: storage.eventStore,
         sealing,
         logger,
       }),
@@ -1728,12 +1727,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       });
     // The backfill is built further down; nothing is rebuilt before the app is assembled.
     const sealedUpTo = async (position: number): Promise<boolean> =>
-      backfill === undefined ||
-      (await sealsUpTo({
-        through: await backfill.sealedThrough(),
-        position,
-        eventStore: written.eventStore,
-      }));
+      backfill === undefined || (await backfill.sealedUpTo(position));
     const settledScrubs = createSettledScrubs({
       checkpointStore: written.checkpointStore,
       readModels: scrubbed,
@@ -2060,7 +2054,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           await settleReadModels({
             readModels: restoredModels,
             adapterOf: readModelAdapter,
-            eventStore: storage.eventStore,
             sealing,
             logger,
           });

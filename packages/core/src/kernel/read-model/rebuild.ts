@@ -67,6 +67,7 @@ import {
   redactedFromMark,
   sealedFromPrefix,
   tableMark,
+  unsealedAmong,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
@@ -89,7 +90,7 @@ import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
 import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
-import { filledRows, unknownColumns } from "./sourced-columns.ts";
+import { filledRows } from "./sourced-columns.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -194,8 +195,8 @@ export const startedMark: RebuildMarkFunction = (name) => `read-model:rebuild-st
 export const startedSealedPrefix: RebuildMarkFunction = (name) =>
   `read-model:rebuild-sealed:${name}:`;
 
-// Whether the rebuild under way started before the backfill sealed the events a column marked later
-// copies from: what its shadow holds of them may not say whom it is of.
+// The last event the rebuild under way projected before the backfill sealed it, `0` for none: what
+// its shadow holds of it does not say whom it is of.
 export const earlyMark: RebuildMarkFunction = (name) => `read-model:rebuild-early:${name}`;
 
 // The reseal's mark the stream held when the rebuild that put the table in place started, for a
@@ -649,34 +650,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
             position: await eventStore.lastPosition(),
             sealed: await sealedForGood(storage.checkpointStore),
           };
-      const settledAs = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-      // The columns the table in place holds copies in that may not say whom they are of, and whose
-      // events do not say it yet either: `all` of the former when the shadow was filled before.
-      const earlyAmong = async (all: boolean): Promise<ReadonlySet<string>> => {
-        const rows = await rebuild.checkpointStore.list();
-        const projected =
-          rows.find(({ subscriber }) => subscriber === projectionSubscriberName(name))?.position ??
-          0;
-        const early = new Set<string>();
-        const unknown = unknownColumns({
-          rows,
-          layout,
-          digest: settledAs,
-          projected: projected === 0 ? 0 : Math.max(projected, await eventStore.lastPosition()),
-        });
-        for (const [field, through] of unknown) {
-          if (all || !(await sealedUpTo(through))) early.add(field);
-        }
-        return early;
-      };
-      const waits = (await earlyAmong(false)).size > 0;
-      const early =
-        started === null ? (await rebuild.checkpointStore.get(earlyMark(name))) !== 0 : waits;
-      if (early && !waits) throw new StaleShadow();
       const from = await rebuild.transact(async ({ checkpointStore }) => {
         if (started !== null) {
           await checkpointStore.set(startedMark(name), started.position);
-          await checkpointStore.set(earlyMark(name), early ? 1 : 0);
+          await checkpointStore.set(earlyMark(name), 0);
           await setSeals(checkpointStore, startedSealedPrefix(name), started.sealed);
         }
         return {
@@ -684,7 +661,26 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           sealed: sealsUnder(await checkpointStore.list(), startedSealedPrefix(name)),
         };
       });
-      const readModel = compileProjections({ name, entry, aggregates: registry.aggregates });
+      const readModel = {
+        ...compileProjections({ name, entry, aggregates: registry.aggregates }),
+        layout,
+      };
+      // What it projected of events in the clear that are sealed by now is read again sealed.
+      let early = await rebuild.checkpointStore.get(earlyMark(name));
+      if (early !== 0 && (await sealedUpTo(early))) throw new StaleShadow();
+      // An event in the clear past which the walk went says no more of it later, unless the walk
+      // sealed it since it was read.
+      const earlyAmong = async (batch: readonly StoredEvent[]): Promise<number> => {
+        const unsealed = unsealedAmong(batch, readModel, aggregates);
+        const last = unsealed.at(-1) ?? 0;
+        if (last === 0 || !(await sealedUpTo(last))) return last;
+        const again = await eventStore.readReadable({
+          afterPosition: (batch[0] as StoredEvent).position - 1,
+          limit: batch.length,
+        });
+        const still = unsealedAmong(again.events, readModel, aggregates);
+        return unsealed.findLast((position) => !still.includes(position)) ?? 0;
+      };
       const stale = async (): Promise<void> => {
         const settled = await settledTypes(storage.checkpointStore, aggregates);
         if (leftBehind({ readModel, settled, from, aggregates }) !== null) throw new StaleShadow();
@@ -709,6 +705,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           if (unreadable !== undefined) throw unreadable.error;
           break;
         }
+        early = Math.max(early, await earlyAmong(batch));
         const done = await withKeys({
           keys: sealing.keys,
           events: batch,
@@ -729,6 +726,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                 },
                 rebuilding: { startedAt: from.position },
               });
+              if (early !== 0) await transaction.checkpointStore.set(earlyMark(name), early);
               await transaction.checkpointStore.set(
                 progress,
                 (batch[projected - 1] as StoredEvent).position,
@@ -765,8 +763,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           [tableMark(name)]: freshMark(),
           ...(rows.some(({ subscriber: row }) => row === unsourced) ? { [unsourced]: 0 } : {}),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
-          ...filledRows({ rows, layout, through: position, early: await earlyAmong(early) }),
-          [settledMark(name)]: settledAs,
+          ...filledRows({ rows, layout, early }),
+          [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
           ...(personal ? { [resealedMark(name)]: resealed } : {}),
           // Its start reads as none from here, through the fence: a write after the commit would

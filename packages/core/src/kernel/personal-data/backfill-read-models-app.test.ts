@@ -379,12 +379,16 @@ describe("a field marked after a person was forgotten, on SQLite", () => {
     await phone.app.stop();
     restore(stream.db, copy);
 
+    const clock = createFixedClock(START);
     const both = await start({
       storage: stream.adapter,
       own,
       marks: { email: true, phone: true },
       directory: "plain",
+      clock,
     });
+    await both.app.runUntilIdle();
+    clock.advance(BACKFILL_FOLLOW_INTERVAL_MS);
     await both.app.runUntilIdle();
 
     expect(JSON.stringify(await both.queries.everyone?.())).not.toContain("ada@example.com");

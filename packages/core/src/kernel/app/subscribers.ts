@@ -78,6 +78,7 @@ export const subscribersOf: SubscribersOfFunction = ({
         reached: ownDatabase(readModel.name) ? storage.checkpointStore : null,
         stream: storage.eventStore,
         sealed: () => sealedForGood(storage.checkpointStore),
+        aggregates,
       }),
     ),
     ...hosts.map((readModel) =>

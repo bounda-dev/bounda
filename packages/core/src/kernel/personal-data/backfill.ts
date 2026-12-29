@@ -116,10 +116,11 @@ export interface PersonalDataBackfill {
    */
   status(): Promise<PersonalDataBackfillStatus>;
   /**
-   * As `sealedThrough` says, which counts an event this instance's code cannot read any more than
-   * its values were sealed as they are stored as walked past: no later walk of it does better.
+   * Whether every event up to the position is sealed as these marks say, one whose upcasts throw
+   * as far as this code can: no later walk of it does better. When not, the walk rests no longer
+   * before its next pass.
    */
-  sealedThrough(): Promise<number>;
+  sealedUpTo(position: number): Promise<boolean>;
   /**
    * Gives the lease back when this instance holds it, so another walks at once instead of waiting
    * for it to lapse. Never rejects.
@@ -500,6 +501,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // The first event left in an older shape once the walk was back at the head having walked again
   // from it, `0` when one may still be walked again to more effect.
   let leftForGood = 0;
+  // The furthest position something waits for the walk to seal, and whether no pass ran since.
+  let soughtFor = Number.NEGATIVE_INFINITY;
+  let sought = false;
   // Where this instance last left the walk.
   let walkedHere = 0;
   // The walk back this instance is on, until it reaches the head again: the note as this instance
@@ -1167,6 +1171,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     holdEnd = Number.NEGATIVE_INFINITY;
     leftForGood = 0;
     if (!(await take(at))) return 0;
+    sought = false;
     // What a retired type's values are sealed as follows the set a walk last sealed every value
     // under alone, which may have changed since the start: marks that no longer settle it hold.
     const fresh = await withFreshMarks({ eventStore: storage.eventStore, aggregates });
@@ -1261,9 +1266,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     // what comes after is written sealed, but by an instance on older marks, which the passes
     // the worker runs anyway follow.
     nextDueAt: async () => {
-      if (caughtUp) return null;
-      caughtUp = (await status()).caughtUp;
-      if (caughtUp) return null;
+      if (!sought) {
+        if (caughtUp) return null;
+        caughtUp = (await status()).caughtUp;
+        if (caughtUp) return null;
+      }
       return new Date(
         pause.notBefore(
           Math.max(clock.now().getTime(), restUntil, holdEnd, lease.heldElsewhereUntil()),
@@ -1271,13 +1278,23 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       );
     },
     status,
-    sealedThrough: async () => sealedThrough(await checkpointStore.list(), marks, leftForGood),
+    sealedUpTo: async (position) => {
+      const through = sealedThrough(await checkpointStore.list(), marks, leftForGood);
+      if (await sealsUpTo({ through, position, eventStore: storage.eventStore })) return true;
+      if (position > soughtFor) {
+        soughtFor = position;
+        sought = true;
+        restUntil = Number.NEGATIVE_INFINITY;
+      }
+      return false;
+    },
     release: lease.release,
     restored: async (first) => {
       caughtUp = false;
       settled = false;
       notedOwn = false;
       leftForGood = 0;
+      soughtFor = Number.NEGATIVE_INFINITY;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();

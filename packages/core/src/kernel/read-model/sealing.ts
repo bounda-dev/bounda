@@ -116,8 +116,6 @@ type Settled = Pick<ReadModelRuntime, "name" | "layout" | "storage" | "projectio
 interface OpenSettlingArgs {
   readonly readModel: Settled;
   readonly digest: number;
-  // The stream's last position.
-  readonly last: number;
 }
 
 interface Opened {
@@ -133,7 +131,7 @@ const NOT_OPENED: Opened = { settles: false, shadow: false };
 // values from before their mark, and that code on other marks writes beside these from here on. A
 // value from before the mark does not say whom it was copied from, and only its projection knows:
 // those rows are not settled, but projected again.
-const openSettling = async ({ readModel, digest, last }: OpenSettlingArgs): Promise<Opened> => {
+const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<Opened> => {
   const { name, layout, storage } = readModel;
   const subscriber = projectionSubscriberName(name);
   const work = async ({ checkpointStore, unsettled }: ReadModelTransaction): Promise<Opened> => {
@@ -161,17 +159,17 @@ const openSettling = async ({ readModel, digest, last }: OpenSettlingArgs): Prom
       (column) =>
         filled && (at(markOf(column.field)) > SOURCED || (before && unknown.includes(column))),
     );
-    // What other code wrote beside this one's earlier starts came from the events since.
-    const since = unsourcedSince(Math.max(last, at(subscriber)));
     await setRows({
       checkpointStore,
       rows,
       wanted: Object.fromEntries([
         ...layout.personal.map((column) => [
           markOf(column.field),
-          unsourced.includes(column) ? since : SOURCED,
+          unsourced.includes(column)
+            ? Math.max(at(markOf(column.field)), unsourcedSince(0))
+            : SOURCED,
         ]),
-        ...otherColumns(rows, layout).map((field) => [markOf(field), since]),
+        ...otherColumns(rows, layout).map((field) => [markOf(field), unsourcedSince(0)]),
       ]),
     });
     const settles = unsourced.length === 0;
@@ -206,8 +204,6 @@ const dropShadow = async ({ readModel, adapter, logger }: DropShadowArgs): Promi
 export interface SettleReadModelsArgs {
   readonly readModels: readonly Settled[];
   readonly adapterOf: (readModel: string) => Pick<Adapter, "rebuildReadModel">;
-  // The stream's.
-  readonly eventStore: Pick<EventStore, "lastPosition">;
   readonly sealing: SealingSource;
   readonly logger: Logger;
 }
@@ -225,7 +221,6 @@ export interface SettleReadModelsFunction {
 export const settleReadModels: SettleReadModelsFunction = async ({
   readModels,
   adapterOf,
-  eventStore,
   sealing,
   logger,
 }) => {
@@ -246,11 +241,7 @@ export const settleReadModels: SettleReadModelsFunction = async ({
       : null;
     const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
     if (held === digest) continue;
-    const { settles, shadow } = await openSettling({
-      readModel,
-      digest,
-      last: await eventStore.lastPosition(),
-    });
+    const { settles, shadow } = await openSettling({ readModel, digest });
     if (!settles) continue;
     // Nothing goes on with it, and what it copied is in the clear.
     if (shadow) await dropShadow({ readModel, adapter: adapterOf(name), logger });
