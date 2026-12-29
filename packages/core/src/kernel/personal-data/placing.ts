@@ -53,6 +53,7 @@ import { fedFrom, namesThrough } from "./older-shapes.ts";
 import { pastItsDays } from "./past-its-days.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
+import { createRenamedOrigins, type RenamedOriginsFunction } from "./renamed-origins.ts";
 import { personsAfter } from "./reseal-batches.ts";
 import {
   type ChosenKey,
@@ -105,6 +106,8 @@ export interface ValuePlacing {
    */
   asOf(transaction: StorageTransaction, forgetting: AppliedAgain): Promise<PlacedAsOf>;
   readonly reaches: ReachesFunction;
+  // What an entry of the ledger calls the fields this code has renamed since, as it does.
+  readonly renamed: RenamedOriginsFunction;
 }
 
 // A forgetting as it is applied again.
@@ -1163,6 +1166,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
 
   return {
     reaches: createReaches({ ...declared, batchSize, retentionDue, wrapping }),
+    renamed: createRenamedOrigins({ ...declared, batchSize }),
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration)) return;

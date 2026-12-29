@@ -4315,6 +4315,51 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
     );
 
     it(
+      "forgets again someone forgotten since a copy from before any field was marked, though every field was renamed since, and leaves another person",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: withoutMarks,
+        });
+        const [ana, bea] = [valuesOf("ana"), valuesOf("bea")];
+        for (const [customerId, { email, name }] of [
+          ["ana", ana],
+          ["bea", bea],
+        ] as const) {
+          await first.commands.registerCustomer?.({ customerId, email, name });
+        }
+        await first.app.runUntilIdle();
+        await target.backUp();
+        await first.app.stop();
+
+        clock.advance(BACKFILL_LEASE_MS * 2);
+        const marked = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: eventsAlone,
+        });
+        await marked.app.runUntilIdle();
+        await marked.app.forget("ana");
+        await marked.app.runUntilIdle();
+        await marked.app.stop();
+
+        const storage = await target.restore();
+        clock.advance(BACKFILL_LEASE_MS * 2);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: renamed,
+        });
+        await restored.app.runUntilIdle();
+        const exported = JSON.stringify(await restored.app.exportPersonalData("ana"));
+        expect(exported).not.toContain(ana.email);
+        expect(exported).not.toContain(ana.name);
+        expect((await restored.app.exportPersonalData("bea")).events[0]?.data).toEqual({
+          mail: bea.email,
+          fullName: bea.name,
+        });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
       "commits at the restored start a redaction the ledger recorded before a commit that never happened",
       async () => {
         const target = await create();
