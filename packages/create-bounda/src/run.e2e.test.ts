@@ -136,11 +136,12 @@ const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> 
  * tarballs of this workspace. Next.js takes nothing less: with Turbopack it refuses a dependency
  * linked from outside the project, and with webpack it bundles it.
  */
-const installedNextApp = async (): Promise<string> => {
+const installedNextApp = async (database: "sqlite" | "postgresql"): Promise<string> => {
   const cwd = await mkdtemp(join(tmpdir(), "create-bounda-e2e-"));
   temporary.push(cwd);
+  const chosen = ["--framework", "nextjs", "--database", database, "--pm", "pnpm"];
   const code = await runCreate({
-    argv: ["web", "--framework", "nextjs", "--pm", "pnpm", "--yes", "--no-git", "--no-install"],
+    argv: ["web", ...chosen, "--yes", "--no-git", "--no-install"],
     cwd,
     stdout: { write: () => undefined },
     stderr: { write: (text: string) => process.stderr.write(text) },
@@ -157,7 +158,7 @@ const installedNextApp = async (): Promise<string> => {
   >;
   const own = Object.fromEntries(
     await Promise.all(
-      ["core", "cli", "nextjs", "sqlite"].map(
+      ["core", "cli", "nextjs", database].map(
         async (name) => [`@bounda-dev/${name}`, `file:${await tarballOf(name)}`] as const,
       ),
     ),
@@ -909,7 +910,7 @@ describe("a project created by create-bounda", () => {
   it("installs a Next.js app that type-checks, tests, builds and serves", async ({ skip }) => {
     skip(ON_BUN, "Next.js would run on Bun");
     // The install generates the types, as `prepare` says.
-    const project = await installedNextApp();
+    const project = await installedNextApp("sqlite");
     const next = join(project, "node_modules/next/dist/bin/next");
     const written = await readFile(join(project, "tsconfig.json"), "utf8");
     const [, tested] = await Promise.all([
@@ -977,6 +978,32 @@ describe("a project created by create-bounda", () => {
     } finally {
       await production.stop();
     }
+  }, 300_000);
+
+  it("builds a Next.js app on PostgreSQL as Vercel does, with what wakes it there", async ({
+    skip,
+  }) => {
+    skip(ON_BUN, "Next.js would run on Bun");
+    const project = await installedNextApp("postgresql");
+    // Vercel gets none of it, and a first build may come before the variables are set there.
+    await rm(join(project, ".env"));
+    const { stdout, stderr } = await run(
+      process.execPath,
+      [join(project, "node_modules/next/dist/bin/next"), "build"],
+      {
+        cwd: project,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          NEXT_TELEMETRY_DISABLED: "1",
+          VERCEL: "1",
+          VERCEL_DEPLOYMENT_ID: "dpl_test",
+        },
+      },
+    );
+    expect(stripVTControlCharacters(stdout)).toContain("/api/bounda");
+    // It warns when nothing wakes the app: the route or its trigger is missing.
+    expect(stripVTControlCharacters(`${stdout}${stderr}`)).not.toContain("[bounda] warning");
   }, 300_000);
 
   // The other tests link the tools, so only this one sees a dependency's install script that the

@@ -158,13 +158,17 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
     nextjs: options.framework === "nextjs",
   };
   // Later layers win. A framework's files are the same on every runtime, except those that tie it
-  // to one, which live in `<runtime>-<framework>`.
+  // to one, which live in `<runtime>-<framework>`. Next.js on PostgreSQL also brings what Vercel
+  // asks for: on SQLite it would lose its data there, where no disk is kept.
   const layers = [
     "base",
     options.database,
     ...(options.framework === "none"
       ? [options.runtime]
       : [options.framework, `${options.runtime}-${options.framework}`]),
+    ...(options.framework === "nextjs" && options.database === "postgresql"
+      ? ["nextjs-postgresql"]
+      : []),
     ...((await takesPnpmSettings(options)) ? ["cloudflare-pnpm"] : []),
   ].map((layer) => join(templateRoot, layer));
   const sources = new Map<string, string>();
