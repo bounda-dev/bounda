@@ -16,6 +16,8 @@ export interface WatchProjectArgs {
   readonly onListening?: () => void;
   readonly onUnconfirmed?: () => void;
   readonly debounceMs?: number;
+  // Whether watching keeps the process running.
+  readonly persistent?: boolean;
   readonly clock?: Clock;
   readonly signal: AbortSignal;
   readonly watch?: WatchDirectoryFunction;
@@ -64,6 +66,7 @@ export const watchProject: WatchProjectFunction = async ({
   onListening = () => undefined,
   onUnconfirmed = () => undefined,
   debounceMs = 100,
+  persistent = true,
   clock = systemClock,
   signal,
   watch = watchDirectory,
@@ -96,6 +99,7 @@ export const watchProject: WatchProjectFunction = async ({
     const identity = identityOf(directory);
     const events = watch(directory, {
       recursive,
+      persistent,
       signal: AbortSignal.any([signal, stopped.signal, detached.signal]),
     })[Symbol.asyncIterator]();
     // A watcher starts on its first `next`, so each one is started before any cookie goes out.

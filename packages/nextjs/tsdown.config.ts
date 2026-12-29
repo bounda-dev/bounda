@@ -7,6 +7,7 @@ export default defineConfig({
     "src/instrumentation.ts",
     "src/registry.ts",
     "src/config.ts",
+    "src/version-loader.ts",
   ],
   tsconfig: "tsconfig.build.json",
   unbundle: true,

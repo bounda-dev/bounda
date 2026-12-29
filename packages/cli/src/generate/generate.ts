@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { discoverProject, SOURCE_DIRECTORIES } from "./discover.ts";
 import { emitProject, GENERATED_DIRECTORY } from "./emit/index.ts";
 import type { GeneratedFile } from "./emit/paths.ts";
@@ -128,10 +128,25 @@ export const generateProject: GenerateProjectFunction = async ({
   };
 };
 
+// The last run on each root: two at once would delete each other's files.
+const turns = new Map<string, Promise<void>>();
+
 /**
  * Runs the generator: writes `.bounda/` and every `+types` file, with the state of aggregates
  * without `initialState` inferred, and removes `+types` files whose module is gone. A file whose
  * content is unchanged is not rewritten. Throws `ConventionError` when the layout breaks a
- * convention; a layout that is probably wrong and inference problems come back as warnings.
+ * convention; a layout that is probably wrong and inference problems come back as warnings. Runs of
+ * one process on the same `root` take turns, those of `watch` included.
  */
-export const generate: GenerateFunction = generateProject;
+export const generate: GenerateFunction = (args) => {
+  const root = resolve(args.root);
+  const run = (turns.get(root) ?? Promise.resolve()).then(() => generateProject(args));
+  turns.set(
+    root,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
+};

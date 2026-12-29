@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { GenerateReport } from "./generate.ts";
+import { type GenerateReport, generate } from "./generate.ts";
 import { type WatchArgs, watch } from "./generate-on-change.ts";
 import { ConventionError } from "./problems.ts";
 
@@ -61,6 +63,38 @@ describe("watch", { timeout: 3 * DISK_MS }, () => {
     expect(errors).toEqual([]);
   });
 
+  it("says when each run starts, before it reads the project", async () => {
+    const root = await project();
+    const calls: string[] = [];
+    const { controller, watching } = begin(root, {
+      onStart: () => calls.push("start"),
+      onReport: () => calls.push("report"),
+      onError: () => calls.push("error"),
+    });
+    await vi.waitFor(() => expect(calls).toEqual(["start", "report"]), onDisk);
+    await writeFile(join(root, "domain/order/Order_Paid.ts"), EVENT);
+    await vi.waitFor(() => expect(calls.slice(2, 4)).toEqual(["start", "error"]), onDisk);
+    controller.abort();
+    await watching;
+  });
+
+  it("does not keep the process of its host running", async () => {
+    const root = await project();
+    const module = new URL("./generate-on-change.ts", import.meta.url).href;
+    const script = `
+      const { watch } = await import(${JSON.stringify(module)});
+      const onReport = () => console.log("reported");
+      const signal = new AbortController().signal;
+      void watch({ root: ${JSON.stringify(root)}, appDir: ".", inferState: false, onReport, onError: console.error, signal });
+    `;
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { timeout: DISK_MS },
+    );
+    expect(stdout).toContain("reported");
+  });
+
   it("goes on after a broken convention, in the first run and in a later one", async () => {
     const root = await project();
     const misnamed = join(root, "domain/order/Order_Paid.ts");
@@ -97,5 +131,28 @@ describe("watch", { timeout: 3 * DISK_MS }, () => {
     await expect(watch(args)).rejects.toMatchObject({ code: "ENOENT" });
     expect(args.onError).toHaveBeenCalledExactlyOnceWith(expect.any(ConventionError));
     expect(await stat(join(root, ".bounda")).catch(() => null)).toBeNull();
+  });
+});
+
+describe("generate", () => {
+  it("takes turns with the other runs on the project, so none meets the files of another half gone", async () => {
+    const root = await project();
+    const modules = ["a", "b", "c", "d"].map((name) => join(root, `domain/order/order-${name}.ts`));
+    for (const path of modules) await writeFile(path, EVENT);
+    const run = () => generate({ root, appDir: ".", inferState: false });
+    await run();
+    for (const path of modules) await rm(path);
+    const reports = await Promise.all([run(), run(), run()]);
+    expect(reports.map(({ removed }) => removed.length)).toEqual([4, 0, 0]);
+  });
+
+  it("goes on after a run that failed", async () => {
+    const root = await project();
+    const misnamed = join(root, "domain/order/Order_Paid.ts");
+    await writeFile(misnamed, EVENT);
+    const run = () => generate({ root, appDir: ".", inferState: false });
+    await expect(run()).rejects.toThrow(ConventionError);
+    await rm(misnamed);
+    await expect(run()).resolves.toMatchObject({ warnings: expect.any(Array) });
   });
 });

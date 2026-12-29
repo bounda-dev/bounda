@@ -7,7 +7,8 @@ For the App Router, on Next.js 15.5 or newer, with Turbopack or webpack, in a se
 
 ## Set it up
 
-Wrap the configuration. `next dev` and `next build` then run `bounda generate` first:
+Wrap the configuration. `next dev` and `next build` then run `bounda generate` first, and `next dev`
+again whenever you change the project:
 
 ```ts
 // next.config.ts
@@ -137,7 +138,17 @@ export { register } from "@bounda-dev/nextjs/instrumentation";
 
 ## What to know
 
-- `next dev` generates once, when it starts: restart it after you add, rename or remove a module.
+- Under `next dev`, a change to a module of `domain/` or `read/`, to anything they import, to
+  `bounda.config.ts` or to a `.env` file starts the app again on the next request that uses it, with
+  no restart and no second process. Editing a page does not. With `memory()`, starting again empties
+  the store.
+- After you delete a module, Next.js reports it missing until the registry is written again, a
+  second or two later. While the project breaks a convention, the terminal says which and the app
+  goes on as it was.
+- With `domain/` and `read/` at the root, a type elsewhere that shapes a state, as one in `lib/`,
+  does not regenerate when it changes: save a module of `domain/` too.
+- A module imported by a path computed as it runs, `import(name)`, keeps Bounda from telling what
+  changed: the app then starts again each time Next.js compiles a route.
 - Next.js logs the message and the stack of what your code and Bounda throw, and a message can quote
   personal data.
 - Next.js ends the process once its requests are done. Background work it cuts short runs again at

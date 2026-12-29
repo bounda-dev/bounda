@@ -5,6 +5,8 @@ import { ConfigurationError } from "@bounda-dev/core";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants.js";
 import { generateOnce } from "./generate-once.ts";
+import { CONFIG_FILE, REGISTRY_FILE } from "./project-files.ts";
+import { watchOnce } from "./watch-once.ts";
 
 /**
  * A `next.config.ts` that exports a function.
@@ -25,12 +27,11 @@ export interface WithBoundaFunction {
 const REGISTRY = "@bounda-dev/nextjs/registry";
 const CONFIG = "@bounda-dev/nextjs/config";
 const INSTRUMENTATION = "@bounda-dev/nextjs/instrumentation";
+const VERSION_LOADER = "@bounda-dev/nextjs/version-loader";
 // Loaded by Node instead of bundled. Next.js bundles each part of an app apart, so with a copy of
 // `core` in each, an error the app throws would be no `instanceof` of the class a Server Action
 // imports; and pnpm leaves an adapter's driver where Next.js cannot find it to load it itself.
 const EXTERNAL = ["@bounda-dev/core", "@bounda-dev/postgresql", "@bounda-dev/sqlite"];
-const REGISTRY_FILE = ".bounda/registry.ts";
-const CONFIG_FILE = "bounda.config.ts";
 
 // Next.js warns of an option it does not know, as this one is before 16.5.
 const takesInjectedInstrumentation = (root: string): boolean => {
@@ -52,7 +53,8 @@ const checkBundler = ({ webpack, turbopack }: NextConfig): void => {
 
 /**
  * Connects Bounda to a Next.js project, around its configuration and any other wrapper:
- * `next dev` and `next build` run `bounda generate` first, `createBounda` finds the project's
+ * `next dev` and `next build` run `bounda generate` first, and `next dev` again on every change to
+ * the project, which the next request sees; `createBounda` finds the project's
  * registry and `bounda.config.ts`, and, from Next.js 16.5, the app starts with the server (before,
  * see `register` in `@bounda-dev/nextjs/instrumentation`). `domain/` and `read/` go beside the
  * `app/` of the routes, at the root or in `src/`. Rejects, which stops `next`, when the project
@@ -78,7 +80,12 @@ export const withBounda: WithBoundaFunction =
         `There is no ${CONFIG_FILE} in ${root}: write it there, or run next from the project's directory`,
       );
     }
-    await generateOnce(root);
+    const developing = phase === PHASE_DEVELOPMENT_SERVER;
+    await (developing ? watchOnce : generateOnce)(root);
+    const versionLoader = {
+      loader: VERSION_LOADER,
+      options: { config: join(root, CONFIG_FILE) },
+    };
     return {
       ...next,
       serverExternalPackages: [...(next.serverExternalPackages ?? []), ...EXTERNAL],
@@ -89,6 +96,14 @@ export const withBounda: WithBoundaFunction =
           [REGISTRY]: `./${REGISTRY_FILE}`,
           [CONFIG]: `./${CONFIG_FILE}`,
         },
+        ...(developing
+          ? {
+              rules: {
+                ...next.turbopack?.rules,
+                [`**/${REGISTRY_FILE}`]: { loaders: [versionLoader] },
+              },
+            }
+          : {}),
       },
       webpack: (webpackConfig, options) => {
         webpackConfig.resolve.alias = {
@@ -96,6 +111,12 @@ export const withBounda: WithBoundaFunction =
           [`${REGISTRY}$`]: join(root, REGISTRY_FILE),
           [`${CONFIG}$`]: join(root, CONFIG_FILE),
         };
+        if (developing) {
+          webpackConfig.module.rules.push({
+            test: join(root, REGISTRY_FILE),
+            use: [versionLoader],
+          });
+        }
         return next.webpack ? next.webpack(webpackConfig, options) : webpackConfig;
       },
       ...(takesInjectedInstrumentation(root)

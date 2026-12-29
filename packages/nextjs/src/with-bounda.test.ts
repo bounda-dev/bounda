@@ -108,6 +108,26 @@ describe("withBounda, the configuration", () => {
     });
   });
 
+  it("has next dev, and no build, compile the registry with the version of its modules", async () => {
+    const root = await project();
+    const loader = {
+      loader: "@bounda-dev/nextjs/version-loader",
+      options: { config: join(root, "bounda.config.ts") },
+    };
+    const own: NextConfig = { turbopack: { rules: { "*.svg": ["svg"] } } };
+    const rulesOf = async (phase: string) => {
+      const config = await withBounda(own)(phase, context);
+      const webpackConfig = { resolve: {}, module: { rules: ["own"] } };
+      config.webpack?.(webpackConfig, "options" as never);
+      return { turbopack: config.turbopack?.rules, webpack: webpackConfig.module.rules };
+    };
+    expect(await rulesOf(DEVELOPMENT)).toEqual({
+      turbopack: { "*.svg": ["svg"], "**/.bounda/registry.ts": { loaders: [loader] } },
+      webpack: ["own", { test: join(root, ".bounda/registry.ts"), use: [loader] }],
+    });
+    expect(await rulesOf(BUILD)).toEqual({ turbopack: { "*.svg": ["svg"] }, webpack: ["own"] });
+  });
+
   it.each([
     ["15.5.31", false],
     ["16.4.9", false],
@@ -122,16 +142,16 @@ describe("withBounda, the configuration", () => {
 });
 
 describe("withBounda, generating", () => {
-  it.each([DEVELOPMENT, BUILD])("runs bounda generate in %s, once per process", async (phase) => {
+  it("runs bounda generate before a build, once per process", async () => {
     const root = await project({
       files: { "app/page.tsx": "", "domain/order/order-placed.ts": EVENT },
     });
     const configure = withBounda();
-    await Promise.all([configure(phase, context), configure(phase, context)]);
+    await Promise.all([configure(BUILD, context), configure(BUILD, context)]);
     expect(await registryOf(root)).toContain("../domain/order/order-placed.ts");
     const { mtimeMs } = await stat(join(root, ".bounda/registry.ts"));
     await rm(join(root, "domain"), { recursive: true });
-    await withBounda()(phase, context);
+    await withBounda()(BUILD, context);
     expect((await stat(join(root, ".bounda/registry.ts"))).mtimeMs).toBe(mtimeMs);
   });
 
