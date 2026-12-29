@@ -417,12 +417,15 @@ describe("scaffoldProject", () => {
     expect(files).toEqual(expect.arrayContaining(forVercel));
     expect(JSON.parse(await readFile(join(target, "vercel.json"), "utf8"))).toMatchObject({
       framework: "nextjs",
+      // Frankfurt, under the `location` bounda.config.ts declares: Vercel's default is not.
+      regions: ["fra1"],
       functions: { [route]: { experimentalTriggers: [{ type: "queue/v2beta", topic: "bounda" }] } },
     });
-    // The master key of development never leaves the computer.
+    // `vercel` would upload the master key of development.
     expect(await readFile(join(target, ".vercelignore"), "utf8")).toMatch(/^\.env\*$/m);
     const deploying = readme.slice(readme.indexOf("## Deploy to Vercel"));
     const config = await readFile(join(target, "bounda.config.ts"), "utf8");
+    expect(config).toContain('const location = "eu";');
     const variables = new Set(config.match(/\b(?:[A-Z_]+_URL|BOUNDA_MASTER_KEY)\b/g));
     expect(variables.size).toBe(4);
     for (const variable of variables) expect(deploying).toContain(`\`${variable}\``);

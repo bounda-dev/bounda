@@ -45,7 +45,7 @@ lib/bounda.ts               the client that pages and actions call
 next.config.ts              wrapped in withBounda
 bounda.config.ts            storage, where it keeps the data, and ports
 {{#postgresql}}
-vercel.json                 has Vercel call that route
+vercel.json                 has Vercel call that route, and says where the app runs
 compose.yaml                PostgreSQL for development
 {{/postgresql}}
 tests/orders.test.ts        the app on an in-memory adapter
@@ -79,21 +79,23 @@ Vercel keeps no server up between requests. `vercel.json` and `app/api/bounda/ro
 the app when something is due, such as a scheduled command, with or without visits. On a server of
 your own they do nothing. Before the first deploy:
 
-1. **Create the three databases**, in the jurisdiction `location` says. On
-   [Neon](https://neon.com/docs/introduction/branch-restore), put the data in one project, and the
-   keys and the ledger in another: a restore there takes every database of a branch back, and the
-   ledger would no longer say whom to forget again.
-2. **Set four variables** in the project's settings on Vercel: `DATABASE_URL`, `TENANT_KEYS_URL`,
+1. **Create the three databases**, in the jurisdiction `location` says. On Neon, give each a project
+   of its own: [a restore there](https://neon.com/docs/introduction/branch-restore) takes back every
+   database of a branch, and the ledger would no longer say whom to forget again.
+2. **Say where the functions run**, beside the databases, in `regions` of `vercel.json`. They open
+   the personal data there, so it changes together with `location`: `fra1` is Frankfurt, in `"eu"`.
+3. **Set four variables** in the project's settings on Vercel: `DATABASE_URL`, `TENANT_KEYS_URL`,
    `FORGET_LEDGER_URL` and `BOUNDA_MASTER_KEY`. Generate a master key for production with
    `openssl rand -base64 32`, and keep a copy somewhere safe: without it, nobody can read the
-   personal data again. The one in `.env` is for development, and `.vercelignore` keeps that file
-   on your computer.
-3. **Set them for Production alone.** A preview that has them works on the production data, with code
+   personal data again.
+4. **Set them for Production alone.** A preview that has them works on the production data, with code
    nobody has merged. To use previews, give them databases and a master key of their own.
-4. **Choose the region of the functions**, beside the databases and under the same `location`: they
-   open the personal data where they run, which is Washington, D.C. unless you say otherwise.
 
-Then import the repository on Vercel, or run `vercel`. The first request creates the tables. The
-[package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs#on-vercel) says
-what else to know there.
+Then import the repository on Vercel, or run `vercel --prod`. The first request creates the tables.
+
+`.env` is for development, and `.vercelignore` keeps it out of what `vercel` uploads. If you build
+on your computer with `vercel build`, move it away first: the build packs it into the functions.
+
+The [package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs#on-vercel)
+says what else to know there.
 {{/postgresql}}
