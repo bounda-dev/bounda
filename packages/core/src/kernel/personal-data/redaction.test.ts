@@ -157,7 +157,12 @@ const firstPart = (covered: readonly RedactedEvent[]): Appended => ({
   metadata: { system: true },
 });
 
-const applied = (storage: Storage, targets: readonly RedactedEvent[], strict = false) =>
+const applied = (
+  storage: Storage,
+  targets: readonly RedactedEvent[],
+  strict = false,
+  storesWalked = false,
+) =>
   storage.transact((transaction) =>
     redactWithin({
       transaction,
@@ -174,6 +179,7 @@ const applied = (storage: Storage, targets: readonly RedactedEvent[], strict = f
       kept: true,
       addressOf: (address) => address,
       rewrites: async () => true,
+      storesWalked: async () => storesWalked,
     }),
   );
 
@@ -401,6 +407,17 @@ describe("redactWithin, of an event that names nobody yet", () => {
     expect(
       left.filter(({ command }) => command.type === "Remind").map(({ dedupeKey }) => dedupeKey),
     ).toEqual(["of another", "unread of another"]);
+  });
+
+  it("reads only what the stores list as the person's once the walk has gone through them", async () => {
+    const storage = await storageOf([visit("c-1")]);
+    const letter = { ...testDeadLetter("l-1"), errorMessage: "no such street: Bilbao" };
+    await storage.deadLetterStore.add(letter);
+    await applied(storage, [target], false, true);
+    expect(await addressOf(storage, "v-1")).toMatchObject({ $personal: { redacted: true } });
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      errorMessage: letter.errorMessage,
+    });
   });
 
   it("seals the text of a subscriber's failure kept in the clear that quotes the value, and leaves any other", async () => {

@@ -271,6 +271,33 @@ describe("a redaction, on a copy restored from before any field of its event was
     expect(await read(back)).toEqual([{ street: null, mail: null }]);
   });
 
+  it("is kept to apply while the upcasts cannot read the event, also once the walk names its person", async () => {
+    const { backup, deploy } = await history({
+      asked: [["address"]],
+      asking: marked,
+      now: renamed,
+    });
+    const throwing: Shape = {
+      ...renamed,
+      upcast: () => {
+        throw new Error("cannot read it");
+      },
+    };
+    const broken = await deploy(backup, throwing);
+    for (const days of [0.1, 1]) {
+      await broken.pass(days);
+      expect(await broken.app.status()).toMatchObject({ forgetLedger: { blocked: 1 } });
+    }
+    // Another entry lands in the ledger after it.
+    await broken.order("c-9");
+    await broken.forget("c-9");
+    await broken.pass(1);
+    await broken.app.stop();
+    const back = await deploy(backup, renamed);
+    await back.pass(0.1);
+    expect(await read(back)).toEqual([{ street: null, mail: "the email" }]);
+  });
+
   it("leaves no copy of the value in a read model that had projected it in the clear", async () => {
     const copied: Shape = { ...marked, copied: true };
     const { backup, deploy, now } = await history({

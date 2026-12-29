@@ -8,7 +8,7 @@ import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { RebuildReadModelOptions } from "../app.ts";
 import type { GuardedStorage } from "../events/guarded-storage.ts";
-import { othersRunningIn } from "../personal-data/backfill.ts";
+import { othersRunningIn, walkedStores } from "../personal-data/backfill.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import type { ForgetIntentions } from "../personal-data/intention.ts";
 import type { RetentionDueFunction } from "../personal-data/reconciliation.ts";
@@ -112,6 +112,8 @@ export const createRedactions: CreateRedactionsFunction = ({
     addressOf: currentAddress(recipients),
     ledgered: forgetLedger !== null,
     rewrites: async (checkpoints) => !othersRunningOf(await checkpoints.list()),
+    storesWalked: async (checkpoints) =>
+      walked === null || walkedStores(await checkpoints.list(), walked),
     categories,
     retentionDue,
     endedTold,

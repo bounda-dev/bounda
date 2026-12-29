@@ -227,6 +227,9 @@ export interface RedactWithinArgs {
   // back, and one that waits rejects, for its caller to try again.
   readonly kept: boolean;
   readonly rewrites: RewritesFunction;
+  // Whether the backfill has gone through every scheduled command and dead letter: until then, one
+  // applied again looks at those that name nobody too, which means reading them all.
+  readonly storesWalked?: RewritesFunction | undefined;
   // The ids of the events it leaves in the shape they are stored in, though it may write them in
   // their current one: another redaction names them so, and is still to apply.
   readonly heldBack?: ReadonlySet<string> | undefined;
@@ -650,7 +653,10 @@ const reachOlder = async ({
   if (shapes === null) {
     if (strict) throw refusal(target, "its upcasts cannot read what it holds");
     if (open === null) return anyValue;
-    if (event.person !== null) return null;
+    // Read as forgotten, what it held of the person may be what the upcasts throw on: nothing to
+    // redact is left there.
+    const gone = sealed.size > 0 && [...sealed].every((field) => !holdsValue(read[field]));
+    if (event.person !== null && gone) return null;
     const why = "its upcasts cannot read what it holds";
     return { blocked: runtimeText(refusal(target, why)), ahead: null, held: anyValue };
   }
@@ -1419,22 +1425,21 @@ const personOfPayload = (
 
 // What the store lists as the person's and, while the walk may be yet to name whom the rest is
 // about, what names nobody.
-const theirsIn = async <Stored extends { readonly persons?: readonly KeyedPerson[] }>(
+const theirsIn = async function* <Stored extends { readonly persons?: readonly KeyedPerson[] }>(
   { personId, processes }: ScrubStoresArgs,
   listed: (args: { readonly person: string }) => Promise<readonly Stored[]>,
   scan: (args: ScanArgs) => Promise<readonly Stored[]>,
   idOf: (stored: Stored) => string,
   isNameless: (stored: Stored) => boolean,
-): Promise<readonly Stored[]> => {
-  const theirs = [...(await listed({ person: personId }))];
+): AsyncGenerator<Stored> {
+  yield* await listed({ person: personId });
   for (let after: string | undefined; processes !== undefined; ) {
     const page = await scan({ after, limit: SCAN_LIMIT });
-    theirs.push(...page.filter(isNameless));
+    yield* page.filter(isNameless);
     const last = page.at(-1);
     if (last === undefined) break;
     after = idOf(last);
   }
-  return theirs;
 };
 
 const SCAN_LIMIT = 100;
@@ -1451,14 +1456,14 @@ const cancelHolding = async (
   const { transaction } = args;
   const cancelled: CancelledCommand[] = [];
   const { scheduler } = transaction;
-  const entries = await theirsIn(
+  const entries = theirsIn(
     args,
     scheduler.listByPerson,
     scheduler.scan,
     ({ dedupeKey }) => dedupeKey,
     namesNobody,
   );
-  for (const entry of entries) {
+  for await (const entry of entries) {
     const stored = scheduledCommandOf(entry);
     if (!(await payloadHolds(args, keyOf, stored, entry.command.payload))) continue;
     await transaction.scheduler.cancel(entry.dedupeKey);
@@ -1481,14 +1486,14 @@ const sealLetters = async (
   const open = openTextWith(keyOf);
   const removed: RemovedDeadLetter[] = [];
   const { deadLetterStore } = transaction;
-  const letters = await theirsIn(
+  const letters = theirsIn(
     args,
     deadLetterStore.listByPerson,
     deadLetterStore.scan,
     ({ id }) => id,
     isNamelessLetter,
   );
-  for (const letter of letters) {
+  for await (const letter of letters) {
     if (
       letter.kind === "scheduled" &&
       (await payloadHolds(args, keyOf, letterCommandOf(letter), letter.payload))
@@ -1646,8 +1651,9 @@ export const quotingText: QuotingTextFunction = async (
 
 // What the read models open to write over: each old value sealed in the scrub's entry, under the key
 // the event held it under, and one it held in the clear under the person's key in force of its
-// category, which any copy of it in a read model is under; none when they hold none, so no read
-// model holds it readable.
+// category, which any copy of it in a read model is under. They may hold none, and none is created: on
+// a copy restored from before the marks, the walk would seal under it what a forgetting still to be
+// applied again ends.
 const scrubbed = async (
   keys: PersonalKeys,
   { dedupeKey, personId }: { readonly dedupeKey: string; readonly personId: string },
@@ -1886,11 +1892,14 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const { cancelledCommands, removedDeadLetters } = await scrubStores({
     transaction,
     keys: args.keys,
-    aggregates: args.aggregates,
+    aggregates: fresh.aggregates,
     personId,
     matcher: redactedMatcher(personId, values),
     disposable,
-    processes: args.strict ? undefined : args.processes,
+    processes:
+      args.strict || (await args.storesWalked?.(checkpointStore)) === true
+        ? undefined
+        : args.processes,
   });
   const payload: PersonalDataRedactedPayload = {
     personId,
