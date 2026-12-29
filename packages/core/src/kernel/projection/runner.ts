@@ -483,7 +483,8 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
           const rows = await checkpointStore.list();
-          await setRows({ checkpointStore, rows, wanted: filledRows(rows, layout) });
+          const through = events.at(-1)?.position ?? 0;
+          await setRows({ checkpointStore, rows, wanted: filledRows({ rows, layout, through }) });
         }
         const tableIndex = await tableIndexer({
           indexer,

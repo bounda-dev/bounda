@@ -21,7 +21,7 @@ import {
   sealedForGood,
   settledTypes,
 } from "./settled-scrubs.ts";
-import { SOURCED, sourcedMark, UNSOURCED } from "./sourced-columns.ts";
+import { SOURCED, sourcedMark, unsourcedSince } from "./sourced-columns.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -111,7 +111,7 @@ interface GateArgs {
   readonly aggregates?: AggregatesRuntime;
   readonly rebuild?: Rebuild;
   readonly served?: () => number | null;
-  readonly backfilled?: () => Promise<boolean>;
+  readonly sealedUpTo?: (position: number) => Promise<boolean>;
 }
 
 // A rebuild that takes the table's place at once, the stream standing at 1000.
@@ -133,7 +133,7 @@ const gate = ({
   aggregates = NO_AGGREGATES,
   rebuild,
   served,
-  backfilled = async () => true,
+  sealedUpTo = async () => true,
 }: GateArgs) => {
   const clock = createFixedClock(START);
   const rebuilt: string[] = [];
@@ -159,7 +159,7 @@ const gate = ({
     maxEvents: 10,
     databaseOf: (name) =>
       readModels.find((readModel) => readModel.name === name)?.storage.checkpointStore,
-    backfilled,
+    sealedUpTo,
     clock,
   });
   return { settled, rebuilt, clock, reads: () => reads, lists: () => lists };
@@ -524,8 +524,8 @@ describe("createSettledScrubs", () => {
     await set(stream, {
       "projection:names": 5,
       "projection:lengths": 5,
-      [sourcedMark("names", "note")]: UNSOURCED,
-      [sourcedMark("lengths", "other")]: UNSOURCED,
+      [sourcedMark("names", "note")]: unsourcedSince(4),
+      [sourcedMark("lengths", "other")]: unsourcedSince(4),
     });
     let backfilled = false;
     const rebuilt: string[] = [];
@@ -533,7 +533,7 @@ describe("createSettledScrubs", () => {
     const { settled } = gate({
       stream,
       readModels,
-      backfilled: async () => backfilled,
+      sealedUpTo: async () => backfilled,
       rebuild: async (name, options) => {
         await stream.set(sourcedMark(name, "note"), SOURCED);
         return done(readModels, rebuilt, stream)(name, options);

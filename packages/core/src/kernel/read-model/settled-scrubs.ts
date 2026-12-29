@@ -22,7 +22,7 @@ import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
 import type { Serving } from "./serving.ts";
-import { holdsUnsourced } from "./sourced-columns.ts";
+import { unsourcedThrough } from "./sourced-columns.ts";
 
 // Rows of the stream's checkpoints, per type as stored: the position of the last redaction a
 // settled scrub reached, and the mark of the last seal for good of what an event of it held; and
@@ -203,9 +203,9 @@ export interface CreateSettledScrubsArgs {
   readonly maxEvents: number;
   // The same for read models that share a database, whose checkpoints one list reads.
   readonly databaseOf: (readModel: string) => unknown;
-  // Whether the backfill sealed everything written before the marks: a rebuild before then projects
-  // events that name no one yet, whose values it could leave to nobody.
-  readonly backfilled: () => Promise<boolean>;
+  // Whether the backfill sealed every event up to a position as these marks say: a rebuild before
+  // then projects events that name no one yet, whose values it could leave to nobody.
+  readonly sealedUpTo: (position: number) => Promise<boolean>;
   readonly clock: Clock;
 }
 
@@ -216,6 +216,8 @@ export interface CreateSettledScrubsFunction {
 interface Filled extends FilledFrom {
   // As `unsourcedMark` says of the whole table, or `sourcedMark` of a column this code marks.
   readonly unsourced: boolean;
+  // The last position a copy that may not say whom it is of came from, `0` when not known.
+  readonly copiedThrough: number;
 }
 
 // When a read model's table started to fill, `null` while the projection has yet to start it.
@@ -232,6 +234,7 @@ interface Passed {
 interface Behind {
   readonly name: string;
   readonly reason: "restored" | "redacted" | "sealed" | "unsourced";
+  readonly copiedThrough: number;
 }
 
 interface Found {
@@ -254,10 +257,12 @@ const tableOf = (
   const at = (row: string): number =>
     rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
   if (at(projectionSubscriberName(name)) === 0) return null;
+  const copiedThrough = unsourcedThrough(rows, layout);
   return {
     position: at(redactedFromMark(name)),
     sealed: sealsUnder(rows, sealedFromPrefix(name)),
-    unsourced: at(unsourcedMark(name)) !== 0 || holdsUnsourced(rows, layout),
+    unsourced: at(unsourcedMark(name)) !== 0 || copiedThrough !== null,
+    copiedThrough: copiedThrough ?? 0,
   };
 };
 
@@ -290,27 +295,31 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   rebuild,
   maxEvents,
   databaseOf,
-  backfilled,
+  sealedUpTo,
   clock,
 }) => {
   const passed = new Map<string, Passed>();
   let slicing = false;
   let sliced = false;
   let left = false;
-  // Whether one waits for the backfill alone.
-  let waiting = false;
+  // How far the backfill is to go for the first that waits for it alone, `null` when none does.
+  let waitsFor: number | null = null;
   // Those left behind whose rebuild failed, in the order they did, which wait for every other.
   const failed = new Set<string>();
 
   // Those whose rebuild can go on now.
   const rebuildable = async (behind: readonly Behind[]): Promise<readonly Behind[]> => {
-    const waits = behind.some(({ reason }) => reason === "unsourced") && !(await backfilled());
-    if (waits) waiting = true;
-    return waits ? behind.filter(({ reason }) => reason !== "unsourced") : behind;
+    const can: Behind[] = [];
+    for (const each of behind) {
+      const { reason, copiedThrough } = each;
+      if (reason !== "unsourced" || (await sealedUpTo(copiedThrough))) can.push(each);
+      else waitsFor = Math.min(waitsFor ?? copiedThrough, copiedThrough);
+    }
+    return can;
   };
 
   const refuse = ({ name, reason }: Behind): never => {
-    if (!waiting) left = true;
+    if (waitsFor === null) left = true;
     throw new ReadModelRestoringError(name, reason);
   };
 
@@ -401,7 +410,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         from.unsourced && projectsAny(readModel)
           ? "unsourced"
           : leftBehind({ readModel, settled, from, aggregates });
-      if (reason !== null) behind.push({ name, reason });
+      if (reason !== null) behind.push({ name, reason, copiedThrough: from.copiedThrough });
     }
     return { behind, filling };
   };
@@ -473,7 +482,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
     step: async () => {
       if (slicing) return;
       left = false;
-      waiting = false;
+      waitsFor = null;
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await rebuildable(await judge(pending));
@@ -496,7 +505,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       }
       if (failures.length > 0) throw failures[0];
     },
-    due: async () => left || (waiting && (await backfilled())),
+    due: async () => left || (waitsFor !== null && (await sealedUpTo(waitsFor))),
     wrote: () => {
       const wrote = sliced;
       sliced = false;

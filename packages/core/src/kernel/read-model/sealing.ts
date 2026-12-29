@@ -1,4 +1,5 @@
-import type { ReadModelTransaction } from "../../adapter/adapter.ts";
+import type { Adapter, ReadModelTransaction } from "../../adapter/adapter.ts";
+import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Scheduler } from "../../adapter/storage/scheduler.ts";
 import type { SealedElsewhereError } from "../../contracts/errors.ts";
@@ -21,7 +22,7 @@ import {
   setRows,
   sourcedMark,
   supersedeRebuilds,
-  UNSOURCED,
+  unsourcedSince,
 } from "./sourced-columns.ts";
 import { tableIndexer } from "./table-indexer.ts";
 
@@ -115,21 +116,32 @@ type Settled = Pick<ReadModelRuntime, "name" | "layout" | "storage" | "projectio
 interface OpenSettlingArgs {
   readonly readModel: Settled;
   readonly digest: number;
+  // The stream's last position.
+  readonly last: number;
 }
 
+interface Opened {
+  // Whether its rows are left to settle.
+  readonly settles: boolean;
+  // Whether a rebuild it fenced off left a table half filled.
+  readonly shadow: boolean;
+}
+
+const NOT_OPENED: Opened = { settles: false, shadow: false };
+
 // Takes the table for these marks, in one transaction of its projection: which of its columns hold
-// values from before their mark, and that code on other marks writes beside these from here on.
-// Resolves whether its rows are left to settle. A value from before the mark does not say whom it
-// was copied from, and only its projection knows: those rows are not settled, but projected again.
-const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<boolean> => {
+// values from before their mark, and that code on other marks writes beside these from here on. A
+// value from before the mark does not say whom it was copied from, and only its projection knows:
+// those rows are not settled, but projected again.
+const openSettling = async ({ readModel, digest, last }: OpenSettlingArgs): Promise<Opened> => {
   const { name, layout, storage } = readModel;
   const subscriber = projectionSubscriberName(name);
-  const work = async ({ checkpointStore, unsettled }: ReadModelTransaction): Promise<boolean> => {
+  const work = async ({ checkpointStore, unsettled }: ReadModelTransaction): Promise<Opened> => {
     const rows = await checkpointStore.list();
     const at = (row: string): number =>
       rows.find((checkpoint) => checkpoint.subscriber === row)?.position ?? 0;
     // Another instance of this code went through it meanwhile.
-    if (at(settledMark(name)) === digest) return false;
+    if (at(settledMark(name)) === digest) return NOT_OPENED;
     // One of other marks under way would put in place a table these know nothing of.
     await supersedeRebuilds(checkpointStore, name);
     const markOf = (field: string): string => sourcedMark(name, field);
@@ -147,22 +159,25 @@ const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<bo
       ).length > 0;
     const unsourced = layout.personal.filter(
       (column) =>
-        filled && (at(markOf(column.field)) === UNSOURCED || (before && unknown.includes(column))),
+        filled && (at(markOf(column.field)) > SOURCED || (before && unknown.includes(column))),
     );
+    // What other code wrote beside this one's earlier starts came from the events since.
+    const since = unsourcedSince(Math.max(last, at(subscriber)));
     await setRows({
       checkpointStore,
       rows,
       wanted: Object.fromEntries([
         ...layout.personal.map((column) => [
           markOf(column.field),
-          unsourced.includes(column) ? UNSOURCED : SOURCED,
+          unsourced.includes(column) ? since : SOURCED,
         ]),
-        ...otherColumns(rows, layout).map((field) => [markOf(field), UNSOURCED]),
+        ...otherColumns(rows, layout).map((field) => [markOf(field), since]),
       ]),
     });
     const settles = unsourced.length === 0;
     await checkpointStore.set(settledMark(name), settles ? settlingFor(digest) : digest);
-    return settles;
+    const { progress } = rebuildFencing(name);
+    return { settles, shadow: rows.some((row) => row.subscriber.startsWith(progress)) };
   };
   for (;;) {
     const opened = await storage.transact({ subscriber, wait: true, work });
@@ -170,8 +185,29 @@ const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<bo
   }
 };
 
+interface DropShadowArgs {
+  readonly readModel: Settled;
+  readonly adapter: Pick<Adapter, "rebuildReadModel">;
+  readonly logger: Logger;
+}
+
+const dropShadow = async ({ readModel, adapter, logger }: DropShadowArgs): Promise<void> => {
+  const { name, layout } = readModel;
+  const { progress } = rebuildFencing(name);
+  const rebuild = await adapter.rebuildReadModel({
+    name,
+    fields: layout.stored,
+    logger,
+    progress,
+  });
+  await rebuild.abort();
+};
+
 export interface SettleReadModelsArgs {
   readonly readModels: readonly Settled[];
+  readonly adapterOf: (readModel: string) => Pick<Adapter, "rebuildReadModel">;
+  // The stream's.
+  readonly eventStore: Pick<EventStore, "lastPosition">;
   readonly sealing: SealingSource;
   readonly logger: Logger;
 }
@@ -188,6 +224,8 @@ export interface SettleReadModelsFunction {
 // marked is left to its rebuild instead, which nothing of it is served before.
 export const settleReadModels: SettleReadModelsFunction = async ({
   readModels,
+  adapterOf,
+  eventStore,
   sealing,
   logger,
 }) => {
@@ -207,7 +245,15 @@ export const settleReadModels: SettleReadModelsFunction = async ({
         })
       : null;
     const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-    if (held === digest || !(await openSettling({ readModel, digest }))) continue;
+    if (held === digest) continue;
+    const { settles, shadow } = await openSettling({
+      readModel,
+      digest,
+      last: await eventStore.lastPosition(),
+    });
+    if (!settles) continue;
+    // Nothing goes on with it, and what it copied is in the clear.
+    if (shadow) await dropShadow({ readModel, adapter: adapterOf(name), logger });
     let after: unknown;
     for (;;) {
       // Of the run that settled the page: one that lacks a key runs again.

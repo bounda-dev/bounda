@@ -11,7 +11,7 @@ import {
 } from "../../adapter/testing/marked-later.ts";
 import { expectForgotten } from "../../testing/index.ts";
 import { ON_DISK_TIMEOUT_MS } from "../test-support.ts";
-import { SOURCED, sourcedMark, UNSOURCED } from "./sourced-columns.ts";
+import { SOURCED, sourcedMark } from "./sourced-columns.ts";
 
 const unmarked: Marks = { name: "sealed", referrer: "none" };
 const sealed: Marks = { name: "sealed", referrer: "sealed" };
@@ -57,7 +57,7 @@ describe("a column marked personal later", () => {
     const { leave, deploy, row } = world();
     await (await leave({ marks: unmarked })).app.stop();
     const first = await deploy({ marks: sealed });
-    expect(row(referrerMark)).toBe(UNSOURCED);
+    expect(row(referrerMark)).toBeGreaterThan(SOURCED);
     expect(first.settledInPlace()).toBe(0);
     await first.work();
     expect(await first.people()).toEqual(named);
@@ -277,7 +277,7 @@ describe("code that does not mark a column, beside code that does", () => {
     const next = await deploy({ marks: sealed });
     await next.work();
     await former.app.rebuildReadModel("people");
-    expect(row(referrerMark)).toBe(UNSOURCED);
+    expect(row(referrerMark)).toBeGreaterThan(SOURCED);
     // It serves what it does not mark, and rebuilds nothing.
     await former.app.runUntilIdle();
     expect(await former.people()).toEqual(named);
@@ -298,6 +298,6 @@ describe("code that does not mark a column, beside code that does", () => {
     await next.work();
     expect(row(referrerMark)).toBe(SOURCED);
     expect((await former.app.rebuildReadModel("people")).done).toBe(true);
-    expect(row(referrerMark)).toBe(UNSOURCED);
+    expect(row(referrerMark)).toBeGreaterThan(SOURCED);
   });
 });

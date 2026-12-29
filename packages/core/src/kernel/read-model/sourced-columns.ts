@@ -21,24 +21,36 @@ export interface SourcedMarkFunction {
 }
 
 // The checkpoint row of a column some code marked personal, which says whether every value the table
-// holds in it says whom it is of: `SOURCED`, or `UNSOURCED` once code that does not mark the column
-// wrote to the table, before the mark or beside the code that marks it, as in a rolling deploy. No
-// forgetting reaches a copy that does not say it. One row per column, since two deploys that run at
-// once need not mark the same ones, and none waits for a column it does not mark.
+// holds in it says whom it is of: `SOURCED`, or, as `unsourcedSince` words it, that it may not once
+// code that does not mark the column wrote to the table, before the mark or beside the code that
+// marks it, as in a rolling deploy. No forgetting reaches a copy that does not say it. One row per
+// column, since two deploys that run at once need not mark the same ones, and none waits for a
+// column it does not mark.
 export const sourcedMark: SourcedMarkFunction = (readModel, field) =>
   `${sourcedPrefix(readModel)}${field}`;
 
 export const SOURCED = 1;
-export const UNSOURCED = 2;
 
-export interface HoldsUnsourcedFunction {
-  (rows: readonly Checkpoint[], layout: Columns): boolean;
+export interface UnsourcedSinceFunction {
+  (position: number): number;
 }
 
-// Whether a column these marks know as personal holds values that may not say whom they are of.
-export const holdsUnsourced: HoldsUnsourcedFunction = (rows, { readModel, personal }) => {
+// The value of a column whose copies came from events up to `position` of the stream: a table
+// filled again tells whom they are of only once those events say it, which the backfill sees to.
+export const unsourcedSince: UnsourcedSinceFunction = (position) => position + SOURCED + 1;
+
+export interface UnsourcedThroughFunction {
+  (rows: readonly Checkpoint[], layout: Columns): number | null;
+}
+
+// The last position any copy that may not say whom it is of came from, among the columns these
+// marks know as personal; `null` when every one says it.
+export const unsourcedThrough: UnsourcedThroughFunction = (rows, { readModel, personal }) => {
   const own = new Set(personal.map(({ field }) => sourcedMark(readModel, field)));
-  return rows.some(({ subscriber, position }) => position === UNSOURCED && own.has(subscriber));
+  const held = rows
+    .filter(({ subscriber, position }) => position > SOURCED && own.has(subscriber))
+    .map(({ position }) => position - unsourcedSince(0));
+  return held.length === 0 ? null : Math.max(...held);
 };
 
 export interface OtherColumnsFunction {
@@ -55,19 +67,59 @@ export const otherColumns: OtherColumnsFunction = (rows, { readModel, personal }
     .filter((field) => !own.has(field));
 };
 
+export interface FilledRowsArgs {
+  readonly rows: readonly Checkpoint[];
+  readonly layout: Columns;
+  // The last event projected into the table.
+  readonly through: number;
+  // The columns filled from events that did not say yet whom their values are of.
+  readonly early?: ReadonlySet<string>;
+}
+
 export interface FilledRowsFunction {
-  (rows: readonly Checkpoint[], layout: Columns): Readonly<Record<string, number>>;
+  (args: FilledRowsArgs): Readonly<Record<string, number>>;
 }
 
 // What the rows say of a table this layout filled from the start.
-export const filledRows: FilledRowsFunction = (rows, layout) => ({
-  ...Object.fromEntries(
-    layout.personal.map(({ field }) => [sourcedMark(layout.readModel, field), SOURCED]),
-  ),
-  ...Object.fromEntries(
-    otherColumns(rows, layout).map((field) => [sourcedMark(layout.readModel, field), UNSOURCED]),
-  ),
-});
+export const filledRows: FilledRowsFunction = ({ rows, layout, through, early }) => {
+  const unsourced = unsourcedSince(through);
+  return Object.fromEntries([
+    ...layout.personal.map(({ field }) => [
+      sourcedMark(layout.readModel, field),
+      early?.has(field) ? unsourced : SOURCED,
+    ]),
+    ...otherColumns(rows, layout).map((field) => [sourcedMark(layout.readModel, field), unsourced]),
+  ]);
+};
+
+export interface UnknownColumnsArgs {
+  // Of the read model's own database.
+  readonly rows: readonly Checkpoint[];
+  readonly layout: Columns;
+  // As this layout settles the table.
+  readonly digest: number;
+  // Where the table's projection stands.
+  readonly projected: number;
+}
+
+export interface UnknownColumnsFunction {
+  (args: UnknownColumnsArgs): ReadonlyMap<string, number>;
+}
+
+// The columns whose copies in the table in place may not say whom they are of, each with the last
+// position they came from: those whose row says so, and those with no row in a table other code
+// left, which no start of this one has gone through.
+export const unknownColumns: UnknownColumnsFunction = ({ rows, layout, digest, projected }) => {
+  const held = new Map(rows.map(({ subscriber, position }) => [subscriber, position]));
+  const others = projected !== 0 && held.get(settledMark(layout.readModel)) !== digest;
+  return new Map(
+    layout.personal.flatMap(({ field }) => {
+      const row = held.get(sourcedMark(layout.readModel, field)) ?? 0;
+      if (row > SOURCED) return [[field, row - unsourcedSince(0)] as const];
+      return row === 0 && others ? [[field, projected] as const] : [];
+    }),
+  );
+};
 
 export interface SetRowsArgs {
   readonly checkpointStore: Pick<CheckpointStore, "set">;
@@ -117,7 +169,10 @@ export const noteBatch: NoteBatchFunction = async ({
     checkpointStore,
     rows,
     wanted: Object.fromEntries(
-      missed.map((field) => [sourcedMark(layout.readModel, field), UNSOURCED]),
+      missed.map((field) => [
+        sourcedMark(layout.readModel, field),
+        unsourcedSince(events.at(-1)?.position ?? 0),
+      ]),
     ),
   });
 };

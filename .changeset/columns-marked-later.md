@@ -9,6 +9,7 @@
 
 - **How long it takes**: as long as projecting its events. A small read model is back within a read or two. When the same deploy marks a field of an event, the rebuild waits until the events written before are sealed.
 - **In a rolling deploy**, the read model is rebuilt again for what the previous code projects into it meanwhile.
+- **Upgrade first, mark later**: an earlier version of Bounda does not say what it projects without the mark. Mark the column in a deploy after the one that upgrades, or stop the previous code before it.
 - **Nothing is rebuilt** when the column is new or held no value, or when the read model projects no event of your app.
 - **A copy from before the mark**, restored under the app or before a start, gets the same.
 - **If you already marked a column later** with an earlier version, nothing is rebuilt for you: that database no longer tells. Run `bounda rebuild <read-model>` for it once.

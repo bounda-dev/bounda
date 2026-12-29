@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createFixedClock } from "../../contracts/clock.ts";
+import type { Config } from "../../config/types.ts";
+import { createFixedClock, type FixedClock } from "../../contracts/clock.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { type BoundaApp, createApp } from "../../kernel/app.ts";
 import { createEphemeralKeys } from "../../kernel/personal-data/ephemeral-keys.ts";
+import { type RebuildReadModelResult, rebuildReadModel } from "../../kernel/read-model/rebuild.ts";
 import { memory } from "../../memory/index.ts";
-import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { expectForgotten } from "../../testing/index.ts";
@@ -31,6 +33,10 @@ export interface MarkedLaterRegistryArgs {
   readonly marks: Marks;
   // Left out, the app writes the rows itself.
   readonly projects?: boolean;
+  // Looks people up by name, by the blind index of its column.
+  readonly indexed?: boolean;
+  // Takes notes, in the clear, or marked behind an upcast that cannot read those before it.
+  readonly notes?: "first" | "unread";
 }
 
 export interface MarkedLaterRegistryFunction {
@@ -43,8 +49,32 @@ const column = ({ f }: FieldsArgs, mark: Mark) => {
   return mark === "clear" ? field.personal({ clear: true }) : field.personal();
 };
 
-// Everyone's row holds the name of whoever referred them, as it was when they registered.
-export const markedLaterRegistry: MarkedLaterRegistryFunction = ({ marks, projects = true }) =>
+const nameColumn = (args: FieldsArgs, mark: Mark, indexed: boolean) =>
+  indexed ? args.f.string().optional().personal().index() : column(args, mark);
+
+const plain = (...fields: readonly string[]) => ({
+  payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+    z.object(Object.fromEntries(fields.map((field) => [field, notPersonal(z.string())]))),
+});
+
+const emitting =
+  (event: string) =>
+  ({
+    command,
+    events,
+  }: {
+    command: { payload: object };
+    events: Record<string, (payload: object) => unknown>;
+  }) => [events[event]?.(command.payload)];
+
+// Everyone's row holds the name of whoever referred them, as it was when they registered, or as
+// the event that says who referred them later gives it.
+export const markedLaterRegistry: MarkedLaterRegistryFunction = ({
+  marks,
+  projects = true,
+  indexed = false,
+  notes,
+}) =>
   stamped({
     aggregates: {
       customer: {
@@ -60,25 +90,59 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({ marks, projec
               }),
             evolve: () => ({}),
           },
+          referred: {
+            payload: ({ z, personal, person, notPersonal }: EventPayloadArgs) =>
+              z.object({
+                customerId: notPersonal(z.string()),
+                referrerId: person(z.string()),
+                name: marks.name === "none" ? notPersonal(z.string()) : personal(z.string()),
+              }),
+            evolve: () => ({}),
+          },
+          ...(notes === undefined
+            ? {}
+            : {
+                noted: {
+                  payload: ({ z, personal, person, notPersonal }: EventPayloadArgs) =>
+                    z.object({
+                      customerId: person(z.string()),
+                      note: notes === "first" ? notPersonal(z.string()) : personal(z.string()),
+                    }),
+                  evolve: () => ({}),
+                },
+              }),
         },
+        ...(notes === "unread"
+          ? {
+              upcasts: {
+                noted: {
+                  upcasts: [
+                    () => {
+                      throw new Error("cannot read the note");
+                    },
+                  ],
+                },
+              },
+            }
+          : {}),
         commands: {
           register: {
             module: {
-              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
-                z.object({
-                  customerId: notPersonal(z.string()),
-                  name: notPersonal(z.string()),
-                  referredBy: notPersonal(z.string()),
-                }),
-              handler: ({
-                command,
-                events,
-              }: {
-                command: { payload: object };
-                events: Record<string, (payload: object) => unknown>;
-              }) => [events.registered?.(command.payload)],
+              ...plain("customerId", "name", "referredBy"),
+              handler: emitting("registered"),
             },
           },
+          refer: {
+            module: {
+              ...plain("customerId", "referrerId", "name"),
+              handler: emitting("referred"),
+            },
+          },
+          ...(notes === undefined
+            ? {}
+            : {
+                note: { module: { ...plain("customerId", "note"), handler: emitting("noted") } },
+              }),
         },
         policies: {},
         processes: {},
@@ -89,7 +153,7 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({ marks, projec
         view: {
           fields: (args: FieldsArgs) => ({
             customerId: args.f.string().primaryKey().person(),
-            name: column(args, marks.name),
+            name: nameColumn(args, marks.name, indexed),
             ...(marks.referrer === null ? {} : { referrer: column(args, marks.referrer) }),
           }),
         },
@@ -114,6 +178,19 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({ marks, projec
                     });
                   },
                 },
+                referred: {
+                  project: ({
+                    event: { payload },
+                    table,
+                  }: {
+                    event: { payload: { customerId: string; name: string | null } };
+                    table: Table<Person>;
+                  }) =>
+                    table.update(
+                      { customerId: payload.customerId },
+                      marks.referrer === null ? {} : { referrer: payload.name },
+                    ),
+                },
               },
               bounda: {
                 personalDataForgotten: {
@@ -133,6 +210,20 @@ export const markedLaterRegistry: MarkedLaterRegistryFunction = ({ marks, projec
             handler: ({ table }: { table: Table<Person> }) =>
               table.findMany({ orderBy: { field: "customerId", direction: "asc" } }),
           },
+          ...(indexed
+            ? {
+                named: {
+                  payload: ({ z }: PayloadArgs) => z.object({ name: z.string() }),
+                  handler: ({
+                    query,
+                    table,
+                  }: {
+                    query: { payload: { name: string } };
+                    table: Table<Person>;
+                  }) => table.findMany({ where: { name: query.payload.name } }),
+                },
+              }
+            : {}),
         },
       },
     },
@@ -144,10 +235,13 @@ export interface Deployed {
   readonly rebuilt: () => number;
   readonly settledInPlace: () => number;
   readonly register: (customerId: string, referredBy?: string) => Promise<void>;
+  readonly refer: (customerId: string, referrerId: string) => Promise<void>;
+  readonly note: (customerId: string, note: string) => Promise<void>;
   // Runs the worker until nothing is left, the backfill's rests between walks included.
   readonly work: () => Promise<void>;
   // By person, the name in their row and the one of whoever referred them.
   readonly people: () => Promise<Readonly<Record<string, readonly (string | null)[]>>>;
+  readonly named: (name: string) => Promise<readonly string[]>;
 }
 
 export interface DeployArgs extends MarkedLaterRegistryArgs {
@@ -160,7 +254,12 @@ export interface MarkedLaterWorldFunction {
     adapter: Adapter,
   ): {
     readonly deploy: (args: DeployArgs) => Promise<Deployed>;
+    // As `bounda rebuild` does, with no app of that code running.
+    readonly rebuild: (
+      args: DeployArgs & { readonly maxEvents?: number },
+    ) => Promise<RebuildReadModelResult>;
     readonly stopAll: () => Promise<void>;
+    readonly clock: FixedClock;
   };
 }
 
@@ -170,18 +269,19 @@ export const markedLaterWorld: MarkedLaterWorldFunction = (adapter) => {
   const { keyWrapper, tenantKeys } = createEphemeralKeys();
   const ledger = memory();
   const stops: (() => Promise<void>)[] = [];
-  const deploy = async ({ batchSize = 100, storage = adapter, ...registry }: DeployArgs) => {
+  const configOf = ({ batchSize = 100, storage = adapter }: DeployArgs): Config => ({
+    storage,
+    runtime: {
+      dispatcher: { batchSize },
+      personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } },
+    },
+  });
+  const deploy = async (args: DeployArgs) => {
     const logged: string[] = [];
     const count = (message: string) => () => logged.filter((line) => line === message).length;
     const app = await createApp({
-      registry: markedLaterRegistry(registry),
-      config: {
-        storage,
-        runtime: {
-          dispatcher: { batchSize },
-          personalData: { keyWrapper, tenantKeys, forgetLedger: { store: ledger } },
-        },
-      },
+      registry: markedLaterRegistry(args),
+      config: configOf(args),
       clock,
       logger: { ...silentLogger, info: (message) => logged.push(message) },
     });
@@ -201,6 +301,14 @@ export const markedLaterWorld: MarkedLaterWorldFunction = (adapter) => {
       register: async (customerId: string, referredBy = "ana") => {
         await commands.register?.({ customerId, name: `${customerId} Example`, referredBy });
       },
+      refer: async (customerId: string, referrerId: string) => {
+        await commands.refer?.({ customerId, referrerId, name: `${referrerId} Example` });
+      },
+      note: async (customerId: string, note: string) => {
+        await commands.note?.({ customerId, note });
+      },
+      named: async (name: string) =>
+        ((await queries.named?.({ name })) ?? []).map(({ customerId }) => customerId),
       work: async () => {
         for (let walks = 0; walks < 2; walks += 1) {
           await app.runUntilIdle();
@@ -219,6 +327,14 @@ export const markedLaterWorld: MarkedLaterWorldFunction = (adapter) => {
   };
   return {
     deploy,
+    rebuild: ({ maxEvents, ...args }) =>
+      rebuildReadModel({
+        registry: markedLaterRegistry(args),
+        config: configOf(args),
+        name: "people",
+        ...(maxEvents === undefined ? {} : { maxEvents }),
+      }),
+    clock,
     stopAll: async () => {
       for (const stop of stops.splice(0)) await stop();
     },

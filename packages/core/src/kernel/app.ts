@@ -105,7 +105,7 @@ import {
 } from "./personal-data/accepted-declaration.ts";
 import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
-import { walkAgain } from "./personal-data/backfill.ts";
+import { sealsUpTo, walkAgain } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
 import {
   type PersonalDataChangesPreview,
@@ -1589,7 +1589,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       );
     }
     await thaw.unlessFrozen(() =>
-      settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
+      settleReadModels({
+        readModels: Object.values(readModels.byName),
+        adapterOf: readModelAdapter,
+        eventStore: storage.eventStore,
+        sealing,
+        logger,
+      }),
     );
     const declaredRecipients = await declareRecipients({
       recipients,
@@ -1717,11 +1723,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
         wrapping,
         stored,
+        sealedUpTo,
         ...options,
       });
     // The backfill is built further down; nothing is rebuilt before the app is assembled.
-    const sealedBeforeMarks = async (): Promise<boolean> =>
-      backfill === undefined || (await backfill.status()).caughtUp;
+    const sealedUpTo = async (position: number): Promise<boolean> =>
+      backfill === undefined ||
+      (await sealsUpTo({
+        through: await backfill.sealedThrough(),
+        position,
+        eventStore: written.eventStore,
+      }));
     const settledScrubs = createSettledScrubs({
       checkpointStore: written.checkpointStore,
       readModels: scrubbed,
@@ -1730,7 +1742,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       rebuild,
       maxEvents: config.runtime.dispatcher.batchSize * REDACTION_REBUILD_BATCHES,
       databaseOf: readModelAdapter,
-      backfilled: sealedBeforeMarks,
+      sealedUpTo,
       clock,
     });
     const { recordsActivity, retention, retentionDue } = createRetention({
@@ -2045,12 +2057,19 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             adapterOf: readModelAdapter,
             logger,
           });
-          await settleReadModels({ readModels: restoredModels, sealing, logger });
+          await settleReadModels({
+            readModels: restoredModels,
+            adapterOf: readModelAdapter,
+            eventStore: storage.eventStore,
+            sealing,
+            logger,
+          });
         };
+        // Before the tables, whose blind indexes are computed under the key the copy holds.
+        await takeIn();
         // Left for the next pass when it fails, as while the tenant is frozen: the restore is
         // handled once, whatever comes of it.
         await settleTables().catch(() => thaw.defer(settleTables));
-        await takeIn();
       },
       reactive: following.map((subscriber) => subscriber.name),
       standing: dispatcher.positionOf,

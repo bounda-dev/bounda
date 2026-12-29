@@ -51,7 +51,9 @@ A copy taken after 0.9.0 upgraded that database, and before its read models were
 tell. Run [`bounda rebuild`](/guides/rebuilding/) for each once it is restored.
 
 A copy from before a deploy [marked a column](/personal-data/read-models/#a-column-marked-later) of a
-read model personal is found too, and that read model rebuilt, whichever version wrote the copy.
+read model personal is found too, and that read model rebuilt, whichever version wrote the copy. When
+the read model has a database of its own and only that one goes back, restart the app: its table has the
+columns of the code from before, which a running app does not add.
 
 ## Reads after a restore
 

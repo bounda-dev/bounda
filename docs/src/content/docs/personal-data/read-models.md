@@ -366,12 +366,14 @@ rebuilt, by itself:
   read model is back within a read or two; a large one takes as long as projecting its events.
 - **It waits for the events.** When the same deploy marks a field of an event, the rebuild starts once
   [what was written before is sealed](/personal-data/marking-later/), which in a rolling deploy is about a
-  minute after the last instance of the previous code stops.
+  minute after the last instance of the previous code stops. A
+  [rebuild you run](/guides/rebuilding/) before then does not spare the app its own.
 - **It rebuilds nothing** when the column is new, or held no value.
 - **In a rolling deploy**, the previous code goes on projecting into the table without the mark. The new
   code then rebuilds it again, so the read model may be refused more than once until the last instance of
   the previous code stops. The previous code goes on serving, and may show in the column what the new one
-  sealed.
+  sealed. That takes both on this version of Bounda: when you upgrade, mark columns in a later deploy, or
+  stop the previous code first.
 - **Rows your own SQL wrote** into a read model with projections go, as in any
   [rebuild](/guides/rebuilding/). One that projects no event of your app keeps its rows, and its values
   are sealed where they are, as the row's person's.

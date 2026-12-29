@@ -1,0 +1,228 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import {
+  type DeployArgs,
+  type Marks,
+  markedLaterWorld,
+} from "../../adapter/testing/marked-later.ts";
+import { expectForgotten } from "../../testing/index.ts";
+import { RESEAL_SWITCH_MS } from "../personal-data/reseal.ts";
+import { ON_DISK_TIMEOUT_MS } from "../test-support.ts";
+import { SOURCED, sourcedMark } from "./sourced-columns.ts";
+
+const nothing: Marks = { name: "none", referrer: "none" };
+const unmarked: Marks = { name: "sealed", referrer: "none" };
+const sealed: Marks = { name: "sealed", referrer: "sealed" };
+
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+const world = (file?: string) => {
+  const { adapter, db } = createNodeSqliteAdapter(file);
+  const { stopAll, ...rest } = markedLaterWorld(adapter);
+  stops.push(async () => {
+    await stopAll();
+    db.close();
+  });
+  return {
+    adapter,
+    db,
+    ...rest,
+    // What the code before left: Ana, and Bo with Ana's name as an event of Ana's gave it.
+    leave: async (args: DeployArgs) => {
+      const former = await rest.deploy(args);
+      await former.register("ana", "nobody");
+      await former.register("bo", "nobody");
+      await former.refer("bo", "ana");
+      await former.work();
+      return former;
+    },
+    row: (subscriber: string): number =>
+      Number(
+        db.prepare("SELECT position FROM bounda_checkpoints WHERE subscriber = ?").get(subscriber)
+          ?.position ?? 0,
+      ),
+    tables: (): string =>
+      JSON.stringify(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'bounda_rm_%'",
+          )
+          .all()
+          .map(({ name }) => db.prepare(`SELECT * FROM "${String(name)}"`).all()),
+      ),
+  };
+};
+
+const referrerMark = sourcedMark("people", "referrer");
+const copied = { ana: ["ana Example", null], bo: ["bo Example", "ana Example"] };
+
+type World = ReturnType<typeof world>;
+type Deployed = Awaited<ReturnType<World["deploy"]>>;
+
+// The copy names Ana, and goes with Ana.
+const expectForgets = async ({ adapter }: World, { app, work, people }: Deployed) => {
+  await work();
+  expect(await people()).toEqual(copied);
+  await app.forget("ana");
+  await work();
+  expect(await people()).toEqual({ bo: ["bo Example", null] });
+  await expectForgotten(adapter, "ana", { values: ["ana Example"] });
+};
+
+describe("a rebuild before the backfill sealed the events a column marked later copies from", () => {
+  it("puts in place a table that is rebuilt again once it did", async () => {
+    const here = world();
+    await (await here.leave({ marks: nothing })).app.stop();
+    const next = await here.deploy({ marks: sealed });
+    expect((await next.app.rebuildReadModel("people")).done).toBe(true);
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await expect(next.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    await expectForgets(here, next);
+    expect(next.rebuilt()).toBe(2);
+  });
+
+  it("does not go on after with what it projected before", async () => {
+    const here = world();
+    await (await here.leave({ marks: nothing })).app.stop();
+    const next = await here.deploy({ marks: sealed, batchSize: 1 });
+    for (let slices = 0; slices < 2; slices += 1) {
+      const slice = await next.app.rebuildReadModel("people", { maxEvents: 1 });
+      expect(slice).toMatchObject({ done: false, events: 1, position: slices + 1 });
+    }
+    await expectForgets(here, next);
+    expect(next.rebuilt()).toBe(1);
+  });
+
+  it("is told by the database when no app runs it", async () => {
+    const here = world();
+    await (await here.leave({ marks: nothing })).app.stop();
+    expect((await here.rebuild({ marks: sealed })).done).toBe(true);
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await expectForgets(here, await here.deploy({ marks: sealed }));
+  });
+
+  it("spares the deploy a rebuild when run first and no event is marked anew", async () => {
+    const here = world();
+    await (await here.leave({ marks: unmarked })).app.stop();
+    expect((await here.rebuild({ marks: sealed })).done).toBe(true);
+    expect(here.row(referrerMark)).toBe(SOURCED);
+    const next = await here.deploy({ marks: sealed });
+    expect(await next.people()).toEqual(copied);
+    await expectForgets(here, next);
+    expect([next.rebuilt(), next.settledInPlace()]).toEqual([0, 0]);
+  });
+
+  it("leaves the read model to be rebuilt again after a redaction's", async () => {
+    const here = world();
+    const former = await here.leave({ marks: nothing });
+    await former.register("cy", "nobody");
+    await former.work();
+    const event = here.db
+      .prepare("SELECT id FROM bounda_events WHERE type = 'Registered' AND aggregate_id = 'cy'")
+      .get();
+    await former.app.stop();
+    const next = await here.deploy({ marks: sealed, batchSize: 1 });
+    await next.app.redact("cy", {
+      events: [
+        {
+          aggregateType: "customer",
+          aggregateId: "cy",
+          type: "Registered",
+          id: String(event?.id),
+          fields: ["name"],
+        },
+      ],
+    } as never);
+    await next.work();
+    const cy = { cy: [null, null] };
+    expect(await next.people()).toEqual({ ...copied, ...cy });
+    await next.app.forget("ana");
+    await next.work();
+    expect(await next.people()).toEqual({ bo: ["bo Example", null], ...cy });
+  });
+});
+
+describe("the backfill a column marked later waits for", () => {
+  it("is through what was written after a deploy was gone back on, once the same comes again", async () => {
+    const here = world();
+    const first = await here.deploy({ marks: sealed });
+    await first.register("ana", "nobody");
+    await first.work();
+    await first.app.stop();
+    await here.rebuild({ marks: nothing });
+    const back = await here.deploy({ marks: nothing });
+    await back.register("bo", "nobody");
+    await back.refer("bo", "ana");
+    await back.work();
+    await back.app.stop();
+    const again = await here.deploy({ marks: sealed });
+    await expect(again.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    await expectForgets(here, again);
+  });
+
+  it("does not wait for an event whose upcasts throw", async () => {
+    const here = world();
+    const former = await here.leave({ marks: nothing, notes: "first" });
+    await former.note("bo", "likes tea");
+    await former.work();
+    await former.app.stop();
+    const next = await here.deploy({ marks: sealed, notes: "unread" });
+    await next.work();
+    expect((await next.app.status()).personalDataBackfill).toMatchObject({ caughtUp: false });
+    await expectForgets(here, next);
+  });
+});
+
+describe("a table whose rebuild a column marked later fenced off", () => {
+  it("goes when the one in place is settled where it is", async () => {
+    const here = world();
+    const former = await here.deploy({ marks: unmarked, batchSize: 1 });
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.work();
+    // Its projection has yet to reach what the rebuild already copied.
+    await former.refer("bo", "ana");
+    await former.app.rebuildReadModel("people", { maxEvents: 3 });
+    await former.app.stop();
+    here.db.exec("UPDATE bounda_rm_people SET referrer = NULL");
+    expect(here.tables()).toContain('"referrer":"ana Example"');
+    const next = await here.deploy({ marks: sealed });
+    expect(next.settledInPlace()).toBe(1);
+    expect(here.tables()).not.toContain("ana Example");
+  });
+});
+
+describe("a copy from before a column was marked and the keys changed", () => {
+  it(
+    "is looked up by a blind index of the key it holds",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "bounda-marked-later-"));
+      stops.push(() => rm(directory, { recursive: true, force: true }));
+      const here = world(join(directory, "store.db"));
+      const former = await here.deploy({ marks: unmarked, indexed: true });
+      await former.register("ana", "nobody");
+      await former.work();
+      await former.app.stop();
+      const copy = join(directory, "copy.db");
+      here.db.exec(`VACUUM INTO '${copy}'`);
+      const next = await here.deploy({ marks: sealed, indexed: true });
+      await next.work();
+      await next.app.rotateTenantKey({ reseal: true });
+      await next.app.runUntilIdle();
+      here.clock.advance(RESEAL_SWITCH_MS);
+      await next.work();
+      expect(await next.named("ana Example")).toEqual(["ana"]);
+      await here.adapter.restore?.({ copy });
+      await next.work();
+      expect(await next.named("ana Example")).toEqual(["ana"]);
+    },
+    ON_DISK_TIMEOUT_MS,
+  );
+});

@@ -116,6 +116,11 @@ export interface PersonalDataBackfill {
    */
   status(): Promise<PersonalDataBackfillStatus>;
   /**
+   * As `sealedThrough` says, which counts an event this instance's code cannot read any more than
+   * its values were sealed as they are stored as walked past: no later walk of it does better.
+   */
+  sealedThrough(): Promise<number>;
+  /**
    * Gives the lease back when this instance holds it, so another walks at once instead of waiting
    * for it to lapse. Never rejects.
    */
@@ -285,6 +290,49 @@ export const walkedStores: WalkedStoresFunction = (checkpoints, marks) => {
   );
 };
 
+export interface SealedThroughFunction {
+  (
+    checkpoints: readonly { readonly subscriber: string; readonly position: number }[],
+    marks: string,
+    // The first event this code can do no more for, as the row of those left in an older shape.
+    leftForGood?: number,
+  ): number;
+}
+
+export const NOT_SEALED = Number.NEGATIVE_INFINITY;
+
+// The position through which every event is sealed as `marks` say, or `NOT_SEALED` while the walk
+// has yet to reach the head since it last sealed anything, other code writes beside, an event waits
+// in an older shape, or those of other marks walked since.
+export const sealedThrough: SealedThroughFunction = (checkpoints, marks, leftForGood = 0) => {
+  const listed = backfillRowsOf(checkpoints);
+  const rows = rowsOf(marks);
+  const at = (row: string): number =>
+    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  const older = at(rows.rewrite);
+  return at(rows.stores) === 0 ||
+    (older !== 0 && older !== leftForGood) ||
+    walkedSince(marks, at(rows.started), listed)
+    ? NOT_SEALED
+    : at(rows.position);
+};
+
+export interface SealsUpToArgs {
+  // As `sealedThrough` says.
+  readonly through: number;
+  readonly position: number;
+  readonly eventStore: Pick<EventStore, "lastPosition">;
+}
+
+export interface SealsUpToFunction {
+  (args: SealsUpToArgs): Promise<boolean>;
+}
+
+// Whether a walk sealed through one position is through another, noted before the stream may have
+// gone back to a copy that ends before it.
+export const sealsUpTo: SealsUpToFunction = async ({ through, position, eventStore }) =>
+  through >= position || (through !== NOT_SEALED && through >= (await eventStore.lastPosition()));
+
 export interface WalkBegunFunction {
   (
     checkpoints: Pick<CheckpointStore, "get" | "list" | "compareAndSet" | "remove">,
@@ -449,6 +497,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // the lease since, which may have noted some, clears it.
   let notedOwn = false;
   const heldNotes = new Set<number>();
+  // The first event left in an older shape once the walk was back at the head having walked again
+  // from it, `0` when one may still be walked again to more effect.
+  let leftForGood = 0;
   // Where this instance last left the walk.
   let walkedHere = 0;
   // The walk back this instance is on, until it reaches the head again: the note as this instance
@@ -1114,6 +1165,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       return 0;
     }
     holdEnd = Number.NEGATIVE_INFINITY;
+    leftForGood = 0;
     if (!(await take(at))) return 0;
     // What a retired type's values are sealed as follows the set a walk last sealed every value
     // under alone, which may have changed since the start: marks that no longer settle it hold.
@@ -1169,7 +1221,9 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       stored = sealed;
       if (!others) report();
     }
-    caughtUp = !others && (await checkpointStore.get(rows.rewrite)) === 0;
+    const older = await checkpointStore.get(rows.rewrite);
+    caughtUp = !others && older === 0;
+    if (!others && notedOwn && heldNotes.size === 0) leftForGood = older;
     // Not while a value waits where it was: these marks do not say where every value is.
     if (caughtUp && (await checkpointStore.get(rows.waiting)) === 0) await recordSealed(listed);
     if (caughtUp) {
@@ -1217,11 +1271,13 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       );
     },
     status,
+    sealedThrough: async () => sealedThrough(await checkpointStore.list(), marks, leftForGood),
     release: lease.release,
     restored: async (first) => {
       caughtUp = false;
       settled = false;
       notedOwn = false;
+      leftForGood = 0;
       restUntil = Number.NEGATIVE_INFINITY;
       holdEnd = Number.NEGATIVE_INFINITY;
       pause.resume();
