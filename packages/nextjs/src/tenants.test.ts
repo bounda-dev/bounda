@@ -62,11 +62,14 @@ afterEach(async () => {
 describe("createBounda with a tenant", () => {
   it("on Vercel, runs what is pending in that tenant's app once the response is sent", async () => {
     deployed();
+    const failed = vi.spyOn(console, "error");
     await bounda().commands.increment({ counterId: "a" });
     as("globex");
     expect(next.afterResponse).toHaveLength(1);
     const [settle] = next.afterResponse.splice(0);
     await settle?.();
+    expect(failed).not.toHaveBeenCalled();
+    failed.mockRestore();
     expect(boots.tenants).toEqual(["acme"]);
   });
 

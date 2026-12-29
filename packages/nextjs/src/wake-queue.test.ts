@@ -84,6 +84,11 @@ describe("wakeAt", () => {
     queue.failing = new Error("no network");
     const fresh = await load();
     await expect(fresh.wakeAt(message)).rejects.toThrow("no network");
+    expect(queue.sent).toHaveLength(2);
+    // Nor is what failed once taken for what the project may not do.
+    queue.failing = undefined;
+    await fresh.wakeAt(message);
+    expect(queue.sent[2]).not.toHaveProperty("to");
   });
 });
 

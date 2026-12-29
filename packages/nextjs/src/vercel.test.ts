@@ -72,11 +72,16 @@ describe("POST", () => {
     liveIs("dpl_own");
     const app = await appOf("acme");
     const ran = vi.spyOn(app, "runUntilIdle");
+    const stopped = vi.spyOn(app, "stop");
     expect((await deliver()).status).toBe(200);
     expect(ran).toHaveBeenCalledOnce();
     expect(queue.retryAfter).toBeUndefined();
     expect(queue.sent).toEqual([]);
     expect(app.config.runtime.role).toBe("web");
+    // Let go, it can make place for another.
+    const one = await tenantHolder({ max: 1 })("hooli");
+    one.release();
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalled());
   });
 
   it("passes the message on to the live deployment, which runs it without asking", async () => {
@@ -144,6 +149,7 @@ describe("POST", () => {
     queue.deliveries = 1;
     vi.setSystemTime(AT + 301_000);
     await deliver(left?.message);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("failed for days");
     expect(queue.sent[2]?.message).toMatchObject({
       at: AT + 600_000,
       failingSince: AT + 60_000,

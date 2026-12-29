@@ -153,9 +153,16 @@ describe("settle, woken by a message", () => {
     expect(queue.sent).toEqual([]);
   });
 
-  it("goes on until all is done", async () => {
+  it("comes back for the first of what is left", async () => {
+    const left = { due: NOW + 9_000, head: 2, subscribers: [subscriber(1, NOW + 4_000)] };
+    await settle(appOf({}, left), woken());
+    expect(wakeUps()).toEqual([[4_000, 0]]);
+  });
+
+  it("goes on until all is done, in slices that let it stop in time", async () => {
     const app = appOf({}, { idle: false }, { idle: false }, {});
     await settle(app, woken());
+    expect(app.runUntilIdle).toHaveBeenCalledWith({ maxPasses: expect.any(Number) });
     expect(app.runUntilIdle).toHaveBeenCalledTimes(3);
     expect(queue.sent).toEqual([]);
   });

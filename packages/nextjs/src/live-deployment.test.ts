@@ -11,7 +11,9 @@ const sentHeaders: Headers[] = [];
 const answering = (...answers: Answer[]) => {
   const asked: URL[] = [];
   sentHeaders.length = 0;
-  const fetched = vi.fn(async (address: URL, { headers }: { headers: Headers }) => {
+  const fetched = vi.fn(async (address: URL, { headers, ...how }: { headers: Headers }) => {
+    // One that followed redirects itself would miss the header of the address that redirects.
+    expect(how).toMatchObject({ method: "HEAD", redirect: "manual", cache: "no-store" });
     asked.push(address);
     sentHeaders.push(headers);
     const answer = answers[Math.min(asked.length, answers.length) - 1] as Answer;
@@ -90,7 +92,7 @@ describe("liveDeployment", () => {
     answering(unreachable, () => status(404, NAMED));
     expect(await liveDeployment()).toBe("dpl_live");
     answering(
-      () => status(503),
+      () => status(500),
       () => status(404, NAMED),
     );
     expect(await liveDeployment()).toBe("dpl_live");
