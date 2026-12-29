@@ -48,6 +48,7 @@ const RENAMES: Readonly<Record<string, string>> = {
 };
 
 const MASTER_KEY_BYTES = 32;
+const VOLUME_ID_BYTES = 6;
 
 // Paths inside the template are built with `/` and handled with `posix`, never with the platform's
 // separator, so they come out the same on Windows; `join` only meets them at the file system.
@@ -72,19 +73,27 @@ const targetNameOf = (source: string): string => {
 export interface RenderTemplateArgs {
   readonly content: string;
   readonly values: Readonly<Record<string, string>>;
+  // Whether the lines between `{{#<name>}}` and `{{/<name>}}`, each on a line of its own, stay.
+  readonly sections?: Readonly<Record<string, boolean>>;
 }
 
 export interface RenderTemplateFunction {
   (args: RenderTemplateArgs): string;
 }
 
-// An unknown key is an error, so a template typo cannot ship.
-export const renderTemplate: RenderTemplateFunction = ({ content, values }) =>
-  content.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-    const value = values[key];
-    if (value === undefined) throw new Error(`template refers to an unknown value "${key}"`);
-    return value;
-  });
+// An unknown key or section is an error, so a template typo cannot ship.
+export const renderTemplate: RenderTemplateFunction = ({ content, values, sections = {} }) =>
+  content
+    .replace(/^\{\{#(\w+)\}\}\n(.*?)^\{\{\/\1\}\}\n/gms, (_, name: string, lines: string) => {
+      const kept = sections[name];
+      if (kept === undefined) throw new Error(`template refers to an unknown section "${name}"`);
+      return kept ? lines : "";
+    })
+    .replace(/\{\{([^{}]*)\}\}/g, (_, key: string) => {
+      const value = values[key];
+      if (value === undefined) throw new Error(`template refers to an unknown value "${key}"`);
+      return value;
+    });
 
 const isEmptyDirectory = async (directory: string): Promise<boolean> => {
   try {
@@ -107,6 +116,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
   const values: Readonly<Record<string, string>> = {
     name: options.name,
     masterKey,
+    volumeId: randomBytes(VOLUME_ID_BYTES).toString("hex"),
     adapterPackage: ADAPTER_PACKAGES[options.database],
     boundaVersion: versions.bounda,
     typescriptVersion: versions.typescript,
@@ -125,6 +135,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
       SCRIPTS.map((script) => [`${script}Command`, runCommand(options.packageManager, script)]),
     ),
   };
+  const sections = { postgresql: options.database === "postgresql" };
   // Later layers win. A framework's files are the same on every runtime, except those that tie it
   // to one, which live in `<runtime>-<framework>`.
   const layers = [
@@ -142,7 +153,7 @@ export const scaffoldProject: ScaffoldProjectFunction = async ({
   for (const [target, source] of sources) {
     const raw = await readFile(source, "utf8");
     const content = source.endsWith(TEMPLATE_SUFFIX)
-      ? renderTemplate({ content: raw, values })
+      ? renderTemplate({ content: raw, values, sections })
       : raw;
     const path = join(options.directory, target);
     await mkdir(dirname(path), { recursive: true });

@@ -7,10 +7,24 @@ from a loader.
 ```bash
 {{installCommand}}  # also runs bounda generate (prepare)
 {{testCommand}}  # the domain on an in-memory adapter
+{{#postgresql}}
+docker compose up --wait  # PostgreSQL, with the three databases the app needs
+{{/postgresql}}
 {{devCommand}}  # http://localhost:5173
 {{buildCommand}} && {{startCommand}}
 ```
 
+{{#postgresql}}
+## The databases
+
+The app keeps its data in three PostgreSQL databases: `{{name}}`, `{{name}}_keys` for the tenant's
+key and `{{name}}_ledger` for the forget ledger. `docker compose up --wait` starts a server that has
+the three, for development, and `.env` already holds their addresses. `docker compose down` stops
+it, and with `--volumes` deletes its data, to start over.
+
+To use a server of your own instead, create the three there and write their addresses in `.env`.
+
+{{/postgresql}}
 ## Where things go
 
 ```
@@ -26,6 +40,9 @@ app/root.tsx                mounts boundaMiddleware
 app/entry.server.tsx        React Router's entry, with Bounda's handleError
 vite.config.ts              plugins: [bounda(), reactRouter()]
 bounda.config.ts            storage, where it keeps the data, and ports
+{{#postgresql}}
+compose.yaml                PostgreSQL for development
+{{/postgresql}}
 tests/orders.test.ts        the app on an in-memory adapter
 ```
 

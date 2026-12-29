@@ -577,6 +577,9 @@ describe("a project created by create-bounda", () => {
       findings: [],
     });
     // Each database the configuration needs is named when it is missing.
+    const environment = join(project, ".env");
+    const written = await readFile(environment, "utf8");
+    await writeFile(environment, written.replace(/^FORGET_LEDGER_URL=.*\n/m, ""));
     await expect(
       run(process.execPath, [cli, "personal-data", "inventory", "--json"], {
         cwd: project,
@@ -587,6 +590,7 @@ describe("a project created by create-bounda", () => {
         },
       }),
     ).rejects.toThrow(/Set FORGET_LEDGER_URL, see \.env\.example/);
+    await writeFile(environment, written);
 
     await run(join(repoRoot, "node_modules/.bin/tsc"), ["--noEmit", "-p", "tsconfig.json"], {
       cwd: project,
@@ -673,6 +677,52 @@ describe("a project created by create-bounda", () => {
       }
     }
   }, 300_000);
+
+  it("starts a PostgreSQL project on the server its README says to start", async (context) => {
+    const project = await scaffold(
+      // A hyphen, which SQL takes only between quotes.
+      ["my-depot", "--database", "postgresql", "--yes", "--no-git", "--no-install"],
+      { runtime: "node", framework: "none", database: "postgresql" },
+    );
+    const cli = join(project, "node_modules/@bounda-dev/cli/dist/cli.js");
+    await run(process.execPath, [cli, "generate"], { cwd: project });
+    // A port and a Compose project of its own, so it meets no other server on this machine.
+    const port = await freePort();
+    for (const file of ["compose.yaml", ".env"]) {
+      const path = join(project, file);
+      const content = await readFile(path, "utf8");
+      expect(content).toMatch(/:5432\b/);
+      await writeFile(
+        path,
+        content
+          .replaceAll("127.0.0.1:5432:", `127.0.0.1:${port}:`)
+          .replaceAll("@localhost:5432/", `@localhost:${port}/`),
+      );
+    }
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) =>
+            !["BOUNDA_MASTER_KEY", "DATABASE_URL", "TENANT_KEYS_URL", "FORGET_LEDGER_URL"].includes(
+              name,
+            ),
+        ),
+      ),
+      COMPOSE_PROJECT_NAME: `bounda-${randomUUID()}`,
+    };
+    const readme = await readFile(join(project, "README.md"), "utf8");
+    const command = /^(docker compose .*?)\s+#/m.exec(readme)?.[1];
+    expect(command).toBeDefined();
+    const docker = (args: readonly string[]) => run("docker", [...args], { cwd: project, env });
+    try {
+      const up = await startContainer(() => docker((command as string).split(" ").slice(1)));
+      if (up === null) return context.skip("Docker is not running");
+      const started = await run(process.execPath, ["src/main.ts"], { cwd: project, env });
+      expect(started.stdout).toContain("1 order(s) for ada, 42 in total");
+    } finally {
+      await docker(["compose", "down", "--volumes"]).catch(() => undefined);
+    }
+  }, 180_000);
 
   it("scaffolds a React Router app that generates, type-checks, tests, builds and serves", async () => {
     const project = await scaffold(

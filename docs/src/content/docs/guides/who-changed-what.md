@@ -22,7 +22,7 @@ npm create bounda@latest shop -- --framework react-router --database postgresql
 ```
 
 It comes with an order, a command that places it and a front page that lists them. Create the three
-databases its `.env.example` names, uncomment their addresses in `.env`, and add the files below. Nothing
+databases its `.env.example` names, set their addresses in `.env`, and add the files below. Nothing
 registers them: a file's folder and name say what it is.
 
 To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) first, with

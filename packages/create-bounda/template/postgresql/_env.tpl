@@ -3,9 +3,7 @@
 # and out of version control. https://docs.bounda.dev/personal-data/keys/
 BOUNDA_MASTER_KEY={{masterKey}}
 
-# Where the database is, as in .env.example.
-# DATABASE_URL=postgres://user:password@localhost:5432/{{name}}
-# Where the tenant's key is, as in .env.example.
-# TENANT_KEYS_URL=postgres://user:password@localhost:5432/{{name}}_keys
-# Where the record of whom the app forgot is, as in .env.example.
-# FORGET_LEDGER_URL=postgres://user:password@localhost:5432/{{name}}_ledger
+# The three databases of compose.yaml, for development. What each is for is in .env.example.
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/{{name}}
+TENANT_KEYS_URL=postgres://postgres:postgres@localhost:5432/{{name}}_keys
+FORGET_LEDGER_URL=postgres://postgres:postgres@localhost:5432/{{name}}_ledger
