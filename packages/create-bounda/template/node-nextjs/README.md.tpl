@@ -93,8 +93,9 @@ your own they do nothing. Before the first deploy:
 
 Then import the repository on Vercel, or run `vercel --prod`. The first request creates the tables.
 
-`.env` is for development, and `.vercelignore` keeps it out of what `vercel` uploads. If you build
-on your computer with `vercel build`, move it away first: the build packs it into the functions.
+`.env` is for development, and `.vercelignore` keeps it, and any other `.env*`, out of what `vercel`
+uploads. If you build on your computer with `vercel build`, move them away first: the build packs
+them into the functions.
 
 The [package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs#on-vercel)
 says what else to know there.

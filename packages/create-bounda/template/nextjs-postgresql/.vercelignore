@@ -1,3 +1,3 @@
 # The `vercel` command uploads what git ignores too, and Next.js would read there the addresses and
-# the master key of development. `vercel build` does not read this file: move .env away before it.
+# the master key of development. `vercel build` does not read this file: move them away before it.
 .env*
