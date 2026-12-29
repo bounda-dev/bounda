@@ -122,7 +122,7 @@ describe("openTenantKeys", () => {
     await open(at);
     await expect(open(at, { tenant: "globex" })).rejects.toThrow(
       new ConfigurationError(
-        "This database belongs to tenant acme, and the app serves globex: give it its own database",
+        "This database belongs to tenant acme, and the app serves globex: give globex its own database, as a bounda.config.ts that is a function of the tenant does, or name acme as the app's tenant, in BOUNDA_TENANT or --tenant",
       ),
     );
     await expect(open({ ...at, tenancy: createMemoryTenancyStore() })).rejects.toThrow(
@@ -152,6 +152,27 @@ describe("openTenantKeys", () => {
     const forgetting = { at: "2026-01-02T00:00:00.000Z", eventId: "e-1" };
     await keys.forget(forgetting);
     expect((await open({ ...at, tenancy: bound })).forgotten()).toEqual(forgetting);
+  });
+
+  it("takes a database bound to the tenant without keys as one never bound", async () => {
+    const unkeyed = async (tenant: string) => {
+      const tenancy = createMemoryTenancyStore();
+      await tenancy.bind({ tenant, store: "", boundAt: "2025-01-01T00:00:00.000Z" });
+      return tenancy;
+    };
+    const at = { ...world(), tenancy: await unkeyed("acme") };
+    const { store } = await open(at);
+    expect(store).not.toBe("");
+    expect(await at.tenancy.get()).toMatchObject({ tenant: "acme", store });
+    expect((await open(at)).store).toBe(store);
+    const another = { ...at, tenancy: await unkeyed("acme") };
+    await expect(open(another)).rejects.toThrow("for another database");
+    expect(await another.tenancy.get()).toMatchObject({ store: "" });
+    expect((await open(another, { claims: true })).store).toBe(store);
+    expect(await another.tenancy.get()).toMatchObject({ store });
+    await expect(open({ ...at, tenancy: await unkeyed("globex") })).rejects.toThrow(
+      "This database belongs to tenant globex",
+    );
   });
 
   it("lets a database in memory opened anew take over the record, never a forgotten one", async () => {

@@ -197,7 +197,32 @@ another tenant's. Which tenant an app serves depends on the host:
   ([tenants](/guides/deployment/#tenants)). `configForTenant` gives the configuration of one
   tenant, for code of your own.
 
-A tenant whose name changes is another tenant: its database is refused with the old name's record.
+### A database serves one tenant
+
+A database keeps the name of its tenant, whether the project declares personal data or not, and an app
+of any other tenant refuses to start on it:
+
+```
+This database belongs to tenant acme, and the app serves globex: give globex its own database, as a bounda.config.ts that is a function of the tenant does, or name acme as the app's tenant, in BOUNDA_TENANT or --tenant
+```
+
+- **It belongs to the first tenant an app names.** With keys configured, or with a configuration that
+  is a function of the tenant, an app that names none serves `default`, and the database is
+  `default`'s.
+- **An app with one configuration and no keys that names no tenant leaves the database to nobody.** The
+  first tenant named later takes it over with what it holds, so a project that starts with one tenant
+  can take in more.
+- **A tenant whose name changes is another tenant**: its database is refused. Keep the name the tenant
+  started with, as an id rather than what its people call it.
+- **Two tenants that shared a database before Bounda kept its tenant** stay mixed: the first to start
+  has it, and the other is refused.
+- **A Durable Object is one tenant's by what it is**, so without keys it keeps no name.
+- **It is the database of the events that is checked.** A read model with a
+  [database of its own](/reference/configuration/) is not: make that one a function of the tenant too.
+
+`boot({ tenant })` refuses to start when `bounda.config.ts` is no function of the tenant, before it
+opens anything: every tenant it is called with would get the same database. An app of a single tenant
+names it in `BOUNDA_TENANT`. A `config` given to `boot` itself is taken as that tenant's.
 
 ## In the database
 

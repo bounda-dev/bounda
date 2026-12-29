@@ -26,7 +26,7 @@ const logged: unknown[][] = [];
 vi.mock("@bounda-dev/core/node", () => ({
   boot: vi.fn(async (args: BootArgs) => {
     booted.push(args);
-    return app;
+    return args.tenant === undefined ? app : { ...app, tenant: args.tenant };
   }),
   createConsoleLogger: () => ({
     debug: () => undefined,
@@ -263,8 +263,9 @@ describe("createHost in Node", () => {
   it("boots an app for the tenant its middleware names, with that tenant", async () => {
     host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
     const tenant = ({ request }: { readonly request: Request }) => new URL(request.url).hostname;
-    expect(await served(host, { tenant })).toBe(app);
-    expect(await served(host, { tenant })).toBe(app);
+    const first = await served(host, { tenant });
+    expect(first).toMatchObject({ tenant: "localhost" });
+    expect(await served(host, { tenant })).toBe(first);
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
   });
 

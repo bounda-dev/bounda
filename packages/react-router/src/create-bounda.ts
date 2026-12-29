@@ -25,7 +25,8 @@ import type { TenantFunction } from "./tenant.ts";
 
 export interface BootBoundaArgs {
   /**
-   * The tenant the app serves, when the middleware's `tenant` names one per request.
+   * The tenant the app serves, when the middleware's `tenant` names one per request: pass it to
+   * `boot()`, since the app of another tenant is refused.
    */
   readonly tenant?: string;
   /**
@@ -114,7 +115,8 @@ export interface BoundaMiddlewareOptions {
    */
   readonly actor?: ActorFunction | undefined;
   /**
-   * Names the tenant of each request, for a project that serves several, each its own database.
+   * Names the tenant of each request, for a project that serves several, each its own database,
+   * and whose `bounda.config.ts` is a function of the tenant.
    * In Node one app is booted for each tenant on its first request, and left out, one app serves
    * every request; on Cloudflare it is required, since every request reaches its tenant's
    * Durable Object.
@@ -168,7 +170,7 @@ const DEFAULT_KEY = "bounda.app";
  * @example
  * // app/bounda.server.ts
  * export const { bounda, boundaMiddleware, handleError } = createBounda({
- *   boot: () => boot({ registry }),
+ *   boot: (args) => boot({ ...args, registry }),
  * });
  *
  * // app/root.tsx

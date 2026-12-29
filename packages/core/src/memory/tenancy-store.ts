@@ -13,7 +13,8 @@ export const createMemoryTenancyStore: CreateMemoryTenancyStoreFunction = () => 
   return {
     get: async () => held,
     bind: async (tenancy) => {
-      held ??= { ...tenancy, forgottenAt: null };
+      if (held === null) held = { ...tenancy, forgottenAt: null };
+      else if (held.store === "" && held.tenant === tenancy.tenant) held = { ...held, ...tenancy };
       return held;
     },
     forget: async (at) => {

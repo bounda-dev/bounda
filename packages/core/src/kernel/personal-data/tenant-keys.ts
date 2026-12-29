@@ -15,6 +15,7 @@ import {
   TenantForgottenError,
   TenantFrozenError,
 } from "../../contracts/errors.ts";
+import { checkOwner, NO_STORE } from "../database-owner.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { fromBase64, generateWrappableTenantKey, tenantFingerprintOf, toBase64 } from "./crypto.ts";
 import { newFileKey, unwrapFileKey, wrapFileKey } from "./file-key-crypto.ts";
@@ -317,14 +318,10 @@ const recordFor = async (
   readonly fresh: Generated | null;
 }> => {
   const { tenant, store, tenancy, master, clock, holdsTenantWrapped } = args;
-  let binding = await tenancy.get();
-  if (binding !== null && binding.tenant !== tenant) {
-    throw runtimeText(
-      new ConfigurationError(
-        `This database belongs to tenant ${binding.tenant}, and the app serves ${tenant}: give it its own database`,
-      ),
-    );
-  }
+  const owned = await tenancy.get();
+  checkOwner(owned, tenant);
+  // Bound while the app had no keys, a database is as one never bound: no record is its own yet.
+  let binding = owned?.store === NO_STORE ? null : owned;
   for (let attempt = 0; attempt < PUT_ATTEMPTS; attempt += 1) {
     const record = await store.get(tenant);
     // A database in memory opened anew lost the one before: it takes over the tenant's record.

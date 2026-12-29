@@ -720,6 +720,22 @@ export const tenancyContract: TenancyContractFunction = ({ create }) => {
       }
     });
 
+    it("gives a database bound without a store the one its tenant is bound with next, and no other tenant's", async () => {
+      const storage = await create();
+      try {
+        const bound = { tenant: "acme", store: "", boundAt: "2026-01-01T00:00:00.000Z" };
+        expect(await storage.tenancy.bind(bound)).toEqual({ ...bound, forgottenAt: null });
+        const other = { tenant: "globex", store: "s-2", boundAt: "2026-01-02T00:00:00.000Z" };
+        expect(await storage.tenancy.bind(other)).toEqual({ ...bound, forgottenAt: null });
+        const keyed = { tenant: "acme", store: "s-1", boundAt: "2026-01-03T00:00:00.000Z" };
+        expect(await storage.tenancy.bind(keyed)).toEqual({ ...keyed, forgottenAt: null });
+        await storage.tenancy.bind({ ...keyed, store: "s-3" });
+        expect(await storage.tenancy.get()).toEqual({ ...keyed, forgottenAt: null });
+      } finally {
+        await storage.close();
+      }
+    });
+
     it("replaces the database's key only over the one read, and clears it", async () => {
       const storage = await create();
       try {

@@ -9,6 +9,7 @@ import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { masterKey } from "../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../kernel/personal-data/tenant-key-source.ts";
+import { errorFields } from "../kernel/shared/error-fields.ts";
 import { createRecordingLogger } from "../kernel/test-support.ts";
 import { memory } from "../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
@@ -232,6 +233,56 @@ describe("the tenant", () => {
       "The tenant is named with an empty string, which names none: give it a name, or name none to serve default",
     );
     expect(named.tenants).toHaveLength(4);
+  });
+
+  it("refuses a tenant named to a configuration module that is no function of the tenant", async () => {
+    const start = (args: Partial<Parameters<typeof boot<typeof registry>>[0]>) =>
+      boot({
+        root,
+        loadEnv: false,
+        signals: false,
+        logger: silentLogger,
+        registry,
+        importConfig: async () => ({ default: { storage: memory() } }),
+        ...args,
+      });
+    const message = (where: string) =>
+      new ConfigurationError(
+        `Tenant acme was named, and ${where} gives every tenant one configuration, and so one database: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })). If the app serves a single tenant, name none and set BOUNDA_TENANT`,
+      );
+    await expect(start({ tenant: "acme" })).rejects.toThrow(message("bounda.config.ts"));
+    await expect(
+      boot({
+        root,
+        signals: false,
+        logger: silentLogger,
+        registry,
+        tenant: "acme",
+        configPath: "./bounda.config.ts",
+      }),
+    ).rejects.toThrow(message("./bounda.config.ts"));
+    const error = await start({ tenant: "acme" }).catch((thrown: unknown) => thrown);
+    expect(errorFields({ error }).errorMessage).toContain("Tenant acme was named");
+    process.env.BOUNDA_TENANT = "acme";
+    const app = await start({});
+    expect(app.tenant).toBe("acme");
+    await app.stop();
+  });
+
+  it("boots the app of a tenant named to a configuration module that is a function of it", async () => {
+    const named = perTenant();
+    const app = await boot({
+      root,
+      loadEnv: false,
+      signals: false,
+      logger: silentLogger,
+      registry,
+      importConfig: async () => ({ default: named.config }),
+      tenant: "acme",
+    });
+    expect(app.tenant).toBe("acme");
+    expect(named.tenants).toEqual(["acme"]);
+    await app.stop();
   });
 
   it("reads BOUNDA_TENANT once .env is loaded, and boots the app for the tenant", async () => {

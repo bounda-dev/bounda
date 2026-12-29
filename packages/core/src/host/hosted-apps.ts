@@ -2,6 +2,7 @@ import type { ErrorText } from "../config/types.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { BoundaApp } from "../kernel/app.ts";
 import { type Consistency, checkConsistency, readYourWrites } from "../kernel/read-your-writes.ts";
+import { runtimeText } from "../kernel/shared/runtime-text.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppRegistry } from "../register/index.ts";
 
@@ -33,7 +34,9 @@ export const DEFAULT_TENANT_IDLE_MS: number = 15 * 60_000;
 
 export interface CreateHostedAppsArgs<R extends Registry = AppRegistry> {
   /**
-   * Boots an app: `tenant`'s, or, without one, the app every request shares.
+   * Boots an app: `tenant`'s, or, without one, the app every request shares. One that serves
+   * another tenant is stopped, and the request that asked for it rejects with
+   * `ConfigurationError`.
    */
   readonly boot: (tenant?: string) => Promise<BoundaApp<R>>;
   /**
@@ -189,6 +192,21 @@ const load = <R extends Registry>(
   return starting;
 };
 
+// The app `boot` gives for a tenant: one that serves another tenant would hand its data over.
+const bootTenant = async <R extends Registry>(
+  boot: (tenant?: string) => Promise<BoundaApp<R>>,
+  tenant: string,
+): Promise<BoundaApp<R>> => {
+  const app = await boot(tenant);
+  if (app.tenant === tenant) return app;
+  await app.stop();
+  throw runtimeText(
+    new ConfigurationError(
+      `The request is for tenant ${tenant}, and boot gave the app of tenant ${app.tenant}: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })`,
+    ),
+  );
+};
+
 /**
  * Keeps the apps a host serves its requests from, for a package that ties Bounda to a web
  * framework in a process that stays up: one app for every request, or one for each tenant, each
@@ -251,7 +269,9 @@ export const createHostedApps: CreateHostedAppsFunction = <R extends Registry = 
       const app = tenantApp(tenant);
       app.inFlight += 1;
       try {
-        return await work(await load(app.slot as Slot<R>, () => boot(tenant), consistency));
+        return await work(
+          await load(app.slot as Slot<R>, () => bootTenant(boot, tenant), consistency),
+        );
       } finally {
         release(app);
       }

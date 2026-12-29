@@ -53,6 +53,7 @@ import {
   type Witness,
   withErrorText,
 } from "@bounda-dev/core";
+import type { Adapter } from "@bounda-dev/core/adapter";
 import type { Config, TenantLaws } from "@bounda-dev/core/config";
 import { nextWake, wakeLagOf } from "@bounda-dev/core/host";
 import { durableObjectAdapter } from "./adapter.ts";
@@ -325,12 +326,30 @@ export interface ConfigForObjectFunction {
   ): Config;
 }
 
+// Without keys the object records no tenant: it is one tenant's alone by what it is, and it may
+// start under its name or, reached through an id without one, under the id.
+const unowned = (adapter: Adapter): Adapter => ({
+  ...adapter,
+  createStorage: async () => ({
+    ...(await adapter.createStorage()),
+    tenancy: {
+      get: async () => null,
+      bind: async (tenancy) => ({ ...tenancy, forgottenAt: null }),
+      forget: async () => {},
+    },
+  }),
+});
+
 export const configForObject: ConfigForObjectFunction = (config, storage, discard, laws) => {
   const own = (options: { readonly tablePrefix?: string }) =>
     durableObjectAdapter({ storage, options, ...(discard === undefined ? {} : { discard }) });
+  const objectStorage = own(cloudflareStorageOf(config, privacyLawsOf({ laws })).options);
   return {
     ...config,
-    storage: own(cloudflareStorageOf(config, privacyLawsOf({ laws })).options),
+    storage:
+      config.runtime?.personalData?.keyWrapper === undefined
+        ? unowned(objectStorage)
+        : objectStorage,
     ...(config.readModels === undefined
       ? {}
       : {
