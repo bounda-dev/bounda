@@ -1,12 +1,6 @@
 import "server-only";
-import {
-  type AppRegistry,
-  type BoundaClient,
-  ConfigurationError,
-  type Registry,
-} from "@bounda-dev/core";
+import type { AppRegistry, BoundaClient, Registry } from "@bounda-dev/core";
 import { actAs } from "@bounda-dev/core/host";
-import { headers } from "next/headers.js";
 import { connection } from "next/server.js";
 import { cache } from "react";
 import { refuseRequest, runningApp } from "./host.ts";
@@ -34,25 +28,15 @@ export interface CreateBoundaFunction {
   <R extends Registry = AppRegistry>(options?: CreateBoundaOptions): BoundaClient<R>;
 }
 
-// `connection()` keeps what follows it out of every page Next.js stores, except on a route forced
-// static, whose page would keep what it read, personal data included, where a forgetting does not
-// reach. There `headers()` is empty, and a request always has some.
-const waitForRequest = async (): Promise<void> => {
-  await connection();
-  if (!(await headers()).keys().next().done) return;
-  throw new ConfigurationError(
-    'Bounda was called from a route forced static, and Next.js would store the page with what it read: remove dynamic = "force-static" from the route',
-  );
-};
-
 /**
  * The project's Bounda, for Server Components, Server Actions and route handlers: export it once,
  * from a module such as `lib/bounda.ts`, and call its commands and queries directly. Every call
- * waits for a request (`connection()`), so nothing it reads is prerendered or cached, and rejects
- * with `ConfigurationError` on a route with `dynamic = "force-static"`; it uses the
- * app the server started, or starts it; and it acts as who `actor` names, or, on the client `as`
- * returns, as who `as` was given, without asking `actor`. A command resolves once the read models
- * reflect it, so the page a `redirect` lands on does too.
+ * waits for a request (`connection()`), so nothing it reads is prerendered or cached, except on a
+ * route with `dynamic = "force-static"`: Next.js stores that page with what it read, personal data
+ * included, and a forgetting does not reach it. It uses the app the server started, or starts it,
+ * and acts as who `actor` names, or, on the client `as` returns, as who `as` was given, without
+ * asking `actor`. A command resolves once the read models reflect it, so the page a `redirect`
+ * lands on does too.
  *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there.
@@ -71,7 +55,7 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   const requestOf = cache((): { client?: Promise<BoundaClient<R>> } => ({}));
   return lazyClient<R>({
     clientFor: async (target, named) => {
-      await waitForRequest();
+      await connection();
       const app = (await runningApp()) as unknown as BoundaClient<R> & { readonly tenant: string };
       if (named !== undefined) return app.as(named);
       const request = requestOf();

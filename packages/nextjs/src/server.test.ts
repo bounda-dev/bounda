@@ -5,11 +5,9 @@ import { type registry, rejections } from "./test-support/registry.ts";
 
 const next = vi.hoisted(() => ({
   connection: async (): Promise<void> => undefined,
-  headers: {} as Record<string, string>,
   // React's `cache` keeps a value only while it renders a page, which a test is not.
   rendering: false,
 }));
-vi.mock("next/headers.js", () => ({ headers: async () => new Headers(next.headers) }));
 vi.mock("next/server.js", () => ({ connection: () => next.connection() }));
 vi.mock("react", () => ({
   cache: <Value>(make: () => Value) => {
@@ -33,7 +31,6 @@ const actorOf = async (counterId: string): Promise<string | undefined> => {
 
 beforeEach(() => {
   next.connection = async () => undefined;
-  next.headers = { host: "localhost" };
   next.rendering = false;
   rejections.length = 0;
 });
@@ -98,13 +95,6 @@ describe("createBounda", () => {
         actor: null,
       },
     ]);
-  });
-
-  it("answers nothing on a route forced static, whose page Next.js would store", async () => {
-    next.headers = {};
-    const actor = vi.fn(() => "user-1");
-    await expect(bounda(actor).getLag()).rejects.toThrow('remove dynamic = "force-static"');
-    expect(actor).not.toHaveBeenCalled();
   });
 
   it("waits for a request before it asks anything", async () => {

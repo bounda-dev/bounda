@@ -61,8 +61,11 @@ export default async function OrderPage({ params }: PageProps<"/orders/[orderId]
 
 - A command resolves once the read models reflect it, so the page a redirect lands on does too.
 - Every call waits for a request, so what it reads is never prerendered, and a call inside
-  `"use cache"` fails the build. On a route with `dynamic = "force-static"` it rejects: the page
-  would keep what it read, where a forgetting does not reach.
+  `"use cache"` fails the build.
+- A route with `dynamic = "force-static"` is the exception: Next.js stores the page and serves that
+  copy to everyone. If it shows personal data, a forgetting does not reach the copy, which stays
+  until the next deploy: give the route a `revalidate`, or call `revalidatePath` after you forget
+  someone.
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
 - In a script or a seed, outside a request, use `boot()` from `@bounda-dev/core/node`.
 
