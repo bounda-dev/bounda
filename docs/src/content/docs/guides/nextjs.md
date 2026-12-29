@@ -75,10 +75,11 @@ export const currentUser = async (): Promise<User | undefined> => ({ id: "ada" }
 export const requireUser = async (): Promise<User> => (await currentUser()) ?? redirect("/sign-in");
 ```
 
-And keep out of git what is generated and what is stored:
+And keep out of git your secrets, what is generated and what is stored:
 
 ```bash
 # .gitignore
+.env
 .bounda/
 **/+types/
 /data/
@@ -227,7 +228,7 @@ export default function OrdersPage() {
 ```
 
 **The `<Suspense>` is Next.js's rule**, not Bounda's: a project with `cacheComponents`, as
-`create-next-app` makes since Next.js 16.5, does not build when a page reads data outside one.
+`create-next-app` makes since Next.js 16.4, does not build when a page reads data outside one.
 
 `commands` and `queries` are typed from your modules: payloads, options and results are checked where
 you call them. The client is the same `BoundaClient` every host gives. Besides those two it has
@@ -287,7 +288,8 @@ import { failure } from "@bounda-dev/nextjs/server";
 import { bounda } from "@/lib/bounda";
 
 export const POST = async (request: Request) => {
-  if (request.headers.get("authorization") !== `Bearer ${process.env.PARTNER_TOKEN}`) {
+  const token = process.env.PARTNER_TOKEN;
+  if (!token || request.headers.get("authorization") !== `Bearer ${token}`) {
     return new Response(null, { status: 401 });
   }
   try {
@@ -388,6 +390,7 @@ a new request:
 "use server";
 
 import { type Failure, failure } from "@bounda-dev/nextjs/server";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { bounda } from "@/lib/bounda";
 import { requireUser } from "@/lib/session";
@@ -411,6 +414,7 @@ export const placeOrder = async (
   } catch (error) {
     return { ...failure(error), total, idempotencyKey: crypto.randomUUID() };
   }
+  revalidatePath("/orders/new"); // the Back button would bring this form back with the same two
   redirect("/orders");
 };
 ```

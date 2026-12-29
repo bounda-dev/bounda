@@ -57,6 +57,14 @@ in a container. One process answers requests and runs the background work.
   `role: "worker"` that calls `boot()` and `app.start()` ([roles](/guides/deployment/#roles)).
 - **Several servers** need [PostgreSQL](/guides/deployment/#more-than-one-instance).
 
+### In a container
+
+- **Leave `.env` out of the image**, with a `.dockerignore`, and pass its variables when the container
+  runs. A standalone build copies the file into its output, and the master key with it.
+- **On SQLite, keep the files on a volume**, by an absolute path: the data, the keys and the ledger. A
+  relative one, such as `./data/app.db`, falls inside the standalone build, and the next deployment
+  starts with none.
+
 ### Before Next.js 16.5
 
 From 16.5 the server starts the app by itself. Before, add a file beside `app/`, or the app starts with
