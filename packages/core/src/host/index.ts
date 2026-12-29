@@ -14,6 +14,8 @@ export type {
 export { createHostedApps, DEFAULT_TENANT_APPS, DEFAULT_TENANT_IDLE_MS } from "./hosted-apps.ts";
 export type { KeyedClientFunction } from "./keyed-client.ts";
 export { IDEMPOTENCY_KEY_HEADER, keyedClient } from "./keyed-client.ts";
+export type { NextWakeArgs, NextWakeFunction, WakeLagOfFunction } from "./next-wake.ts";
+export { nextWake, wakeLagOf } from "./next-wake.ts";
 export type {
   PersonalDataExportResponseAsk,
   PersonalDataExportResponseFunction,

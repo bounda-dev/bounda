@@ -54,6 +54,7 @@ import {
   withErrorText,
 } from "@bounda-dev/core";
 import type { Config, TenantLaws } from "@bounda-dev/core/config";
+import { nextWake, wakeLagOf } from "@bounda-dev/core/host";
 import { durableObjectAdapter } from "./adapter.ts";
 import type { RedactRequest } from "./client.ts";
 import { checkEveryStore, cloudflareStorageOf, isCloudflareDefinition } from "./definition.ts";
@@ -63,7 +64,6 @@ import { objectClock } from "./object-clock.ts";
 import { type RpcOutcome, settle } from "./outcome.ts";
 import { partLines } from "./parts.ts";
 import type { DurableSqlStorage } from "./sql-database.ts";
-import { nextWake, wakeLagOf } from "./wake.ts";
 import { witnessOf } from "./witnesses.ts";
 
 export interface CreateBoundaObjectArgs<R extends Registry> {

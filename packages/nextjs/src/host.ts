@@ -5,7 +5,12 @@ import {
   type Registry,
   resolveErrorText,
 } from "@bounda-dev/core";
-import { DEFAULT_TENANT, type ErrorText } from "@bounda-dev/core/config";
+import {
+  type Config,
+  DEFAULT_TENANT,
+  type ErrorText,
+  type ProjectConfig,
+} from "@bounda-dev/core/config";
 import {
   type CreateHostedAppsArgs,
   createHostedApps,
@@ -15,6 +20,7 @@ import { boot, createConsoleLogger } from "@bounda-dev/core/node";
 import * as generated from "@bounda-dev/nextjs/registry";
 import { digest } from "./digest.ts";
 import { sharedGeneration } from "./generation.ts";
+import { onVercel } from "./on-vercel.ts";
 import { createReload } from "./reload.ts";
 import { isOnDisk, type ProjectVersion } from "./version.ts";
 
@@ -22,10 +28,27 @@ const { registry } = generated;
 
 type Boot = CreateHostedAppsArgs<Registry>["boot"];
 
+const asWeb = ({ runtime, ...config }: Config): Config => ({
+  ...config,
+  runtime: { ...runtime, role: "web" },
+});
+
+// The project's configuration. On Vercel, without the background work, which would only run while
+// a request is served: `settleAfterResponse` and the wake-up route run it.
+const importConfig = async (): Promise<Readonly<Record<string, unknown>>> => {
+  const module: { readonly default: ProjectConfig } = await import("@bounda-dev/nextjs/config");
+  if (!onVercel()) return module;
+  const { default: config } = module;
+  return {
+    ...module,
+    default: typeof config === "function" ? (args) => asWeb(config(args)) : asWeb(config),
+  } satisfies { readonly default: ProjectConfig };
+};
+
 const ownBoot: Boot = (tenant) =>
   boot({
     registry,
-    importConfig: () => import("@bounda-dev/nextjs/config"),
+    importConfig,
     ...(tenant === undefined ? {} : { tenant }),
     // Next.js has loaded its own `.env` files, `.env.local` and `.env.production` among them.
     loadEnv: false,

@@ -1,5 +1,6 @@
 import { memory } from "@bounda-dev/core/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deployed } from "./test-support/vercel.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -43,6 +44,14 @@ describe("register", () => {
     }
     expect(boots.count).toBe(0);
     expect(lines).toEqual(Array(2).fill(expect.stringContaining("no app starts with the server")));
+  });
+
+  it("starts nothing in a function on Vercel, which may serve what uses no app", async () => {
+    const { register, boots } = await setUp();
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    deployed();
+    await register();
+    expect(boots.count).toBe(0);
   });
 
   it("starts the app of a configuration that is no function", async () => {

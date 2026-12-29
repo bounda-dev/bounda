@@ -96,6 +96,15 @@ describe("lazyClient", () => {
     expect(await thrownBy(() => call(failing("include")))).toEqual(quoting());
   });
 
+  it("says of a call that failed that it did, when it lets the app go", async () => {
+    const release = vi.fn();
+    await thrownBy(() => failing("omit", release).getLag());
+    expect(release).toHaveBeenCalledWith(true);
+    const { bounda, release: released } = setUp();
+    await bounda.getLag();
+    expect(released).not.toHaveBeenCalledWith(true);
+  });
+
   it("leaves as it is what keeps it from finding a client, such as a redirect to sign in", async () => {
     const signIn = new Error("NEXT_REDIRECT");
     const client = lazyClient<Registry>({ clientFor: () => Promise.reject(signIn) });

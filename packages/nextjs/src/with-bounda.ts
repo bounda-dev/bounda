@@ -5,7 +5,9 @@ import { ConfigurationError } from "@bounda-dev/core";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants.js";
 import { generateOnce } from "./generate-once.ts";
+import { headersNaming } from "./live-deployment.ts";
 import { CONFIG_FILE, REGISTRY_FILE } from "./project-files.ts";
+import { hasWakeTrigger } from "./wake-trigger.ts";
 import { watchOnce } from "./watch-once.ts";
 
 /**
@@ -61,6 +63,30 @@ const checkBundler = ({ webpack, turbopack }: NextConfig): void => {
   throw new ConfigurationError(
     "next.config.ts has a webpack function, and Next.js runs Turbopack, which ignores it: pass --webpack to next, or, if Turbopack does not need it, set turbopack: {} in next.config.ts",
   );
+};
+
+// What a build on Vercel adds, for the functions it makes: whether the wake-up route is triggered,
+// and an address that says which deployment answers it.
+const forVercel = (root: string, { env, headers }: NextConfig): NextConfig => {
+  const { VERCEL_DEPLOYMENT_ID: deployment } = process.env;
+  const triggered = hasWakeTrigger(root);
+  if (triggered && deployment === undefined) {
+    process.stderr.write(
+      "[bounda] warning: this build does not know its deployment, so what is due on Vercel may wait for the next visit, or run with the code of an earlier one: build it on Vercel, with the system environment variables exposed in the project's settings\n",
+    );
+  }
+  if (!triggered) {
+    process.stderr.write(
+      `[bounda] warning: nothing wakes Bounda on Vercel, so scheduled commands, deadlines and retries wait for the next visit: write app/api/bounda/route.ts and trigger it from vercel.json, as "On Vercel" in the README of @bounda-dev/nextjs says\n`,
+    );
+  }
+  return {
+    env: { ...env, BOUNDA_WAKE_ROUTE: triggered ? "triggered" : "untriggered" },
+    // An earlier deployment passes its messages on to one that says so, and nothing would take them.
+    ...(deployment === undefined || !triggered
+      ? {}
+      : { headers: headersNaming(deployment, headers) }),
+  };
 };
 
 /**
@@ -136,5 +162,6 @@ export const withBounda: WithBoundaFunction =
       ...(takesInjectedInstrumentation(version)
         ? { instrumentationInject: [...(next.instrumentationInject ?? []), INSTRUMENTATION] }
         : {}),
+      ...(!developing && process.env.VERCEL === "1" ? forVercel(root, next) : {}),
     };
   };

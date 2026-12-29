@@ -17,9 +17,9 @@ export interface FoundClient<R extends Registry> {
    */
   readonly errorText: ErrorText;
   /**
-   * Called once the call no longer needs the app.
+   * Called once the call no longer needs the app, with whether it failed.
    */
-  readonly release: () => void;
+  readonly release: (failed?: boolean) => void;
 }
 
 export interface LazyClientArgs<R extends Registry> {
@@ -56,11 +56,12 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
     ): Promise<T> => {
       const { client, errorText, release } = await clientFor(target, actor);
       try {
-        return await call(client);
-      } catch (error) {
-        throw withoutText(error, errorText);
-      } finally {
+        const result = await call(client);
         release();
+        return result;
+      } catch (error) {
+        release(true);
+        throw withoutText(error, errorText);
       }
     };
     // A method of the client under its own name, its arguments and its type untouched.

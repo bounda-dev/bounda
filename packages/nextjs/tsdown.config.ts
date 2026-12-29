@@ -5,6 +5,7 @@ export default defineConfig({
     "src/index.ts",
     "src/server.ts",
     "src/instrumentation.ts",
+    "src/vercel.ts",
     "src/registry.ts",
     "src/config.ts",
     "src/version-loader.ts",

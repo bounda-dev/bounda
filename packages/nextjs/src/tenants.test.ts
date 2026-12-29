@@ -5,9 +5,17 @@ import { runningApp } from "./host.ts";
 import { type CreateBoundaOptions, createBounda } from "./server.ts";
 import { boots } from "./test-support/config.ts";
 import { type registry, rejections } from "./test-support/registry.ts";
+import { deployed } from "./test-support/vercel.ts";
 
-const next = vi.hoisted(() => ({ headers: new Headers(), rendering: false }));
-vi.mock("next/server.js", () => ({ connection: async () => undefined }));
+const next = vi.hoisted(() => ({
+  headers: new Headers(),
+  rendering: false,
+  afterResponse: [] as (() => Promise<void>)[],
+}));
+vi.mock("next/server.js", () => ({
+  connection: async () => undefined,
+  after: (work: () => Promise<void>) => void next.afterResponse.push(work),
+}));
 vi.mock("next/headers.js", () => ({ headers: async () => next.headers }));
 vi.mock("react", () => ({
   cache: <Value>(make: () => Value) => {
@@ -52,6 +60,19 @@ afterEach(async () => {
 });
 
 describe("createBounda with a tenant", () => {
+  it("on Vercel, runs what is pending in that tenant's app once the response is sent", async () => {
+    deployed();
+    const failed = vi.spyOn(console, "error");
+    await bounda().commands.increment({ counterId: "a" });
+    as("globex");
+    expect(next.afterResponse).toHaveLength(1);
+    const [settle] = next.afterResponse.splice(0);
+    await settle?.();
+    expect(failed).not.toHaveBeenCalled();
+    failed.mockRestore();
+    expect(boots.tenants).toEqual(["acme"]);
+  });
+
   it("serves each request the app of its tenant, booted once with its name", async () => {
     const client = bounda();
     await client.commands.increment({ counterId: "a" });

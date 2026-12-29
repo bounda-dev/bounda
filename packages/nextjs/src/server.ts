@@ -13,6 +13,7 @@ import { connection } from "next/server.js";
 import { cache } from "react";
 import { errorTextOf, type HeldApp, refuseRequest, runningApp, tenantHolder } from "./host.ts";
 import { lazyClient } from "./lazy-client.ts";
+import { settleAfterResponse } from "./settle-after.ts";
 import { withoutText } from "./without-text.ts";
 
 export type {
@@ -103,6 +104,9 @@ export interface CreateBoundaFunction {
  * `"include"`. What refuses a command keeps its message, for `failure`, and what `actor` or
  * `tenant` throws is left as it is. Under `next dev` every error is whole.
  *
+ * On Vercel, what a command leaves for the background runs once the response is sent, and
+ * `@bounda-dev/nextjs/vercel` wakes the app for what is due later.
+ *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there. Throws `ConfigurationError` for `tenantApps` that
  * hold no whole number of apps or no duration.
@@ -152,7 +156,17 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
           });
         }
         const id = named ?? (await request.actor);
-        return { client: id === undefined ? client : client.as(id), errorText, release };
+        const name = await request.tenant;
+        const acting = id === undefined ? client : client.as(id);
+        const ended = settleAfterResponse({ app: running, target, hold: () => holdApp(name) });
+        return {
+          client: acting,
+          errorText,
+          release: (failed) => {
+            ended(failed);
+            release();
+          },
+        };
       } catch (error) {
         release();
         throw error;
