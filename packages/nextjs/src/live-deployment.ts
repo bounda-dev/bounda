@@ -1,3 +1,4 @@
+import { createConsoleLogger } from "@bounda-dev/core/node";
 import type { NextConfig } from "next";
 
 /**
@@ -30,11 +31,18 @@ export const headersNaming =
     },
   ];
 
+// What lets a request through Vercel's own protection, when the project made one.
+const bypassing = (address: URL, to: URL): Record<string, string> => {
+  const { VERCEL_AUTOMATION_BYPASS_SECRET: secret } = process.env;
+  return secret && to.origin === address.origin ? { "x-vercel-protection-bypass": secret } : {};
+};
+
 const ask = async (address: URL): Promise<string | undefined> => {
   let next = address;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     const response = await fetch(next, {
       method: "HEAD",
+      headers: bypassing(address, next),
       redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -60,10 +68,16 @@ export const liveDeployment = async (): Promise<string | undefined> => {
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     try {
       // A cache in front of the site has no answer for an address nobody asked before.
-      return await ask(new URL(`${PATH}?${crypto.randomUUID()}`, `https://${host}`));
+      const live = await ask(new URL(`${PATH}?${crypto.randomUUID()}`, `https://${host}`));
+      if (live !== undefined) return live;
+      break;
     } catch {
       // Out of reach: the next attempt, or the work runs here.
     }
   }
+  createConsoleLogger().warn(
+    "the production address does not say which deployment is live, so this one runs what is due",
+    { host },
+  );
   return undefined;
 };

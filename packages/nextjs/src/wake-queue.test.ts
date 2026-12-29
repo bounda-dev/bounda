@@ -95,12 +95,13 @@ describe("forward", () => {
     await wakeAt(message);
     await forward(message, "dpl_2");
     await forward(message, "dpl_3");
-    const [own, second, third] = queue.sent;
+    await forward({ ...message, forwarded: 2 }, "dpl_3");
+    const [own, second, third, again] = queue.sent;
     expect(second).toMatchObject({
-      message: { ...message, forwarded: true },
+      message: { ...message, forwarded: 1 },
       delaySeconds: 0,
       to: "dpl_2",
     });
-    expect(new Set([own, second, third].map((sent) => sent?.idempotencyKey)).size).toBe(3);
+    expect(new Set([own, second, third, again].map((sent) => sent?.idempotencyKey)).size).toBe(4);
   });
 });

@@ -157,8 +157,16 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
         }
         const id = named ?? (await request.actor);
         const name = await request.tenant;
-        settleAfterResponse({ app: running, target, hold: () => holdApp(name) });
-        return { client: id === undefined ? client : client.as(id), errorText, release };
+        const acting = id === undefined ? client : client.as(id);
+        const ended = settleAfterResponse({ app: running, target, hold: () => holdApp(name) });
+        return {
+          client: acting,
+          errorText,
+          release: (failed) => {
+            ended(failed);
+            release();
+          },
+        };
       } catch (error) {
         release();
         throw error;

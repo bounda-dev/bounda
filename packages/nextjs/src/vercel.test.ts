@@ -82,14 +82,19 @@ describe("POST", () => {
     const asked = liveIs("dpl_next");
     await deliver();
     expect(boots.tenants).toEqual([]);
-    expect(queue.sent).toMatchObject([
-      { to: "dpl_next", message: { ...MESSAGE, forwarded: true } },
-    ]);
+    expect(queue.sent).toMatchObject([{ to: "dpl_next", message: { ...MESSAGE, forwarded: 1 } }]);
     asked.mockClear();
-    await deliver({ ...MESSAGE, tenant: "globex", forwarded: true });
+    await deliver({ ...MESSAGE, tenant: "globex", forwarded: 1 });
     expect(asked).not.toHaveBeenCalled();
     expect(boots.tenants).toEqual(["globex"]);
     expect(queue.sent).toHaveLength(1);
+  });
+
+  it("asks again which is live for one passed on to it that failed, as after a rollback", async () => {
+    liveIs("dpl_before");
+    queue.deliveries = 2;
+    await deliver({ ...MESSAGE, forwarded: 1 });
+    expect(queue.sent).toMatchObject([{ to: "dpl_before", message: { ...MESSAGE, forwarded: 2 } }]);
   });
 
   it("runs what is due itself when the live deployment cannot be woken", async () => {

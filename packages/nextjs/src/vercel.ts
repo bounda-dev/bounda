@@ -20,8 +20,9 @@ const log = (tenant: string, message: string, error: unknown): void => {
 };
 
 // The deployment a message wakes is the one that left it, which may no longer be the live one.
-const passedOn = async (message: WakeMessage): Promise<boolean> => {
-  if (message.forwarded) return false;
+const passedOn = async (message: WakeMessage, deliveries: number): Promise<boolean> => {
+  // One passed on to here stays, unless it failed: then this may be what a rollback left behind.
+  if (message.forwarded !== undefined && deliveries === 1) return false;
   const { liveDeployment } = await import("./live-deployment.ts");
   const live = await liveDeployment();
   if (live === undefined || live === process.env.VERCEL_DEPLOYMENT_ID) return false;
@@ -35,8 +36,8 @@ const passedOn = async (message: WakeMessage): Promise<boolean> => {
   }
 };
 
-const wake = async (message: WakeMessage): Promise<void> => {
-  if (await passedOn(message)) return;
+const wake = async (message: WakeMessage, deliveries: number): Promise<void> => {
+  if (await passedOn(message, deliveries)) return;
   const { settle } = await import("./settle.ts");
   const { app, release } = await tenantHolder(undefined)(message.tenant);
   try {
@@ -74,9 +75,9 @@ export const POST: WakeRouteFunction = async (request) => {
   }
   const { Queue } = await import("@vercel/queue");
   const handle = new Queue().handleCallback<WakeMessage>(
-    async (message) => {
+    async (message, { deliveryCount }) => {
       try {
-        await wake(message);
+        await wake(message, deliveryCount);
       } catch (error) {
         log(message.tenant, "what is due could not run; Vercel tries again", error);
         throw error;

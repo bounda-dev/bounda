@@ -262,15 +262,25 @@ describe("withBounda, in a build on Vercel", () => {
     expect(output()).toBe("");
   });
 
-  it("warns that nothing wakes the app, and leaves the headers alone when Vercel names no deployment", async () => {
+  it("warns that nothing wakes the app, and has no earlier deployment pass its messages on to it", async () => {
     await project();
     vi.stubEnv("VERCEL", "1");
-    vi.stubEnv("VERCEL_DEPLOYMENT_ID", undefined);
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "dpl_1");
     const output = printed();
     const config = await withBounda()(BUILD, context);
     expect(config.env).toEqual({ BOUNDA_WAKE_ROUTE: "untriggered" });
     expect(config).not.toHaveProperty("headers");
     expect(output()).toContain("[bounda] warning: nothing wakes Bounda on Vercel");
+  });
+
+  it("warns when it cannot say which deployment it is", async () => {
+    await project({ files: TRIGGERED });
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", undefined);
+    const output = printed();
+    const config = await withBounda()(BUILD, context);
+    expect(config).not.toHaveProperty("headers");
+    expect(output()).toContain("[bounda] warning: this build does not know its deployment");
   });
 
   it("adds nothing to a build elsewhere", async () => {

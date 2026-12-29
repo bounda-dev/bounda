@@ -7,21 +7,26 @@ vi.mock("@vercel/queue", () => import("./test-support/queue.ts"));
 
 type Subscriber = AppLag["subscribers"][number];
 
+const DAY_MS = 86_400_000;
 const NOW = Date.parse("2027-01-10T10:00:00.000Z");
 
-const subscriber = (lag: number, retryAt?: number): Subscriber =>
+const subscriber = (lag: number, retryAt?: number, attempts = 1): Subscriber =>
   ({
     name: "orders",
     lag,
     ...(retryAt === undefined
       ? {}
-      : { failing: { attempts: 1, retryAt: new Date(retryAt).toISOString() } }),
+      : { failing: { attempts, retryAt: new Date(retryAt).toISOString() } }),
   }) as unknown as Subscriber;
 
 interface State {
   subscribers?: readonly Subscriber[];
   due?: number | null;
   frozen?: boolean;
+  /**
+   * The end of the stream.
+   */
+  head?: number;
 }
 
 /**
@@ -43,7 +48,12 @@ const appOf = (
     runUntilIdle,
     nextDueAt: async () => (typeof state.due === "number" ? new Date(state.due) : null),
     getLag: async () =>
-      ({ subscribers: state.subscribers ?? [], maxLag: 0, frozen: state.frozen ?? false }) as never,
+      ({
+        subscribers: state.subscribers ?? [],
+        maxLag: 0,
+        frozen: state.frozen ?? false,
+        lastPosition: state.head ?? 1,
+      }) as never,
   };
 };
 
@@ -112,11 +122,26 @@ describe("settle, after a request", () => {
     ]);
   });
 
-  it("leaves a frozen tenant alone", async () => {
-    const app = appOf({ frozen: true, subscribers: [subscriber(3, NOW + 5_000)] });
+  it("asks for no wake-up so near that another clock may have delivered it", async () => {
+    await settle(appOf({ due: NOW + 500 }));
+    expect(wakeUps()).toEqual([[2_000, 0]]);
+  });
+
+  it("does not wait long for the message that would take over", async () => {
+    const app = appOf({ subscribers: [subscriber(1)] }, {});
+    queue.stalled = true;
     await settle(app);
-    expect(app.runUntilIdle).not.toHaveBeenCalled();
-    expect(queue.sent).toEqual([]);
+    expect(app.runUntilIdle).toHaveBeenCalledOnce();
+  });
+
+  it("looks again at a freeze another process may have lifted", async () => {
+    const app = appOf({ frozen: true }, { due: NOW + 10_000 });
+    await settle(app);
+    expect(app.runUntilIdle).toHaveBeenCalledOnce();
+    expect(wakeUps()).toEqual([
+      [60_000, 0],
+      [10_000, 0],
+    ]);
   });
 });
 
@@ -142,10 +167,49 @@ describe("settle, woken by a message", () => {
     expect(wakeUps()).toEqual([[25_000, 0]]);
   });
 
-  it("comes back when a subscriber that failed may try again", async () => {
-    const app = appOf({}, { subscribers: [subscriber(1, NOW + 3_400), subscriber(0)] });
-    await settle(app, woken(4));
-    expect(wakeUps()).toEqual([[4_000, 0]]);
+  it("comes back when a subscriber that failed may try again, on steps that lengthen with its attempts", async () => {
+    for (const [attempts, retryAt] of [
+      [1, 3_400],
+      [3, 9_000],
+      [9, 40_000],
+    ] as const) {
+      const failing = subscriber(1, NOW + retryAt, attempts);
+      await settle(appOf({}, { subscribers: [failing, subscriber(0, NOW + 1_000)] }), woken(4));
+    }
+    expect(wakeUps()).toEqual([
+      [4_000, 0],
+      [12_000, 0],
+      [64_000, 0],
+    ]);
+  });
+
+  it("asks for the next step of a wake-up far away, also in the process that asked for it", async () => {
+    const app = appOf({ due: NOW + 20 * DAY_MS }, { due: NOW + 20 * DAY_MS, head: 2 });
+    await settle(app);
+    const [step] = queue.sent;
+    vi.setSystemTime(Number(step?.message.at));
+    await settle(app, step?.message as never);
+    expect(queue.sent).toHaveLength(2);
+  });
+
+  it("waits longer each time for work put off when nothing came of the last time", async () => {
+    await settle(appOf({}, { due: NOW }), woken(0));
+    await settle(appOf({}, { due: NOW + 1_000 }), woken(3));
+    await settle(appOf({}, { due: NOW + 1_000, head: 2 }), woken(3));
+    await settle(appOf({}, { due: NOW + 9_000 }), woken(3));
+    expect(wakeUps()).toEqual([
+      [1_000, 1],
+      [8_000, 4],
+      [1_000, 0],
+      [9_000, 0],
+    ]);
+  });
+
+  it("comes back to a frozen tenant within the hour, as its freeze may be lifted elsewhere", async () => {
+    vi.setSystemTime(NOW + 600_000);
+    const frozen = { frozen: true, subscribers: [subscriber(3)] };
+    await settle(appOf(frozen, frozen), woken(2));
+    expect(wakeUps()).toEqual([[3_600_000, 0]]);
   });
 
   it("waits longer each time for work that nobody knows when can go on, up to a limit", async () => {
@@ -162,6 +226,11 @@ describe("settle, woken by a message", () => {
     ]);
   });
 
+  it("waits for a subscriber behind whose retry has already passed as for any other", async () => {
+    await settle(appOf({}, { subscribers: [subscriber(1, NOW - 1_000)] }), woken(1));
+    expect(wakeUps()).toEqual([[2_000, 2]]);
+  });
+
   it("comes back for a subscriber whose checkpoint could not be read, as it may be behind", async () => {
     const unreadable = { name: "orders", unreadable: true } as unknown as Subscriber;
     await settle(appOf({}, { subscribers: [unreadable] }), woken());
@@ -169,7 +238,7 @@ describe("settle, woken by a message", () => {
   });
 
   it("asks for a time after the one it was woken for, whose message was delivered", async () => {
-    await settle(appOf({}, { due: NOW - 5_000 }), woken(0, NOW + 2_000));
+    await settle(appOf({}, { due: NOW - 5_000, head: 2 }), woken(0, NOW + 2_000));
     expect(wakeUps()).toEqual([[3_000, 0]]);
   });
 });

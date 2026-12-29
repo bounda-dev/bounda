@@ -1,6 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { AppLag, BoundaApp, Registry } from "@bounda-dev/core";
 import { nextWake, wakeLagOf } from "@bounda-dev/core/host";
-import { type WakeMessage, wakeAt } from "./wake-queue.ts";
+import { takeOverAt, type WakeMessage, wakeAt } from "./wake-queue.ts";
 
 type App = Pick<BoundaApp<Registry>, "tenant" | "getLag" | "nextDueAt" | "runUntilIdle">;
 
@@ -9,11 +10,17 @@ const PASSES_PER_SLICE = 10;
 // How long one function works before it leaves the rest to the next one: a function has a limit
 // of its own, which the project sets.
 const WORK_MS = 20_000;
-// How long after the request that began it a message takes over work the function did not end.
-const TAKE_OVER_MS = 60_000;
+// How long the work waits for the message that would take it over to be accepted.
+const TAKE_OVER_WAIT_MS = 2_000;
+// The clocks of two functions differ: a wake-up asked for less ahead could be one already delivered.
+const LEAD_MS = 2_000;
+// A freeze lifted by another process, as the CLI, wakes nobody here: this looks for it.
+const FROZEN_MS = 3_600_000;
 // The wait for work nobody knows when can go on doubles, up to this, with each wake-up in a row
 // that finds some.
 const MAX_RETRY_MS = 64_000;
+// The steps the retries of a subscriber are rounded up to, by its attempts.
+const MAX_RETRY_STEP_MS = 32_000;
 
 const roundUp = (at: number, step: number): number => Math.ceil(at / step) * step;
 
@@ -29,30 +36,43 @@ interface Found {
   readonly idle: boolean;
   readonly settled: boolean;
   readonly waits: number;
+  /**
+   * The end of the stream before the work, when a message began it.
+   */
+  readonly before?: number | undefined;
 }
 
 const pendingOf = async (
   app: App,
-  { idle, settled, waits }: Found,
+  { idle, settled, waits, before }: Found,
 ): Promise<Pending | undefined> => {
   const [lag, due] = await Promise.all([app.getLag(), app.nextDueAt()]);
   const now = Date.now();
+  if (lag.frozen) {
+    // What this process knows may be old: a round of work looks again.
+    return { at: settled ? roundUp(now + 1, FROZEN_MS) : now, waiting: false };
+  }
   const retryMs = Math.min(MAX_RETRY_MS, SECOND_MS * 2 ** waits);
   // When a subscriber behind goes on, if this process saw it fail: at the end of its back-off.
   const retryOf = ({ failing, ...each }: AppLag["subscribers"][number]): number | undefined => {
-    const at = failing === undefined ? now : Date.parse(failing.retryAt);
-    return at > now && !("lag" in each && each.lag === 0) ? at : undefined;
+    if (failing === undefined || ("lag" in each && each.lag === 0)) return undefined;
+    const at = Date.parse(failing.retryAt);
+    // On steps, so that the wake-ups of requests and functions that saw it fail become one.
+    const step = Math.min(MAX_RETRY_STEP_MS, SECOND_MS * 2 ** (failing.attempts - 1));
+    return at > now ? roundUp(at, step) : undefined;
   };
+  // Due again at once and nothing came of the last time: what holds it may take long to go.
+  const postponed = due !== null && lag.lastPosition === before && due.getTime() <= now + retryMs;
   const known = [
-    ...(due === null ? [] : [due.getTime()]),
-    ...(lag.frozen ? [] : lag.subscribers.flatMap((each) => retryOf(each) ?? [])),
+    ...(due === null || postponed ? [] : [due.getTime()]),
+    ...lag.subscribers.flatMap((each) => retryOf(each) ?? []),
   ];
   const others = lag.subscribers.filter((each) => retryOf(each) === undefined);
-  const at = nextWake({
+  const next = nextWake({
     idle,
     settled,
     ...wakeLagOf({
-      frozen: lag.frozen,
+      frozen: false,
       subscribers: others,
       maxLag: others.some((each) => "unreadable" in each) ? null : 0,
     }),
@@ -61,6 +81,7 @@ const pendingOf = async (
     now,
     retryMs,
   });
+  const at = next ?? (postponed ? now + retryMs : null);
   const waiting = at !== null && at > now;
   // On the same steps for whoever asks, so that they all ask for one wake-up.
   if (at !== null) known.push(waiting ? roundUp(at, retryMs) : at);
@@ -93,14 +114,20 @@ export const settle = async (app: App, woken?: WakeMessage): Promise<void> => {
   if (woken === undefined) {
     const pending = await pendingOf(app, { idle: true, settled: false, waits });
     if (pending === undefined) return;
-    if (pending.at > Date.now()) return ask(app, { at: roundUp(pending.at, SECOND_MS), waits: 0 });
+    if (pending.at > Date.now()) {
+      const at = Math.max(pending.at, Date.now() + LEAD_MS);
+      return ask(app, { at: roundUp(at, SECOND_MS), waits: 0 });
+    }
     // The function may be stopped before it ends. Without who takes over, it still does what it can.
-    await ask(app, { at: roundUp(Date.now() + TAKE_OVER_MS, TAKE_OVER_MS), waits: 0 }).catch(
-      () => undefined,
-    );
+    const asking = ask(app, { at: takeOverAt(), waits: 0 }).catch(() => undefined);
+    await Promise.race([asking, sleep(TAKE_OVER_WAIT_MS, undefined, { ref: false })]);
+  } else {
+    // What was asked for may have been a step on the way, and this its message.
+    asked.delete(app);
   }
+  const before = woken && (await app.getLag()).lastPosition;
   const idle = await work(app);
-  const pending = await pendingOf(app, { idle, settled: true, waits });
+  const pending = await pendingOf(app, { idle, settled: true, waits, before });
   if (pending === undefined) return;
   // Past the second it is, and the one `woken` was for: a message for either was delivered.
   const soonest = Math.max(Date.now(), woken?.at ?? 0) + 1;

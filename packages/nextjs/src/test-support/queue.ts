@@ -14,6 +14,10 @@ const initial = () => ({
   follows: false,
   failing: undefined as Error | undefined,
   /**
+   * Whether it takes a message and never answers.
+   */
+  stalled: false,
+  /**
    * How many times a message has been delivered, as the route is told.
    */
   deliveries: 1,
@@ -55,14 +59,16 @@ export class Queue {
   }
 
   handleCallback(
-    handler: (message: Message) => Promise<void>,
+    handler: (message: Message, metadata: { deliveryCount: number }) => Promise<void>,
     {
       retry,
     }: { retry: (error: unknown, metadata: { deliveryCount: number }) => { afterSeconds: number } },
   ): (request: Request) => Promise<Response> {
     return async (request) => {
       try {
-        await handler((await request.json()) as Message);
+        await handler((await request.json()) as Message, {
+          deliveryCount: queue.deliveries,
+        });
       } catch (error) {
         queue.retryAfter = retry(error, { deliveryCount: queue.deliveries }).afterSeconds;
       }
@@ -80,5 +86,6 @@ export class QueueClient {
 
   async send(_topic: string, message: Message, options: SendOptions): Promise<void> {
     send(message, options, this.#to);
+    if (queue.stalled) await new Promise(() => undefined);
   }
 }

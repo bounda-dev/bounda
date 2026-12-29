@@ -20,14 +20,14 @@ interface VercelConfiguration {
 const CONFIGURATIONS = ["vercel.json", ".vercel/vercel.json"];
 
 /**
- * Whether the project has Vercel deliver Bounda's messages to a file that exists.
+ * Whether the project has Vercel deliver Bounda's messages to one of its files, which may be named by
+ * a pattern: Vercel fails a build whose configuration names none.
  */
 export const hasWakeTrigger = (root: string): boolean => {
   const path = CONFIGURATIONS.map((file) => join(root, file)).find(existsSync);
   if (path === undefined) return false;
   const { functions = {} } = JSON.parse(readFileSync(path, "utf8")) as VercelConfiguration;
-  return Object.entries(functions).some(
-    ([file, { experimentalTriggers = [] }]) =>
-      experimentalTriggers.some(({ topic }) => topic === TOPIC) && existsSync(join(root, file)),
+  return Object.values(functions).some(({ experimentalTriggers = [] }) =>
+    experimentalTriggers.some(({ topic }) => topic === TOPIC),
   );
 };

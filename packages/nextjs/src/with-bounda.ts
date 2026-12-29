@@ -70,6 +70,11 @@ const checkBundler = ({ webpack, turbopack }: NextConfig): void => {
 const forVercel = (root: string, { env, headers }: NextConfig): NextConfig => {
   const { VERCEL_DEPLOYMENT_ID: deployment } = process.env;
   const triggered = hasWakeTrigger(root);
+  if (triggered && deployment === undefined) {
+    process.stderr.write(
+      "[bounda] warning: this build does not know its deployment, so what is due on Vercel may wait for the next visit, or run with the code of an earlier one: build it on Vercel, with the system environment variables exposed in the project's settings\n",
+    );
+  }
   if (!triggered) {
     process.stderr.write(
       `[bounda] warning: nothing wakes Bounda on Vercel, so scheduled commands, deadlines and retries wait for the next visit: write app/api/bounda/route.ts and trigger it from vercel.json, as "On Vercel" in the README of @bounda-dev/nextjs says\n`,
@@ -77,7 +82,10 @@ const forVercel = (root: string, { env, headers }: NextConfig): NextConfig => {
   }
   return {
     env: { ...env, BOUNDA_WAKE_ROUTE: triggered ? "triggered" : "untriggered" },
-    ...(deployment === undefined ? {} : { headers: headersNaming(deployment, headers) }),
+    // An earlier deployment passes its messages on to one that says so, and nothing would take them.
+    ...(deployment === undefined || !triggered
+      ? {}
+      : { headers: headersNaming(deployment, headers) }),
   };
 };
 

@@ -1,14 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { headersNaming, liveDeployment } from "./live-deployment.ts";
 
 type Answer = (address: URL) => Response;
+type Headers = Readonly<Record<string, string>>;
 
 const NAMED = { "x-bounda-deployment": "dpl_live" };
 
+const sentHeaders: Headers[] = [];
+
 const answering = (...answers: Answer[]) => {
   const asked: URL[] = [];
-  const fetched = vi.fn(async (address: URL) => {
+  sentHeaders.length = 0;
+  const fetched = vi.fn(async (address: URL, { headers }: { headers: Headers }) => {
     asked.push(address);
+    sentHeaders.push(headers);
     const answer = answers[Math.min(asked.length, answers.length) - 1] as Answer;
     return answer(address);
   });
@@ -19,7 +24,10 @@ const answering = (...answers: Answer[]) => {
 const status = (code: number, headers: Record<string, string> = {}): Response =>
   new Response(null, { status: code, headers });
 
+let warned: MockInstance;
+
 beforeEach(() => {
+  warned = vi.spyOn(console, "warn").mockReturnValue(undefined);
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "shop.example");
 });
@@ -27,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("liveDeployment", () => {
@@ -48,9 +57,20 @@ describe("liveDeployment", () => {
     expect(asked.map(({ host }) => host)).toEqual(["shop.example", "www.shop.example"]);
   });
 
-  it("is unknown when the address does not say, which is not asked twice", async () => {
-    const asked = answering(() => status(200));
+  it("passes Vercel's protection with the project's secret, which no other address gets", async () => {
+    vi.stubEnv("VERCEL_AUTOMATION_BYPASS_SECRET", "s3cret");
+    answering(
+      () => status(307, { location: "https://login.example/" }),
+      () => status(404, NAMED),
+    );
+    await liveDeployment();
+    expect(sentHeaders).toEqual([{ "x-vercel-protection-bypass": "s3cret" }, {}]);
+  });
+
+  it("is unknown when the address does not say, which is not asked twice, and logged", async () => {
+    const asked = answering(() => status(401));
     expect(await liveDeployment()).toBeUndefined();
+    expect(String(warned.mock.calls)).toContain("does not say which deployment is live");
     expect(asked).toHaveLength(1);
   });
 

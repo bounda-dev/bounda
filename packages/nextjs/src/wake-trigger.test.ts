@@ -36,7 +36,15 @@ describe("hasWakeTrigger", () => {
       { ".vercel/vercel.json": triggering("bounda"), [ROUTE]: "" },
       true,
     ],
-    ["the route is missing", { "vercel.json": triggering("bounda") }, false],
+    [
+      "a pattern names it",
+      {
+        "vercel.json": {
+          functions: { "app/api/**": { experimentalTriggers: [{ topic: "bounda" }] } },
+        },
+      },
+      true,
+    ],
     ["the topic is another", { "vercel.json": triggering("orders"), [ROUTE]: "" }, false],
     ["vercel.json triggers nothing", { "vercel.json": {}, [ROUTE]: "" }, false],
     ["there is no configuration", { [ROUTE]: "" }, false],

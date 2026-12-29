@@ -45,15 +45,34 @@ export interface SettleAfterResponseArgs {
 }
 
 /**
- * On Vercel, where the process stops with the request, has the app do once the response is sent
- * what a command left for the background, and ask to be woken for the rest. Anywhere else, nothing.
+ * Tells that the call has ended, and whether it failed.
  */
-export const settleAfterResponse = ({ app, target, hold }: SettleAfterResponseArgs): void => {
-  if (!onVercel()) return;
+export interface CallEndedFunction {
+  (failed?: boolean): void;
+}
+
+export interface SettleAfterResponseFunction {
+  (args: SettleAfterResponseArgs): CallEndedFunction;
+}
+
+// What they resolve to is read later, or never, and leaves nothing for the background.
+const STREAMS = ["streamPersonalData", "exportTenant"];
+
+/**
+ * On Vercel, where the process stops with the request, has the app do, once the response is sent
+ * and the call has ended, what a command left for the background, and ask to be woken for the rest.
+ * Anywhere else, nothing.
+ */
+export const settleAfterResponse: SettleAfterResponseFunction = ({ app, target, hold }) => {
+  const call = Promise.withResolvers<boolean>();
+  const ended: CallEndedFunction = (failed = false) => call.resolve(failed);
+  if (!onVercel() || STREAMS.includes(target)) return ended;
   const settled = settledAt.get(app);
-  const reads = target.startsWith("queries.");
-  if (reads && settled !== undefined && Date.now() - settled < QUIET_MS) return;
+  const quiet =
+    target.startsWith("queries.") && settled !== undefined && Date.now() - settled < QUIET_MS;
   after(async () => {
+    // A read that failed may have found its read model behind, which the background mends.
+    if (!(await call.promise) && quiet) return;
     try {
       const held = await hold();
       try {
@@ -66,6 +85,10 @@ export const settleAfterResponse = ({ app, target, hold }: SettleAfterResponseAr
         "what is due could not run, or no wake-up was left for it; the next request tries again",
         { tenant: app.tenant, ...errorFields({ error, errorText: errorTextOf(app) }) },
       );
+      // Nobody may have looked at what the command left. When this fails too, a request does.
+      const { takeOverAt, wakeAt } = await import("./wake-queue.ts");
+      await wakeAt({ tenant: app.tenant, at: takeOverAt(), waits: 0 }).catch(() => undefined);
     }
   });
+  return ended;
 };

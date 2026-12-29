@@ -8,6 +8,7 @@ const DAY_SECONDS = 86_400;
 // leaves one that fails at the last of them a day of retries.
 const RETENTION_SECONDS = 7 * DAY_SECONDS;
 const MAX_DELAY_SECONDS = 6 * DAY_SECONDS;
+const TAKE_OVER_MS = 60_000;
 
 export interface WakeMessage {
   readonly tenant: string;
@@ -20,9 +21,9 @@ export interface WakeMessage {
    */
   readonly waits: number;
   /**
-   * Whether another deployment passed it on to this one.
+   * How many deployments passed it on, when any did.
    */
-  readonly forwarded?: true;
+  readonly forwarded?: number;
 }
 
 const pinned = (deployment: string | undefined): QueueClient =>
@@ -78,7 +79,15 @@ export const wakeAt = (message: WakeMessage): Promise<void> => {
 };
 
 /**
- * Passes a message that arrived on to `deployment`, which runs it without asking which is live.
+ * When a message left now would take over work that its function did not end: the same time for all
+ * that ask within a minute.
+ */
+export const takeOverAt = (): number =>
+  Math.ceil((Date.now() + TAKE_OVER_MS) / TAKE_OVER_MS) * TAKE_OVER_MS;
+
+/**
+ * Passes a message that arrived on to `deployment`, which runs it without asking which is
+ * live, unless it fails.
  */
 export const forward = (message: WakeMessage, deployment: string): Promise<void> =>
-  send({ ...message, forwarded: true }, { delaySeconds: 0, deployment });
+  send({ ...message, forwarded: (message.forwarded ?? 0) + 1 }, { delaySeconds: 0, deployment });
