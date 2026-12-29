@@ -2010,7 +2010,7 @@ describe("planUpcastReseal", () => {
           from: opens ? [key.fingerprint] : [],
           sealedIn: opens ? ["default"] : [],
           heldAs: opens ? ["mail"] : [],
-          ...(opens ? {} : { namedAs: expect.any(Function) }),
+          ...(opens ? {} : { namedAs: expect.any(Function), leftInClear: expect.any(Function) }),
         },
       ]);
       const rewritten = (await opened?.seal(() => key)) as Record<string, unknown>;

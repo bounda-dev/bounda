@@ -325,4 +325,101 @@ describe("the same, beside others that change name or are read together, on SQLi
     await live.pass(0.01);
     expect(await live.exports("the name")).toBe(false);
   });
+
+  it("is forgotten where the upcast passes its old name along too", async () => {
+    const { live } = await started(
+      { fields: { email: "books", addr: null } },
+      {
+        fields: { email: "contact", address: "contact" },
+        upcast: (payload) => ({ ...payload, address: payload.addr }),
+      },
+    );
+    await live.pass(0.01);
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    expect(await live.exports("the addr")).toBe(false);
+  });
+
+  it.each<readonly [string, Shape, Shape]>([
+    [
+      "only a command's field moves",
+      { fields: { email: "books", addr: null }, reminding: "books" },
+      {
+        fields: { email: "books", street: "offers", city: "contact" },
+        reminding: "contact",
+        upcast: ({ email, addr }) => ({ email, ...apart(addr) }),
+      },
+    ],
+    [
+      "others of the event are joined",
+      { fields: { a: "receipts", b: "invoices", addr: null } },
+      {
+        fields: { a: "contact", street: "offers", city: "contact" },
+        upcast: ({ a, b, addr }) => ({ a: `${a}, ${b}`, ...apart(addr) }),
+      },
+    ],
+  ])("keeps the half of one a forgetting does not reach when %s", async (_, from, to) => {
+    const { live } = await started(from, to);
+    await live.pass(0.01);
+    await live.forget("c-1", "contact");
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(0.01);
+    expect(await live.exports("the addr, city")).toBe(false);
+    expect(await live.exports("the addr, street")).toBe(true);
+  });
+
+  it("is kept by a copy where the database could only leave it in the clear", async () => {
+    const upcast = ({ addr, ...rest }: Held): Held => ({
+      ...rest,
+      street: `${(addr as string).trim()}`,
+    });
+    const to = (street: Category): Shape => ({ fields: { email: "contact", street }, upcast });
+    const { live, adapter, deploy, before } = await started(
+      { fields: { email: "books", addr: null } },
+      to("offers"),
+    );
+    await live.pass(0.01);
+    await live.forget("c-1", "offers");
+    await live.pass(0.01);
+    await live.app.stop();
+    const next = await deploy(adapter, to("invoices"));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(0.01);
+    expect(await next.exports("the addr")).toBe(true);
+    await next.app.stop();
+    const restored = await deploy(before, to("invoices"));
+    await restored.pass(0.01);
+    expect(await restored.exports("the addr")).toBe(true);
+  });
+
+  it("leaves in the clear those alone the event does not read without, nor what gives a field nothing marks", async () => {
+    const { live } = await started(
+      { fields: { email: "books", phone: null, addr: null, city: null } },
+      {
+        fields: {
+          email: "contact",
+          mobile: "contact",
+          street: "contact",
+          town: "contact",
+          known: null,
+        },
+        upcast: ({ email, phone, addr, city }) => {
+          if (email === null && addr === null) throw new Error("neither");
+          return {
+            email,
+            mobile: phone,
+            street: addr,
+            town: city,
+            known: city === null ? "no" : "yes",
+          };
+        },
+      },
+    );
+    await live.pass(0.01);
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    expect(await live.exports("the phone")).toBe(false);
+    expect(await live.exports("the addr")).toBe(true);
+    expect(await live.exports("the city")).toBe(true);
+  });
 });

@@ -705,10 +705,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           keys.event(plan.person, category, event.position, sealed, was);
         if (stays) {
           const clear = opened.inPlace?.();
-          if (clear !== undefined && clear.throwing.length > 0) {
+          if (clear !== undefined && clear.left.size > 0) {
             logger.warn(
-              "an event stored in an older shape keeps in the clear, until the move it waits for is accepted, what its upcasts throw on once forgotten and read as null",
-              { eventId: event.id, fields: clear.throwing },
+              "an event stored in an older shape keeps in the clear, until the move it waits for is accepted, what a forgetting would take with a field nothing marks, or leave as a null its upcasts throw on",
+              { eventId: event.id, fields: [...clear.left.keys()] },
             );
           }
           const inPlace = await sealedInPlace(transaction, clear, async ({ category, giving }) =>

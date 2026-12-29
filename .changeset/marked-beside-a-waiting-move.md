@@ -7,4 +7,4 @@
 When an upcast joins the two into one field, the address stays with the email, in the category that one waits in, until you accept the move.
 
 - **If an earlier version already left such an event**, it stays as it is until you accept the change that waits, which seals it.
-- **An upcast that throws on `null`** where the older name held the value keeps the event as it was: sealed and then forgotten, it would no longer be read. The app logs a warning that names the event and the fields.
+- **Some values stay in the clear until you accept**, and the app logs a warning that names the event and the fields: one the upcast throws on once it reads `null`, as the event could no longer be read after a forgetting, and one that also gives a field you did not mark as personal, which would be lost with it.

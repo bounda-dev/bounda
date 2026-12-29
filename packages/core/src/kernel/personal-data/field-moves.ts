@@ -226,6 +226,25 @@ export const sinceMarked = (field: AcceptedField): AcceptedField => {
   };
 };
 
+// The field from when it was marked itself, in the category it was marked in then alone: not where
+// what the names it took over held waits.
+const markedAnew = (field: AcceptedField): AcceptedField => {
+  const { before: [first, ...rest] = [], ...now } = sinceMarked(field);
+  const alone = <Place extends AcceptedFieldPlace>(place: Place): Place => ({
+    ...place,
+    categories: place.categories.slice(-1),
+  });
+  return first === undefined ? alone(now) : { ...now, before: [alone(first), ...rest] };
+};
+
+export interface SealedUnderItsNameFunction {
+  (field: AcceptedField): AcceptedField;
+}
+
+// The same for one an older shape holds under the field's own name.
+export const sealedUnderItsName: SealedUnderItsNameFunction = (field) =>
+  placesOf(field).some(({ renamed }) => renamed !== undefined) ? markedAnew(field) : field;
+
 // The same for a value sealed in an older shape by the names it went by. The database never marked the
 // first of them for one held there in the clear: it was sealed where the next one it marked is, from
 // when it did.
@@ -233,7 +252,7 @@ export const sealedThrough: RenamedThroughFunction = (names, written) => {
   const first = names.findIndex((name) => name !== undefined);
   const [next, ...rest] = names.slice(Math.max(first, 0));
   return renamedThrough(
-    first > 0 && next !== undefined ? [sinceMarked(next), ...rest] : names,
+    first > 0 && next !== undefined ? [markedAnew(next), ...rest] : names,
     written,
   );
 };

@@ -38,7 +38,14 @@ import {
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { COMMAND_FIELDS } from "./field-categories.ts";
-import { markedIn, placesOf, sealedThrough, whereaboutsOf } from "./field-moves.ts";
+import {
+  markedIn,
+  placesOf,
+  sealedThrough,
+  sealedUnderItsName,
+  sinceMarked,
+  whereaboutsOf,
+} from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
 import {
   eventRecord,
@@ -378,7 +385,13 @@ const placedIn = async (
   const acceptedOfField = (field: string) => acceptedFieldOf(declaration, `${owner}:${field}`);
   const moved = (field: string): boolean => acceptedOfField(field)?.before !== undefined;
   const theirs = origins.filter(({ field }) => field.startsWith(`${owner}:`));
-  if (theirs.length === 0 && !marks.fields.some(moved)) return null;
+  // One of a field that never moved may be sealed where another its value gives is.
+  const elsewhere = Object.entries(held).some(
+    ([name, value]) =>
+      isSealed(value) &&
+      (!marks.fields.includes(name) || categoryOf(value) !== fieldCategory(marks, name)),
+  );
+  if (theirs.length === 0 && !elsewhere && !marks.fields.some(moved)) return null;
   const at = asked !== undefined && timestamp <= asked ? asked : undefined;
   const historyOf = (names: readonly string[] | null): AcceptedField | null =>
     names && sealedThrough(names.map(acceptedOfField), timestamp);
@@ -451,30 +464,35 @@ const placedIn = async (
   const fields = await fieldsOfValues({ record, person, open });
   const tells = ({ names }: FieldOfValue): boolean =>
     names === undefined || (names !== null && (names.length === 1 || historyOf(names) !== null));
-  // Where nothing tells the names one went by, each is taken by the one it is stored under, but for
-  // one that is where its field is already.
-  const there = fields.filter((value) => {
-    const sealed = held[value.stored];
-    return (
-      at === undefined &&
-      !tells(value) &&
-      isSealed(sealed) &&
-      categoryOf(sealed) === fieldCategory(marks, value.field)
-    );
-  });
-  const given = fields.every((value) => tells(value) || there.includes(value))
+  // One stored in the clear, under a name the code marked since at most, was sealed there as others
+  // of its event waited: what it gives tells, or where it is.
+  const sealedSince = (value: FieldOfValue): boolean => {
+    const { stored, field } = value;
+    const name = acceptedOfField(stored);
+    const sealed = held[stored];
+    const wasClear =
+      name === undefined || placesOf(sinceMarked(name)).every((one) => one.acceptedAt > timestamp);
+    const isThere =
+      at === undefined && isSealed(sealed) && categoryOf(sealed) === fieldCategory(marks, field);
+    return wasClear && (tells(value) || isThere);
+  };
+  const since = fields.filter(sealedSince);
+  // Where nothing tells the names one went by, each is taken by the one it is stored under.
+  const given = fields.every((value) => tells(value) || since.includes(value))
     ? fields
     : [
+        ...since,
         ...marks.fields
-          .filter((field) => there.every(({ stored }) => stored !== field))
+          .filter((field) => since.every(({ stored }) => stored !== field))
           .map((field): FieldOfValue => ({ stored: field, field })),
-        ...there,
       ];
   const byStored = new Map<string, PlacedValue[]>();
   for (const { stored, field, names } of given) {
     const value = held[stored];
     if (!isSealed(value) || value.$personal.person !== person) continue;
-    const accepted = acceptedOfField(field) ?? { categories: [categoryOf(value)], acceptedAt: "" };
+    const known = acceptedOfField(field) ?? { categories: [categoryOf(value)], acceptedAt: "" };
+    // One under its field's name all along was never where the names that field took over were.
+    const accepted = names?.length === 1 ? sealedUnderItsName(known) : known;
     // With no key to tell which name is the value's, wherever any may have been.
     const through = open === null && stored !== field ? [stored, field] : (names ?? [field]);
     for (const history of new Set([
@@ -502,7 +520,6 @@ const placedIn = async (
       ]);
     }
   }
-  // One never anywhere else may be sealed where another field its value gives is.
   const leaves = ({ field, value, into }: PlacedValue): boolean =>
     moved(field) || into !== categoryOf(value);
   // Of those the forgetting does not reach, where it is kept the most: the walk then seals each

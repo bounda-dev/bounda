@@ -267,6 +267,22 @@ const tookOverAnother = (
   );
 };
 
+// The field without the first places it was in since the value was `written` in an older shape where
+// another's move waited, but for the one it is in: a walk that could not seal it there left it in the
+// clear meanwhile, and nothing tells whether it did.
+const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
+  const { before = [], ...now } = field;
+  const since = before.findIndex(({ acceptedAt }) => acceptedAt > written);
+  const taken = before.findIndex(({ categories }, at) => at >= since && categories.length === 1);
+  if (since < 0 || taken === since) return field;
+  return { ...now, before: [...before.slice(0, since), ...(taken < 0 ? [] : before.slice(taken))] };
+};
+
+interface ClearNames {
+  readonly namedAs: FieldToSeal["namedAs"];
+  readonly leftInClear: FieldToSeal["leftInClear"];
+}
+
 // Where each value a clear one is made of was at a time, by the names it went by: nowhere until the
 // first the code marked, and nothing where they do not tell. One whose earlier name the database
 // knows nothing of was where that name was, unless what the next took over was of another.
@@ -274,7 +290,7 @@ const clearWasIn = (
   declaration: AcceptedDeclaration | null,
   owner: string,
   field: string,
-  namedAs: FieldToSeal["namedAs"],
+  { namedAs, leftInClear }: ClearNames,
   { written, position }: RecordAt,
 ): Required<Pick<SealedBefore, "clearWas" | "clearWent">> => {
   let known: readonly AcceptedField[] | undefined;
@@ -290,7 +306,8 @@ const clearWasIn = (
         : [sinceMarked(through)];
     });
   const all = (): readonly AcceptedField[] => {
-    known ??= fields();
+    known ??=
+      leftInClear?.() === true ? fields().map((one) => pastWaiting(one, written)) : fields();
     return known;
   };
   return {
@@ -315,7 +332,7 @@ const clearWasIn = (
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner, record, started) =>
-  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs }) => {
+  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs, leftInClear }) => {
     const others = heldAs.filter((name) => name !== field);
     const of = owner();
     const declaration = await declarationOf(transaction);
@@ -343,7 +360,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
         ...taken,
         ...(moved
           ? {
-              ...clearWasIn(declaration, of, field, namedAs, record),
+              ...clearWasIn(declaration, of, field, { namedAs, leftInClear }, record),
               waits: (there: string) =>
                 accepted.unanswered === true || accepted.categories.includes(there),
             }
