@@ -22,7 +22,7 @@ import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { STORED_AT } from "./field-categories.ts";
-import { markedIn, placesOf, renamedThrough, takenBy } from "./field-moves.ts";
+import { markedIn, placesOf, renamedThrough, sealedThrough, takenBy } from "./field-moves.ts";
 import type { DatabaseMove, FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -192,7 +192,7 @@ const wasIn = (
   owner: string,
   { names, written }: NonNullable<FieldToSeal["split"]>,
 ): SealedBefore["was"] => {
-  const through = renamedThrough(
+  const through = sealedThrough(
     names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`)),
     written,
   );
@@ -278,17 +278,6 @@ const tookOverAnother = (
   );
 };
 
-// The field without the first places it was in since the value was `written` in an older shape where
-// another's move waited, but for the one it is in: a walk leaves such an event whole meanwhile, and
-// nothing tells whether it did.
-const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
-  const { before = [], ...now } = field;
-  const since = before.findIndex(({ acceptedAt }) => acceptedAt > written);
-  const taken = before.findIndex(({ categories }, at) => at >= since && categories.length === 1);
-  if (since < 0 || taken === since) return field;
-  return { ...now, before: [...before.slice(0, since), ...(taken < 0 ? [] : before.slice(taken))] };
-};
-
 // Where each value a clear one is made of was at a time, by the names it went by: nowhere until the
 // first the code marked, and nothing where they do not tell. One whose earlier name the database
 // knows nothing of was where that name was, unless what the next took over was of another.
@@ -312,7 +301,7 @@ const clearWasIn = (
         : [sinceMarked(through)];
     });
   const all = (): readonly AcceptedField[] => {
-    known ??= namedAs === undefined ? fields() : fields().map((one) => pastWaiting(one, written));
+    known ??= fields();
     return known;
   };
   return {

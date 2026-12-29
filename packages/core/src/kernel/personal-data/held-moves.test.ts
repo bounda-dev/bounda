@@ -362,12 +362,12 @@ describe("where a database had a value a copy holds in the clear", () => {
     expect((await told({ address, email }, [["street", "address"]])).was(3)).toEqual(["contact"]);
   });
 
-  it("passes over the first places where another's move waited, for one in an older shape", async () => {
+  it("is where its field was, in an older shape too, though another's move waited", async () => {
     const waiting = [place(["contact", "offers"], 2), place("archive", 5), place("invoices", 8)];
     expect((await told({ address: waiting })).was(3)).toEqual(["offers"]);
-    expect((await told({ address: waiting }, [["address"]])).was(3)).toEqual(["archive"]);
+    expect((await told({ address: waiting }, [["address"]])).was(3)).toEqual(["offers"]);
     const all = [place(["contact", "offers"], 2), place("invoices", 8)];
-    expect((await told({ address: all }, [["address"]])).was(3)).toEqual(["invoices"]);
+    expect((await told({ address: all }, [["address"]])).was(3)).toEqual(["offers"]);
   });
 });
 

@@ -38,7 +38,7 @@ import {
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { COMMAND_FIELDS } from "./field-categories.ts";
-import { markedIn, placesOf, renamedThrough, whereaboutsOf } from "./field-moves.ts";
+import { markedIn, placesOf, sealedThrough, whereaboutsOf } from "./field-moves.ts";
 import { sealedBeforeIn } from "./held-moves.ts";
 import {
   eventRecord,
@@ -381,7 +381,7 @@ const placedIn = async (
   if (theirs.length === 0 && !marks.fields.some(moved)) return null;
   const at = asked !== undefined && timestamp <= asked ? asked : undefined;
   const historyOf = (names: readonly string[] | null): AcceptedField | null =>
-    names && renamedThrough(names.map(acceptedOfField), timestamp);
+    names && sealedThrough(names.map(acceptedOfField), timestamp);
   const belongsIn = (field: string, value: SealedValue, accepted: AcceptedField): string => {
     const from = categoryOf(value);
     if (acceptedOfField(field)?.before === undefined) return from;

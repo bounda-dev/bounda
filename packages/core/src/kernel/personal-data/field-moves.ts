@@ -208,3 +208,13 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written
   const now = known.at(-1) as AcceptedFieldPlace;
   return before.length === 0 ? now : { ...now, before };
 };
+
+// The same for a value sealed in an older shape by the names it went by, the first of which the
+// database may never have marked: held there in the clear, it was sealed where the next one is, which
+// then tells, unless it took over another's places.
+export const sealedThrough: RenamedThroughFunction = (names, written) => {
+  const first = names.findIndex((name) => name !== undefined);
+  const next = names[first];
+  const isNew = next !== undefined && placesOf(next).every(({ renamed }) => renamed === undefined);
+  return renamedThrough(isNew ? names.slice(first) : names, written);
+};

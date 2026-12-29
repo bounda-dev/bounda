@@ -53,8 +53,10 @@ import { mergedOrigins, sameOrigins } from "./key-origins.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
   copiedFrom,
+  fedBy,
   fedFrom,
   namesThrough,
+  type OlderShape,
   olderShapeThrough,
   type RedactedFeeds,
   redactedFeeds,
@@ -1121,6 +1123,23 @@ export interface OpenedReseal<Value> {
   // `null`.
   readonly guessed?: readonly string[];
   seal(keyOf: (field: string) => PersonalKey): Promise<Value>;
+  // For an event stored in an older shape that stays in it.
+  inPlace?(): ClearInPlace;
+}
+
+export interface SealedIn {
+  readonly category: string;
+  readonly key: PersonalKey;
+}
+
+/**
+ * What an event that stays in an older shape holds in the clear and gives fields its current shape
+ * marks, and nothing else, by its stored name: those fields, and the event with each such value
+ * sealed where it is, as `sealing` says. What it holds sealed stays as it is.
+ */
+export interface ClearInPlace {
+  readonly giving: ReadonlyMap<string, readonly FieldToSeal[]>;
+  seal(sealing: ReadonlyMap<string, SealedIn>): Promise<unknown>;
 }
 
 /**
@@ -1662,6 +1681,25 @@ const sealedInOf = (holder: unknown, field: string): readonly string[] => {
   return isSealed(value) ? categoriesSealedIn(value) : [];
 };
 
+// The marked fields each value held in the clear gives, by its stored name: none that also gives a
+// field nothing marks, which a forgetting would leave `null`.
+const clearGiving = (
+  shape: OlderShape,
+  held: Readonly<Record<string, unknown>>,
+  payload: Readonly<Record<string, unknown>>,
+  sealing: readonly FieldToSeal[],
+): ReadonlyMap<string, readonly FieldToSeal[]> => {
+  const byField = new Map(sealing.map((value) => [value.field, value]));
+  const giving = new Map<string, readonly FieldToSeal[]>();
+  for (const [name, value] of Object.entries(held)) {
+    if (!holdsValue(value) || isSealed(value)) continue;
+    const fields = fedBy({ shape, payload, at: 0, field: name }) ?? [];
+    const given = fields.flatMap((field) => byField.get(field) ?? []);
+    if (given.length > 0 && given.length === fields.length) giving.set(name, given);
+  }
+  return giving;
+};
+
 const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
 
 const upcastPlanOf = (
@@ -1766,6 +1804,22 @@ const upcastPlanOf = (
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
+        inPlace: () => ({
+          giving: isRecord(held) ? clearGiving(older, held, payload, sealing) : new Map(),
+          seal: async (sealing) => {
+            const written: Record<string, unknown> = { ...(held as Record<string, unknown>) };
+            for (const [name, { category, key }] of sealing) {
+              written[name] = await seal({
+                key,
+                place: places(name).place,
+                person,
+                category: key.category ?? category,
+                value: written[name],
+              });
+            }
+            return withHolder(event, written);
+          },
+        }),
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
           const written = await sealFields(current, sealing, places, person, keyOf);
