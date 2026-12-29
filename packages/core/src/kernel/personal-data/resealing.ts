@@ -1518,7 +1518,8 @@ export interface BareRewrite {
  */
 export interface UpcastPlan extends ResealPlan<unknown> {
   readonly schemaVersion: number;
-  opened(open: OpenSealedFunction): Promise<OpenedReseal<unknown>>;
+  // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear.
+  opened(open: OpenSealedFunction, clear?: "left"): Promise<OpenedReseal<unknown>>;
 }
 
 export interface PlanUpcastResealFunction {
@@ -1680,7 +1681,7 @@ const upcastPlanOf = (
   return {
     person,
     schemaVersion: runtime.schemaVersion,
-    opened: async (open) => {
+    opened: async (open, clear) => {
       const all = isRecord(held) ? await openedAll(held, open, person, places) : null;
       const stored = all?.fields ?? held;
       const shape = shaped(stored);
@@ -1731,7 +1732,7 @@ const upcastPlanOf = (
           namesThrough({ shape: older, payload: held, stored: one, field }),
         );
       };
-      const sealing = pending.map((field): FieldToSeal => {
+      const given = pending.map((field): FieldToSeal => {
         const made = copiedFrom(
           isRecord(current) ? current[field] : undefined,
           feeding.get(field) ?? [],
@@ -1757,6 +1758,11 @@ const upcastPlanOf = (
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });
+      // One derived of an opened value is no schema's to mark, so the walk would never seal it.
+      const sealing =
+        clear === "left"
+          ? given.filter(({ field, from }) => from.length > 0 || derived.has(field))
+          : given;
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
@@ -1840,4 +1846,20 @@ export interface PlanUpcastRewriteFunction {
 export const planUpcastRewrite: PlanUpcastRewriteFunction = ({ person, ...args }) => {
   const rewrite = rewriteOf(args);
   return rewrite === null ? null : upcastPlanOf(args, rewrite, person);
+};
+
+export interface PersonYetNamedFunction {
+  (args: Pick<PlanEventResealArgs, "event" | "aggregates" | "processes">): string | null;
+}
+
+// Whom the walk would name in an event that names nobody, as one stored before its type marked
+// anything; `null` where it would name nobody, or its upcasts cannot read it.
+export const personYetNamed: PersonYetNamedFunction = ({ event, aggregates, processes }) => {
+  try {
+    const plan =
+      planUpcastReseal({ event, aggregates }) ?? planEventReseal({ event, aggregates, processes });
+    return plan === null || plan === "unsealable" || "bare" in plan ? null : plan.person;
+  } catch {
+    return null;
+  }
 };

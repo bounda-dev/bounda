@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Storage } from "../../adapter/adapter.ts";
 import {
   pendingEvent,
+  testDeadLetter,
   testMetadata,
   testPersonalKey,
   testSealedValue,
@@ -13,7 +14,7 @@ import {
   type PersonalDataRedactedPayload,
   type RedactedEvent,
 } from "../../modules/bounda-events.ts";
-import type { EventPayloadArgs } from "../../modules/payload.ts";
+import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
@@ -33,8 +34,49 @@ const aggregates = buildAggregates({
               z.object({ address: personal(z.string()), floor: notPersonal(z.number()) }),
             evolve: ({ state }: { state: object }) => state,
           },
+          hosted: {
+            payload: ({ z, person, personal }: EventPayloadArgs) =>
+              z.object({ guest: person(z.string()), street: personal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+          noted: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ note: notPersonal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+          visited: {
+            payload: ({ z, person, personal }: EventPayloadArgs) =>
+              z.object({ host: person(z.string()), address: personal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
         },
-        commands: {},
+        upcasts: {
+          hosted: {
+            upcasts: [
+              ({ host, address }: { host: string; address: { street: string } }) => ({
+                guest: host,
+                street: address.street,
+              }),
+            ],
+          },
+        },
+        commands: {
+          remind: {
+            module: {
+              payload: ({ z, person, personal }: CommandPayloadArgs) =>
+                z.object({ guest: person(z.string()), street: personal(z.string()) }),
+              handler: () => [],
+            },
+            upcasts: {
+              upcasts: [
+                ({ host, address }: { host: string; address: { street: string } }) => ({
+                  guest: host,
+                  street: address.street,
+                }),
+              ],
+            },
+          },
+        },
         policies: {},
         processes: {},
       },
@@ -52,6 +94,7 @@ interface Appended {
   readonly type?: string;
   readonly id: string;
   readonly payload: unknown;
+  readonly person?: string | null;
   readonly metadata?: Partial<EventMetadata>;
 }
 
@@ -64,6 +107,7 @@ const storageOf = async (events: readonly Appended[]): Promise<Storage> => {
     aggregateId = id,
     type = "ContactSet",
     payload,
+    person = "c-1",
     metadata,
   } of events) {
     await storage.eventStore.append({
@@ -78,7 +122,7 @@ const storageOf = async (events: readonly Appended[]): Promise<Storage> => {
             version: 1,
             type,
             id,
-            person: "c-1",
+            person,
             payload,
           }),
           metadata: { ...testMetadata, ...metadata },
@@ -113,7 +157,7 @@ const firstPart = (covered: readonly RedactedEvent[]): Appended => ({
   metadata: { system: true },
 });
 
-const applied = (storage: Storage, targets: readonly RedactedEvent[]) =>
+const applied = (storage: Storage, targets: readonly RedactedEvent[], strict = false) =>
   storage.transact((transaction) =>
     redactWithin({
       transaction,
@@ -126,7 +170,7 @@ const applied = (storage: Storage, targets: readonly RedactedEvent[]) =>
       targets,
       identity: { id: "r-1", timestamp: at },
       context: { correlationId: "c", causationId: "c", depth: 0 } as never,
-      strict: false,
+      strict,
       kept: true,
       addressOf: (address) => address,
       rewrites: async () => true,
@@ -169,6 +213,230 @@ describe("redactWithin, applied again", () => {
     expect(await addressOf(storage, "e-1")).toBe("Bilbao");
     expect(await addressOf(storage, "e-2")).toMatchObject({ $personal: { redacted: true } });
     expect(await storage.checkpointStore.get(blockedRowOf("r-1"))).toBe(0);
+  });
+});
+
+describe("redactWithin, of an event that names nobody yet", () => {
+  const visit = (host: unknown): Appended => ({
+    id: "v-1",
+    type: "Visited",
+    person: null,
+    payload: { host, address: "Bilbao" },
+  });
+  const target: RedactedEvent = { ...contact("v-1"), type: "Visited" };
+
+  it("seals what the marks of now give the person, whom the event names from then on", async () => {
+    const storage = await storageOf([visit("c-1")]);
+    expect(await applied(storage, [target])).toMatchObject({
+      payload: { events: [{ id: "v-1", fields: ["address"] }], categories: ["default"] },
+    });
+    const event = await storage.eventStore.readOne({
+      aggregateType: "customer",
+      aggregateId: "v-1",
+      eventId: "v-1",
+    });
+    expect(event).toMatchObject({
+      person: "c-1",
+      payload: { host: "c-1", address: { $personal: { person: "c-1", redacted: true } } },
+    });
+  });
+
+  it("leaves one the marks give to another person", async () => {
+    const storage = await storageOf([visit("c-2")]);
+    expect(await applied(storage, [target])).toBeNull();
+    expect(await addressOf(storage, "v-1")).toBe("Bilbao");
+  });
+
+  it("seals one the marks give to nobody, which was the person's when it was asked", async () => {
+    const storage = await storageOf([visit(null)]);
+    await applied(storage, [target]);
+    expect(await addressOf(storage, "v-1")).toMatchObject({ $personal: { person: "c-1" } });
+  });
+
+  it("seals a field named that nothing marks in this code, and leaves one of an event that names its person", async () => {
+    const storage = await storageOf([
+      { ...visit("c-1"), payload: { host: "c-1", address: "Bilbao", floor: 2 } },
+      { ...visit("c-1"), id: "v-2", person: "c-1", payload: { address: "Bilbao", floor: 2 } },
+    ]);
+    const fields = ["address", "floor"];
+    await applied(storage, [
+      { ...target, fields },
+      { ...target, id: "v-2", aggregateId: "v-2", fields },
+    ]);
+    const floors = await Promise.all(
+      ["v-1", "v-2"].map(async (id) => {
+        const event = await storage.eventStore.readOne({
+          aggregateType: "customer",
+          aggregateId: id,
+          eventId: id,
+        });
+        return (event?.payload as { floor: unknown } | undefined)?.floor;
+      }),
+    );
+    expect(floors).toEqual([{ $personal: expect.objectContaining({ redacted: true }) }, 2]);
+  });
+
+  const hosted = (address: unknown): Appended => ({
+    ...visit(undefined),
+    type: "Hosted",
+    payload: { host: "c-1", address },
+  });
+
+  it("reads whose it is in the current shape, where its person's field is named so since", async () => {
+    const storage = await storageOf([hosted({ street: "Bilbao" })]);
+    const named = { ...target, type: "Hosted", fields: ["street"] };
+    expect(await applied(storage, [named])).toMatchObject({
+      payload: { events: [{ id: "v-1", fields: ["street"], schemaVersion: 2 }] },
+    });
+  });
+
+  it("leaves one whose upcasts cannot read it, and counts as still to apply", async () => {
+    const storage = await storageOf([hosted(undefined)]);
+    const named = { ...target, type: "Hosted", fields: ["street"] };
+    expect(await applied(storage, [named])).toMatchObject({
+      waiting: true,
+      blocked: { message: expect.stringContaining("its upcasts cannot read what it holds") },
+    });
+    const seals = (one: RedactedEvent) =>
+      redactionSeals({
+        eventStore: storage.eventStore,
+        keys: storage.personalKeys,
+        aggregates,
+        processes: { byName: {} },
+        personId: "c-1",
+        redaction: "r-1",
+        targets: [one],
+      });
+    expect(await seals(named)).toBe(true);
+    expect(await seals({ ...named, aggregateId: "v-2", id: "v-2" })).toBe(false);
+  });
+
+  it("counts as still to apply where newer code named its fields and nothing here marks any", async () => {
+    const storage = await storageOf([
+      { ...visit("c-1"), type: "Noted", payload: { note: "Bilbao" } },
+    ]);
+    const named = { ...target, type: "Noted", fields: ["text"], schemaVersion: 2 };
+    expect(await applied(storage, [named])).toMatchObject({ waiting: true });
+    expect(
+      await redactionSeals({
+        eventStore: storage.eventStore,
+        keys: storage.personalKeys,
+        aggregates,
+        processes: { byName: {} },
+        personId: "c-1",
+        redaction: "r-1",
+        targets: [named],
+      }),
+    ).toBe(true);
+  });
+
+  it("applies the others beside one whose upcasts cannot read it, which a later part completes", async () => {
+    const storage = await storageOf([visit("c-1"), { ...hosted(undefined), id: "v-2" }]);
+    const named = {
+      ...target,
+      id: "v-2",
+      aggregateId: "v-2",
+      type: "Hosted",
+      fields: ["street"],
+    };
+    expect(await applied(storage, [target, named])).toMatchObject({
+      payload: { events: [{ id: "v-1" }] },
+      blocked: { message: expect.stringContaining("the event v-2") },
+    });
+    // Not held as applied whole.
+    expect(await applied(storage, [target, named])).toMatchObject({ waiting: true });
+  });
+
+  it("seals the text of a letter that names nobody and quotes the value, and leaves any other", async () => {
+    const storage = await storageOf([visit("c-1"), { ...visit("c-2"), id: "v-2" }]);
+    const letter = (id: string, errorMessage: string, about = "v-1") => ({
+      ...testDeadLetter(id),
+      aggregateType: "customer",
+      aggregateId: about,
+      eventId: about,
+      person: null,
+      errorMessage,
+    });
+    await storage.deadLetterStore.add(letter("l-1", "no such street: Bilbao"));
+    await storage.deadLetterStore.add(letter("l-2", "no such street: Getxo"));
+    // About another person, who said the same.
+    await storage.deadLetterStore.add(letter("l-3", "no such street: Bilbao", "v-2"));
+    await storage.deadLetterStore.add({
+      ...letter("l-4", "no such street: Bilbao"),
+      kind: "scheduled",
+      eventType: "Remind",
+      eventId: "a dedupe key",
+      payload: { host: "c-2", address: { street: "Bilbao" } },
+    });
+    await applied(storage, [target]);
+    for (const id of ["l-3", "l-4"]) {
+      expect(await storage.deadLetterStore.get(id)).toMatchObject({
+        errorMessage: "no such street: Bilbao",
+      });
+    }
+    expect(await storage.deadLetterStore.get("l-1")).toMatchObject({
+      errorMessage: { $personal: { person: "c-1", redacted: true } },
+    });
+    expect(await storage.deadLetterStore.get("l-2")).toMatchObject({
+      errorMessage: "no such street: Getxo",
+    });
+  });
+
+  it("cancels a command that names nobody and holds the value, one its upcasts cannot read too where a field names the person", async () => {
+    const storage = await storageOf([visit("c-1")]);
+    const schedule = (dedupeKey: string, payload: unknown) =>
+      storage.scheduler.schedule({
+        dedupeKey,
+        command: { type: "Remind", aggregateId: "a-1", payload },
+        executeAt: new Date(at),
+        scheduledAt: new Date(at),
+        context: { correlationId: "c", causationId: "c", depth: 0 } as never,
+      });
+    await schedule("read", { host: "c-1", address: { street: "Bilbao" } });
+    await schedule("of another", { host: "c-2", address: { street: "Bilbao" } });
+    await schedule("unread", { host: "c-1", street: "Bilbao", address: null });
+    await schedule("unread of another", { host: "c-2", street: "Bilbao", address: null });
+    await applied(storage, [target]);
+    const left = await storage.scheduler.scan({ limit: 10 });
+    expect(
+      left.filter(({ command }) => command.type === "Remind").map(({ dedupeKey }) => dedupeKey),
+    ).toEqual(["of another", "unread of another"]);
+  });
+
+  it("seals the text of a subscriber's failure kept in the clear that quotes the value, and leaves any other", async () => {
+    const storage = await storageOf([visit("c-1"), { ...visit("c-2"), id: "v-2" }]);
+    const failure = (subscriber: string, errorMessage: string, position = 1) => ({
+      subscriber,
+      position,
+      eventId: `v-${position}`,
+      eventType: "Visited",
+      person: null,
+      errorName: "Error",
+      errorMessage,
+      failedAt: at,
+    });
+    await storage.subscriberFailures.record(failure("one", "no such street: Bilbao"));
+    await storage.subscriberFailures.record(failure("other", "no such street: Getxo"));
+    // On the event of another person, who said the same.
+    await storage.subscriberFailures.record(failure("theirs", "no such street: Bilbao", 2));
+    await applied(storage, [target]);
+    expect(await storage.subscriberFailures.get("one")).toMatchObject({
+      errorMessage: { $personal: { person: "c-1", redacted: true } },
+    });
+    expect(await storage.subscriberFailures.get("theirs")).toMatchObject({
+      errorMessage: "no such street: Bilbao",
+    });
+    expect(await storage.subscriberFailures.get("other")).toMatchObject({
+      errorMessage: "no such street: Getxo",
+    });
+  });
+
+  it("refuses one a client asks for, as any other the event does not name", async () => {
+    const storage = await storageOf([visit("c-1")]);
+    await expect(applied(storage, [target], true)).resolves.toMatchObject({
+      refused: { message: expect.stringContaining("it does not name the person c-1") },
+    });
+    expect(await addressOf(storage, "v-1")).toBe("Bilbao");
   });
 });
 
