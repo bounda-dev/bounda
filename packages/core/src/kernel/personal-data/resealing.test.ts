@@ -2138,7 +2138,11 @@ describe("planUpcastReseal", () => {
             CustomerRegistered: {
               type: "CustomerRegistered",
               personal: marks,
-              schema: z.object({ customerId: z.string(), email: z.string().nullable() }),
+              schema: z.object({
+                customerId: z.string(),
+                email: z.string().nullable(),
+                ...Object.fromEntries(marks.fields.map((field) => [field, z.string().nullable()])),
+              }),
               schemaVersion: 2,
               upcasts: [upcast],
             },
@@ -2226,7 +2230,7 @@ describe("planUpcastReseal", () => {
     });
     const { opened, rewritten } = await redactedBy(
       (payload) => ({ customerId: payload.customerId, email: payload.mail, name: payload.name }),
-      { person: "customerId", fields: ["email", "name"], categories: { email: "contact" } },
+      { person: "customerId", fields: ["email"], categories: { email: "contact" } },
       { customerId: "c-1", mail: await redactedValue("ana@example.com"), name },
     );
     expect(categoriesIn(opened)).toEqual([]);
@@ -2235,8 +2239,7 @@ describe("planUpcastReseal", () => {
     await expect(
       unseal({ key, sealed: rewritten.email as never, ...inEvent("email") }),
     ).resolves.toBeNull();
-    // Passed along to a key the schema does not declare, it keeps its envelope.
-    expect(rewritten.name).toEqual(name);
+    expect(rewritten).not.toHaveProperty("name");
   });
 
   it("seals for good no field the current shape leaves out, and guesses none where every marked field holds a value", async () => {
@@ -2274,9 +2277,13 @@ describe("planUpcastReseal", () => {
     expect(isSealed(rewritten.name)).toBe(true);
   });
 
-  it("keeps an envelope the upcasts carry to a key the current schema does not declare, as it is under its own name, and sealed under the same key there under another", async () => {
-    const { key, stored, rewritten } = await rewrittenBy(
-      (payload) => ({ ...payload, email: payload.mail, legacy: payload.note }),
+  it("writes nothing under a key the current schema does not declare, sealed or in the clear, carried or made by the upcasts", async () => {
+    const { key, rewritten } = await rewrittenBy(
+      (payload) => ({
+        ...payload,
+        email: payload.mail,
+        domain: String(payload.mail).split("@")[1],
+      }),
       async (sealed) => ({
         customerId: "c-1",
         mail: await sealed("ana@example.com"),
@@ -2284,78 +2291,10 @@ describe("planUpcastReseal", () => {
         source: "web",
       }),
     );
-    expect(rewritten.mail).toEqual(stored.mail);
-    expect(rewritten.note).toEqual(stored.note);
-    const legacy = rewritten.legacy as SealedValue;
-    expect(legacy.$personal.key).toBe(key.fingerprint);
-    expect(await unseal({ key, sealed: legacy, ...inEvent("legacy") })).toBe("call after 5");
-    expect(rewritten.source).toBe("web");
-    expect(rewritten.email).not.toEqual(stored.mail);
+    expect(Object.keys(rewritten).sort()).toEqual(["customerId", "email"]);
     expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
       "ana@example.com",
     );
-    expect(JSON.stringify(rewritten)).not.toContain("call after 5");
-  });
-
-  it("keeps under the key and category it has an envelope the upcasts carry to a key the marks name and the current schema does not declare", async () => {
-    const { key, opened, rewritten } = await rewrittenBy(
-      (payload) => ({ customerId: payload.customerId, email: payload.mail, legacy: payload.note }),
-      async (sealed) => ({
-        customerId: "c-1",
-        mail: await sealed("ana@example.com"),
-        note: await sealed("call after 5"),
-      }),
-      { ...marked, fields: ["email", "legacy"], categories: { legacy: "profile" } },
-    );
-    const legacy = rewritten.legacy as SealedValue;
-    expect(categoryOf(legacy)).toBe("default");
-    expect(await unseal({ key, sealed: legacy, ...inEvent("legacy") })).toBe("call after 5");
-    expect(categoriesIn(opened)).toEqual(["default"]);
-  });
-
-  it("seals in the default category what the upcasts make, under a key the current schema does not declare, of a value they opened, and each marked field in its own", async () => {
-    const { key, opened, rewritten } = await rewrittenBy(
-      (payload) => ({
-        customerId: payload.customerId,
-        email: payload.mail,
-        domain: String(payload.mail).split("@")[1],
-        source: "web",
-      }),
-      async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com") }),
-      { ...marked, categories: { email: "profile" } },
-    );
-    expect(categoriesIn(opened)).toEqual(["profile", "default"]);
-    expect(rewritten.email).toMatchObject({
-      $personal: { category: "profile", before: ["default"] },
-    });
-    expect(rewritten.domain).toMatchObject({ $personal: { person: "c-1" } });
-    expect(categoryOf(rewritten.domain as never)).toBe("default");
-    expect(await unseal({ key, sealed: rewritten.domain as never, ...inEvent("domain") })).toBe(
-      "example.com",
-    );
-    expect(rewritten.source).toBe("web");
-    expect(JSON.stringify(rewritten)).not.toContain("example.com");
-  });
-
-  it("seals every value under a key the current schema does not declare that the stored payload did not hold as it is, when the upcasts cannot read an envelope", async () => {
-    const { key, rewritten } = await rewrittenBy(
-      (payload) => ({
-        customerId: payload.customerId,
-        email: payload.mail,
-        domain: (payload.mail as string).split("@")[1],
-        source: "web",
-        kept: payload.kept,
-      }),
-      async (sealed) => ({ customerId: "c-1", mail: await sealed("ana@example.com"), kept: 7 }),
-    );
-    expect(await unseal({ key, sealed: rewritten.domain as never, ...inEvent("domain") })).toBe(
-      "example.com",
-    );
-    expect(await unseal({ key, sealed: rewritten.source as never, ...inEvent("source") })).toBe(
-      "web",
-    );
-    expect(rewritten.kept).toBe(7);
-    expect(JSON.stringify(rewritten)).not.toContain("example.com");
   });
 
   it("seals no marked field the current shape leaves out, and writes a shape the upcasts make no object of as they make it", async () => {
@@ -2380,25 +2319,6 @@ describe("planUpcastReseal", () => {
       bare: null,
       schemaVersion: 2,
     });
-  });
-
-  it("goes by the stored payload when the upcasts make no object of an envelope where they expected a value", async () => {
-    const { key, stored, rewritten } = await rewrittenBy(
-      (payload) =>
-        isSealed(payload.mail)
-          ? null
-          : { customerId: payload.customerId, email: payload.mail, note: payload.note, hint: 7 },
-      async (sealed) => ({
-        customerId: "c-1",
-        mail: await sealed("ana@example.com"),
-        note: await sealed("call after 5"),
-      }),
-    );
-    expect(rewritten.note).toEqual(stored.note);
-    expect(await unseal({ key, sealed: rewritten.hint as never, ...inEvent("hint") })).toBe(7);
-    expect(await unseal({ key, sealed: rewritten.email as never, ...inEvent("email") })).toBe(
-      "ana@example.com",
-    );
   });
 });
 
@@ -2507,7 +2427,7 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
     ).toMatchObject({ person: "o-1", schemaVersion: 2 });
   });
 
-  it("seals the field its upcasts rename under the person the current state names, keeping unopened an envelope they carry to a key the schema no longer declares", async () => {
+  it("seals the field its upcasts rename under the person the current state names, without an envelope they carry to a key the schema no longer declares", async () => {
     const key = await openedKey(await newStoredKey());
     const note = await seal({
       place: inState("note").place,
@@ -2526,8 +2446,7 @@ describe("planUpcastReseal of a process's lifecycle event", () => {
     expect(sealed.person).toBe("c-1");
     const payload = sealed.value as { readonly state: Readonly<Record<string, unknown>> };
     expect(payload).toMatchObject({ eventId: "e-9", eventType: "SignupStarted" });
-    expect(Object.keys(payload.state).sort()).toEqual(["contact", "customerId", "note"]);
-    expect(payload.state.note).toEqual(note);
+    expect(Object.keys(payload.state).sort()).toEqual(["contact", "customerId"]);
     expect(payload.state.customerId).toBe("c-1");
     expect(isSealed(payload.state.contact)).toBe(true);
     expect(

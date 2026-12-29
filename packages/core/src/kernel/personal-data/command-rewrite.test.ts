@@ -127,34 +127,6 @@ describe("planCommandRewrite", () => {
     ).toMatchObject({ sealing: [{ field: "email", from: [mail.$personal.key] }] });
   });
 
-  it("seals in the default category a value made from a sealed one where no schema declares a field", () => {
-    const legacy = commandOf([
-      ({ mail, ...rest }: { mail: unknown }) => ({ ...rest, email: mail, contact: `${mail}` }),
-    ]);
-    expect(
-      planCommandRewrite({
-        of: legacy,
-        stored,
-        payload: { customerId: "c-1", mail: ADA_IN_CONTACT },
-        opened: opened(
-          { customerId: "c-1", mail: "ada@example.com" },
-          { mail: { person: "c-1", category: "contact" } },
-        ),
-      }),
-    ).toMatchObject({
-      sealing: [
-        {
-          field: "contact",
-          person: "c-1",
-          category: "default",
-          from: [ADA.$personal.key],
-          sealedIn: ["contact"],
-        },
-      ],
-      current: { customerId: "c-1", email: ADA_IN_CONTACT, contact: "ada@example.com" },
-    });
-  });
-
   it("moves an envelope passed along to the category the marks have its field in, for whom it was sealed, renamed or not", () => {
     const sealed = sealedIn("cards", testSealedValue("c-9", "9"));
     const noting = commandOf([(payload: object) => ({ ...payload, note: "hi" })]);
@@ -192,11 +164,16 @@ describe("planCommandRewrite", () => {
     }
   });
 
-  it("tells the keys the values that move leave, but one a field outside the marks is made of too", () => {
+  it("tells the keys the values that move leave, but one a field declared unmarked is made of too", () => {
     const sealed = sealedIn("cards", ADA);
+    const linked = (upcast: (payload: { mail: string }) => object) => {
+      const of = commandOf([upcast as never]);
+      const schema = z.object({ customerId: z.string(), email: z.string(), link: z.string() });
+      return { ...of, command: { ...of.command, schema } } as CommandOf;
+    };
     const planOf = (upcast: (payload: { mail: string }) => object) =>
       planCommandRewrite({
-        of: commandOf([upcast as never]),
+        of: linked(upcast),
         stored,
         payload: { customerId: "c-1", mail: sealed },
         opened: opened(
@@ -273,6 +250,30 @@ describe("planCommandRewrite", () => {
     });
   });
 
+  it("writes a payload whose upcasts join the values of several persons in a field no schema declares", () => {
+    const joining = commandOf([
+      ({ mail, backup, ...rest }: { mail: unknown; backup: unknown }) => ({
+        ...rest,
+        email: mail,
+        both: `${mail} or ${backup}`,
+      }),
+    ]);
+    expect(
+      planCommandRewrite({
+        of: joining,
+        stored,
+        payload: { customerId: "c-1", mail: ADA, backup: testSealedValue("c-2", "2") },
+        opened: opened(
+          { customerId: "c-1", mail: "ada@example.com", backup: "bob@example.com" },
+          {
+            mail: { person: "c-1", category: "contact" },
+            backup: { person: "c-2", category: "contact" },
+          },
+        ),
+      }),
+    ).toMatchObject({ current: { customerId: "c-1", email: "ada@example.com" } });
+  });
+
   it("leaves as stored a payload a field of whose current shape the values of several persons feed", () => {
     const joining = commandOf([
       ({ mail, backup, ...rest }: { mail: unknown; backup: unknown }) => ({
@@ -334,7 +335,7 @@ describe("planCommandRewrite", () => {
     });
   });
 
-  it("seals for whom its envelope names a value of a command that names nobody, leaving in the clear what nothing marks or feeds and out what the upcasts leave undefined", () => {
+  it("seals for whom its envelope names a value of a command that names nobody, leaving out what no schema declares and what the upcasts leave undefined", () => {
     const noting = commandOf([
       ({ mail }: { mail: string }) => ({ email: mail.toLowerCase(), name: undefined, note: "hi" }),
     ]);
@@ -365,7 +366,7 @@ describe("planCommandRewrite", () => {
           stored: ["mail"],
         },
       ],
-      current: { email: "ada@example.com", name: undefined, note: "hi" },
+      current: { email: "ada@example.com", name: undefined },
     });
   });
 
