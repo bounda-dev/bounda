@@ -1,4 +1,4 @@
-import type { BoundaClient } from "@bounda-dev/core";
+import { type BoundaClient, errorFields } from "@bounda-dev/core";
 import { createHostedApps } from "@bounda-dev/core/host";
 import { memory } from "@bounda-dev/core/memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -214,6 +214,8 @@ describe("createBounda with a tenant", () => {
       const { createBounda: evaluated } = await import("./server.ts");
       for (const name of ["acme", "default"]) {
         const client = evaluated<typeof registry>({ tenant: () => name });
+        const error = await client.events.read().catch((thrown: unknown) => thrown);
+        expect(errorFields({ error }).errorMessage).toContain("createBounda names a tenant");
         await expect(client.events.read()).rejects.toThrow(
           "createBounda names a tenant for each request, and bounda.config.ts gives every tenant one configuration, and so one database: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })). If the app serves a single tenant, leave tenant out and set BOUNDA_TENANT",
         );

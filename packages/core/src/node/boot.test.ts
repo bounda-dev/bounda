@@ -9,6 +9,7 @@ import { createSequentialIdGenerator } from "../contracts/ids.ts";
 import { silentLogger } from "../contracts/logger.ts";
 import { masterKey } from "../kernel/personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../kernel/personal-data/tenant-key-source.ts";
+import { errorFields } from "../kernel/shared/error-fields.ts";
 import { createRecordingLogger } from "../kernel/test-support.ts";
 import { memory } from "../memory/index.ts";
 import { createMemoryTenantKeyStore } from "../memory/tenant-key-store.ts";
@@ -259,6 +260,8 @@ describe("the tenant", () => {
         tenant: "acme",
       }),
     ).rejects.toThrow(message("bounda.config.ts"));
+    const error = await start({ tenant: "acme" }).catch((thrown: unknown) => thrown);
+    expect(errorFields({ error }).errorMessage).toContain("Tenant acme was named");
     process.env.BOUNDA_TENANT = "acme";
     const app = await start({});
     expect(app.tenant).toBe("acme");

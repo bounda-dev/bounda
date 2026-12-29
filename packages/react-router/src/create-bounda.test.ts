@@ -3,6 +3,7 @@ import {
   ConfigurationError,
   createApp,
   type DispatchOptions,
+  errorFields,
   type HostRejection,
   idempotencyKeyFor,
   type OnHostRejectionArgs,
@@ -686,6 +687,10 @@ describe("createBounda with a tenant per request", () => {
           `The request is for tenant ${tenant}, and boot gave the app of tenant default: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })`,
         ),
       );
+      const error = await Promise.resolve(
+        middleware(requestFor("acme").args, async () => undefined),
+      ).catch((thrown: unknown) => thrown);
+      expect(errorFields({ error }).errorMessage).toContain("The request is for tenant acme");
     }
     expect(calls).toEqual([["stop"], ["stop"]]);
     await middleware(requestFor("default").args, async () => undefined);

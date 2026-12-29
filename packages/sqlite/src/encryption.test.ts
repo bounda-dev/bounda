@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { ConfigurationError, createApp, type Logger } from "@bounda-dev/core";
+import { ConfigurationError, createApp, errorFields, type Logger } from "@bounda-dev/core";
 import type { FileKey, FileKeyAccess } from "@bounda-dev/core/adapter";
 import { type Config, masterKey } from "@bounda-dev/core/config";
 import { createTestApp, expectForgotten } from "@bounda-dev/core/testing";
@@ -313,7 +313,11 @@ describe("a libSQL file in an app with a key wrapper and a tenant key store", ()
     expect(await filesOf(paths.keys)).toHaveLength(1);
 
     // A copy taken under the retired key opens under none left.
-    await expect(bootTestApp({ store: copy, keys: paths.keys })).rejects.toThrow(
+    const refused = await bootTestApp({ store: copy, keys: paths.keys }).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(ConfigurationError);
+    expect(errorFields({ error: refused }).errorMessage).toContain(
       "opens under none of its tenant's keys",
     );
   });

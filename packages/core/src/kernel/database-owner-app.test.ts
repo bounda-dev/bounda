@@ -7,6 +7,7 @@ import type { Tenancy } from "../adapter/storage/tenancy-store.ts";
 import type { ProjectConfig } from "../config/types.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import { createApp } from "./app.ts";
+import { errorFields } from "./shared/error-fields.ts";
 
 const refusal = (owner: string, tenant: string) =>
   new ConfigurationError(
@@ -45,6 +46,8 @@ describe("the tenant a database belongs to, without personal data", () => {
     expect(bound).toMatchObject({ tenant: "acme", forgottenAt: null });
     await expect(start("globex")).rejects.toThrow(refusal("acme", "globex"));
     await expect(start()).rejects.toThrow(refusal("acme", "default"));
+    const error = await start("globex").catch((thrown: unknown) => thrown);
+    expect(errorFields({ error }).errorMessage).toBe(refusal("acme", "globex").message);
     await start("acme");
     expect(await owner()).toEqual(bound);
   });
