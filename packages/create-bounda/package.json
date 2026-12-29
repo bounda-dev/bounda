@@ -48,7 +48,9 @@
   },
   "dependencies": {
     "@clack/prompts": "catalog:",
-    "commander": "catalog:"
+    "commander": "catalog:",
+    "picomatch": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@bounda-dev/test-containers": "workspace:*",
@@ -61,6 +63,7 @@
     "@stryker-mutator/vitest-runner": "catalog:",
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",
+    "@types/picomatch": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "isbot": "catalog:",

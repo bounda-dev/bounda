@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import type { CreateOptions } from "./options.ts";
 import { renderTemplate, scaffoldProject } from "./scaffold.ts";
 
 const templateRoot = resolve(import.meta.dirname, "../template");
@@ -487,6 +488,58 @@ describe("scaffoldProject", () => {
     expect(gitignore).toContain(".react-router/");
     expect(gitignore).toContain(".wrangler/");
     expect(await readFile(join(target, "README.md"), "utf8")).toContain("npm run deploy");
+  });
+
+  it("allows the install scripts of a Cloudflare project's tools for pnpm, and for nothing else", async () => {
+    const filesFor = async (options: Pick<CreateOptions, "runtime" | "packageManager">) => {
+      const target = await directory();
+      const { files } = await scaffoldProject({
+        templateRoot,
+        options: {
+          directory: target,
+          name: "shop",
+          framework: "none",
+          database: options.runtime === "cloudflare" ? "durable-object" : "sqlite",
+          install: true,
+          git: true,
+          ...options,
+        },
+        versions,
+      });
+      return files;
+    };
+    expect(await filesFor({ runtime: "cloudflare", packageManager: "pnpm" })).toContain(
+      "pnpm-workspace.yaml",
+    );
+    for (const packageManager of ["npm", "yarn", "bun"] as const) {
+      expect(await filesFor({ runtime: "cloudflare", packageManager })).not.toContain(
+        "pnpm-workspace.yaml",
+      );
+    }
+    expect(await filesFor({ runtime: "node", packageManager: "pnpm" })).not.toContain(
+      "pnpm-workspace.yaml",
+    );
+  });
+
+  it("leaves the pnpm settings to the workspace a Cloudflare project belongs to", async () => {
+    const workspace = await directory();
+    await mkdir(workspace, { recursive: true });
+    await writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+    const { files } = await scaffoldProject({
+      templateRoot,
+      options: {
+        directory: join(workspace, "apps/shop"),
+        name: "shop",
+        runtime: "cloudflare",
+        framework: "none",
+        database: "durable-object",
+        packageManager: "pnpm",
+        install: true,
+        git: true,
+      },
+      versions,
+    });
+    expect(files).not.toContain("pnpm-workspace.yaml");
   });
 
   it("gives React Router on Cloudflare the shared root.tsx, but for the tenant its middleware names", async () => {
