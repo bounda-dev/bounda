@@ -3,7 +3,7 @@
 The Next.js integration of [Bounda](https://github.com/bounda-dev/bounda), the event sourcing and
 CQRS framework for TypeScript. It is not on npm yet.
 
-For the App Router, on Next.js 15.5 or newer, with Turbopack or webpack, in a server that stays up.
+For the App Router, on Next.js 16 or newer, with Turbopack or webpack, in a server that stays up.
 
 ## Set it up
 
@@ -94,6 +94,95 @@ export default async function OrderPage({ params }: PageProps<"/orders/[orderId]
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
 - In a script or a seed, outside a request, use `boot()` from `@bounda-dev/core/node`.
 
+## Serve several tenants
+
+Give each tenant its own database, with a configuration that is a function of the tenant, and name
+the tenant of each request:
+
+```ts
+// bounda.config.ts
+export default defineConfig(({ tenant }) => ({
+  storage: postgresql({ url: process.env.DATABASE_URL!, schema: tenant }),
+}));
+```
+
+```ts
+// lib/bounda.ts
+export const bounda = createBounda({
+  actor: async () => (await auth())?.user?.id,
+  tenant: async () => (await requireSession()).workspace,
+});
+```
+
+- **Read the tenant from the session**, or check there that the user belongs to it. A header, the
+  host or a part of the address is the caller's to write: taken as it comes, anyone reads any
+  tenant's data, or creates databases by asking for them.
+- **When the address names the workspace**, as in `/[workspace]/orders`, `tenant` does not receive the
+  route's `params`. Have `proxy.ts` write the workspace in a request header, over whatever the caller
+  sent, and check in `tenant` that the user belongs to it.
+- `tenant` is asked once per page rendered, and once per call in a Server Action or a route handler,
+  for `bounda.as(…)` too. If it throws, or gives no name, the request is refused and the
+  [host log](https://docs.bounda.dev/personal-data/host-log/) records it.
+- A tenant's app starts on its first request, not with the server, so what it had pending when the
+  server stopped waits for that. With `BOUNDA_TENANT` set, the server starts that tenant's
+  and keeps it.
+- At most 100 tenants' apps run at once, and one without a request for 15 minutes stops at the next
+  request of any tenant. Its next request starts it again; until then nothing runs for it, a
+  scheduled command included. `tenantApps: { max, idleMs }` changes both.
+- A `force-static` page is stored by its address, and `tenant` sees no cookies or headers there: let
+  it throw rather than fall back to a tenant, whose data every other would see.
+
+## Hand out personal data
+
+`personalDataExportResponse` answers a route handler with everything Bounda holds
+[about a person](https://docs.bounda.dev/personal-data/exporting/), as a JSON file to save:
+
+```ts
+// app/account/export/route.ts
+import { personalDataExportResponse } from "@bounda-dev/nextjs/server";
+import { bounda } from "@/lib/bounda";
+import { requireUser } from "@/lib/session";
+
+export const GET = async () => {
+  const user = await requireUser();
+  return personalDataExportResponse(bounda, user.id);
+};
+```
+
+`tenantExportResponse` hands
+[a whole tenant](https://docs.bounda.dev/personal-data/handing-back-a-tenant/) back, as JSON Lines.
+Freeze it first, and guard the route as your most sensitive one, since the file holds every person's
+data:
+
+```ts
+// app/admin/export/route.ts
+import { tenantExportResponse } from "@bounda-dev/nextjs/server";
+import { bounda } from "@/lib/bounda";
+import { requireOperator } from "@/lib/session";
+
+export const GET = async () => {
+  const operator = await requireOperator();
+  return tenantExportResponse(bounda.as(operator.id), operator.workspace);
+};
+```
+
+- **Link to it with `<a>`**, not with `<Link>`, which asks for the route as soon as the link is on
+  screen: an export nobody wanted, and one more in the
+  [access log](https://docs.bounda.dev/personal-data/access-log/).
+- **Never give the route `dynamic = "force-static"`**: Next.js would store the file and serve that
+  copy.
+- Both stream what they read, however much it is, and no cache keeps the response. With
+  [several tenants](#serve-several-tenants), the tenant's app stays up until the download ends.
+- What is refused, as an empty id or a tenant that is not frozen, rejects before there is a response:
+  catch it there to answer something other than a 500.
+- A failure halfway, as when the person is forgotten meanwhile, breaks the download off. What was
+  saved is not a whole file, and `readTenantExport` refuses a tenant's.
+- The last argument adds to the response, as another file name in `headers`. A person's also takes
+  `laws`, which a project under two laws or more has to name.
+- What may quote someone else reads `null` in a person's file.
+  [`includeWithheld`](https://docs.bounda.dev/personal-data/exporting/#someone-elses-data) opens it:
+  for a route where you review an export, never for the person's own download.
+
 ## Show what went wrong
 
 `failure(error)` turns what a command is expected to throw into what the form shows, and rethrows
@@ -121,7 +210,8 @@ without its message, its `cause` or its other fields.
 - **To see the messages**, set `BOUNDA_ERROR_TEXT=include`, or
   [`runtime.telemetry.errorText: "include"`](https://docs.bounda.dev/reference/observability/#error-text)
   in `bounda.config.ts`. When the app cannot start, only the variable counts.
-- **What your own code throws outside Bounda**, in a page, an action or `actor`, reaches the logs
+- **What your own code throws outside Bounda**, in a page, an action, `actor` or `tenant`,
+  reaches the logs
   whole: Next.js has no option to stop it.
 
 ## Send the same request twice
@@ -147,7 +237,8 @@ without its message, its `cause` or its other fields.
 
 ## What runs without a visit
 
-The app starts with the server, so what was pending when it stopped goes on by itself. Next.js 16.5
+The app starts with the server, so what was pending when it stopped goes on by itself. With
+[several tenants](#serve-several-tenants) each starts on its first request. Next.js 16.5
 needs nothing for it. Before 16.5, add a file, or the app starts on the first request that uses it:
 
 ```ts

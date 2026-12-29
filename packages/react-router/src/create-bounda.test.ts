@@ -952,7 +952,7 @@ describe("createBounda with a tenant per request", () => {
     const middleware = boundaMiddleware({ tenant: () => 42 as unknown as string });
     await expect(middleware(middlewareArgs().args, async () => undefined)).rejects.toThrow(
       new ConfigurationError(
-        "tenant must name the store of a request with a non-empty string, got 42",
+        "tenant must name the store of a request with a non-empty string, got number",
       ),
     );
   });

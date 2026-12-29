@@ -12,6 +12,7 @@ const versions = {
   typescript: "^7",
   vitest: "^5",
   typesNode: "^26",
+  next: "^16",
   react: "^19",
   reactRouter: "^8",
   vite: "^8",
@@ -148,6 +149,10 @@ describe("scaffoldProject", () => {
     expect(await readFile(join(target, "AGENTS.md"), "utf8")).toContain(
       "node_modules/@bounda-dev/core/docs/",
     );
+    expect(await readFile(join(target, "AGENTS.md"), "utf8")).toContain(
+      "lives in small modules under `app/`, and",
+    );
+    expect(await readFile(join(target, "AGENTS.md"), "utf8")).not.toContain("Next.js");
     await expect(readFile(join(target, "CLAUDE.md"), "utf8")).rejects.toThrow();
   });
 
@@ -197,7 +202,7 @@ describe("scaffoldProject", () => {
   });
 
   it("says in a PostgreSQL project's README how to start its three databases, and nothing of them in a SQLite one's", async () => {
-    for (const framework of ["none", "react-router"] as const) {
+    for (const framework of ["none", "react-router", "nextjs"] as const) {
       const readmeOn = async (database: "sqlite" | "postgresql") => {
         const target = await directory();
         const { files } = await scaffoldProject({
@@ -308,6 +313,106 @@ describe("scaffoldProject", () => {
     expect(await readFile(join(target, ".gitignore"), "utf8")).toContain(".react-router/");
     expect(await readFile(join(target, "README.md"), "utf8")).toContain("pnpm dev");
   });
+
+  it("lays Next.js over the base, with Bounda's modules beside the routes", async () => {
+    const target = await directory();
+    const report = await scaffoldProject({
+      templateRoot,
+      options: {
+        directory: target,
+        name: "shop",
+        runtime: "node",
+        framework: "nextjs",
+        database: "sqlite",
+        packageManager: "pnpm",
+        install: true,
+        git: true,
+      },
+      versions,
+    });
+    expect(report.files).toEqual([
+      ".env",
+      ".gitignore",
+      "AGENTS.md",
+      "README.md",
+      "app/actions.ts",
+      "app/globals.css",
+      "app/layout.tsx",
+      "app/order-form.tsx",
+      "app/page.tsx",
+      "bounda.config.ts",
+      "bounda.personal-data.ts",
+      "domain/order/commands/place-order.ts",
+      "domain/order/order-placed.ts",
+      "lib/bounda.ts",
+      "next.config.ts",
+      "package.json",
+      "public/favicon.ico",
+      "public/favicon.svg",
+      "read/orders/projections/bounda/personal-data-forgotten.ts",
+      "read/orders/projections/order/order-placed.ts",
+      "read/orders/queries/list-orders.ts",
+      "read/orders/view.ts",
+      "tests/orders.test.ts",
+      "tsconfig.json",
+      "vitest.config.ts",
+    ]);
+    const manifest = JSON.parse(await readFile(join(target, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    expect(manifest.scripts).toMatchObject({
+      prepare: "bounda generate --app-dir . && next typegen",
+      generate: "bounda generate --app-dir . && next typegen",
+      dev: "next dev",
+      build: "next build",
+      start: "next start",
+    });
+    expect(manifest.dependencies).toEqual({
+      "@bounda-dev/core": "^0.1.0-alpha.0",
+      "@bounda-dev/nextjs": "^0.1.0-alpha.0",
+      "@bounda-dev/sqlite": "^0.1.0-alpha.0",
+      next: "^16",
+      react: "^19",
+      "react-dom": "^19",
+    });
+    expect(await readFile(join(target, "AGENTS.md"), "utf8")).toContain(
+      "lives in small modules under `domain/` and `read/`,",
+    );
+    expect(await readFile(join(target, "AGENTS.md"), "utf8")).toContain("the\nroutes of Next.js");
+    const gitignore = await readFile(join(target, ".gitignore"), "utf8");
+    expect(gitignore).toContain(".next/");
+    expect(gitignore).toContain(".env*");
+    // Of the root alone: an aggregate or a route may be called `ledger` or `data`.
+    expect(gitignore).toMatch(/^\/data\/\n\/keys\/\n\/ledger\/$/m);
+  });
+
+  it.each(["react-router", "nextjs"] as const)(
+    "writes the favicon of %s byte for byte",
+    async (framework) => {
+      const target = await directory();
+      await scaffoldProject({
+        templateRoot,
+        options: {
+          directory: target,
+          name: "shop",
+          runtime: "node",
+          framework,
+          database: "sqlite",
+          packageManager: "npm",
+          install: true,
+          git: true,
+        },
+        versions,
+      });
+      const [written, original] = await Promise.all([
+        readFile(join(target, "public/favicon.ico")),
+        readFile(join(templateRoot, framework, "public/favicon.ico")),
+      ]);
+      expect(written.equals(original)).toBe(true);
+    },
+  );
 
   it("lays the Worker over the base and the Durable Object's storage", async () => {
     const target = await directory();
@@ -561,6 +666,8 @@ describe("scaffoldProject", () => {
     ["node", "none", "postgresql"],
     ["node", "react-router", "sqlite"],
     ["node", "react-router", "postgresql"],
+    ["node", "nextjs", "sqlite"],
+    ["node", "nextjs", "postgresql"],
     ["cloudflare", "none", "durable-object"],
     ["cloudflare", "react-router", "durable-object"],
   ] as const)(

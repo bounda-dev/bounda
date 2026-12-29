@@ -33,13 +33,25 @@ const VERSION_LOADER = "@bounda-dev/nextjs/version-loader";
 // imports; and pnpm leaves an adapter's driver where Next.js cannot find it to load it itself.
 const EXTERNAL = ["@bounda-dev/core", "@bounda-dev/postgresql", "@bounda-dev/sqlite"];
 
-// Next.js warns of an option it does not know, as this one is before 16.5.
-const takesInjectedInstrumentation = (root: string): boolean => {
-  const { version } = createRequire(join(root, "package.json"))("next/package.json") as {
+const nextVersion = (root: string): string => {
+  const manifest = createRequire(join(root, "package.json"))("next/package.json") as {
     readonly version: string;
   };
+  return manifest.version;
+};
+
+// npm refuses to install the package beside an older one, but pnpm only warns.
+const checkVersion = (version: string): void => {
+  if (Number.parseInt(version, 10) >= 16) return;
+  throw new ConfigurationError(
+    `Bounda needs Next.js 16 or newer, and this project has ${version}: install next@latest, react@latest and react-dom@latest`,
+  );
+};
+
+// Next.js warns of an option it does not know, as this one is before 16.5.
+const takesInjectedInstrumentation = (version: string): boolean => {
   const [major = 0, minor = 0] = version.split(".").map(Number);
-  return major > 16 || (major === 16 && minor >= 5);
+  return major > 16 || minor >= 5;
 };
 
 // Next.js stops here by itself, but reads the configuration without waiting for a function that is
@@ -57,9 +69,9 @@ const checkBundler = ({ webpack, turbopack }: NextConfig): void => {
  * the project, which the next request sees; `createBounda` finds the project's
  * registry and `bounda.config.ts`, and, from Next.js 16.5, the app starts with the server (before,
  * see `register` in `@bounda-dev/nextjs/instrumentation`). `domain/` and `read/` go beside the
- * `app/` of the routes, at the root or in `src/`. Rejects, which stops `next`, when the project
- * breaks a convention, when `bounda.config.ts` is not in the directory `next` runs in, and when a
- * `webpack` function would be ignored by Turbopack.
+ * `app/` of the routes, at the root or in `src/`. Rejects, which stops `next`, when Next.js is older
+ * than 16, when the project breaks a convention, when `bounda.config.ts` is not in the directory
+ * `next` runs in, and when a `webpack` function would be ignored by Turbopack.
  *
  * @example
  * // next.config.ts
@@ -80,6 +92,8 @@ export const withBounda: WithBoundaFunction =
         `There is no ${CONFIG_FILE} in ${root}: write it there, or run next from the project's directory`,
       );
     }
+    const version = nextVersion(root);
+    checkVersion(version);
     const developing = phase === PHASE_DEVELOPMENT_SERVER;
     await (developing ? watchOnce : generateOnce)(root);
     const versionLoader = {
@@ -119,7 +133,7 @@ export const withBounda: WithBoundaFunction =
         }
         return next.webpack ? next.webpack(webpackConfig, options) : webpackConfig;
       },
-      ...(takesInjectedInstrumentation(root)
+      ...(takesInjectedInstrumentation(version)
         ? { instrumentationInject: [...(next.instrumentationInject ?? []), INSTRUMENTATION] }
         : {}),
     };

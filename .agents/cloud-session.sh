@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # Readies a Claude Code cloud session to work on this repository: its image brings an older pnpm,
-# which cannot read the lockfile, and Docker stopped. Safe to run again.
+# which cannot read the lockfile, Docker stopped, and an agent as the author of every commit. Safe to
+# run again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# A squash credits every author of the branch, so commits are signed by whose GitHub account this is.
+if [ "$(git config user.email)" = "noreply@anthropic.com" ]; then
+  if author=$(gh api user --jq '[.name // .login, .email // "\(.id)+\(.login)@users.noreply.github.com"] | @tsv'); then
+    git config --global user.name "${author%%$'\t'*}"
+    git config --global user.email "${author#*$'\t'}"
+  else
+    echo "GitHub did not say whose account this is: set git's user.name and user.email before you commit" >&2
+  fi
+fi
 
 # From the root, since npm refuses to run inside the repository (devEngines.packageManager).
 pnpm_version=$(node -p 'require("./package.json").devEngines.packageManager.version')

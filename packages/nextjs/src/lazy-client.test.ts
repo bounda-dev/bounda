@@ -1,13 +1,14 @@
 import { inspect } from "node:util";
 import { type BoundaClient, type Registry, ValidationError } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { lazyClient } from "./lazy-client.ts";
 
 const FACADES = ["commands", "queries", "subscriberFailures", "events", "deadLetters"] as const;
 
 const setUp = () => {
   const asked: (readonly [string, string | undefined])[] = [];
+  const release = vi.fn();
   const answering =
     (path: string) =>
     async (...args: readonly unknown[]) =>
@@ -28,10 +29,16 @@ const setUp = () => {
   const client = lazyClient<Registry>({
     clientFor: async (target, actor) => {
       asked.push([target, actor]);
-      return { client: methods as unknown as BoundaClient<Registry>, errorText: "omit" };
+      const app = methods as unknown as BoundaClient<Registry>;
+      return { client: app, errorText: "omit", release };
     },
   });
-  return { client: client as unknown as Readonly<Record<string, unknown>>, asked, bounda: client };
+  return {
+    client: client as unknown as Readonly<Record<string, unknown>>,
+    asked,
+    release,
+    bounda: client,
+  };
 };
 
 type Call = (...args: readonly unknown[]) => Promise<unknown>;
@@ -44,7 +51,7 @@ const partsOf = async (parts: unknown): Promise<unknown[]> => {
 
 const quoting = () => new RangeError("no row for ada@example.com");
 
-const failing = (errorText: ErrorText) =>
+const failing = (errorText: ErrorText, release: () => void = () => {}) =>
   lazyClient<Registry>({
     clientFor: async () => ({
       client: {
@@ -58,6 +65,7 @@ const failing = (errorText: ErrorText) =>
         exportTenant: () => Promise.reject(quoting()),
       } as unknown as BoundaClient<Registry>,
       errorText,
+      release,
     }),
   });
 
@@ -80,7 +88,9 @@ describe("lazyClient", () => {
     ["an export", (client) => client.exportTenant("acme")],
     ["an export half read", async (client) => partsOf(await client.streamPersonalData("ada"))],
   ])("throws what %s throws without its text, or whole with include", async (_what, call) => {
-    const hidden = await thrownBy(() => call(failing("omit")));
+    const release = vi.fn();
+    const hidden = await thrownBy(() => call(failing("omit", release)));
+    expect(release).toHaveBeenCalledOnce();
     expect(hidden).toBeInstanceOf(RangeError);
     expect(inspect(hidden)).not.toContain("ada@example.com");
     expect(await thrownBy(() => call(failing("include")))).toEqual(quoting());
@@ -93,19 +103,22 @@ describe("lazyClient", () => {
   });
 
   it("sends every call to the client it finds for it, under its own name and with its arguments", async () => {
-    const { client, asked } = setUp();
+    const { client, asked, release } = setUp();
     const names = Object.keys(client).filter((name) => name !== "as");
     expect(names.length).toBeGreaterThan(FACADES.length);
     for (const name of names) {
       asked.length = 0;
+      release.mockClear();
       const isFacade = (FACADES as readonly string[]).includes(name);
       const target = isFacade ? `${name}.known` : name;
       const call = (isFacade ? (client[name] as Record<string, Call>).known : client[name]) as Call;
       const answer = await call("one", { two: 2 });
       // What those two resolve to is read a part at a time.
       const isRead = name === "streamPersonalData" || name === "exportTenant";
+      expect(release).toHaveBeenCalledTimes(isRead ? 0 : 1);
       expect(isRead ? await partsOf(answer) : answer).toEqual([target, "one", { two: 2 }]);
       expect(asked).toEqual([[target, undefined]]);
+      expect(release).toHaveBeenCalledOnce();
     }
   });
 

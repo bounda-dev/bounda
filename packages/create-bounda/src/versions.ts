@@ -6,6 +6,7 @@ export interface Versions {
   readonly typescript: string;
   readonly vitest: string;
   readonly typesNode: string;
+  readonly next: string;
   readonly react: string;
   readonly reactRouter: string;
   readonly vite: string;
@@ -55,6 +56,7 @@ export const versionsFrom: VersionsFromFunction = ({ manifest, catalog }) => {
     typescript: versionOf("typescript").replace("^", "~"),
     vitest: versionOf("vitest"),
     typesNode: versionOf("@types/node"),
+    next: versionOf("next"),
     react: versionOf("react"),
     reactRouter: versionOf("react-router"),
     vite: versionOf("vite"),

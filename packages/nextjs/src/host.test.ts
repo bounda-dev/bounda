@@ -1,3 +1,4 @@
+import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoundaApp, Registry } from "@bounda-dev/core";
@@ -52,6 +53,63 @@ describe("runningApp", () => {
     const reloaded = await (await evaluated()).runningApp();
     expect(reloaded).not.toBe(app);
     await reloaded.stop();
+  });
+});
+
+describe("tenantHolder", () => {
+  it("stops every tenant's app, in development, for an evaluation of another version", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const holding = async () => {
+      const { tenantHolder } = await evaluated();
+      const { boots } = await import("./test-support/config.ts");
+      return { hold: tenantHolder(undefined), stopped: boots.stopped };
+    };
+    const { hold, stopped } = await holding();
+    const [acme, globex] = await Promise.all([hold("acme"), hold("globex")]);
+    acme.release();
+    const next = await holding();
+    const reloaded = await next.hold("acme");
+    expect(reloaded.app).not.toBe(acme.app);
+    // One still held stops once it is let go.
+    await vi.waitFor(() => expect(stopped).toEqual(["acme"]));
+    globex.release();
+    await vi.waitFor(() => expect(stopped).toEqual(["acme", "globex"]));
+    reloaded.release();
+    await reloaded.app.stop();
+  });
+});
+
+const PREFIX = `bounda-host-${process.pid}`;
+
+describe("tenantHolder, from an evaluation a change left behind", () => {
+  it("boots a tenant from the modules that run, not its own", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const evaluatedAs = async (modules: string) => {
+      vi.resetModules();
+      const { registry } = await import("./test-support/registry.ts");
+      const { boots } = await import("./test-support/config.ts");
+      vi.doMock("@bounda-dev/nextjs/registry", () => ({
+        registry,
+        version: { files: [[join(tmpdir(), `${PREFIX}-${modules}`), ""]], complete: true },
+      }));
+      const { tenantHolder } = await import("./host.ts");
+      return { hold: tenantHolder(undefined), boots };
+    };
+    const before = await evaluatedAs("before");
+    (await before.hold("acme")).release();
+    const after = await evaluatedAs("after");
+    (await after.hold("acme")).release();
+    // The change is on disk now: what `before` was compiled from is not.
+    const file = join(tmpdir(), `${PREFIX}-before`);
+    await writeFile(file, "changed");
+    try {
+      (await before.hold("globex")).release();
+      expect(before.boots.tenants).toEqual(["acme"]);
+      expect(after.boots.tenants).toEqual(["acme", "globex"]);
+    } finally {
+      await rm(file);
+      vi.doUnmock("@bounda-dev/nextjs/registry");
+    }
   });
 });
 

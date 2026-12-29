@@ -1,7 +1,9 @@
+import { memory } from "@bounda-dev/core/memory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.doUnmock("@bounda-dev/nextjs/config");
   vi.restoreAllMocks();
 });
 
@@ -16,6 +18,8 @@ const setUp = async () => {
   await import("./host.ts");
   const { register } = await import("./instrumentation.ts");
   const { boots } = await import("./test-support/config.ts");
+  // The configuration of the tests is a function of the tenant.
+  vi.stubEnv("BOUNDA_TENANT", "acme");
   return { register, boots, lines };
 };
 
@@ -28,6 +32,32 @@ describe("register", () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
     await register();
     expect(boots.count).toBe(1);
+  });
+
+  it("starts nothing when the configuration is a function of the tenant and nobody names one", async () => {
+    const { register, boots, lines } = await setUp();
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    for (const tenant of [undefined, " "]) {
+      vi.stubEnv("BOUNDA_TENANT", tenant);
+      await register();
+    }
+    expect(boots.count).toBe(0);
+    expect(lines).toEqual(Array(2).fill(expect.stringContaining("no app starts with the server")));
+  });
+
+  it("starts the app of a configuration that is no function", async () => {
+    vi.doMock("@bounda-dev/nextjs/config", () => ({
+      default: { storage: memory() },
+      boots: {},
+      tenants: undefined,
+    }));
+    const { register, lines } = await setUp();
+    vi.stubEnv("BOUNDA_TENANT", undefined);
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    await register();
+    expect(lines.join("\n")).toContain("bounda app created");
+    const { runningApp } = await import("./host.ts");
+    await (await runningApp()).stop();
   });
 
   it.each([

@@ -71,7 +71,7 @@
   "peerDependencies": {
     "@bounda-dev/cli": "workspace:*",
     "@bounda-dev/core": "workspace:*",
-    "next": ">=15.5",
+    "next": ">=16",
     "react": ">=19"
   },
   "peerDependenciesMeta": {
