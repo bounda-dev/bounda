@@ -118,11 +118,11 @@ export interface RestoreWatch {
    * Records a restore an operator made, or one the forget ledger tells: counted as found, so every
    * running instance learns of it, and this one first. Raises the forget ledger's mark before it
    * counts, so a mark that cannot be raised rejects with nothing counted. Counts a restore once: a
-   * declaration that failed part way is finished, not counted again, and one the ledger tells
-   * after another instance counted a restore this one had not read is of that one. An operator's
-   * made while the database stands exactly where handling the last restore left it counts
-   * nothing, unless `again`: a declaration made again and a copy taken at that moment are the same
-   * database.
+   * declaration that failed past its mark is finished, not counted again, by the next check,
+   * declaration or start, and one the ledger tells after another instance counted a
+   * restore this one had not read is of that one. An operator's made while the database stands
+   * exactly where handling the last restore left it counts nothing, unless `again`: a declaration
+   * made again and a copy taken at that moment are the same database.
    */
   declare(options?: DeclareRestoreOptions): Promise<Declared>;
   /**
@@ -220,6 +220,16 @@ interface Seen {
   readonly covered: number;
 }
 
+// A declaration whose mark is raised: the database it began on, the row it takes, from what it
+// held, where the generation goes, and whether its restore was told already.
+interface UnderWay {
+  readonly before: Seen;
+  readonly from: number;
+  readonly target: number;
+  readonly generation: number;
+  readonly told: boolean;
+}
+
 // What a reading of the ledger showed besides the highest generation raised: that value at its
 // earliest time, of which that alone is compared, and every count of restores.
 interface Shown {
@@ -304,6 +314,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
   let foundAtStart = 0;
   // The count of the declaration this instance made or finished, until the restore is handled.
   let declaring = 0;
+  // The declaration this instance began, until its last read: one that rejects past its mark is
+  // finished by the next look, declaration or stop, whichever comes first.
+  let underWay: UnderWay | null = null;
   // Whether this instance counted a restore, found or declared, that `settled` has not taken.
   let handling = false;
   // Activity a caller told since the last check began.
@@ -533,24 +546,80 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     return generation;
   };
 
-  // Counts the declaration of `target` unless the database counted it already, and moves the
-  // generation past the mark.
-  const finish = async (stored: Seen, target: number, raised?: number): Promise<Declared> => {
-    const generation = raised ?? (await raiseFirst(stored));
+  // When the declaration of `target` was counted, kept now when it stopped before it was: raised at
+  // two times, its count would read as two restores. `null` once another instance settled it, which
+  // raised it: settling clears the row before the time.
+  const declaredAt = async (target: number): Promise<number | null> => {
+    const kept = await checkpoints.get(RESTORE_DECLARING_AT);
+    if (kept > 0) return kept;
+    if ((await checkpoints.get(RESTORE_DECLARING)) !== target) return null;
+    await checkpoints.compareAndSet(RESTORE_DECLARING_AT, 0, clock.now().getTime());
+    return checkpoints.get(RESTORE_DECLARING_AT);
+  };
+
+  // `false` when another declaration took the row first.
+  const takeRow = async (from: number, target: number): Promise<boolean> => {
+    if (!(await checkpoints.compareAndSet(RESTORE_DECLARING, from, target))) return false;
+    await checkpoints.compareAndSet(
+      RESTORE_DECLARING_AT,
+      await checkpoints.get(RESTORE_DECLARING_AT),
+      clock.now().getTime(),
+    );
+    return true;
+  };
+
+  // Counts the declaration unless the database counted it already, and moves the generation past
+  // the mark. What this instance read changes only after the last read: changed before, one that
+  // fails would leave the restore known here and never handled.
+  const finish = async (stored: Seen, declaration: UnderWay): Promise<Declared> => {
+    underWay = declaration;
+    const { before, target, generation, told } = declaration;
+    // First, so the row never tells a declaration behind the mark it raised.
+    await advance(RESTORE_GENERATION, generation);
     await keepFound();
     await checkpoints.compareAndSet(RESTORES_FOUND, stored.restores, target);
-    await cover();
-    const countedAt = await checkpoints.get(RESTORE_DECLARING_AT);
-    await raiseHeld(target, countedAt > 0 ? countedAt : undefined);
-    await advance(RESTORE_GENERATION, generation);
-    seen = await read();
-    movedAt = Number.NEGATIVE_INFINITY;
+    // Covered once: at another time, the other instances would read another count.
+    if (stored.restores < target || stored.covered <= before.covered) await cover();
+    const countedAt = await declaredAt(target);
+    if (countedAt !== null) await raiseHeld(target, countedAt);
+    const reached = await read();
+    const last = await events.lastPosition();
     witness = null;
-    head = await events.lastPosition();
-    await watchHead(head);
+    await watchHead(last);
+    seen = reached;
+    head = last;
+    movedAt = Number.NEGATIVE_INFINITY;
     declaring = target;
     handling = true;
-    return { first: true, counted: true };
+    underWay = null;
+    const declared: Declared = { first: true, counted: true };
+    if (!told) onFound?.(declared);
+    return declared;
+  };
+
+  // Finishes the declaration this instance began and that rejected, before anything is compared: a
+  // check would read its count as another instance's, and the generation it moved as a database that
+  // never went back. `null` without one, or when it is no longer its own to finish: another
+  // instance counted the restore, or the database went back again, which a check tells.
+  const resume = async (past = 0): Promise<Declared | null> => {
+    if (underWay === null) return null;
+    const { before, from, target } = underWay;
+    const stored = await read();
+    const row = await checkpoints.get(RESTORE_DECLARING);
+    const own =
+      row === target
+        ? stored.restores <= target
+        : row === from &&
+          stored.generation >= before.generation &&
+          !countedSince(stored, before) &&
+          (await takeRow(from, target));
+    if (!own) {
+      underWay = null;
+      return null;
+    }
+    const generation =
+      past < underWay.generation ? underWay.generation : await raiseFirst(stored, past);
+    return finish(stored, { ...underWay, generation });
   };
 
   // Raised again, a value keeps the time it was first raised at: later, it would read as the
@@ -847,16 +916,13 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       return null;
     };
 
-  const tell = (declared: Declared): Declared => {
-    onFound?.(declared);
-    return declared;
-  };
-
   const declare = async ({
     reconciled = false,
     again = false,
     past = 0,
   }: DeclareRestoreOptions = {}): Promise<Declared> => {
+    const resumed = await resume(past);
+    if (resumed !== null) return resumed;
     for (;;) {
       const stored = await read();
       const declared = await checkpoints.get(RESTORE_DECLARING);
@@ -864,8 +930,14 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       if (pending && (await current(stored))) {
         // Counted by this instance and not settled: told already.
         const told = handling && declared === stored.restores && declared === seen?.restores;
-        const finished = await finish(stored, declared, await raiseFirst(stored, past));
-        return told ? finished : tell(finished);
+        const generation = await raiseFirst(stored, past);
+        return finish(stored, {
+          before: stored,
+          from: declared,
+          target: declared,
+          generation,
+          told,
+        });
       }
       // The restore this instance counted and has not settled: the one declared, told already.
       if (handling) return { first: true, counted: true };
@@ -873,7 +945,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         // Another instance counted a restore since this one read: the one the entries tell.
         if (seen !== null && countedSince(stored, seen)) {
           seen = stored;
-          return tell({ first: false, counted: true });
+          const joined: Declared = { first: false, counted: true };
+          onFound?.(joined);
+          return joined;
         }
       } else if (!again && (await standsWhereHandled(stored))) {
         return { first: true, counted: false };
@@ -881,16 +955,23 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       const generation = await raiseFirst(stored, past);
       // Past a declaration a copy brought back, and every restore the ledger counted, too.
       const target = Math.max(stored.restores, declared, seen?.restores ?? 0, countMark) + 1;
+      underWay = { before: stored, from: declared, target, generation, told: false };
       // The generation first, so a declaration the row tells is never behind the mark it raised.
-      await advance(RESTORE_GENERATION, generation);
-      // Another declaration under way took the row first: this one finishes it.
-      if (!(await checkpoints.compareAndSet(RESTORE_DECLARING, declared, target))) continue;
-      await checkpoints.compareAndSet(
-        RESTORE_DECLARING_AT,
-        await checkpoints.get(RESTORE_DECLARING_AT),
-        clock.now().getTime(),
-      );
-      return tell(await finish(stored, target, generation));
+      try {
+        await advance(RESTORE_GENERATION, generation);
+        // Another declaration under way took the row first: this one finishes it.
+        if (!(await takeRow(declared, target))) {
+          underWay = null;
+          continue;
+        }
+      } catch (error) {
+        // Refused by a frozen tenant, it is not made once the tenant thaws, unless its row was taken.
+        if (isFenceError(error) && (await checkpoints.get(RESTORE_DECLARING)) !== target) {
+          underWay = null;
+        }
+        throw error;
+      }
+      return finish(stored, underWay);
     }
   };
 
@@ -898,6 +979,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     wasActive ||= active;
     waiting ??= turns.run(async () => {
       waiting = null;
+      const resumed = await resume();
+      if (resumed !== null) return resumed;
       const found = await check(now);
       if (found !== null) onFound?.(found);
       return found;
@@ -917,7 +1000,14 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         if (declared > 0 && declared >= stored.restores) {
           // A declaration that did not finish, of a restore counted once whoever finishes it.
           if (marks === null || (mark !== null && stored.generation >= mark)) {
-            await finish(stored, declared);
+            await finish(stored, {
+              before: stored,
+              from: declared,
+              target: declared,
+              generation: await raiseFirst(stored),
+              // The start handles what it resolves to.
+              told: true,
+            });
             return { first: true };
           }
           // A copy taken while one was under way: another restore, counted past it.
@@ -943,6 +1033,8 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
         return restored;
       } catch (error) {
         logged("the database could not be compared with the forget ledger's mark")(error);
+        // A declaration it could not finish resolves to nothing here: the check that does tells it.
+        underWay &&= { ...underWay, told: false };
         // A restore it found or counted before the failure is handled all the same; the mark is
         // compared on a later check.
         return handling ? { first: true } : null;
@@ -988,8 +1080,9 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
     declare: (options = {}) => turns.run(() => declare(options)),
     flush: () =>
       turns.run(async () => {
-        if (seen === null) return;
         try {
+          // The next start finishes it from its row, and counts another past a mark moved here.
+          if ((await resume()) !== null || seen === null) return;
           const mark = await markNow();
           const [stored, last, gone] = await Promise.all([
             read(),
