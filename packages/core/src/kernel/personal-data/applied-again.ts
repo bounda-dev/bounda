@@ -208,8 +208,9 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       // Committed ahead of their turn, they tell whoever was given the values before each.
       beforeBeside: async () => {
         const listed = entries.map(appliedEntryOf).filter((one) => one.personId === entry.personId);
-        for (const one of disclosedBefore(listed, beside)) {
-          if (await heldEntry(storage, one, currentAddress(applying.recipients))) continue;
+        const heldNow = (one: ForgetLedgerEntry) =>
+          heldEntry(storage, one, currentAddress(applying.recipients));
+        for (const one of await disclosedBefore(listed, beside, heldNow)) {
           if (reads !== null && (await reads.reads(one))) continue;
           if ((await applyEntryAgain({ ...again, entry: one })) === "disclosure") {
             doneBeside.set(one.eventId, "applied");

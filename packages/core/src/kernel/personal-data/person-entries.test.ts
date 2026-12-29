@@ -9,6 +9,7 @@ import { memory } from "../../memory/index.ts";
 import { entryAgain } from "./applied-record.ts";
 import {
   askedBefore,
+  disclosedBefore,
   entriesOfPerson,
   forgets,
   PERSON_PAGE,
@@ -142,5 +143,24 @@ describe("the entries of a person in a ledger", () => {
     expect(sealedBy(asked, [redaction(["o-1", 1, ["name"]])])).toBe(false);
     expect(sealedBy(asked, [redaction(["o-1", 2, ["name", "alias"]])])).toBe(false);
     expect(sealedBy(asked, [redaction(["o-2", 1, ["name", "alias"]])])).toBe(false);
+  });
+
+  it("that disclose are given up to the last of some redactions, and to the first forgetting the database lacks, but those it holds", async () => {
+    const disclosed = (eventId: string, minute: number) => ({
+      ...entry(eventId, minute),
+      disclosure: {} as LedgerDisclosure,
+    });
+    const [first, held, second, late] = [
+      disclosed("d-1", 1),
+      disclosed("d-2", 2),
+      disclosed("d-3", 4),
+      disclosed("d-4", 9),
+    ];
+    const redaction = { ...entry("r-1", 8), redaction: { events: [] } };
+    const entries = [late, second, entry("f-1", 3), held, first, redaction];
+    const given = (...holds: readonly string[]) =>
+      disclosedBefore(entries, [redaction], async ({ eventId }) => holds.includes(eventId));
+    expect(await given("d-2")).toEqual([first]);
+    expect(await given("d-2", "f-1")).toEqual([second, first]);
   });
 });

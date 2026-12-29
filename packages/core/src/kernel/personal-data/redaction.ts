@@ -693,6 +693,12 @@ const reachOlder = async ({
     const never = !needsUpcastRewrite({ event, aggregates });
     return { blocked: never ? runtimeText(refusal(target, why)) : null, ahead: null, held };
   };
+  // Of the fields of the current shape a stored field gives, that of the first one marked: a field
+  // renamed since is marked under its new name alone.
+  const givenCategory = (field: string): string | null =>
+    (fedFrom(older, read, shapes, 0, [field])?.fields ?? [])
+      .map((given) => markedCategory(marks, given))
+      .find((category) => category !== null) ?? null;
   const unreadable = (asked: string): string =>
     `its upcasts cannot read "${asked}" once what it comes from is gone`;
   // The fields a field asked of the shape at `at` is reached by, or why it cannot be. Named as the
@@ -702,7 +708,7 @@ const reachOlder = async ({
     if (at === 0) {
       return older.shapesOf(read, new Set([asked])) === null
         ? unreadable(asked)
-        : [{ field: asked, asked, category: markedCategory(marks, asked) }];
+        : [{ field: asked, asked, category: categoryOf(asked, givenCategory(asked), []) }];
     }
     const derived = at === last ? markedCategory(marks, asked) : null;
     const sources = sourcesOf({

@@ -106,14 +106,23 @@ export interface DisclosedBeforeFunction {
   (
     entries: readonly ForgetLedgerEntry[],
     redactions: readonly ForgetLedgerEntry[],
-  ): readonly ForgetLedgerEntry[];
+    held: (entry: ForgetLedgerEntry) => Promise<boolean>,
+  ): Promise<readonly ForgetLedgerEntry[]>;
 }
 
 // Of a person's entries, the disclosures made before the last of those redactions was asked for,
-// whose recipients it tells.
-export const disclosedBefore: DisclosedBeforeFunction = (entries, redactions) => {
-  const last = Math.max(...redactions.map(askedAt));
-  return entries.filter((one) => one.disclosure !== undefined && askedAt(one) < last);
+// whose recipients it tells, and before any forgetting the database lacks, which would tell of itself
+// whoever was given values after it.
+export const disclosedBefore: DisclosedBeforeFunction = async (entries, redactions, held) => {
+  let last = Math.max(...redactions.map(askedAt));
+  for (const one of entries) {
+    if (forgets(one) && askedAt(one) < last && !(await held(one))) last = askedAt(one);
+  }
+  const before: ForgetLedgerEntry[] = [];
+  for (const one of entries) {
+    if (one.disclosure !== undefined && askedAt(one) < last && !(await held(one))) before.push(one);
+  }
+  return before;
 };
 
 export interface SealedByFunction {

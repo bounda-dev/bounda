@@ -327,6 +327,60 @@ describe("several redactions of one event, restored under code that gives it ano
     expect((await ordersIn(before))[0]?.metadata.schemaVersion).toBe(1);
   });
 
+  it("seals what each named where the copy holds it in the clear, from before the code marked it", async () => {
+    const { adapter, copy, deploy, stopped } = setup();
+    const first = await deploy(adapter, {
+      fields: { address: null, email: null, phone: "invoices" },
+    });
+    await first.order();
+    await first.app.stop();
+    const before = copy();
+    const marked = await deploy(adapter, { fields: { ...named.fields, phone: "invoices" } });
+    await marked.pass(1);
+    for (const field of ["address", "email"]) {
+      expect(await redact(adapter, marked, { 0: [field] })).not.toBeNull();
+    }
+    await marked.app.stop();
+    stopped(1);
+    const back = await deploy(before, {
+      fields: { ...renamed.fields, phone: "invoices" },
+      upcast: ({ address: street, email: mail, phone }: Held) => ({ street, mail, phone }),
+    });
+    await back.pass(1);
+    expect(await ordersOf(before)).toEqual([["gone", "gone", "invoices"]]);
+    expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("seals what each named where the stored shape gives up either of two alone and never both", async () => {
+    const { before, deploy } = await unreadableOnceGone([["email"], ["first"], ["last"]], parts);
+    const back = await deploy(before, {
+      ...joined,
+      upcast: ({ first, last, email }: Held) => {
+        const names = [first, last].filter((part) => part !== null).join(" ");
+        return { full: checkedString(names), mail: checkedString(email).trim() };
+      },
+    });
+    await back.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["gone", "gone"]]);
+    expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("seals, once newer code runs, what one that waited named, though a forgetting a law keeps it through was applied meanwhile", async () => {
+    const kept = { exempt: "invoices" } as const;
+    const { before, deploy } = await waitingForNewer(undefined, undefined, true);
+    const back = await deploy(before, { ...checkedRename, ...kept });
+    await back.pass(0.01);
+    expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 2, blocked: 0 });
+    await back.app.stop();
+    const last = await deploy(before, { ...checkedNewest, ...kept });
+    await last.pass(0.01);
+    expect(await ordersOf(before)).toEqual([
+      ["gone", "gone"],
+      ["invoices, kept", "gone"],
+    ]);
+    expect((await last.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
   it("applies again by hand each listed once, and tells one the database held as held", async () => {
     const { before, deploy, entries } = await unreadableOnceGone([["address"], ["email"]]);
     const [address, email] = entries;
@@ -504,15 +558,19 @@ const unreadableOnceGone = async (
 // A copy from before a redaction of the first of two orders, whose ledger, or `other`, holds one of
 // newer code too, which names both; the ledger in force, `inForce` where given, holds what the
 // database was asked otherwise.
-const waitingForNewer = async (other?: Adapter, inForce?: Adapter) => {
+const waitingForNewer = async (other?: Adapter, inForce?: Adapter, forgotten = false) => {
   const asked = memory();
   const { adapter, copy, deploy, stopped } = setup(asked);
-  const first = await deploy(adapter, named);
+  const first = await deploy(adapter, forgotten ? { ...named, exempt: "invoices" } : named);
   await first.order();
   await first.order();
   await first.pass(0.01);
   const before = copy();
   await redact(adapter, first, { 0: ["address"] });
+  if (forgotten) {
+    await first.pass(0.001);
+    await first.app.forget("c-1");
+  }
   await first.app.stop();
   const [entry] = await entriesIn(asked);
   if (entry === undefined) throw new Error("no redaction");

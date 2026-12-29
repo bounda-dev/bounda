@@ -1954,8 +1954,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         heldBack,
         // Committed ahead of their turn, they tell whoever was given the values before each.
         beforeBeside: async () => {
-          for (const one of disclosedBefore(entries, beside)) {
-            if (isYoung(one) || !readsWhole(one) || (await heldNow(one))) continue;
+          for (const one of await disclosedBefore(entries, beside, heldNow)) {
+            if (isYoung(one) || !readsWhole(one)) continue;
             if ((await appliedAgain(one, store)) === "disclosure") tally.add(one, "disclosure");
           }
         },
