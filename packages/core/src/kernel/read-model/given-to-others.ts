@@ -79,7 +79,7 @@ export const createGiving: CreateGivingFunction = ({ prefix, aggregates }) => {
       // What says it comes from whom the event names goes with them already.
       const from = marks === null ? [] : (write?.from ?? []);
       if (named !== null && from.includes(named)) return;
-      const own = write !== null && write.held && named === write.person;
+      const own = write?.held && named === write.person;
       const qualified = qualifiedEventType(aggregateType, type);
       if (given.get(qualified) === TO_OTHERS) return;
       given.set(qualified, own ? ownMark(marks) : TO_OTHERS);
