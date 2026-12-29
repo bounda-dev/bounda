@@ -37,15 +37,39 @@ Bounda's modules go beside your routes, not among them: `domain/` and `read/` ne
 // app/orders/actions.ts
 "use server";
 
+import { type Failure, failure } from "@bounda-dev/nextjs/server";
 import { redirect } from "next/navigation";
 import { bounda } from "@/lib/bounda";
 import { requireUser } from "@/lib/session";
 
-export const placeOrder = async (form: FormData) => {
+export const placeOrder = async (_state: Failure | null, form: FormData): Promise<Failure> => {
   await requireUser(); // `actor` says who acts, not whether they may
   const orderId = crypto.randomUUID();
-  await bounda.commands.placeOrder({ orderId, product: String(form.get("product")) });
+  try {
+    await bounda.commands.placeOrder({ orderId, product: String(form.get("product")) });
+  } catch (error) {
+    return failure(error);
+  }
   redirect(`/orders/${orderId}`);
+};
+```
+
+```tsx
+// app/orders/form.tsx
+"use client";
+
+import { useActionState } from "react";
+import { placeOrder } from "./actions";
+
+export const OrderForm = () => {
+  const [state, action, pending] = useActionState(placeOrder, null);
+  return (
+    <form action={action}>
+      <input name="product" aria-label="Product" />
+      {state && <p role="alert">{state.errors.product?.[0] ?? state.message}</p>}
+      <button disabled={pending}>Place order</button>
+    </form>
+  );
 };
 ```
 
@@ -68,6 +92,36 @@ export default async function OrderPage({ params }: PageProps<"/orders/[orderId]
   someone.
 - `bounda.as("stripe")` acts as whoever you name without asking `actor`, for a webhook.
 - In a script or a seed, outside a request, use `boot()` from `@bounda-dev/core/node`.
+
+## Show what went wrong
+
+`failure(error)` turns what a command is expected to throw into what the form shows, and rethrows
+anything else, what `redirect()` throws included:
+
+| | |
+|---|---|
+| `message` | What was refused, in every case |
+| `errors` | The messages of each field that did not validate, by its path joined with dots, as in `address.city`. Under `""`, those of the payload as a whole |
+| `rejected` | The code of the command's [rejection](https://docs.bounda.dev/guides/commands/) |
+
+## Send the same request twice
+
+- **From a script or another service**, the `Idempotency-Key` header is enough: every command the
+  request dispatches takes [a key of its own](https://docs.bounda.dev/guides/idempotent-commands/)
+  from it, under `bounda.as(…)` too.
+- **From a form**, a browser sends no such header. Carry the key in a hidden field, and the id of
+  what the form creates with it, and pass the key in the action:
+
+  ```ts
+  await bounda.commands.placeOrder(
+    { orderId: String(form.get("orderId")), product: String(form.get("product")) },
+    { idempotencyKey: String(form.get("idempotencyKey") ?? "") },
+  );
+  ```
+
+  Make both in the page, after `await connection()` from `next/server`: a prerendered page would give
+  every visitor the same ones. Once the user edits the form, it needs
+  [a fresh key](https://docs.bounda.dev/guides/idempotent-commands/#from-a-form).
 
 ## What runs without a visit
 
