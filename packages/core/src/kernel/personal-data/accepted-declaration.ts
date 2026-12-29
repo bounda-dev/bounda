@@ -234,9 +234,11 @@ export const categoryAt: CategoryAtFunction = ({
   // from before it holds it there yet.
   if (from !== start && place.categories.slice(0, -1).includes(from)) return from;
   return known.slice(first + 1).reduce((category, next) => {
-    if (category === undefined || next.categories.includes(category)) return category;
+    if (category === undefined) return category;
     const into = markedIn(next);
     const there = told && into === from;
+    // Though what others hold of the field waits, one found past the move was never there with them.
+    if (next.categories.includes(category)) return there ? into : category;
     const put = next === place && (reached(category) || (into !== undefined && reached(into)));
     return put || there || walkedPast(next, position, schemaVersion) ? into : category;
   }, start);

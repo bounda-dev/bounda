@@ -384,8 +384,12 @@ const placedIn = async (
     names && sealedThrough(names.map(acceptedOfField), timestamp);
   const belongsIn = (field: string, value: SealedValue, accepted: AcceptedField): string => {
     const from = categoryOf(value);
-    if (acceptedOfField(field)?.before === undefined) return from;
     const marked = fieldCategory(marks, field);
+    const now = acceptedOfField(field);
+    // Of a field marked where it is from the first, one elsewhere went with another it gives too.
+    if (now?.before === undefined) {
+      return now === undefined || now.categories.includes(from) ? from : marked;
+    }
     const stays =
       at === undefined &&
       acceptedOfField(field)?.brought?.[from] === undefined &&
@@ -445,14 +449,29 @@ const placedIn = async (
             names.some((name) => `${owner}:${name}` === field),
         )?.category;
   const fields = await fieldsOfValues({ record, person, open });
-  // Where nothing tells the names one went by, each is taken by the one it is stored under.
-  const told = fields.every(
-    ({ names }) =>
-      names === undefined || (names !== null && (names.length === 1 || historyOf(names) !== null)),
-  );
-  const asStored = marks.fields.map((field): FieldOfValue => ({ stored: field, field }));
+  const tells = ({ names }: FieldOfValue): boolean =>
+    names === undefined || (names !== null && (names.length === 1 || historyOf(names) !== null));
+  // Where nothing tells the names one went by, each is taken by the one it is stored under, but for
+  // one that is where its field is already.
+  const there = fields.filter((value) => {
+    const sealed = held[value.stored];
+    return (
+      at === undefined &&
+      !tells(value) &&
+      isSealed(sealed) &&
+      categoryOf(sealed) === fieldCategory(marks, value.field)
+    );
+  });
+  const given = fields.every((value) => tells(value) || there.includes(value))
+    ? fields
+    : [
+        ...marks.fields
+          .filter((field) => there.every(({ stored }) => stored !== field))
+          .map((field): FieldOfValue => ({ stored: field, field })),
+        ...there,
+      ];
   const byStored = new Map<string, PlacedValue[]>();
-  for (const { stored, field, names } of told ? fields : asStored) {
+  for (const { stored, field, names } of given) {
     const value = held[stored];
     if (!isSealed(value) || value.$personal.person !== person) continue;
     const accepted = acceptedOfField(field) ?? { categories: [categoryOf(value)], acceptedAt: "" };
@@ -483,6 +502,9 @@ const placedIn = async (
       ]);
     }
   }
+  // One never anywhere else may be sealed where another field its value gives is.
+  const leaves = ({ field, value, into }: PlacedValue): boolean =>
+    moved(field) || into !== categoryOf(value);
   // Of those the forgetting does not reach, where it is kept the most: the walk then seals each
   // field in its own category, and the forgetting ends the ones it does reach. Where a move waits in
   // what the forgetting reaches and keeps, there, if it would keep what the others give as well: it
@@ -505,17 +527,15 @@ const placedIn = async (
       among.find(({ into }) => acceptedOf(declaration, into)?.survivesRequest) ??
       among[0];
     const there = given.filter(({ into }) => into === most?.into);
-    const beside = given.filter(
-      ({ field, into, own }) => moved(field) && !own && into !== most?.into,
-    );
+    const beside = given.filter((one) => leaves(one) && !one.own && one.into !== most?.into);
     return there
-      .filter(({ field, ended }) => ended === "taken" || moved(field))
+      .filter((one) => one.ended === "taken" || leaves(one))
       .slice(0, 1)
       .map((one) => ({ ...one, beside }));
   };
   const values = [...byStored.values()]
     .flatMap(placeOf)
-    .filter(({ field, ended }) => ended === "taken" || moved(field));
+    .filter((one) => one.ended === "taken" || leaves(one));
   if (values.length === 0) return null;
   return { owner, values, written: record.written };
 };

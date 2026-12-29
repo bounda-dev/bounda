@@ -704,11 +704,15 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const choose: Parameters<ChosenForFunction>[2] = (category, sealed, was) =>
           keys.event(plan.person, category, event.position, sealed, was);
         if (stays) {
-          const inPlace = await sealedInPlace(
-            transaction,
-            opened.inPlace?.(),
-            async ({ category, giving }) =>
-              choose(category, giving && (await before(giving)), giving?.was),
+          const clear = opened.inPlace?.();
+          if (clear !== undefined && clear.throwing.length > 0) {
+            logger.warn(
+              "an event stored in an older shape keeps in the clear, until the move it waits for is accepted, what its upcasts throw on once forgotten and read as null",
+              { eventId: event.id, fields: clear.throwing },
+            );
+          }
+          const inPlace = await sealedInPlace(transaction, clear, async ({ category, giving }) =>
+            choose(category, giving && (await before(giving)), giving?.was),
           );
           if (inPlace === null) continue;
           resealed.push({

@@ -2,7 +2,6 @@ import type { StorageTransaction } from "../../adapter/adapter.ts";
 import type {
   AcceptedDeclaration,
   AcceptedField,
-  AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
@@ -22,7 +21,14 @@ import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { STORED_AT } from "./field-categories.ts";
-import { markedIn, placesOf, renamedThrough, sealedThrough, takenBy } from "./field-moves.ts";
+import {
+  markedIn,
+  placesOf,
+  renamedThrough,
+  sealedThrough,
+  sinceMarked,
+  takenBy,
+} from "./field-moves.ts";
 import type { DatabaseMove, FieldToSeal, OpenSealedFunction, SealedBefore } from "./resealing.ts";
 
 // Values a reseal left where they are, as their move waits: `position`, the first event that holds
@@ -242,23 +248,6 @@ const joined = (
     accepted.acceptedAt <= written &&
     placesOf(accepted).every(({ renamed }) => renamed === undefined)
   );
-};
-
-// The field from when it was marked itself, without the places of the names the code dropped then,
-// which may have been another value's.
-const sinceMarked = (field: AcceptedField): AcceptedField => {
-  const places = placesOf(field);
-  const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
-  const { renamed, ...first } = places[at] ?? {};
-  if (renamed === undefined) return field;
-  const [now, ...before] = [
-    { ...(first as AcceptedFieldPlace), acceptedAt: renamed },
-    ...places.slice(at + 1),
-  ].reverse();
-  return {
-    ...(now as AcceptedFieldPlace),
-    ...(before.length === 0 ? {} : { before: before.reverse() }),
-  };
 };
 
 // Whether the places the field took over were of another name the database accepted, which it tells

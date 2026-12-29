@@ -50,8 +50,11 @@ describe("where a value sealed under another name was", () => {
     ]);
   });
 
-  it("is told by nothing where that name took over the places of another, or none was marked", () => {
-    expect(placesOf([undefined, taken], day(0), sealedThrough)).toBe(null);
+  it("is not where the places that name took over are, which were of another", () => {
+    expect(placesOf([undefined, taken], day(0), sealedThrough)).toEqual(["invoices@2"]);
+  });
+
+  it("is told by nothing where none was marked", () => {
     expect(placesOf([undefined], day(0), sealedThrough)).toBe(null);
   });
 });

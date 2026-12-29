@@ -209,12 +209,31 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written
   return before.length === 0 ? now : { ...now, before };
 };
 
-// The same for a value sealed in an older shape by the names it went by, the first of which the
-// database may never have marked: held there in the clear, it was sealed where the next one is, which
-// then tells, unless it took over another's places.
+// The field from when it was marked itself, without the places of the names the code dropped then,
+// which may have been another value's.
+export const sinceMarked = (field: AcceptedField): AcceptedField => {
+  const places = placesOf(field);
+  const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+  const { renamed, ...first } = places[at] ?? {};
+  if (renamed === undefined) return field;
+  const [now, ...before] = [
+    { ...(first as AcceptedFieldPlace), acceptedAt: renamed },
+    ...places.slice(at + 1),
+  ].reverse();
+  return {
+    ...(now as AcceptedFieldPlace),
+    ...(before.length === 0 ? {} : { before: before.reverse() }),
+  };
+};
+
+// The same for a value sealed in an older shape by the names it went by. The database never marked the
+// first of them for one held there in the clear: it was sealed where the next one it marked is, from
+// when it did.
 export const sealedThrough: RenamedThroughFunction = (names, written) => {
   const first = names.findIndex((name) => name !== undefined);
-  const next = names[first];
-  const isNew = next !== undefined && placesOf(next).every(({ renamed }) => renamed === undefined);
-  return renamedThrough(isNew ? names.slice(first) : names, written);
+  const [next, ...rest] = names.slice(Math.max(first, 0));
+  return renamedThrough(
+    first > 0 && next !== undefined ? [sinceMarked(next), ...rest] : names,
+    written,
+  );
 };

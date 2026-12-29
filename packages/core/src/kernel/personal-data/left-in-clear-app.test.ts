@@ -8,6 +8,7 @@ import {
   dyingOnceSealed,
   type Held,
   type Shape,
+  setup,
 } from "./moves.test-support.ts";
 
 const upcast = (payload: Held): Held => ({ ...payload });
@@ -192,5 +193,136 @@ describe.each([
       expect(await live.held()).toEqual({ email: null, phone: null });
       expect(await live.exports("the phone")).toBe(false);
     });
+  });
+});
+
+describe("the same, beside others that change name or are read together, on SQLite (node:sqlite)", () => {
+  const apart = (value: unknown): Held => ({
+    street: value === null ? null : `${value}, street`,
+    city: value === null ? null : `${value}, city`,
+  });
+  const started = async (from: Shape, to: Shape) => {
+    const { adapter, copy, deploy } = setup();
+    const first = await deploy(adapter, from);
+    await first.order();
+    await first.app.stop();
+    const before = copy("before");
+    const live = await deploy(adapter, to);
+    return { adapter, copy, deploy, before, live };
+  };
+
+  it.each(["forget", "retention"])(
+    "still reads after a %s an event its upcasts would throw on",
+    async (how) => {
+      const { live } = await started(
+        { fields: { email: "books", addr: null } },
+        {
+          fields: { email: "contact", street: "contact" },
+          upcast: ({ addr, ...rest }) => ({ ...rest, street: `${(addr as string).toUpperCase()}` }),
+        },
+      );
+      await live.pass();
+      if (how === "forget") await live.app.forget("c-1");
+      await live.pass(how === "forget" ? 1 : 31);
+      expect(await live.exports("the email")).toBe(true);
+      await live.order();
+    },
+  );
+
+  it.each([
+    ["before", { email: "contact", street: "offers", city: "contact" }, "email"],
+    ["after", { email: "contact", street: "offers", city: "contact" }, "email"],
+    ["before", { mail: "contact", street: "invoices", city: "contact" }, "mail"],
+    ["after", { mail: "contact", street: "invoices", city: "contact" }, "mail"],
+  ] as const)(
+    "keeps the half of one a forgetting asked %s the walk does not reach, beside %o",
+    async (when, fields, name) => {
+      const { live } = await started(
+        { fields: { email: "books", addr: null } },
+        { fields, upcast: ({ email, addr }) => ({ [name]: email, ...apart(addr) }) },
+      );
+      if (when === "after") await live.pass(0.01);
+      await live.forget("c-1", "contact");
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(0.01);
+      expect(await live.exports("the addr, city")).toBe(false);
+      expect(await live.exports("the addr, street")).toBe(true);
+    },
+  );
+
+  it("leaves a copy from before the walk with what the law kept in the database", async () => {
+    const to: Shape = {
+      fields: { address: "invoices", mobile: "contact" },
+      upcast: ({ addr, phone }) => ({ address: addr, mobile: phone }),
+    };
+    const { live, deploy, before } = await started(
+      { fields: { addr: "receipts", phone: null } },
+      to,
+    );
+    await live.pass(0.01);
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    await live.app.stop();
+    const restored = await deploy(before, to);
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ address: "invoices", mobile: null });
+  });
+
+  it("forgets one stored under a name another value has now, though that one moved since", async () => {
+    const upcast = ({ b, c }: Held): Held => ({ b: c, c: b });
+    const { live, adapter, deploy } = await started(
+      { fields: { b: null, c: "default" } },
+      { fields: { c: "contact", b: "invoices" }, upcast },
+    );
+    await live.pass(0.01);
+    await live.app.stop();
+    const next = await deploy(adapter, { fields: { c: "contact", b: "books" }, upcast });
+    await next.pass(0.01);
+    await next.forget("c-1", "contact");
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(0.01);
+    expect(await next.exports("the b")).toBe(false);
+  });
+
+  it.each<readonly [string, Shape, Shape]>([
+    [
+      "was renamed",
+      { fields: { mail: "books", phone: null } },
+      {
+        fields: { email: "contact", phone: "contact" },
+        upcast: ({ mail, ...rest }) => ({ ...rest, email: mail }),
+      },
+    ],
+    [
+      "joined two",
+      { fields: { a: "contact", b: "invoices", phone: null } },
+      {
+        fields: { a: "books", phone: "contact" },
+        upcast: ({ a, b, ...rest }) => ({ ...rest, a: `${a}, ${b}` }),
+      },
+    ],
+  ])("is forgotten in a copy from after the walk, beside a field that %s", async (_, from, to) => {
+    const { live, deploy, copy, adapter } = await started(from, to);
+    await live.pass(0.01);
+    await live.app.stop();
+    const backup = copy("after");
+    const again = await deploy(adapter, to);
+    await again.forget("c-1", "contact");
+    await again.pass(0.01);
+    await again.app.stop();
+    const restored = await deploy(backup, to);
+    await restored.pass(0.01);
+    expect(await restored.exports("the phone")).toBe(false);
+  });
+
+  it("forgets one that shows only once the value that waits is forgotten", async () => {
+    const { live } = await started(
+      { fields: { nick: "contact", name: null } },
+      { fields: { shown: "offers" }, upcast: ({ nick, name }) => ({ shown: nick ?? name }) },
+    );
+    await live.pass(0.01);
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    expect(await live.exports("the name")).toBe(false);
   });
 });

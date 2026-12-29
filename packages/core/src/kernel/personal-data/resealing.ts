@@ -1139,6 +1139,8 @@ export interface SealedIn {
  */
 export interface ClearInPlace {
   readonly giving: ReadonlyMap<string, readonly FieldToSeal[]>;
+  // Those left in the clear, as the upcasts throw on what a forgetting would leave of them.
+  readonly throwing: readonly string[];
   seal(sealing: ReadonlyMap<string, SealedIn>): Promise<unknown>;
 }
 
@@ -1681,23 +1683,41 @@ const sealedInOf = (holder: unknown, field: string): readonly string[] => {
   return isSealed(value) ? categoriesSealedIn(value) : [];
 };
 
-// The marked fields each value held in the clear gives, by its stored name: none that also gives a
-// field nothing marks, which a forgetting would leave `null`.
+// The marked fields each value held in the clear gives, by its stored name, alone or once the sealed
+// ones it is held beside are forgotten: none that also gives a field nothing marks, which a
+// forgetting would leave `null`. `throwing`, those the upcasts throw on read as `null`, as a
+// forgetting leaves them.
 const clearGiving = (
   shape: OlderShape,
   held: Readonly<Record<string, unknown>>,
   payload: Readonly<Record<string, unknown>>,
   sealing: readonly FieldToSeal[],
-): ReadonlyMap<string, readonly FieldToSeal[]> => {
+): Pick<ClearInPlace, "giving" | "throwing"> => {
+  const nulled = (names: readonly string[]): Readonly<Record<string, unknown>> => ({
+    ...payload,
+    ...Object.fromEntries(names.map((name) => [name, null])),
+  });
+  const reads = (names: readonly string[]): boolean => shape.shapesOf(nulled(names)) !== null;
   const byField = new Map(sealing.map((value) => [value.field, value]));
   const giving = new Map<string, readonly FieldToSeal[]>();
+  const throwing: string[] = [];
+  const forgotten = Object.keys(held).filter((name) => isSealed(held[name]));
   for (const [name, value] of Object.entries(held)) {
     if (!holdsValue(value) || isSealed(value)) continue;
-    const fields = fedBy({ shape, payload, at: 0, field: name }) ?? [];
-    const given = fields.flatMap((field) => byField.get(field) ?? []);
-    if (given.length > 0 && given.length === fields.length) giving.set(name, given);
+    const fields = new Set(
+      [payload, nulled(forgotten)].flatMap(
+        (beside) => fedBy({ shape, payload: beside, at: 0, field: name }) ?? [],
+      ),
+    );
+    const given = [...fields].flatMap((field) => byField.get(field) ?? []);
+    if (given.length === 0 || given.length < fields.size) continue;
+    if (reads([name])) giving.set(name, given);
+    else throwing.push(name);
   }
-  return giving;
+  const all = [...giving.keys()];
+  return reads(all) && reads([...all, ...forgotten])
+    ? { giving, throwing }
+    : { giving: new Map(), throwing: [...throwing, ...all] };
 };
 
 const NOTHING_REDACTED: RedactedFeeds = { fields: [], guessed: false };
@@ -1805,7 +1825,7 @@ const upcastPlanOf = (
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
         inPlace: () => ({
-          giving: isRecord(held) ? clearGiving(older, held, payload, sealing) : new Map(),
+          ...clearGiving(older, isRecord(held) ? held : {}, payload, sealing),
           seal: async (sealing) => {
             const written: Record<string, unknown> = { ...(held as Record<string, unknown>) };
             for (const [name, { category, key }] of sealing) {
