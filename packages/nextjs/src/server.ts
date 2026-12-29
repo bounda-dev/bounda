@@ -15,7 +15,14 @@ import { errorTextOf, type HeldApp, refuseRequest, runningApp, tenantHolder } fr
 import { lazyClient } from "./lazy-client.ts";
 import { withoutText } from "./without-text.ts";
 
-export type { TenantAppsOptions } from "@bounda-dev/core/host";
+export type {
+  PersonalDataExportResponseAsk,
+  PersonalDataExportResponseFunction,
+  PersonalDataExportResponseInit,
+  TenantAppsOptions,
+  TenantExportResponseFunction,
+} from "@bounda-dev/core/host";
+export { personalDataExportResponse, tenantExportResponse } from "@bounda-dev/core/host";
 export type { Failure, FailureFunction } from "./failure.ts";
 export { failure } from "./failure.ts";
 

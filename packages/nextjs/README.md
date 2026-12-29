@@ -132,6 +132,54 @@ export const bounda = createBounda({
 - A `force-static` page is stored by its address, and `tenant` sees no cookies or headers there: let
   it throw rather than fall back to a tenant, whose data every other would see.
 
+## Hand out personal data
+
+`personalDataExportResponse` answers a route handler with everything Bounda holds
+[about a person](https://docs.bounda.dev/personal-data/exporting/), as a JSON file to save:
+
+```ts
+// app/account/export/route.ts
+import { personalDataExportResponse } from "@bounda-dev/nextjs/server";
+import { bounda } from "@/lib/bounda";
+import { requireUser } from "@/lib/session";
+
+export const GET = async () => {
+  const user = await requireUser();
+  return personalDataExportResponse(bounda, user.id);
+};
+```
+
+`tenantExportResponse` hands
+[a whole tenant](https://docs.bounda.dev/personal-data/handing-back-a-tenant/) back, as JSON Lines.
+Freeze it first, and guard the route as your most sensitive one, since the file holds every person's
+data:
+
+```ts
+// app/admin/export/route.ts
+import { tenantExportResponse } from "@bounda-dev/nextjs/server";
+import { bounda } from "@/lib/bounda";
+import { requireOperator } from "@/lib/session";
+
+export const GET = async () => {
+  const operator = await requireOperator();
+  return tenantExportResponse(bounda.as(operator.id), operator.workspace);
+};
+```
+
+- **Link to it with `<a>`**, not with `<Link>`, which asks for the route as soon as the link is on
+  screen: an export nobody wanted, and one more in the
+  [access log](https://docs.bounda.dev/personal-data/access-log/).
+- **Never give the route `dynamic = "force-static"`**: Next.js would store the file and serve that
+  copy.
+- Both stream what they read, however much it is, and no cache keeps the response. With
+  [several tenants](#serve-several-tenants), the tenant's app stays up until the download ends.
+- What is refused, as an empty id or a tenant that is not frozen, rejects before there is a response:
+  catch it there to answer something other than a 500.
+- A failure halfway, as when the person is forgotten meanwhile, breaks the download off. What was
+  saved is not a whole file, and `readTenantExport` refuses a tenant's.
+- The last argument adds to the response, as another file name in `headers`. A person's also takes
+  `includeWithheld` and `laws`, which a project under two laws or more has to name.
+
 ## Show what went wrong
 
 `failure(error)` turns what a command is expected to throw into what the form shows, and rethrows
