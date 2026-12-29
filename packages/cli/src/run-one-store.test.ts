@@ -8,17 +8,19 @@ const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
 const CONFIG = "one-store.config.ts";
 const REGISTRY = ".bounda/empty-registry.ts";
 
-const cli = async (...argv: readonly string[]) => {
+const cliOn = async (config: string, ...argv: readonly string[]) => {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCli({
-    argv: [...argv, "--config", CONFIG, "--registry", REGISTRY],
+    argv: [...argv, "--config", config, "--registry", REGISTRY],
     cwd: fixture,
     stdout: { write: (text) => out.push(text) },
     stderr: { write: (text) => err.push(text) },
   });
   return { code, stdout: out.join(""), stderr: err.join("") };
 };
+
+const cli = (...argv: readonly string[]) => cliOn(CONFIG, ...argv);
 
 // Named in BOUNDA_TENANT, as the app of a single configuration is.
 const started = async (tenant?: string): Promise<string> => {
@@ -87,5 +89,18 @@ describe("a tenant named to the CLI over one configuration for every tenant", ()
     expect(refused.stderr).toContain("No app has served tenant default from this database");
     expect((await cli("status", "--tenant", "acme")).code).toBe(EXIT_OK);
     await expect(started("globex")).rejects.toThrow("This database belongs to tenant acme");
+  });
+
+  it("is served unseen where a mistyped name takes no database over: a function of the tenant, keys, or memory", async () => {
+    vi.stubEnv("ONE_STORE_MASTER", "5hmVukCECFtCyFw3rgVhT/y8hR2OrZBY5JonQlvHN1U=");
+    for (const config of [
+      "one-store-tenants.config.ts",
+      "one-store-keyed.config.ts",
+      "bounda.config.ts",
+    ]) {
+      const status = await cliOn(config, "status", "--tenant", "acme");
+      expect(status.stderr).not.toContain("error");
+      expect(status.code).toBe(EXIT_OK);
+    }
   });
 });

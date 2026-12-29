@@ -258,13 +258,30 @@ describe("the tenant", () => {
         logger: silentLogger,
         registry,
         tenant: "acme",
+        configPath: "./bounda.config.ts",
       }),
-    ).rejects.toThrow(message("bounda.config.ts"));
+    ).rejects.toThrow(message("./bounda.config.ts"));
     const error = await start({ tenant: "acme" }).catch((thrown: unknown) => thrown);
     expect(errorFields({ error }).errorMessage).toContain("Tenant acme was named");
     process.env.BOUNDA_TENANT = "acme";
     const app = await start({});
     expect(app.tenant).toBe("acme");
+    await app.stop();
+  });
+
+  it("boots the app of a tenant named to a configuration module that is a function of it", async () => {
+    const named = perTenant();
+    const app = await boot({
+      root,
+      loadEnv: false,
+      signals: false,
+      logger: silentLogger,
+      registry,
+      importConfig: async () => ({ default: named.config }),
+      tenant: "acme",
+    });
+    expect(app.tenant).toBe("acme");
+    expect(named.tenants).toEqual(["acme"]);
     await app.stop();
   });
 

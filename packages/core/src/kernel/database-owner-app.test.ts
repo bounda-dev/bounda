@@ -62,8 +62,9 @@ describe("the tenant a database belongs to, without personal data", () => {
   });
 
   it("is the default one when the configuration is a function of the tenant, though none is named", async () => {
-    const { config, start } = database();
+    const { config, start, owner } = database();
     await start(undefined, config);
+    expect(await owner()).toMatchObject({ tenant: "default" });
     await start("default");
     await expect(start("acme")).rejects.toThrow(refusal("default", "acme"));
   });
