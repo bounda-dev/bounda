@@ -1,4 +1,6 @@
+import { inspect } from "node:util";
 import { type BoundaClient, type Registry, ValidationError } from "@bounda-dev/core";
+import type { ErrorText } from "@bounda-dev/core/config";
 import { describe, expect, it } from "vitest";
 import { lazyClient } from "./lazy-client.ts";
 
@@ -8,7 +10,12 @@ const setUp = () => {
   const asked: (readonly [string, string | undefined])[] = [];
   const answering =
     (path: string) =>
-    async (...args: readonly unknown[]) => [path, ...args];
+    async (...args: readonly unknown[]) =>
+      path === "streamPersonalData" || path === "exportTenant"
+        ? (async function* () {
+            yield* [path, ...args];
+          })()
+        : [path, ...args];
   const facade = (name: string) => ({ known: answering(`${name}.known`) });
   const methods = new Proxy({} as Record<string, unknown>, {
     get: (_target, name) =>
@@ -21,7 +28,7 @@ const setUp = () => {
   const client = lazyClient<Registry>({
     clientFor: async (target, actor) => {
       asked.push([target, actor]);
-      return methods as unknown as BoundaClient<Registry>;
+      return { client: methods as unknown as BoundaClient<Registry>, errorText: "omit" };
     },
   });
   return { client: client as unknown as Readonly<Record<string, unknown>>, asked, bounda: client };
@@ -29,7 +36,62 @@ const setUp = () => {
 
 type Call = (...args: readonly unknown[]) => Promise<unknown>;
 
+const partsOf = async (parts: unknown): Promise<unknown[]> => {
+  const read: unknown[] = [];
+  for await (const part of parts as AsyncIterable<unknown>) read.push(part);
+  return read;
+};
+
+const quoting = () => new RangeError("no row for ada@example.com");
+
+const failing = (errorText: ErrorText) =>
+  lazyClient<Registry>({
+    clientFor: async () => ({
+      client: {
+        commands: { fail: () => Promise.reject(quoting()) },
+        getLag: () => Promise.reject(quoting()),
+        streamPersonalData: async () =>
+          (async function* () {
+            yield "header";
+            throw quoting();
+          })(),
+        exportTenant: () => Promise.reject(quoting()),
+      } as unknown as BoundaClient<Registry>,
+      errorText,
+    }),
+  });
+
+const thrownBy = async (work: () => Promise<unknown>): Promise<Error> => {
+  try {
+    await work();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("it did not throw");
+};
+
 describe("lazyClient", () => {
+  it.each<[string, (client: BoundaClient<Registry>) => Promise<unknown>]>([
+    [
+      "a command",
+      (client) => (client.commands as Record<string, Call>).fail?.() as Promise<unknown>,
+    ],
+    ["a method", (client) => client.getLag()],
+    ["an export", (client) => client.exportTenant("acme")],
+    ["an export half read", async (client) => partsOf(await client.streamPersonalData("ada"))],
+  ])("throws what %s throws without its text, or whole with include", async (_what, call) => {
+    const hidden = await thrownBy(() => call(failing("omit")));
+    expect(hidden).toBeInstanceOf(RangeError);
+    expect(inspect(hidden)).not.toContain("ada@example.com");
+    expect(await thrownBy(() => call(failing("include")))).toEqual(quoting());
+  });
+
+  it("leaves as it is what keeps it from finding a client, such as a redirect to sign in", async () => {
+    const signIn = new Error("NEXT_REDIRECT");
+    const client = lazyClient<Registry>({ clientFor: () => Promise.reject(signIn) });
+    expect(await thrownBy(() => client.getLag())).toBe(signIn);
+  });
+
   it("sends every call to the client it finds for it, under its own name and with its arguments", async () => {
     const { client, asked } = setUp();
     const names = Object.keys(client).filter((name) => name !== "as");
@@ -39,7 +101,10 @@ describe("lazyClient", () => {
       const isFacade = (FACADES as readonly string[]).includes(name);
       const target = isFacade ? `${name}.known` : name;
       const call = (isFacade ? (client[name] as Record<string, Call>).known : client[name]) as Call;
-      expect(await call("one", { two: 2 })).toEqual([target, "one", { two: 2 }]);
+      const answer = await call("one", { two: 2 });
+      // What those two resolve to is read a part at a time.
+      const isRead = name === "streamPersonalData" || name === "exportTenant";
+      expect(isRead ? await partsOf(answer) : answer).toEqual([target, "one", { two: 2 }]);
       expect(asked).toEqual([[target, undefined]]);
     }
   });

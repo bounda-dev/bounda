@@ -105,6 +105,25 @@ anything else, what `redirect()` throws included:
 | `errors` | The messages of each field that did not validate, by its path joined with dots, as in `address.city`. Under `""`, those of the payload as a whole |
 | `rejected` | The code of the command's [rejection](https://docs.bounda.dev/guides/commands/) |
 
+## What reaches the logs
+
+Next.js logs the message and the stack of every error in production too, and hands both to your error
+tracker. A message can quote personal data, which a forgetting does not reach there. So an error
+nobody expected leaves `bounda` with its class, its `code` and the lines where it happened, and
+without its message, its `cause` or its other fields.
+
+- **What a command is refused with** keeps its message, for `failure` to show it, and so does an
+  error Bounda words from names and ids alone, such as `ConcurrencyError`. A refusal no action
+  catches is logged with it, so word your rejections without personal data.
+- **To tell an outcome apart in a page or an action**, reject the command with a code instead of
+  throwing a class of your own: outside `next dev` such an error is still an `instanceof` its class,
+  but its fields are gone.
+- **To see the messages**, set `BOUNDA_ERROR_TEXT=include`, or
+  [`runtime.telemetry.errorText: "include"`](https://docs.bounda.dev/reference/observability/#error-text)
+  in `bounda.config.ts`. When the app cannot start, only the variable counts.
+- **What your own code throws outside Bounda**, in a page, an action or `actor`, reaches the logs
+  whole: Next.js has no option to stop it.
+
 ## Send the same request twice
 
 - **From a script or another service**, send an `Idempotency-Key` header. Each command the request
@@ -149,8 +168,8 @@ export { register } from "@bounda-dev/nextjs/instrumentation";
   does not regenerate when it changes: save a module of `domain/` too.
 - A module imported by a path computed as it runs, `import(name)`, keeps Bounda from telling what
   changed: the app then starts again each time Next.js compiles a route.
-- Next.js logs the message and the stack of what your code and Bounda throw, and a message can quote
-  personal data.
+- `next dev` always shows errors whole. What Bounda hides elsewhere is in
+  [What reaches the logs](#what-reaches-the-logs).
 - Next.js ends the process once its requests are done. Background work it cuts short runs again at
   the next start, as [after a crash](https://docs.bounda.dev/concepts/delivery-guarantees/).
 

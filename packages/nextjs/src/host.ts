@@ -3,7 +3,9 @@ import {
   type HostRejectionReason,
   hostLogOf,
   type Registry,
+  resolveErrorText,
 } from "@bounda-dev/core";
+import type { ErrorText } from "@bounda-dev/core/config";
 import { type CreateHostedAppsArgs, createHostedApps } from "@bounda-dev/core/host";
 import { boot, createConsoleLogger } from "@bounda-dev/core/node";
 import * as generated from "@bounda-dev/nextjs/registry";
@@ -51,6 +53,18 @@ const reload =
  */
 export const runningApp = (): Promise<BoundaApp<Registry>> =>
   reload === undefined ? apps.shared() : reload(apps.shared);
+
+/**
+ * Whether what `app` throws at a request keeps its text, or, without one, what kept it from
+ * booting, its configuration maybe: then `BOUNDA_ERROR_TEXT` alone tells. Under `next dev`, always.
+ */
+export const errorTextOf = (app?: BoundaApp<Registry>): ErrorText => {
+  if (process.env.NODE_ENV === "development") return "include";
+  return (
+    app?.config.runtime.telemetry.errorText ??
+    resolveErrorText({ env: process.env, ignoreInvalidEnv: true })
+  );
+};
 
 /**
  * Records in the host log a request refused before the app served its call to `target`.
