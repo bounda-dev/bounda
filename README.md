@@ -1,13 +1,13 @@
 <p align="center">
   <a href="https://bounda.dev">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp" />
-      <img src=".github/assets/hero-light.webp" alt="Bounda: event sourcing without the ceremony. Event sourcing and CQRS for TypeScript." width="100%" />
+      <source media="(prefers-color-scheme: dark)" srcset="docs/public/wordmark-dark.svg" />
+      <img src="docs/public/wordmark-light.svg" alt="Bounda" width="200" />
     </picture>
   </a>
 </p>
 
-<h3 align="center">Your data keeps its whole history. Personal data stays sealed inside it.</h3>
+<h3 align="center">Event sourcing and CQRS for TypeScript without the ceremony.</h3>
 
 <p align="center">
   <a href="https://docs.bounda.dev/getting-started/"><b>Get started</b></a> ·
@@ -24,8 +24,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-b07114?style=flat" alt="License: Apache 2.0" /></a>
 </p>
 
-Most apps save the latest state and lose how they got there. Bounda is a TypeScript framework that
-stores every change as an event and builds your tables from them. You write small files, every type
+Most apps save the latest state and lose how they got there. Bounda stores every change as an event,
+builds your tables from them and keeps personal data sealed inside. You write small files, every type
 is inferred, and it runs on one PostgreSQL or SQLite database, with no broker.
 
 ```bash
@@ -36,7 +36,7 @@ npm create bounda@latest my-app
   <a href="https://demo.bounda.dev">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/demo-still.webp" />
-      <img src=".github/assets/demo-rewind.webp" alt="A theatre's seats, drawn from its event stream. The stream is rewound from position 235 to 17 and the seats go back to how they were; a note says that nothing was overwritten." width="100%" />
+      <img src=".github/assets/demo-rewind.webp" alt="A theatre's seats, drawn from its event stream. The stream is rewound from position 235 to 17 and the seats go back to how they were; a note says that nothing was overwritten." width="560" />
     </picture>
   </a>
 </p>
