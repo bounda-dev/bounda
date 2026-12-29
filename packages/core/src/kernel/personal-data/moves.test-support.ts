@@ -50,6 +50,8 @@ export interface Shape {
   readonly retired?: Category;
   // Whether a read model copies the address of each order, in `contact` wherever the event's is.
   readonly copied?: boolean;
+  // Whose row it copies it in, the customer's when it is left out.
+  readonly copiedTo?: string;
   // The category of the address a command `remind` takes, which nobody handles.
   readonly reminding?: Category | "default" | null;
   // The category of the address a process keeps of each order in its state.
@@ -66,7 +68,7 @@ export interface Copy {
   readonly address?: string | null;
 }
 
-const copies = {
+const copiesTo = (person: string | undefined) => ({
   view: {
     fields: ({ f }: FieldsArgs) => ({
       orderId: f.string().primaryKey().notPersonal(),
@@ -83,14 +85,14 @@ const copies = {
         project: ({ event, table }: { event: StoredEvent; table: Table<Copy> }) =>
           table.upsert({
             orderId: event.id,
-            customerId: event.aggregateId,
+            customerId: person ?? event.aggregateId,
             address: (event.payload as Pick<Copy, "address">).address ?? null,
           }),
       },
     },
   },
   queries: { copies: { handler: ({ table }: { table: Table<Copy> }) => table.findMany() } },
-};
+});
 
 const markedIn = (
   { z, personal, notPersonal }: Pick<EventPayloadArgs, "z" | "personal" | "notPersonal">,
@@ -109,6 +111,7 @@ export const registryOf = ({
   dropped,
   retired,
   copied = false,
+  copiedTo,
   reminding,
   noting,
   exempt,
@@ -200,7 +203,7 @@ export const registryOf = ({
               },
       },
     },
-    readModels: copied ? { copies } : {},
+    readModels: copied ? { copies: copiesTo(copiedTo) } : {},
   } as unknown as Registry);
 
 export const address = (category: Category): Shape => ({ fields: { address: category } });

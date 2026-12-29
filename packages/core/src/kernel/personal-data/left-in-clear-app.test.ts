@@ -3,8 +3,10 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
+import { clearSealedIn } from "../read-model/clear-seals.ts";
 import {
   type Category,
+  type Copy,
   deployment,
   dyingOnceSealed,
   type Held,
@@ -73,6 +75,56 @@ describe.each([
     await live.pass();
     expect(await live.exports("the address")).toBe(false);
     expect(await live.held()).toEqual({ email: null, address: null });
+  });
+
+  it("is forgotten in the row of someone else it was copied to", async () => {
+    const copied = { copied: true, copiedTo: "c-2" } as const;
+    const adapter = open();
+    const deploy = deployment();
+    const first = await deploy(adapter, { fields: { email: "books", address: "contact" } });
+    await first.order("c-2");
+    await first.app.stop();
+    const former = await deploy(adapter, { fields: { email: "books", address: null }, ...copied });
+    await former.order();
+    await former.pass();
+    await former.app.stop();
+    const live = await deploy(adapter, { ...both("contact"), ...copied });
+    const addresses = async () =>
+      (await (live.app.queries.copies as (payload: object) => Promise<readonly Copy[]>)({})).map(
+        (copy) => copy.address ?? null,
+      );
+    await live.pass();
+    await live.pass();
+    expect(await live.asked()).toEqual(["books->contact"]);
+    expect(await addresses()).toEqual(["the address", "the address"]);
+    await live.app.forget("c-1");
+    await live.pass();
+    expect(await addresses()).toEqual(expect.arrayContaining([null, "the address"]));
+  });
+
+  it.each([
+    ["tells the read models that copied it when a forgetting before kept it", true],
+    ["tells them of none kept when no forgetting came before", false],
+  ])("%s", async (_, forgotten) => {
+    const adapter = open();
+    const deploy = deployment();
+    const exempt = "books" as const;
+    const former = await deploy(adapter, { fields: { email: "books", address: null }, exempt });
+    await former.order();
+    if (forgotten) await former.app.forget("c-1");
+    await former.app.stop();
+    const live = await deploy(adapter, {
+      fields: { email: "contact", address: "books" },
+      upcast,
+      exempt,
+    });
+    await live.pass();
+    expect(await live.held()).toEqual({ email: "books", address: "books" });
+    const { kept, marks } = clearSealedIn(
+      await (await adapter.createStorage()).checkpointStore.list(),
+    );
+    expect([...marks.keys()]).toEqual(["customer.Ordered"]);
+    expect([...kept.keys()]).toEqual(forgotten ? ["customer.Ordered"] : []);
   });
 
   it("goes back whole when the move is never made", async () => {
