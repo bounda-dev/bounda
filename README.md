@@ -85,7 +85,8 @@ await app.forget("ada");
 Personal fields are encrypted under a key of the person they describe. Forgetting destroys the key:
 the order stays, and what Ada wrote on it reads as `null`. A text field that does not say whether it
 is personal does not compile. The keys, and the record of who was forgotten, live in two small stores
-apart from the database, so restoring a backup brings nobody back. [Personal data →](https://docs.bounda.dev/personal-data/)
+apart from the database, so an app restored from a backup forgets them again, for as long as you keep
+that record. [Personal data →](https://docs.bounda.dev/personal-data/)
 
 ### Deadlines, without a cron job or a queue
 
