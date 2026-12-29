@@ -216,8 +216,8 @@ export interface CreateSettledScrubsFunction {
 interface Filled extends FilledFrom {
   // As `unsourcedMark` says of the whole table, or `sourcedMark` of a column this code marks.
   readonly unsourced: boolean;
-  // The last position a copy that may not say whom it is of came from, `0` when not known.
-  readonly copiedThrough: number;
+  // As `unsourcedThrough` says of its columns; `null` too for a table all of whose rows are so.
+  readonly copiedThrough: number | null;
 }
 
 // When a read model's table started to fill, `null` while the projection has yet to start it.
@@ -234,7 +234,7 @@ interface Passed {
 interface Behind {
   readonly name: string;
   readonly reason: "restored" | "redacted" | "sealed" | "unsourced";
-  readonly copiedThrough: number;
+  readonly copiedThrough: number | null;
 }
 
 interface Found {
@@ -262,7 +262,7 @@ const tableOf = (
     position: at(redactedFromMark(name)),
     sealed: sealsUnder(rows, sealedFromPrefix(name)),
     unsourced: at(unsourcedMark(name)) !== 0 || copiedThrough !== null,
-    copiedThrough: copiedThrough ?? 0,
+    copiedThrough,
   };
 };
 
@@ -312,14 +312,15 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
     const can: Behind[] = [];
     for (const each of behind) {
       const { reason, copiedThrough } = each;
-      if (reason !== "unsourced" || (await sealedUpTo(copiedThrough))) can.push(each);
+      if (reason !== "unsourced" || copiedThrough === null) can.push(each);
+      else if (await sealedUpTo(copiedThrough)) can.push(each);
       else waitsFor = Math.min(waitsFor ?? copiedThrough, copiedThrough);
     }
     return can;
   };
 
-  const refuse = ({ name, reason }: Behind): never => {
-    if (waitsFor === null) left = true;
+  const refuse = ({ name, reason }: Behind, waits = false): never => {
+    if (!waits) left = true;
     throw new ReadModelRestoringError(name, reason);
   };
 
@@ -457,14 +458,15 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       if (pending === null) return;
       let judged = pending;
       let found = await behindAmong(judged);
-      const [first] = await rebuildable(found.behind);
+      const ready = await rebuildable(found.behind);
+      const [first] = ready;
       if (first !== undefined && !slicing && (await slice(first.name))) {
         judged = { ...pending, tables: await tablesOf(pending.readModels) };
         found = await behindAmong(judged);
       }
       const [behind] = found.behind;
       const { filling } = found;
-      if (behind !== undefined) refuse(behind);
+      if (behind !== undefined) refuse(behind, !ready.some(({ name }) => name === behind.name));
       passedAll(judged, filling);
     },
     marks: marksOf,

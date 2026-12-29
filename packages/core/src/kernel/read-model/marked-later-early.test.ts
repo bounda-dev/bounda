@@ -150,21 +150,7 @@ describe("a rebuild before the backfill sealed the events a column marked later 
 });
 
 describe("an event the previous code writes before its mark, beside the code that marks it", () => {
-  it("has the read model rebuilt again when the new code projects it", async () => {
-    const here = world();
-    const former = await here.deploy({ marks: nothing });
-    const next = await here.deploy({ marks: sealed });
-    await next.work();
-    await former.register("ana", "nobody");
-    await former.register("bo", "nobody");
-    await former.refer("bo", "ana");
-    await next.app.runUntilIdle({ maxPasses: 1 });
-    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
-    await former.app.stop();
-    await expectForgets(here, next);
-  });
-
-  it("has it rebuilt again when a rebuild under way projects it", async () => {
+  it("has the read model rebuilt again when a rebuild under way projects it", async () => {
     const here = world();
     const former = await here.deploy({ marks: nothing });
     await former.register("ana", "nobody");
@@ -254,6 +240,27 @@ describe("the backfill a column marked later waits for", () => {
     await next.work();
     expect((await next.app.status()).personalDataBackfill).toMatchObject({ caughtUp: false });
     await expectForgets(here, next);
+  });
+});
+
+describe("a table settled before its columns had rows of their own", () => {
+  it("is rebuilt when a column of it is unmarked, copies more, and is marked again", async () => {
+    const here = world();
+    const first = await here.deploy({ marks: sealed });
+    await first.register("ana", "nobody");
+    await first.register("bo", "nobody");
+    await first.work();
+    await first.app.stop();
+    here.db.exec("DELETE FROM bounda_checkpoints WHERE subscriber LIKE 'read-model:sourced:%'");
+    const upgraded = await here.deploy({ marks: sealed });
+    expect(here.row(referrerMark)).toBe(SOURCED);
+    await upgraded.app.stop();
+    await here.rebuild({ marks: unmarked });
+    const back = await here.deploy({ marks: unmarked });
+    await back.refer("bo", "ana");
+    await back.work();
+    await back.app.stop();
+    await expectForgets(here, await here.deploy({ marks: sealed }));
   });
 });
 

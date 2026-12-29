@@ -183,6 +183,17 @@ const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<Op
   }
 };
 
+// A table settled before its columns had rows of their own says whom every value is of, and tells
+// later code so.
+const noteSettled = async ({ name, layout, storage }: Settled): Promise<void> => {
+  const rows = await storage.checkpointStore.list();
+  const known = new Set(rows.map(({ subscriber }) => subscriber));
+  for (const { field } of layout.personal) {
+    const row = sourcedMark(name, field);
+    if (!known.has(row)) await storage.checkpointStore.compareAndSet(row, 0, SOURCED);
+  }
+};
+
 interface DropShadowArgs {
   readonly readModel: Settled;
   readonly adapter: Pick<Adapter, "rebuildReadModel">;
@@ -240,7 +251,10 @@ export const settleReadModels: SettleReadModelsFunction = async ({
         })
       : null;
     const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-    if (held === digest) continue;
+    if (held === digest) {
+      await noteSettled(readModel);
+      continue;
+    }
     const { settles, shadow } = await openSettling({ readModel, digest });
     if (!settles) continue;
     // Nothing goes on with it, and what it copied is in the clear.

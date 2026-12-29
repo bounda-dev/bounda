@@ -116,46 +116,35 @@ export interface NoteBatchArgs {
   readonly layout: SealedLayout;
   readonly indexer: Pick<BlindIndexer, "epoch"> | null;
   readonly events: readonly StoredEvent[];
-  // The last of them that gives a value it does not say yet whom it is of, `0` for none.
-  readonly early: number;
 }
 
 export interface NoteBatchFunction {
   (args: NoteBatchArgs): Promise<void>;
 }
 
-// Before a batch is projected: what an event written before its marks gives does not say whom it is
-// of in any column. Into a table another layout took, nor does what the batch writes to a column
-// only that layout marks, and a forgetting or a redaction it goes past did not reach that column,
-// whether this layout has it or not.
+// Before a batch is projected into a table another layout took: what it writes to a column only
+// that layout marks does not say whom it is of, and a forgetting or a redaction it goes past did
+// not reach that column, whether this layout has it or not.
 export const noteBatch: NoteBatchFunction = async ({
   checkpointStore,
   layout,
   indexer,
   events,
-  early,
 }) => {
   const settled = await checkpointStore.get(settledMark(layout.readModel));
-  const beside =
-    settled !== 0 && settled !== layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-  if (!beside && early === 0) return;
+  if (settled === 0 || settled === layoutDigest({ layout, epoch: indexer?.epoch ?? null })) return;
   const rows = await checkpointStore.list();
   const erases = events.some((event) => isForgetting(event) || isRedaction(event));
-  const missed = beside
-    ? otherColumns(rows, layout).filter((field) => erases || field in layout.stored)
-    : [];
+  const missed = otherColumns(rows, layout)
+    .filter((field) => erases || field in layout.stored)
+    .map((field) => sourcedMark(layout.readModel, field));
   const held = new Map(rows.map(({ subscriber, position }) => [subscriber, position]));
-  const raised = (field: string, position: number): readonly [string, number] => {
-    const row = sourcedMark(layout.readModel, field);
-    return [row, Math.max(held.get(row) ?? 0, unsourcedSince(position))];
-  };
   await setRows({
     checkpointStore,
     rows,
-    wanted: Object.fromEntries([
-      ...missed.map((field) => raised(field, 0)),
-      ...(early === 0 ? [] : layout.personal.map(({ field }) => raised(field, early))),
-    ]),
+    wanted: Object.fromEntries(
+      missed.map((row) => [row, Math.max(held.get(row) ?? 0, unsourcedSince(0))]),
+    ),
   });
 };
 

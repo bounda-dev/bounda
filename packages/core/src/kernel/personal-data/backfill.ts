@@ -291,48 +291,45 @@ export const walkedStores: WalkedStoresFunction = (checkpoints, marks) => {
   );
 };
 
-export interface SealedThroughFunction {
-  (
-    checkpoints: readonly { readonly subscriber: string; readonly position: number }[],
-    marks: string,
-    // The first event this code can do no more for, as the row of those left in an older shape.
-    leftForGood?: number,
-  ): number;
-}
-
-export const NOT_SEALED = Number.NEGATIVE_INFINITY;
-
-// The position through which every event is sealed as `marks` say, or `NOT_SEALED` while the walk
-// has yet to reach the head since it last sealed anything, other code writes beside, an event waits
-// in an older shape, or those of other marks walked since.
-export const sealedThrough: SealedThroughFunction = (checkpoints, marks, leftForGood = 0) => {
-  const listed = backfillRowsOf(checkpoints);
-  const rows = rowsOf(marks);
-  const at = (row: string): number =>
-    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
-  const older = at(rows.rewrite);
-  return at(rows.stores) === 0 ||
-    (older !== 0 && older !== leftForGood) ||
-    walkedSince(marks, at(rows.started), listed)
-    ? NOT_SEALED
-    : at(rows.position);
-};
-
-export interface SealsUpToArgs {
-  // As `sealedThrough` says.
-  readonly through: number;
-  readonly position: number;
+export interface SealedUpToArgs {
+  readonly checkpointStore: Pick<CheckpointStore, "list">;
   readonly eventStore: Pick<EventStore, "lastPosition">;
+  readonly marks: string;
+  readonly position: number;
+  readonly at: number;
+  // The first event this code can do no more for, as the row of those left in an older shape.
+  readonly leftForGood?: number;
 }
 
-export interface SealsUpToFunction {
-  (args: SealsUpToArgs): Promise<boolean>;
+export interface SealedUpToFunction {
+  (args: SealedUpToArgs): Promise<boolean>;
 }
 
-// Whether a walk sealed through one position is through another, noted before the stream may have
-// gone back to a copy that ends before it.
-export const sealsUpTo: SealsUpToFunction = async ({ through, position, eventStore }) =>
-  through >= position || (through !== NOT_SEALED && through >= (await eventStore.lastPosition()));
+// Whether the walk for `marks` sealed every event up to the position, or up to the last one, where
+// the stream went back since the position was noted. Not before it was once at the head with no
+// instance on other marks beside, while an event waits in an older shape, nor once a walk of other
+// marks went over it.
+export const sealedUpTo: SealedUpToFunction = async ({
+  checkpointStore,
+  eventStore,
+  marks,
+  position,
+  at,
+  leftForGood = 0,
+}) => {
+  const listed = backfillRowsOf(await checkpointStore.list());
+  const rows = rowsOf(marks);
+  const held = (row: string): number =>
+    listed.find(({ subscriber }) => subscriber === row)?.position ?? 0;
+  const older = held(rows.rewrite);
+  if (older !== 0 && older !== leftForGood) return false;
+  if (walkedSince(marks, held(rows.started), listed)) return false;
+  const through = held(rows.position);
+  // The stores of commands and letters may keep the walk from being through, which no event waits for.
+  if (held(rows.stores) === 0 && listed.some(runsOther(marks, at))) return false;
+  if (held(rows.stores) !== 0 && through >= position) return true;
+  return through >= (await eventStore.lastPosition());
+};
 
 export interface WalkBegunFunction {
   (
@@ -1279,8 +1276,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     },
     status,
     sealedUpTo: async (position) => {
-      const through = sealedThrough(await checkpointStore.list(), marks, leftForGood);
-      if (await sealsUpTo({ through, position, eventStore: storage.eventStore })) return true;
+      const at = clock.now().getTime();
+      const { eventStore } = storage;
+      if (await sealedUpTo({ checkpointStore, eventStore, marks, position, at, leftForGood })) {
+        return true;
+      }
       if (position > soughtFor) {
         soughtFor = position;
         sought = true;

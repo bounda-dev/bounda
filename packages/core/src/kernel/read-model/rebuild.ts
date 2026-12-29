@@ -38,7 +38,7 @@ import {
   withStreamNames,
 } from "../events/stream-lineage.ts";
 import { lawsOf } from "../laws/declared.ts";
-import { sealedThrough, sealsUpTo } from "../personal-data/backfill.ts";
+import { sealedUpTo as walkSealedUpTo } from "../personal-data/backfill.ts";
 import { epochMark, openDatabaseKey } from "../personal-data/blind-index.ts";
 import {
   type BuildPersonalCategoriesArgs,
@@ -48,6 +48,7 @@ import {
 } from "../personal-data/categories.ts";
 import { checkClassification } from "../personal-data/classification.ts";
 import { openEncryptedFiles } from "../personal-data/encrypted-files.ts";
+import { holdsUnsealed } from "../personal-data/event-store.ts";
 import { keySourcesOf, openKeyHierarchy } from "../personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "../personal-data/key-wrapper.ts";
 import { marksPersonalFields } from "../personal-data/marks.ts";
@@ -67,12 +68,12 @@ import {
   redactedFromMark,
   sealedFromPrefix,
   tableMark,
-  unsealedAmong,
   withKeys,
 } from "../projection/runner.ts";
 import { pendingCategories } from "../recipients/pending.ts";
 import { actedBy } from "../shared/causation.ts";
 import { guardedLogger } from "../shared/guarded-logger.ts";
+import { qualifiedEventType } from "../shared/qualified-event.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { type TracerFunction, tracer } from "../telemetry.ts";
 import { tenantIdOf } from "../tenant.ts";
@@ -486,9 +487,35 @@ const sealedUpToIn =
       ),
     });
     if (marks === null) return true;
-    const through = sealedThrough(await checkpointStore.list(), marks);
-    return sealsUpTo({ through, position, eventStore });
+    const at = systemClock.now().getTime();
+    return walkSealedUpTo({ checkpointStore, eventStore, marks, position, at });
   };
+
+interface UnsealedAmongFunction {
+  (
+    events: readonly StoredEvent[],
+    readModel: Pick<ReadModelRuntime, "layout" | "projectionsByEvent">,
+    aggregates: Pick<AggregatesRuntime, "byName">,
+  ): readonly number[];
+}
+
+// The positions of the events the read model projects that hold in the clear what the code marks, as
+// those written before the mark: what a projection copies of one says of no one. None for a read
+// model that holds nothing personal.
+const unsealedAmong: UnsealedAmongFunction = (
+  events,
+  { layout, projectionsByEvent },
+  aggregates,
+) =>
+  layout.personal.length === 0
+    ? []
+    : events
+        .filter(
+          (event) =>
+            (projectionsByEvent[qualifiedEventType(event.aggregateType, event.type)]?.length ?? 0) >
+              0 && holdsUnsealed(aggregates, event),
+        )
+        .map(({ position }) => position);
 
 // A shadow that started before a redaction of a type it projects whose scrub was settled, before
 // the backfill sealed for good what an event of such a type held, or before the stream went back to

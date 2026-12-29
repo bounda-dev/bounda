@@ -265,6 +265,48 @@ describe("projectBatch with a raw write", () => {
     });
   });
 
+  it.each([
+    [true, null],
+    [false, "sealed"],
+  ])("leaves the rows as they are when a rebuild is to replace them: %s", async (awaits, key) => {
+    const { layout, storage } = await setUp({
+      customerId: f.string().primaryKey().person(),
+      phone: f.string().optional().personal({ clear: true }),
+    });
+    const ana = await createDisposableKey();
+    const keyOf = async () => ana;
+    const keys = {
+      forWrite: keyOf,
+      forCopy: keyOf,
+      inPlaceOf: keyOf,
+      forOpen: keyOf,
+      kept: async () => false,
+      categoryOf: async () => null,
+    };
+    await storage.table.upsert({ customerId: "ana", phone: "555-0101" });
+    await storage.transact({
+      subscriber: "s",
+      wait: true,
+      work: (transaction) =>
+        projectBatch({
+          tracer,
+          readModel: projecting(async ({ client }) => {
+            void (client as unknown as { readonly raw: unknown }).raw;
+          }),
+          events: [event("CustomerRegistered")],
+          transaction,
+          sealing: { layout, keys, indexer: null },
+          logger: silentLogger,
+          errorText: "omit",
+          budget,
+          replaced: async () => awaits,
+        }),
+    });
+    expect((await storage.table.findOne({ customerId: "ana" }))?.phone__key ?? null).toBe(
+      key === null ? null : ana.fingerprint,
+    );
+  });
+
   it("follows a copy the driver wrote and the projection read back, and from there to the row of a third", async () => {
     const { layout, storage } = await setUp({
       customerId: f.string().primaryKey().person(),
@@ -498,7 +540,6 @@ describe("createProjectionSubscriber", () => {
     ] as const) {
       const { layout, storage } = await setUp(viewFields);
       const subscriber = createProjectionSubscriber({
-        aggregates: { byName: {} },
         tracer,
         readModel: {
           name: "customers",
@@ -529,7 +570,6 @@ describe("createProjectionSubscriber", () => {
     let head = 7;
     let seals = new Map([["customer.CustomerRegistered", 2]]);
     const subscriber = createProjectionSubscriber({
-      aggregates: { byName: {} },
       tracer,
       readModel: {
         ...projecting(async ({ event, table }) => {

@@ -62,8 +62,7 @@ nobody a `forget` would remove it for, and the next command folds the stream aga
 
 A column of a read model marked later is another matter: the walk goes through events, not tables. The
 read model is [rebuilt](/personal-data/read-models/#a-column-marked-later) once the walk has caught up,
-and refused until then. So is one with personal columns that projects an event before the walk seals it,
-as one the previous code writes in a rolling deploy.
+and refused until then.
 
 What it cannot seal stays as it was, and the worker says so: a value in the clear in an event whose
 `person` field is empty, `personal data written before its marks names no person and stays in the
