@@ -2163,6 +2163,7 @@ describe("planUpcastReseal", () => {
     upcast: (payload: Record<string, unknown>) => unknown,
     payload: (sealed: (value: string) => Promise<unknown>) => Promise<object>,
     marks: PersonalMarks = marked,
+    keeping?: readonly string[],
   ) => {
     const key = await openedKey(await newStoredKey());
     const sealer = createTestSealer();
@@ -2174,10 +2175,11 @@ describe("planUpcastReseal", () => {
     if (planned === null || planned === "unsealable" || "bare" in planned) {
       throw new Error("no plan");
     }
-    const opened = await planned.opened(async (value, at) => ({
-      value: await unseal({ key, sealed: value, ...at }),
-      key,
-    }));
+    const opened = await planned.opened(
+      async (value, at) => ({ value: await unseal({ key, sealed: value, ...at }), key }),
+      undefined,
+      keeping,
+    );
     if (opened === null) throw new Error("nothing to seal");
     const rewritten = (await opened.seal(() => key)) as Record<string, unknown>;
     return { key, stored: stored as Record<string, unknown>, opened, rewritten };
@@ -2278,7 +2280,10 @@ describe("planUpcastReseal", () => {
     expect(isSealed(rewritten.name)).toBe(true);
   });
 
-  it("seals a marked object without what it holds that the current schema does not declare", async () => {
+  it.each([
+    ["without what it holds that the current schema does not declare", undefined, {}],
+    ["whole where a redaction is to end it", ["contact"], { address: "Gran Via 1" }],
+  ])("seals a marked object %s", async (_, keeping, more) => {
     const { key, rewritten } = await rewrittenBy(
       (payload) => ({ ...payload, email: payload.mail }),
       async (sealed) => ({
@@ -2287,9 +2292,13 @@ describe("planUpcastReseal", () => {
         contact: { phone: "600", address: "Gran Via 1" },
       }),
       { person: "customerId", fields: ["email", "contact"], categories: {} },
+      keeping,
     );
     const contact = rewritten.contact as SealedValue;
-    expect(await unseal({ key, sealed: contact, ...inEvent("contact") })).toEqual({ phone: "600" });
+    expect(await unseal({ key, sealed: contact, ...inEvent("contact") })).toEqual({
+      phone: "600",
+      ...more,
+    });
   });
 
   it("writes nothing under a key the current schema does not declare, sealed or in the clear, carried or made by the upcasts", async () => {

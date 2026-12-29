@@ -1787,6 +1787,14 @@ const upcastPlanOf = (
         };
       });
       const unmade = given.filter(({ field, from }) => from.length === 0 && beside.includes(field));
+      // One a redaction is to end is sealed whole: what else quotes any of it goes by what it held.
+      const whole = isRecord(current)
+        ? Object.fromEntries(
+            Object.entries(current).filter(
+              ([field]) => keeping.includes(field) && marks.fields.includes(field),
+            ),
+          )
+        : {};
       // Of an event that names nobody yet, any value may be the person's: left for the redaction.
       const kept = clear === "left" && event.person === null;
       const sealing =
@@ -1815,7 +1823,7 @@ const upcastPlanOf = (
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
           const written = await sealFields(
-            prunedIn(runtime.schema, current),
+            { ...prunedIn(runtime.schema, current), ...whole },
             sealing,
             places,
             person,
