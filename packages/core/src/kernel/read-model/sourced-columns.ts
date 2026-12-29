@@ -68,15 +68,23 @@ export const unsettledColumns: UnsettledColumnsFunction = (rows, { readModel, pe
     .filter((field) => held.get(sourcedMark(readModel, field)) === unsourcedSince(0));
 };
 
-export interface MarkedWithFunction {
+export interface MarkedWithPrefixFunction {
   (readModel: string): string;
 }
 
+export const markedWithPrefix: MarkedWithPrefixFunction = (readModel) =>
+  `read-model:marked-with:${readModel}:`;
+
+export interface MarkedWithFunction {
+  (readModel: string, field: string): string;
+}
+
 // The checkpoint row that holds, as `marksDigest` gives them, the marks of the deploy that marked a
-// column of the read model after it held values. Beside the code before it, which writes events
-// without those marks, what the projection copies of one is noted as `unsourcedSince` words it. A
-// deploy that marks events alone notes nothing: it would refuse the read model on both codes.
-export const markedWith: MarkedWithFunction = (readModel) => `read-model:marked-with:${readModel}`;
+// column after it held values. Beside the code before it, which writes events without those marks,
+// what the projection copies of one is noted in that column as `unsourcedSince` words it. A column
+// the code before marks too is left as it is: it would refuse the read model on that code as well.
+export const markedWith: MarkedWithFunction = (readModel, field) =>
+  `${markedWithPrefix(readModel)}${field}`;
 
 export interface MarksDigestFunction {
   (marks: string | null): number;
@@ -161,7 +169,7 @@ export interface NoteBatchFunction {
 // Before a batch is projected into a table another layout took: what it writes to a column only
 // that layout marks does not say whom it is of, and a forgetting or a redaction it goes past did
 // not reach that column, whether this layout has it or not. Nor does what an event of the code before
-// gives say it in any column, as `markedWith` tells.
+// gives say it in the columns `markedWith` tells.
 export const noteBatch: NoteBatchFunction = async ({
   checkpointStore,
   layout,
@@ -174,14 +182,19 @@ export const noteBatch: NoteBatchFunction = async ({
   const settled = await checkpointStore.get(settledMark(readModel));
   const beside =
     settled !== 0 && settled !== layoutDigest({ layout, epoch: indexer?.epoch ?? null });
-  const notes = early !== 0 && (await checkpointStore.get(markedWith(readModel))) === marks;
-  if (!beside && !notes) return;
+  if (!beside && early === 0) return;
   const rows = await checkpointStore.list();
   const erases = events.some((event) => isForgetting(event) || isRedaction(event));
   const missed = beside
     ? otherColumns(rows, layout).filter((field) => erases || field in layout.stored)
     : [];
   const held = new Map(rows.map(({ subscriber, position }) => [subscriber, position]));
+  const given =
+    early === 0
+      ? []
+      : layout.personal
+          .map(({ field }) => field)
+          .filter((field) => held.get(markedWith(readModel, field)) === marks);
   const raised = (field: string, position: number): readonly [string, number] => {
     const row = sourcedMark(readModel, field);
     return [row, Math.max(held.get(row) ?? 0, unsourcedSince(position))];
@@ -191,7 +204,7 @@ export const noteBatch: NoteBatchFunction = async ({
     rows,
     wanted: Object.fromEntries([
       ...missed.map((field) => raised(field, 0)),
-      ...(notes ? layout.personal.map(({ field }) => raised(field, early)) : []),
+      ...given.map((field) => raised(field, early)),
     ]),
   });
 };

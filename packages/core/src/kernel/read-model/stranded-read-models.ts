@@ -26,7 +26,7 @@ import {
 import { isForgetting } from "./sealed-forgetting.ts";
 import { isRedaction } from "./sealed-redaction.ts";
 import { settledMark } from "./sealed-settle.ts";
-import { markedWith, sourcedPrefix } from "./sourced-columns.ts";
+import { markedWithPrefix, sourcedPrefix } from "./sourced-columns.ts";
 import { behindMarkOf, eventMark, reachedOf, streamMarkOf } from "./stream-marks.ts";
 
 /**
@@ -161,7 +161,6 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     earlyMark(name),
     resealedMark(name),
     settledMark(name),
-    markedWith(name),
     epochMark(name),
   ]);
   const prefixes = [
@@ -169,6 +168,7 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     sealedFromPrefix(name),
     startedSealedPrefix(name),
     sourcedPrefix(name),
+    markedWithPrefix(name),
   ];
   for (const { subscriber: row } of await store.list()) {
     if (rows.has(row) || prefixes.some((prefix) => row.startsWith(prefix))) await store.remove(row);

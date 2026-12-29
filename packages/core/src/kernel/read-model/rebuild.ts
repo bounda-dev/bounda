@@ -90,7 +90,7 @@ import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
 import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
-import { filledRows, markedWith, marksDigest } from "./sourced-columns.ts";
+import { filledRows, markedWith, marksDigest, SOURCED, sourcedMark } from "./sourced-columns.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -762,7 +762,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const rows = await rebuild.checkpointStore.list();
       const held = sealsUnder(rows, sealedFromPrefix(name));
       const unsourced = unsourcedMark(name);
-      const layoutHeld = rows.find(({ subscriber: row }) => row === settledMark(name))?.position;
+      const rowHeld = (row: string): number | undefined =>
+        rows.find((checkpoint) => checkpoint.subscriber === row)?.position;
+      const layoutHeld = rowHeld(settledMark(name));
       const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
@@ -777,7 +779,13 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           ...filledRows({ rows, layout, early }),
           [settledMark(name)]: digest,
           // Run before the start of the deploy that marks a column, which then finds nothing to do.
-          ...(!personal || layoutHeld === digest ? {} : { [markedWith(name)]: marksDigest(marks) }),
+          ...Object.fromEntries(
+            layoutHeld === digest
+              ? []
+              : layout.personal
+                  .filter(({ field }) => rowHeld(sourcedMark(name, field)) !== SOURCED)
+                  .map(({ field }) => [markedWith(name, field), marksDigest(marks)]),
+          ),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
           ...(personal ? { [resealedMark(name)]: resealed } : {}),
           // Its start reads as none from here, through the fence: a write after the commit would

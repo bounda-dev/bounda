@@ -176,7 +176,9 @@ const openSettling = async ({ readModel, digest, marks }: OpenSettlingArgs): Pro
       ]),
     });
     const settles = unsourced.length === 0;
-    if (!settles) await checkpointStore.set(markedWith(name), marksDigest(marks));
+    for (const { field } of unsourced) {
+      await checkpointStore.set(markedWith(name, field), marksDigest(marks));
+    }
     await checkpointStore.set(settledMark(name), settles ? settlingFor(digest) : digest);
     const { progress } = rebuildFencing(name);
     return { settles, shadow: rows.some((row) => row.subscriber.startsWith(progress)) };

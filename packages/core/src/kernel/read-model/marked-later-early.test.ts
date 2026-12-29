@@ -172,6 +172,24 @@ describe("an event the previous code writes before its mark, beside the code tha
     await expectForgotten(here.adapter, "ana", { values: ["ana Example"] });
   });
 
+  it("is refused by the new code alone, though the previous one marks another column", async () => {
+    const here = world();
+    const former = await here.deploy({
+      marks: nothing,
+      columns: { name: "sealed", referrer: "none" },
+    });
+    await former.register("ana", "nobody");
+    await former.register("bo", "nobody");
+    await former.refer("bo", "ana");
+    await former.work();
+    const next = await here.deploy({ marks: sealed });
+    await former.register("cy", "nobody");
+    await next.app.runUntilIdle({ maxPasses: 1 });
+    expect(here.row(sourcedMark("people", "name"))).toBe(SOURCED);
+    await expect(next.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    expect(Object.keys(await former.people())).toEqual(["ana", "bo", "cy"]);
+  });
+
   it("has it rebuilt again though a rebuild run before the deploy spared it the first", async () => {
     const here = world();
     const former = await here.deploy({ marks: nothing });
