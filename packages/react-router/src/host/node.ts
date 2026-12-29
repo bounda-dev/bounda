@@ -5,7 +5,7 @@ import {
   type Registry,
   withErrorText,
 } from "@bounda-dev/core";
-import type { Config, ErrorText } from "@bounda-dev/core/config";
+import type { ErrorText, ProjectConfig, TenantConfigArgs } from "@bounda-dev/core/config";
 import { boot, type ImportModuleFunction } from "@bounda-dev/core/node";
 import { type Bounda, createBounda } from "../create-bounda.ts";
 import type { CreateHostArgs, CreateHostFunction } from "./args.ts";
@@ -23,10 +23,15 @@ const needsWorkers = (error: unknown): boolean =>
 // The host's default applies under the configuration's own `errorText`; `boot()` then applies
 // `BOUNDA_ERROR_TEXT` over both.
 const withFallback = (module: Readonly<Record<string, unknown>>, fallback: ErrorText) => {
-  const config = module.default as Config | undefined;
-  return config === undefined
-    ? module
-    : { ...module, default: withErrorText({ config, fallback }) };
+  const config = module.default as ProjectConfig | undefined;
+  if (config === undefined) return module;
+  return {
+    ...module,
+    default:
+      typeof config === "function"
+        ? (args: TenantConfigArgs) => withErrorText({ config: config(args), fallback })
+        : withErrorText({ config, fallback }),
+  };
 };
 
 const explainWorkers =
