@@ -285,7 +285,8 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
       Number(
         (
           await executor.all(
-            "SELECT count(*)::int AS \"n\" FROM pg_locks WHERE locktype = 'advisory'",
+            // Of this database alone: the server may be one that other test files share.
+            "SELECT count(*)::int AS \"n\" FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
             [],
           )
         )[0]?.n ?? 0,
@@ -2206,7 +2207,7 @@ describe.skipIf(testDatabase === null)("projections on postgresql", () => {
     const sql = client.raw as Sql;
     const waitingForLock = async () =>
       (
-        await sql`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        await sql`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       )[0]?.n;
 
     await fast.app.commands.placeOrder({ orderId: "r" });
@@ -2308,7 +2309,7 @@ describe.skipIf(testDatabase === null)("projections on postgresql", () => {
     closers.push(() => probe.end());
     const waiting = async () =>
       (
-        await probe`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        await probe`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       )[0]?.n;
     const gate = () => {
       let open = (): void => {};
@@ -2394,7 +2395,7 @@ describe.skipIf(testDatabase === null)("projections on postgresql", () => {
     closers.push(() => probe.end());
     const waiting = async () =>
       (
-        await probe`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        await probe`SELECT count(*)::int AS "n" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       )[0]?.n;
 
     await worker.commands.placeOrder({ orderId: "r" });
