@@ -126,8 +126,9 @@ export interface HeldOrigin extends KeyOrigin {
         readonly category: string;
         // When it was kept.
         readonly kept: string;
-        // Whether the other database had it anywhere else since the key both had it under.
-        readonly passed: boolean;
+        // Whether what the other database had come to where the forgetting reached it may have been
+        // in the category: it is that one, or it had been under another key on its way.
+        readonly through: boolean;
       }
     | undefined;
 }
@@ -171,7 +172,8 @@ export interface PlacedAsOf {
   // Of those, the ones made for it, kept already as it would keep them: the key in force of their
   // category was given to the person since, and stays.
   readonly own: readonly string[];
-  // The ones made for what it ended under a key that is elsewhere here, whatever it keeps.
+  // The ones made for what it ended under a key that is elsewhere here, whatever it keeps, and those
+  // this database had made for a forgetting in between that seal nothing any more.
   readonly ended: readonly string[];
   // The ones made for what it kept that is in the clear here, kept already, which stay.
   readonly kept: readonly string[];
@@ -483,7 +485,7 @@ const placedIn = async (
   };
   // Whether it is one the other database had too: this one took it to the category, where nothing its
   // field was marked in then put it, or whence it went and came back.
-  const isTheirs = (history: AcceptedField, { category, since }: HeldOrigin): boolean => {
+  const isTheirs = (history: AcceptedField, { since }: HeldOrigin): boolean => {
     if (since === undefined) return true;
     const cameBack = placesOf(history).some(
       (place) =>
@@ -493,7 +495,7 @@ const placedIn = async (
         walkedPast(place, position, schemaVersion),
     );
     const wasThere = markedIn(fieldPlace(history, timestamp)) === since.category;
-    return wasThere ? cameBack : since.category === category || since.passed;
+    return wasThere ? cameBack : since.through;
   };
   // Where the database had taken the value, under a key the forgetting names, when it was asked for.
   const takenTo = <Origin extends HeldOrigin>(
@@ -1415,10 +1417,18 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keys.push(...stores.named);
         discarded ||= stores.discarded;
       }
+      // Of what it ended under a key this database took it to, that key goes too once it seals no more.
+      const emptied = held
+        .map(({ key }) => key.fingerprint)
+        .filter(
+          (key) =>
+            !sealing.has(key) &&
+            origins.some(({ from, since }) => since !== undefined && from.includes(key)),
+        );
       return {
         keys,
         own: [...again.own.values()].map(({ fingerprint }) => fingerprint),
-        ended: [...again.ended.values()].map(({ fingerprint }) => fingerprint),
+        ended: [...[...again.ended.values()].map(({ fingerprint }) => fingerprint), ...emptied],
         kept: await keptOf(),
         sealing,
         committed: () => (discarded ? sealedForGood() : undefined),

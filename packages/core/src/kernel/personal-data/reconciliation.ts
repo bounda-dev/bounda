@@ -330,16 +330,19 @@ const asHeldHere = (entry: ForgetAgainEntry, held: readonly HeldPersonalKey[]): 
   const { origins } = entry;
   if (origins === undefined) return entry;
   const taken = origins.flatMap(({ category, field, from }) =>
-    held.flatMap((key): HeldOrigin[] => {
+    held.flatMap((key): readonly HeldOrigin[] => {
       const { fingerprint } = key.key;
       const kept = key.retainedSince;
-      const known = (key.origins ?? []).flatMap((one) => (one.field === field ? one.from : []));
-      const shares = known.some((one) => one !== null && from.includes(one));
-      if (kept === null || !shares || from.includes(fingerprint)) return [];
-      const passed = from.some((one) => one !== null && !known.includes(one));
-      return [
-        { category, field, from: [fingerprint], since: { category: key.category, kept, passed } },
-      ];
+      if (kept === null || from.includes(fingerprint)) return [];
+      return (key.origins ?? []).flatMap((one) => {
+        const shares = one.from.some((earlier) => earlier !== null && from.includes(earlier));
+        if (one.field !== field || !shares) return [];
+        const through =
+          key.category === category ||
+          from.some((other) => other !== null && !one.from.includes(other));
+        const since = { category: key.category, kept, through };
+        return [{ category, field, from: [fingerprint], since }];
+      });
     }),
   );
   return { ...entry, origins: [...origins, ...taken] };

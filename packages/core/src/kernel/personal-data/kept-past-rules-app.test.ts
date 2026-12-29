@@ -273,4 +273,61 @@ describe("what a copy took elsewhere for a forgetting, on SQLite (node:sqlite)",
     await again.pass(0.01);
     expect(await ordersOf(before)).toEqual([["gone"], ["archive, kept"]]);
   });
+
+  it.each([
+    ["kept", "still keeps it", null],
+    ["gone", "ended it by an objection", "objection"],
+    ["gone", "ended it by a shorter retention", "shorter"],
+  ])("is %s in a copy whose database %s, the field renamed since", async (ends, _, by) => {
+    const { adapter, copy, deploy } = setup();
+    const renamed: Shape = {
+      fields: { street: "census" },
+      as: { census: "archive" },
+      upcast: ({ address: street }) => ({ street }),
+    };
+    let running = await deploy(adapter, address("contact"));
+    await running.order();
+    await running.pass(0.01);
+    const before = copy();
+    running = await next(running, () => deploy(adapter, address("census")));
+    await running.app.forget("c-1");
+    await running.pass(0.01);
+    if (by === "objection") await running.app.forget("c-1", { objection: true });
+    if (by === "shorter") {
+      running = await next(running, () =>
+        deploy(adapter, address("census", { census: "contact" })),
+      );
+      await running.app.acceptPersonalDataChanges();
+      await running.pass(31);
+      await running.pass(0.01);
+    }
+    await running.pass(0.01);
+    const held = [[ends === "gone" ? ends : `census, ${ends}`]];
+    expect(await ordersOf(adapter)).toEqual(held);
+    await running.app.stop();
+    const restored = await deploy(before, renamed);
+    await restored.pass(0.01);
+    await restored.pass(0.01);
+    expect(await ordersOf(before)).toEqual(held);
+    const { personalKeys } = await before.createStorage();
+    expect(await personalKeys.list("c-1")).toHaveLength(ends === "gone" ? 0 : 1);
+  });
+
+  it("leaves no key of what the database ended once it had it elsewhere", async () => {
+    const { adapter, copy, deploy } = setup();
+    let running = await deploy(adapter, address("contact"));
+    await running.order();
+    await running.pass(0.01);
+    const before = copy();
+    running = await next(running, () => deploy(adapter, address("census")));
+    await running.app.forget("c-1");
+    await running.pass(0.01);
+    await running.app.forget("c-1", { objection: true });
+    await running.app.stop();
+    const restored = await deploy(before, address("census"));
+    await restored.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["gone"]]);
+    const { personalKeys } = await before.createStorage();
+    expect(await personalKeys.list("c-1")).toEqual([]);
+  });
 });
