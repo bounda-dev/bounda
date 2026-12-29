@@ -34,7 +34,16 @@ jobs:
         include:
           - name: Node, the oldest
             node: "22.18.0"
-            projects: core sqlite cli react-router create-bounda
+            projects: core sqlite cli react-router nextjs
+          - name: A new project, the oldest Node
+            node: "22.18.0"
+            projects: create-bounda
+            tests: ^(?!.*Cloudflare)
+          # Wrangler asks for a newer one than Bounda.
+          - name: A new Cloudflare project, the oldest Node
+            node: "22.19.0"
+            projects: create-bounda
+            tests: Cloudflare
           - name: PostgreSQL, the oldest
             postgresql: postgres:14
             projects: postgresql
@@ -80,4 +89,5 @@ jobs:
       - run: pnpm --filter './packages/*' build
       - env:
           PROJECTS: ${{ matrix.projects }}
-        run: pnpm exec vitest run $(printf -- '--project %s ' $PROJECTS)
+          TESTS: ${{ matrix.tests }}
+        run: pnpm exec vitest run $(printf -- '--project %s ' $PROJECTS) --testNamePattern "$TESTS"
