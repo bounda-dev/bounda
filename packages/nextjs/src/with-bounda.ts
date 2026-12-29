@@ -51,7 +51,7 @@ const checkVersion = (version: string): void => {
 // Next.js warns of an option it does not know, as this one is before 16.5.
 const takesInjectedInstrumentation = (version: string): boolean => {
   const [major = 0, minor = 0] = version.split(".").map(Number);
-  return major > 16 || (major === 16 && minor >= 5);
+  return major > 16 || minor >= 5;
 };
 
 // Next.js stops here by itself, but reads the configuration without waiting for a function that is
