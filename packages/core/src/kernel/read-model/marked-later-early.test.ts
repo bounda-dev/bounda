@@ -218,10 +218,13 @@ describe("the backfill a column marked later waits for", () => {
     await former.register("ana", "nobody");
     await former.app.stop();
     await next.app.rebuildReadModel("people");
-    expect(await next.people().catch(({ code }) => code)).toBe("READ_MODEL_RESTORING");
-    expect(await next.app.nextDueAt()).toEqual(here.clock.now());
-    await next.app.runUntilIdle();
-    expect(await next.people()).toEqual({ ana: ["ana Example", null] });
+    await next.app.stop();
+    // Nothing else is due on an instance that starts later, as a Durable Object does for a read.
+    const again = await here.deploy({ marks: sealed });
+    await expect(again.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    expect(await again.app.nextDueAt()).toEqual(here.clock.now());
+    await again.app.runUntilIdle();
+    expect(await again.people()).toEqual({ ana: ["ana Example", null] });
   });
 
   it("is through what was written after a deploy was gone back on, once the same comes again", async () => {
