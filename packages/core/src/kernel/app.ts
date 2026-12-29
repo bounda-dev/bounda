@@ -176,7 +176,6 @@ import {
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
-import { marksDigest } from "./read-model/sourced-columns.ts";
 import {
   createStrandedReadModels,
   dropStrandedReadModels,
@@ -1594,7 +1593,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         readModels: Object.values(readModels.byName),
         adapterOf: readModelAdapter,
         sealing,
-        marks: walked,
         logger,
       }),
     );
@@ -1724,7 +1722,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
         wrapping,
         stored,
-        walk: { marks: walked, sealedUpTo },
+        walk: { sealedUpTo },
         ...options,
       });
     // The backfill is built further down; nothing is rebuilt before the app is assembled.
@@ -1933,7 +1931,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ownDatabase,
       following,
       aggregates,
-      marks: marksDigest(walked),
       storage,
       sealing,
       loader,
@@ -2058,7 +2055,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             readModels: restoredModels,
             adapterOf: readModelAdapter,
             sealing,
-            marks: walked,
             logger,
           });
         };
@@ -2250,6 +2246,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       status,
       events,
       rebuild,
+      sealedUpTo,
       storage,
       written,
       failureUnderCurrentName: failureNames,

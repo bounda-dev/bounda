@@ -41,7 +41,7 @@ import {
   type ReadModelsRuntime,
 } from "./read-model/build-read-models.ts";
 import { openReadModelSealing } from "./read-model/sealing.ts";
-import { sealedForGood } from "./read-model/settled-scrubs.ts";
+import { streamSeals } from "./read-model/settled-scrubs.ts";
 import { buildRecipients, currentAddress, NO_RECIPIENTS } from "./recipients/build.ts";
 import { createRecipientNotices } from "./recipients/notices.ts";
 import {
@@ -281,7 +281,6 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
         ...Object.values(readModels.byName).map((readModel) =>
           createProjectionSubscriber({
             aggregates,
-            marks: 1,
             tracer: tracer,
             readModel,
             sealing,
@@ -291,7 +290,7 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
             // The harness does not watch a read model's database for a restore.
             reached: null,
             stream: storage.eventStore,
-            sealed: () => sealedForGood(storage.checkpointStore),
+            sealed: () => streamSeals(storage.checkpointStore),
           }),
         ),
         ...restrictedPersonsHosts({

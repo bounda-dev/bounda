@@ -10,18 +10,20 @@ import {
 import { memory } from "../../memory/index.ts";
 import { fieldBuilder as f } from "../../modules/view.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { sealedFromPrefix } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
+import { noteForgotten } from "./clear-seals.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import {
   createSettledScrubs,
+  recordSealedClear,
   recordSealedForGood,
   recordSettled,
-  sealedForGood,
   settledTypes,
+  streamSeals,
 } from "./settled-scrubs.ts";
-import { SOURCED, sourcedMark, unsourcedSince } from "./sourced-columns.ts";
 
 const START = new Date("2026-06-01T00:00:00.000Z");
 
@@ -122,7 +124,7 @@ const done =
     const store = readModels.find((readModel) => readModel.name === name)?.storage
       .checkpointStore as CheckpointStore;
     await store.set(`read-model:redacted-from:${name}`, 1_000);
-    await setSeals(store, `read-model:sealed-from:${name}:`, await sealedForGood(stream));
+    await setSeals(store, `read-model:sealed-from:${name}:`, await streamSeals(stream));
     await store.set(`read-model:table:${name}`, freshMark());
     return { events: 0, position: 1_000, done: true };
   };
@@ -183,7 +185,9 @@ describe("settledTypes", () => {
     await set(stream, { "projection:lengths": 5, "runtime:generation": 2 });
     await settle(stream, 7, ["customer.AddressSet"]);
     await recordSealedForGood({ checkpoints: stream, types: ["customer.NameSet"] });
-    expect(await settledTypes(stream, NO_AGGREGATES)).toEqual({
+    const { clear, ...rest } = await settledTypes(stream, NO_AGGREGATES);
+    expect(clear.marks).toEqual(new Map());
+    expect(rest).toEqual({
       scrubbed: new Map([["customer.AddressSet", 7]]),
       sealed: new Map([
         ["customer.NameSet", await stream.get("read-models:sealed-for-good:customer.NameSet")],
@@ -517,77 +521,156 @@ describe("createSettledScrubs", () => {
     expect(await settled.due()).toBe(false);
   });
 
-  it("rebuilds one whose column was marked later only once the backfill is through, due then, and the others meanwhile", async () => {
+  // What their events gave in the clear, sealed with the stream at the position given.
+  const sealedClear = async (tables: Readonly<Record<string, number>>) => {
     const stream = await checkpoints();
-    const names = readModel("names", stream, ["customer.NameSet"]);
-    const lengths = readModel("lengths", stream, ["customer.AddressSet"]);
-    await set(stream, {
-      "projection:names": 5,
-      "projection:lengths": 5,
-      [sourcedMark("names", "note")]: unsourcedSince(4),
-      [sourcedMark("lengths", "other")]: unsourcedSince(4),
-    });
-    let backfilled = false;
-    const rebuilt: string[] = [];
-    const readModels = [names, lengths];
-    const { settled } = gate({
-      stream,
-      readModels,
-      sealedUpTo: async () => backfilled,
-      rebuild: async (name, options) => {
-        await stream.set(sourcedMark(name, "note"), SOURCED);
-        return done(readModels, rebuilt, stream)(name, options);
-      },
-    });
-    await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
-    expect(await settled.due()).toBe(false);
-    // One of a column this code does not mark is none of its business.
-    await settled.pass(["lengths"]);
-    await settle(stream, 7, ["customer.AddressSet"]);
-    await settled.step();
-    expect(rebuilt).toEqual(["lengths"]);
-    expect(await settled.due()).toBe(false);
-    backfilled = true;
-    expect(await settled.due()).toBe(true);
-    await settled.step();
-    expect(rebuilt).toEqual(["lengths", "names"]);
-    expect(await settled.due()).toBe(false);
-    await settled.pass(["names", "lengths"]);
-  });
-
-  it("has a step due as soon as the backfill is through for the first of those that wait for it", async () => {
-    const stream = await checkpoints();
-    const readModels = ["late", "soon"].map((name) =>
-      readModel(name, stream, ["customer.NameSet"]),
+    const readModels = Object.keys(tables).map((name) =>
+      readModel(name, stream, [`customer.${name}`]),
     );
-    await set(stream, {
-      "projection:late": 9,
-      "projection:soon": 9,
-      [sourcedMark("late", "note")]: unsourcedSince(8),
-      [sourcedMark("soon", "note")]: unsourcedSince(4),
-    });
+    for (const [name, head] of Object.entries(tables)) {
+      await set(stream, { [`projection:${name}`]: 9 });
+      await recordSealedClear({ checkpoints: stream, types: [`customer.${name}`], head });
+    }
+    return { stream, readModels };
+  };
+
+  it("serves one that copied what its events gave in the clear until its rebuild, on a step once the backfill is through", async () => {
+    const { stream, readModels } = await sealedClear({ late: 8, soon: 4 });
     let through = 3;
-    const rebuilt: string[] = [];
-    const { settled } = gate({
+    const { settled, rebuilt } = gate({
       stream,
       readModels,
       sealedUpTo: async (position) => position <= through,
-      rebuild: async (name, options) => {
-        await stream.set(sourcedMark(name, "note"), SOURCED);
-        return done(readModels, rebuilt, stream)(name, options);
-      },
     });
+    const read = async () => {
+      await settled.pass(["late", "soon"]);
+      await settled.vouch(["late", "soon"], await settled.marks(["late", "soon"]));
+    };
+    await read();
     await settled.step();
     expect(await settled.due()).toBe(false);
     through = 4;
     expect(await settled.due()).toBe(true);
-    await expect(settled.pass(["late"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await read();
+    expect(rebuilt).toEqual([]);
     await settled.step();
     expect(rebuilt).toEqual(["soon"]);
     expect(await settled.due()).toBe(false);
     through = 8;
     await settled.step();
     expect(rebuilt).toEqual(["soon", "late"]);
+    expect(await settled.due()).toBe(false);
+    await read();
+  });
+
+  it("stops serving it once someone is forgotten after the seal, and waits for the backfill no more", async () => {
+    const { stream, readModels } = await sealedClear({ late: 8 });
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels,
+      sealedUpTo: async () => false,
+      rebuild: async (name) => {
+        rebuilt.push(name);
+        return { events: 1, position: 1, done: false };
+      },
+    });
+    const vouch = async () => settled.vouch(["late"], await settled.marks(["late"]));
+    await noteForgotten(stream, 8);
+    await settled.pass(["late"]);
+    await vouch();
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    await noteForgotten(stream, 9);
+    await expect(vouch()).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await expect(settled.pass(["late"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await settled.step();
+    expect(rebuilt).toEqual(["late", "late"]);
+  });
+
+  it("refuses one filled before a seal of what a forgetting kept, not one filled after it", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4 });
+    const types = ["customer.late"];
+    await recordSealedClear({ checkpoints: stream, types, head: 4, kept: new Set(types) });
+    const { settled } = gate({ stream, readModels, sealedUpTo: async () => false });
+    const vouch = async () => settled.vouch(["late"], await settled.marks(["late"]));
+    await expect(vouch()).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await setSeals(stream, sealedFromPrefix("late"), await streamSeals(stream));
+    await recordSealedClear({ checkpoints: stream, types, head: 4 });
+    await vouch();
+  });
+
+  it("waits for the last of the seals of several types it projects", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 9 });
+    for (const [type, head] of [
+      ["customer.first", 4],
+      ["customer.last", 8],
+    ] as const) {
+      await recordSealedClear({ checkpoints: stream, types: [type], head });
+    }
+    let through = 4;
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.first", "customer.last"])],
+      sealedUpTo: async (position) => position <= through,
+    });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    through = 8;
+    await settled.step();
+    expect(rebuilt).toEqual(["names"]);
+  });
+
+  it("refuses one of several types when someone was forgotten after the seal of one of them", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 9 });
+    await recordSealedClear({ checkpoints: stream, types: ["customer.first"], head: 4 });
+    await noteForgotten(stream, 5);
+    await recordSealedClear({ checkpoints: stream, types: ["customer.last"], head: 6 });
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.first", "customer.last"])],
+      sealedUpTo: async () => false,
+    });
+    await expect(settled.vouch(["names"], await settled.marks(["names"]))).rejects.toBeInstanceOf(
+      ReadModelRestoringError,
+    );
+  });
+
+  it("rebuilds those it refuses before those it serves meanwhile", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4, soon: 4 });
+    await noteForgotten(stream, 5);
+    await recordSealedClear({ checkpoints: stream, types: ["customer.late"], head: 6 });
+    await set(stream, { "read-model:redacted-from:late": 5 });
+    const { settled, rebuilt } = gate({ stream, readModels });
+    await settled.step();
+    expect(rebuilt).toEqual(["soon"]);
+    await settled.step();
+    expect(rebuilt).toEqual(["soon", "late"]);
+  });
+
+  it("judges again one found past every seal once it is told to give values to others", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4 });
+    await set(stream, { "read-model:gives-known:late": 1 });
+    const { settled, rebuilt } = gate({ stream, readModels });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    // By a batch that read the event before the seal and committed after.
+    await set(stream, { "read-model:gives:late:others:customer.late": 1 });
+    await settled.step();
+    expect(rebuilt).toEqual(["late"]);
+  });
+
+  it("rebuilds none that holds nothing personal, or gave none of it to someone else's row", async () => {
+    const { stream, readModels } = await sealedClear({ late: 8, soon: 4 });
+    const [late, soon] = readModels as [ReadModelRuntime, ReadModelRuntime];
+    await set(stream, { "read-model:gives-known:late": 1 });
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [late, { ...soon, layout: { ...soon.layout, personal: [] } }],
+    });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
   });
 
   it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {

@@ -63,14 +63,16 @@ whose process died needs no clean-up either: the next one simply takes over.
 The worker rebuilds a read model of its own accord after a
 [redaction](/personal-data/correcting/) reaches an event type it projects, or
 after the backfill [seals for good](/personal-data/marking-later/) what such an
-event held of a person forgotten before the field was marked, or when its rows are from before a
-column was [marked personal](/personal-data/read-models/#a-column-marked-later) or [from before
+event held of a person forgotten before the field was marked, or
+[seals](/personal-data/marking-later/#what-a-read-model-copied-before) what it copied into someone else's
+row, or when its rows are from before a column was [marked personal](/personal-data/read-models/#a-column-marked-later) or [from before
 0.9.0](/personal-data/read-models/#rows-from-before-090), a few batches of
 `dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under way goes on
 whenever it started: one that started before the redaction, and may have copied the old value,
 hides the person's values in its table as the live read model does, and another rebuild follows it;
 one that started before a redaction of a type the read model projects, whose old values the worker
-removes meanwhile, or before such a seal, starts again from a fresh table. A rebuild run by hand
+removes meanwhile, or before a seal for good, starts again from a fresh table; one that started before
+any other seal goes on, and another follows it. A rebuild run by hand
 meanwhile is taken over by the worker's next slice, which goes on from where it got: wait for the
 worker's `read model rebuilt` log line instead. A rebuild under way of any other read model with
 personal fields that has not projected a redaction holds the redaction's old values back: the worker
@@ -82,7 +84,9 @@ from where the worker got; any other, left by other code or before it projected 
 logging `read model rebuild dropped`, and the next rebuild starts afresh. While a rebuild runs, the
 read model's database keeps where the stream stood when it started, under
 `read-model:rebuild-started:<read model>`, with the mark of each event type's last seal for good the
-stream held then under `read-model:rebuild-sealed:<read model>:<event type>`, all 0 once its table
+stream held then under `read-model:rebuild-sealed:<read model>:<event type>`, and that of its last seal
+of values in the clear under the same name with `clear:` before the event type, or `kept:` for one of what a forgetting had kept,
+all 0 once its table
 is in place; and both when the table in place started to fill, by a rebuild or by the projection
 from the start, under `read-model:redacted-from:<read model>` and `read-model:sealed-from:<read
 model>:<event type>`, with a mark drawn each time a table takes the read model's place, a rebuild's
@@ -94,9 +98,13 @@ read models, as the stream held it when the rebuild that put the table in place 
 `read-model:unsourced:<read model>` to 1, and the table that takes their place removes it. Each column
 marked personal has a row of its own, `read-model:sourced:<read model>:<column>`: 1 while every value in
 it says whom it is of, and more once one may not, because code that does not mark the column wrote to the
-table, or an event was projected into it that holds a field in the clear the code now marks. While the
-app runs, that last is noted only of a column the same deploy marked, whose marks
-`read-model:marked-with:<read model>:<column>` keeps. Each seal draws a mark of its own, which no seal made again
+table, or a rebuild filled it from an event whose fields were not sealed yet.
+`read-model:gives:<read model>:others:<event type>` holds the position of the first event of the type that
+gave a personal value to the row of someone it does not name, and `read-model:gives:<read
+model>:own:<event type>` says the type gave values to the rows of the person it names, and under which
+marks. `read-model:gives-known:<read model>` is 1 for a table that has noted both since it started to
+fill. A rebuild under way keeps those of its own table under `read-model:rebuild-gives:<read model>:` and
+`read-model:rebuild-gives-known:<read model>` until it is in place. Each seal draws a mark of its own, which no seal made again
 on a copy of the stream draws: a table filled after a seal of a type it projects that the stream no
 longer holds, or holds under another mark, as once the stream alone went back to a copy, is rebuilt
 too.

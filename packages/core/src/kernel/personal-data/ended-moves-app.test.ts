@@ -862,7 +862,7 @@ describe("the forget ledger of a database whose moves end values, on SQLite (nod
       walk: { reads: 30, writes: 6 },
       idle: { reads: 6, writes: 0 },
       copied: { reads: 66, writes: 5 },
-      rows: 15,
+      rows: 16,
     });
   });
 });

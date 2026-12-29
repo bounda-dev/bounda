@@ -17,6 +17,15 @@ import {
   tableMark,
 } from "../projection/runner.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
+import {
+  type ClearSealed,
+  clearSealedIn,
+  type RecordClearSealedArgs,
+  recordClearSealed,
+  sealsOfTable,
+  tableSeals,
+} from "./clear-seals.ts";
+import { givenKnownMark, givenPrefix, givesOthers } from "./given-to-others.ts";
 import { projectsAny } from "./projected-events.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
@@ -30,13 +39,15 @@ const SETTLED_TYPE_PREFIX = "read-models:scrub-settled:";
 const SEALED_TYPE_PREFIX = "read-models:sealed-for-good:";
 const LAST_SETTLED = "read-models:last-settled";
 
-export interface SealedForGoodFunction {
+export interface StreamSealsFunction {
   (checkpoints: Pick<CheckpointStore, "list">): Promise<Seals>;
 }
 
-// From the stream's checkpoints.
-export const sealedForGood: SealedForGoodFunction = async (checkpoints) =>
-  sealsUnder(await checkpoints.list(), SEALED_TYPE_PREFIX);
+// Those the stream's checkpoints hold, as a table keeps the ones it was filled after.
+export const streamSeals: StreamSealsFunction = async (checkpoints) => {
+  const rows = await checkpoints.list();
+  return tableSeals(sealsUnder(rows, SEALED_TYPE_PREFIX), clearSealedIn(rows));
+};
 
 const raise = async (
   store: Pick<CheckpointStore, "get" | "compareAndSet">,
@@ -87,11 +98,21 @@ export const recordSealedForGood: RecordSealedForGoodFunction = async ({ checkpo
   for (const type of types) await checkpoints.set(`${SEALED_TYPE_PREFIX}${type}`, mark);
 };
 
+export interface RecordSealedClearFunction {
+  (args: RecordClearSealedArgs): Promise<void>;
+}
+
+// Of values the events held in the clear, sealed under a key someone holds.
+export const recordSealedClear: RecordSealedClearFunction = async (args) => {
+  await args.checkpoints.set(LAST_SETTLED, await recordClearSealed(args));
+};
+
 export interface Settled {
   // Per type under its current name, the position of the last redaction a settled scrub reached.
   readonly scrubbed: ReadonlyMap<string, number>;
   // Per type as stored.
   readonly sealed: Seals;
+  readonly clear: ClearSealed;
 }
 
 export interface SettledTypesFunction {
@@ -111,7 +132,7 @@ export const settledTypes: SettledTypesFunction = async (checkpoints, aggregates
     );
     scrubbed.set(type, Math.max(scrubbed.get(type) ?? 0, position));
   }
-  return { scrubbed, sealed: sealsUnder(rows, SEALED_TYPE_PREFIX) };
+  return { scrubbed, sealed: sealsUnder(rows, SEALED_TYPE_PREFIX), clear: clearSealedIn(rows) };
 };
 
 // What a table with no record of when it started to fill counts as.
@@ -139,13 +160,55 @@ export const leftBehind: LeftBehindFunction = ({ readModel, settled, from, aggre
   if ([...settled.scrubbed].some(([type, at]) => at > from.position && projects(type))) {
     return "redacted";
   }
-  const differ = [...new Set([...settled.sealed.keys(), ...from.sealed.keys()])].filter(
+  const { forGood } = sealsOfTable(from.sealed);
+  const differ = [...new Set([...settled.sealed.keys(), ...forGood.keys()])].filter(
     (stored) =>
-      settled.sealed.get(stored) !== from.sealed.get(stored) &&
+      settled.sealed.get(stored) !== forGood.get(stored) &&
       projects(qualifiedUnderCurrentName(aggregates, stored)),
   );
   if (differ.some((stored) => settled.sealed.has(stored))) return "sealed";
   return differ.length > 0 ? "restored" : null;
+};
+
+interface CopiedClearArgs {
+  readonly readModel: Pick<ProjectionTarget, "projectionsByEvent">;
+  readonly settled: Pick<Settled, "clear">;
+  readonly from: Filled;
+  readonly aggregates: AggregatesRuntime;
+}
+
+// What the table may hold of values its events gave in the clear, sealed since it started to fill:
+// how far the backfill is to go before its rebuild reads them all sealed, and whether a forgetting
+// since may have missed a copy, or one before kept what a seal reached, which no reader is shown. `null` for one that holds none in the row of someone else.
+const copiedClear = ({
+  readModel,
+  settled: { clear },
+  from,
+  aggregates,
+}: CopiedClearArgs): {
+  readonly through: number;
+  readonly missed: boolean;
+} | null => {
+  const filledAfter = sealsOfTable(from.sealed);
+  const types = [...clear.marks]
+    .filter(([stored, mark]) => filledAfter.clear.get(stored) !== mark)
+    .map(([stored]) => stored)
+    .filter((stored) => {
+      const type = qualifiedUnderCurrentName(aggregates, stored);
+      return (
+        (readModel.projectionsByEvent[type]?.length ?? 0) > 0 &&
+        from.givesOthers(type, clear.through(stored))
+      );
+    });
+  if (types.length === 0) return null;
+  return {
+    through: Math.max(...types.map(clear.through)),
+    missed: types.some(
+      (type) =>
+        clear.forgottenSince(type, from.position) ||
+        clear.kept.get(type) !== filledAfter.kept.get(type),
+    ),
+  };
 };
 
 // Per read model, the mark of its table in place when a read started.
@@ -217,6 +280,10 @@ interface Filled extends FilledFrom {
   readonly unsourced: boolean;
   // As `unsourcedThrough` says of its columns; `null` too for a table all of whose rows are so.
   readonly copiedThrough: number | null;
+  // What `givesOthers` goes by, as one text.
+  readonly given: string;
+  // As it says; never of one that keeps nothing personal.
+  readonly givesOthers: ReturnType<typeof givesOthers>;
 }
 
 // When a read model's table started to fill, `null` while the projection has yet to start it.
@@ -233,7 +300,10 @@ interface Passed {
 interface Behind {
   readonly name: string;
   readonly reason: "restored" | "redacted" | "sealed" | "unsourced";
-  readonly copiedThrough: number | null;
+  // How far the backfill is to go before its rebuild, `null` for one that waits for none.
+  readonly waitsFor: number | null;
+  // Whether it is served until then, and until the rebuild is done: it shows nobody forgotten.
+  readonly serves: boolean;
 }
 
 interface Found {
@@ -252,6 +322,7 @@ interface Due {
 const tableOf = (
   rows: readonly Checkpoint[],
   { name, layout }: Pick<ReadModelRuntime, "name" | "layout">,
+  aggregates: AggregatesRuntime,
 ): Table => {
   const at = (row: string): number =>
     rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
@@ -262,6 +333,14 @@ const tableOf = (
     sealed: sealsUnder(rows, sealedFromPrefix(name)),
     unsourced: at(unsourcedMark(name)) !== 0 || copiedThrough !== null,
     copiedThrough,
+    given: JSON.stringify([
+      at(givenKnownMark(name)),
+      [...sealsUnder(rows, givenPrefix(name))].sort(),
+    ]),
+    givesOthers:
+      layout.personal.length === 0
+        ? () => false
+        : givesOthers({ rows, readModel: name, aggregates }),
   };
 };
 
@@ -270,6 +349,7 @@ const sameTable = (left: Table, right: Table): boolean =>
     ? left === right
     : left.position === right.position &&
       left.unsourced === right.unsourced &&
+      left.given === right.given &&
       left.sealed.size === right.sealed.size &&
       [...left.sealed].every(([type, mark]) => right.sealed.get(type) === mark);
 
@@ -297,12 +377,19 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   const rebuildable = async (behind: readonly Behind[]): Promise<readonly Behind[]> => {
     const can: Behind[] = [];
     for (const each of behind) {
-      const { copiedThrough } = each;
-      if (copiedThrough === null) can.push(each);
-      else if (await sealedUpTo(copiedThrough)) can.push(each);
-      else waitsFor = Math.min(waitsFor ?? copiedThrough, copiedThrough);
+      const { waitsFor: through } = each;
+      if (through === null || (await sealedUpTo(through))) can.push(each);
+      else waitsFor = Math.min(waitsFor ?? through, through);
     }
     return can;
+  };
+
+  // Those not served now, and those of them whose rebuild can go on.
+  const refusedAmong = async (
+    behind: readonly Behind[],
+  ): Promise<{ readonly refused: readonly Behind[]; readonly ready: readonly Behind[] }> => {
+    const refused = behind.filter(({ serves }) => !serves);
+    return { refused, ready: await rebuildable(refused) };
   };
 
   const refuse = ({ name, reason }: Behind, waits = false): never => {
@@ -338,7 +425,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       const database = databaseOf(name);
       const rows = lists.get(database) ?? storage.checkpointStore.list();
       lists.set(database, rows);
-      tables.set(name, tableOf(await rows, readModel));
+      tables.set(name, tableOf(await rows, readModel, aggregates));
     }
     return tables;
   };
@@ -397,7 +484,23 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         from.unsourced && projectsAny(readModel)
           ? "unsourced"
           : leftBehind({ readModel, settled, from, aggregates });
-      if (reason !== null) behind.push({ name, reason, copiedThrough: from.copiedThrough });
+      if (reason !== null) {
+        behind.push({ name, reason, waitsFor: from.copiedThrough, serves: false });
+        continue;
+      }
+      const copied = projectsAny(readModel)
+        ? copiedClear({ readModel, settled, from, aggregates })
+        : null;
+      if (copied === null) continue;
+      const { through, missed } = copied;
+      behind.push({
+        name,
+        reason: "unsourced",
+        // One that may show someone forgotten is not left to wait: what is sealed after it leaves
+        // another mark.
+        waitsFor: missed ? null : through,
+        serves: !missed,
+      });
     }
     return { behind, filling };
   };
@@ -444,16 +547,16 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       if (pending === null) return;
       let judged = pending;
       let found = await behindAmong(judged);
-      const ready = await rebuildable(found.behind);
-      const [first] = ready;
+      let gated = await refusedAmong(found.behind);
+      const [first] = gated.ready;
       if (first !== undefined && !slicing && (await slice(first.name))) {
         judged = { ...pending, tables: await tablesOf(pending.readModels) };
         found = await behindAmong(judged);
+        gated = await refusedAmong(found.behind);
       }
-      const [behind] = found.behind;
-      const { filling } = found;
-      if (behind !== undefined) refuse(behind, !ready.some(({ name }) => name === behind.name));
-      passedAll(judged, filling);
+      const [behind] = gated.refused;
+      if (behind !== undefined) refuse(behind, !gated.ready.includes(behind));
+      if (found.behind.length === 0) passedAll(judged, found.filling);
     },
     marks: marksOf,
     vouch: async (names, marks) => {
@@ -461,7 +564,8 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         readModels.filter(({ name }) => names.includes(name)),
         true,
       );
-      const [behind] = pending === null ? [] : await judge(pending);
+      const behind =
+        pending === null ? undefined : (await refusedAmong(await judge(pending))).refused[0];
       if (behind !== undefined) refuse(behind);
       for (const [name, mark] of await marksOf(names)) {
         if (marks.get(name) !== mark) throw new ReadModelRestoringError(name, "replaced");
@@ -474,7 +578,10 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await rebuildable(await judge(pending));
-      const names = behind.map(({ name }) => name);
+      // Those refused before those served meanwhile.
+      const names = behind
+        .toSorted((left, right) => Number(left.serves) - Number(right.serves))
+        .map(({ name }) => name);
       for (const name of [...failed]) if (!names.includes(name)) failed.delete(name);
       const ordered = [...names.filter((name) => !failed.has(name)), ...failed];
       const failures: unknown[] = [];

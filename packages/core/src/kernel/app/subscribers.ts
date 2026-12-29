@@ -17,7 +17,7 @@ import {
   createProjectionSubscriber,
 } from "../projection/runner.ts";
 import type { ReadModelRuntime, ReadModelsRuntime } from "../read-model/build-read-models.ts";
-import { sealedForGood } from "../read-model/settled-scrubs.ts";
+import { streamSeals } from "../read-model/settled-scrubs.ts";
 import { createSnapshotSubscriber, takesSnapshots } from "../snapshot/subscriber.ts";
 import type { TracerFunction } from "../telemetry.ts";
 
@@ -29,7 +29,6 @@ export interface SubscribersOfArgs {
   readonly ownDatabase: (name: string) => boolean;
   readonly following: readonly Subscriber[];
   readonly aggregates: AggregatesRuntime;
-  readonly marks: CreateProjectionSubscriberArgs["marks"];
   readonly storage: AppStorage;
   readonly sealing: CreateProjectionSubscriberArgs["sealing"];
   readonly loader: AggregateLoader;
@@ -54,7 +53,6 @@ export const subscribersOf: SubscribersOfFunction = ({
   ownDatabase,
   following,
   aggregates,
-  marks,
   storage,
   sealing,
   loader,
@@ -79,9 +77,8 @@ export const subscribersOf: SubscribersOfFunction = ({
         budget: { clock, maxMs: config.runtime.dispatcher.projectionBatchTimeMs },
         reached: ownDatabase(readModel.name) ? storage.checkpointStore : null,
         stream: storage.eventStore,
-        sealed: () => sealedForGood(storage.checkpointStore),
+        sealed: () => streamSeals(storage.checkpointStore),
         aggregates,
-        marks,
       }),
     ),
     ...hosts.map((readModel) =>
