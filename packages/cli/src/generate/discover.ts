@@ -93,8 +93,8 @@ const DOMAIN = "domain";
 const READ = "read";
 
 /**
- * What the generator reads of the application directory, which may be the project root, with
- * `node_modules` in it: it lists, watches and cleans these and nothing beside them.
+ * What the generator reads and cleans of the application directory, which may be the project root,
+ * with `node_modules` in it.
  */
 export const SOURCE_DIRECTORIES: readonly string[] = [DOMAIN, READ];
 

@@ -1,6 +1,6 @@
 import { createReadStream, readFileSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   type CapturedFailure,
   checkActor,
@@ -61,7 +61,7 @@ import { parseForgetList, parseSince, readForgotten, type Since } from "./forgot
 import { AUDIT_FILE, PERSONAL_DATA_FILE, SOURCE_DIRECTORIES } from "./generate/discover.ts";
 import { generateProject } from "./generate/generate.ts";
 import { ConventionError } from "./generate/problems.ts";
-import { type FollowFunction, watchFromFirstRun } from "./generate/watch.ts";
+import { watchFromFirstRun } from "./generate/watch.ts";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
 import {
   formatApplied,
@@ -135,7 +135,6 @@ const runGenerate = async (
   cwd: string,
   stdout: Output,
   stderr: Output,
-  follow: FollowFunction = () => undefined,
 ): Promise<number> => {
   const root = resolve(cwd, options.root ?? ".");
   try {
@@ -145,7 +144,6 @@ const runGenerate = async (
       inferState: options.infer,
       ...(options.tsconfig === undefined ? {} : { tsconfigPath: resolve(root, options.tsconfig) }),
     });
-    follow(report.stateModules);
     line(stderr, formatWarnings(report));
     line(stdout, formatReport({ report, root }));
     return EXIT_OK;
@@ -2003,28 +2001,32 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
       }
-      const sources = SOURCE_DIRECTORIES.map((name) => `${posix.join(options.appDir, name)}/`);
+      const root = resolve(cwd, options.root ?? ".");
+      const watched =
+        resolve(root, options.appDir) === root
+          ? SOURCE_DIRECTORIES.map((name) => `${name}/`)
+          : [`${options.appDir}/`];
       try {
         await watchFromFirstRun({
-          root: resolve(cwd, options.root ?? "."),
+          root,
           appDir: options.appDir,
           signal: signal ?? stopped.signal,
-          firstRun: async (follow) => {
-            exitCode = await runGenerate(options, cwd, stdout, stderr, follow);
+          firstRun: async () => {
+            exitCode = await runGenerate(options, cwd, stdout, stderr);
             return exitCode !== EXIT_FAILURE;
           },
-          onChange: async (follow) => {
-            exitCode = await runGenerate(options, cwd, stdout, stderr, follow);
+          onChange: async () => {
+            exitCode = await runGenerate(options, cwd, stdout, stderr);
           },
           onUnconfirmed: () =>
             line(
               stderr,
-              `warning: the file system has not reported a change under ${sources.join(" or ")}, or at the project root; watching may miss changes`,
+              `warning: the file system has not reported a change under ${watched.join(", ")} or at the project root; watching may miss changes`,
             ),
           onWatching: () =>
             line(
               stderr,
-              `watching ${sources.join(", ")}, ${PERSONAL_DATA_FILE} and ${AUDIT_FILE} for changes`,
+              `watching ${watched.join(", ")}, ${PERSONAL_DATA_FILE} and ${AUDIT_FILE} for changes`,
             ),
         });
       } finally {

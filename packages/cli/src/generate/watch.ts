@@ -1,28 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { rm, watch as watchDirectory, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { type Clock, systemClock } from "@bounda-dev/core";
 import { AUDIT_FILE, PERSONAL_DATA_FILE, SOURCE_DIRECTORIES } from "./discover.ts";
 import { isInGenerated } from "./write.ts";
 
 export type WatchDirectoryFunction = typeof watchDirectory;
 
-/**
- * Watches these modules too, by absolute path, until the watch ends; those in `domain/` and
- * `read/` already are.
- */
-export interface FollowFunction {
-  (modules: readonly string[]): void;
-}
-
 export interface WatchProjectArgs {
   readonly root: string;
   readonly appDir?: string;
-  readonly onChange: (follow: FollowFunction) => Promise<void>;
+  readonly onChange: () => Promise<void>;
   readonly onError?: (error: unknown) => void;
-  readonly onListening?: (follow: FollowFunction) => void;
-  readonly onUnconfirmed?: (follow: FollowFunction) => void;
+  readonly onListening?: () => void;
+  readonly onUnconfirmed?: () => void;
   readonly debounceMs?: number;
   readonly clock?: Clock;
   readonly signal: AbortSignal;
@@ -88,7 +80,7 @@ export const watchProject: WatchProjectFunction = async ({
     if (over) return;
     cancelPending?.();
     cancelPending = clock.after(debounceMs, () => {
-      running = running.then(() => onChange(follow)).catch(onError);
+      running = running.then(onChange).catch(onError);
     });
   };
   const fail = (error: unknown): void => {
@@ -160,35 +152,37 @@ export const watchProject: WatchProjectFunction = async ({
 
   const appDirectory = resolve(join(root, appDir));
   const rootDirectory = resolve(root);
-  // The project root may hold `node_modules`, and the application directory be that root, so
-  // neither is watched beyond its own entries; only the sources are watched whole.
-  const parents = [...new Set([appDirectory, rootDirectory])].map((directory) =>
-    open(directory, { recursive: false, required: true }),
-  );
-  const sources = SOURCE_DIRECTORIES.map((name) => join(appDirectory, name));
-  const followed = new Set<string>();
-  // The watches of the sources and of the directories of followed modules, by directory.
+  // The root, which holds `node_modules`, is watched only for its own entries. The application
+  // directory is watched whole, since a module anywhere in it may shape a state, unless it is that
+  // root: then only the sources are, each of which may come and go.
+  const atRoot = appDirectory === rootDirectory;
+  const required = [
+    ...(atRoot ? [] : [open(appDirectory, { recursive: true, required: true })]),
+    open(rootDirectory, { recursive: false, required: true }),
+  ];
+  const sources = atRoot ? SOURCE_DIRECTORIES.map((name) => join(rootDirectory, name)) : [];
+  // The watch of each source there is, by its directory.
   const attached = new Map<string, Watcher>();
-  // Whatever has to finish before the watch is over, beside its parents.
+  // Whatever has to finish before the watch is over, beside the watches it requires.
   const background: Promise<void>[] = [];
-  const attach = (directory: string, recursive: boolean): Watcher | undefined => {
+  const attach = (directory: string): Watcher | undefined => {
     if (over || stopped.signal.aborted || signal.aborted) return undefined;
     if (identityOf(directory) === undefined) return undefined;
-    const watcher = open(directory, { recursive, required: false });
+    const watcher = open(directory, { recursive: true, required: false });
     attached.set(directory, watcher);
     background.push(consume(watcher));
     return watcher;
   };
   // A module written before the new watch listens is only seen by a run that starts after it does.
-  const attachLate = (directory: string, recursive: boolean): void => {
-    const watcher = attach(directory, recursive);
+  const attachLate = (directory: string): void => {
+    const watcher = attach(directory);
     if (watcher === undefined) return;
     background.push(
       listen([watcher])
         .then((confirmed) => {
           if (over) return;
           schedule();
-          if (!confirmed) onUnconfirmed(follow);
+          if (!confirmed) onUnconfirmed();
         }, fail)
         .catch(onError),
     );
@@ -200,46 +194,31 @@ export const watchProject: WatchProjectFunction = async ({
     watcher?.heard.resolve();
   };
   // A watch does not follow its directory: one deleted and created again needs a new watch.
-  const reattach = (directory: string, recursive: boolean): void => {
+  const reattach = (directory: string): void => {
     detach(directory);
-    attachLate(directory, recursive);
+    attachLate(directory);
     schedule();
   };
-  const follow: FollowFunction = (modules) => {
-    for (const module of modules) {
-      if (sources.some((source) => module.startsWith(`${source}${sep}`))) continue;
-      followed.add(module);
-      const directory = dirname(module);
-      const isWatched =
-        attached.has(directory) || parents.some((parent) => parent.directory === directory);
-      if (!isWatched) attachLate(directory, false);
-    }
-  };
-  const changed = (watcher: Watcher, eventType: string, filename: string | Buffer | null): void => {
-    const { directory, recursive, required } = watcher;
+  const changed = (
+    { directory, recursive }: Watcher,
+    eventType: string,
+    filename: string | Buffer | null,
+  ): void => {
     // A change the system does not name may be to any module.
     const unnamed = typeof filename !== "string";
     if (recursive) {
       if (unnamed || !isInGenerated(filename)) schedule();
       return;
     }
-    if (!required) {
-      if (isGone(watcher)) reattach(directory, false);
-      else if (unnamed) schedule();
-    }
+    if (filename === AUDIT_FILE || filename === PERSONAL_DATA_FILE) schedule();
     // `change` is about what a source holds, which its own watch reports.
-    if (directory === appDirectory && eventType !== "change") {
-      for (const source of sources) {
-        if (unnamed || join(directory, filename) === source) reattach(source, true);
-      }
+    if (eventType === "change") return;
+    for (const source of sources) {
+      if (unnamed || join(directory, filename) === source) reattach(source);
     }
-    if (unnamed) return;
-    const isRead =
-      directory === rootDirectory && (filename === AUDIT_FILE || filename === PERSONAL_DATA_FILE);
-    if (isRead || followed.has(join(directory, filename))) schedule();
   };
   const consume = async (watcher: Watcher): Promise<void> => {
-    const { events, first, heard, detached, directory, recursive } = watcher;
+    const { events, first, heard, detached, directory } = watcher;
     try {
       for (let result = await first; result.done !== true; result = await events.next()) {
         const { eventType, filename } = result.value;
@@ -249,28 +228,28 @@ export const watchProject: WatchProjectFunction = async ({
     } catch (error) {
       if (!isAbort(error) && !detached.signal.aborted) {
         // Windows fails the watch of a directory that is deleted, which may be back by now.
-        if (isGone(watcher)) reattach(directory, recursive);
+        if (isGone(watcher)) reattach(directory);
         else failure ??= { error };
       }
     } finally {
       if (!detached.signal.aborted) stopped.abort();
     }
   };
-  const parentsEnded = Promise.all(parents.map(consume));
-  for (const source of sources) attach(source, true);
+  const requiredEnded = Promise.all(required.map(consume));
+  for (const source of sources) attach(source);
   background.push(
-    listen([...parents, ...attached.values()])
+    listen([...required, ...attached.values()])
       .then((confirmed) => {
         if (over) return;
-        // Created after it was looked for, and before its parent was heard.
-        for (const source of sources) if (!attached.has(source)) attachLate(source, true);
-        if (confirmed) onListening(follow);
-        else onUnconfirmed(follow);
+        // Created after it was looked for, and before the root was heard.
+        for (const source of sources) if (!attached.has(source)) attachLate(source);
+        if (confirmed) onListening();
+        else onUnconfirmed();
       }, fail)
       .catch(onError),
   );
   try {
-    await parentsEnded;
+    await requiredEnded;
   } finally {
     over = true;
     ended.resolve();
@@ -281,13 +260,11 @@ export const watchProject: WatchProjectFunction = async ({
   if (failure !== undefined) throw failure.error;
 };
 
-export interface WatchFromFirstRunArgs
-  extends Omit<WatchProjectArgs, "onListening" | "onUnconfirmed"> {
-  readonly onUnconfirmed?: () => void;
+export interface WatchFromFirstRunArgs extends Omit<WatchProjectArgs, "onListening"> {
   /**
    * Resolves to whether watching goes on; a rejection ends the watch and is rethrown.
    */
-  readonly firstRun: (follow: FollowFunction) => Promise<boolean>;
+  readonly firstRun: () => Promise<boolean>;
   readonly onWatching: () => void;
 }
 
@@ -309,19 +286,19 @@ export const watchFromFirstRun: WatchFromFirstRunFunction = async ({
 }) => {
   const stopWatching = new AbortController();
   const watchSignal = AbortSignal.any([signal, stopWatching.signal]);
-  const listening = Promise.withResolvers<FollowFunction>();
+  const listening = Promise.withResolvers<void>();
   const firstRunDone = Promise.withResolvers<void>();
   const watching = watchProject({
     ...project,
     signal: watchSignal,
     onListening: listening.resolve,
-    onUnconfirmed: (follow) => {
-      listening.resolve(follow);
+    onUnconfirmed: () => {
+      listening.resolve();
       onUnconfirmed();
     },
-    onChange: async (follow) => {
+    onChange: async () => {
       await firstRunDone.promise;
-      if (!watchSignal.aborted) await onChange(follow);
+      if (!watchSignal.aborted) await onChange();
     },
   });
   let ended = false;
@@ -333,17 +310,14 @@ export const watchFromFirstRun: WatchFromFirstRunFunction = async ({
       ended = true;
     },
   );
-  const follow = await Promise.race([
-    listening.promise,
-    watchEnded.then((): FollowFunction => () => undefined),
-  ]);
+  await Promise.race([listening.promise, watchEnded]);
   if (signal.aborted) {
     await watching;
     return;
   }
   let goesOn = false;
   try {
-    goesOn = await firstRun(follow);
+    goesOn = await firstRun();
   } finally {
     if (!goesOn) stopWatching.abort();
     firstRunDone.resolve();

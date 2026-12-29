@@ -4,7 +4,6 @@ import { ConventionError } from "./generate/problems.ts";
 import { formatConventionError, formatReport, formatWarnings } from "./reporter.ts";
 
 const report = (overrides: Partial<GeneratedProject>): GeneratedProject => ({
-  stateModules: [],
   model: { root: "/p", appDir: "app", aggregates: [], retiredAggregates: [], readModels: [] },
   files: [],
   written: [],

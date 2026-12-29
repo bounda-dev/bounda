@@ -302,7 +302,7 @@ describe("bounda generate", () => {
     await vi.waitFor(
       () =>
         expect(stderr.text()).toContain(
-          "watching app/domain/, app/read/, bounda.personal-data.ts and bounda.audit.ts for changes",
+          "watching app/, bounda.personal-data.ts and bounda.audit.ts for changes",
         ),
       {
         timeout: 5_000,
@@ -329,7 +329,7 @@ describe("bounda generate", () => {
     await vi.waitFor(
       () =>
         expect(stderr.text()).toContain(
-          "watching app/domain/, app/read/, bounda.personal-data.ts and bounda.audit.ts for changes",
+          "watching app/, bounda.personal-data.ts and bounda.audit.ts for changes",
         ),
       {
         timeout: 5_000,
