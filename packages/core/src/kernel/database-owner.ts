@@ -2,6 +2,9 @@ import type { Tenancy, TenancyStore } from "../adapter/storage/tenancy-store.ts"
 import { ConfigurationError } from "../contracts/errors.ts";
 import { runtimeText } from "./shared/runtime-text.ts";
 
+// The `store` of a database bound to its tenant by an app without keys: no tenant key names it.
+export const NO_STORE = "";
+
 export interface CheckOwnerFunction {
   (binding: Tenancy | null, tenant: string): void;
 }
@@ -19,7 +22,6 @@ export const checkOwner: CheckOwnerFunction = (binding, tenant) => {
 export interface BindUnkeyedArgs {
   readonly tenancy: TenancyStore;
   readonly tenant: string;
-  readonly store: string;
   readonly at: Date;
 }
 
@@ -29,9 +31,10 @@ export interface BindUnkeyedFunction {
 
 // Binds the database of an app without a tenant key, whose record would bind it. Of two tenants
 // that start on one database at once, only the one bound goes on.
-export const bindUnkeyed: BindUnkeyedFunction = async ({ tenancy, tenant, store, at }) => {
+export const bindUnkeyed: BindUnkeyedFunction = async ({ tenancy, tenant, at }) => {
   checkOwner(
-    (await tenancy.get()) ?? (await tenancy.bind({ tenant, store, boundAt: at.toISOString() })),
+    (await tenancy.get()) ??
+      (await tenancy.bind({ tenant, store: NO_STORE, boundAt: at.toISOString() })),
     tenant,
   );
 };

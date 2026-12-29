@@ -6,6 +6,7 @@ import {
   type Registry,
   resolveErrorText,
 } from "@bounda-dev/core";
+import { runtimeText } from "@bounda-dev/core/adapter";
 import {
   type Config,
   DEFAULT_TENANT,
@@ -150,14 +151,16 @@ export const startsWithServer = async (): Promise<boolean> => {
 };
 
 /**
- * Rejects with `ConfigurationError` when `bounda.config.ts` is not a function of the tenant: every
- * tenant a request names would get the same configuration, and so the same database.
+ * Rejects with `ConfigurationError` when `bounda.config.ts` is not a function of the tenant.
+ * `boot` refuses it too, but the default tenant is served from the app the server starts.
  */
 export const checkTenantConfig = async (): Promise<void> => {
   const { default: config } = await import("@bounda-dev/nextjs/config");
   if (typeof config === "function") return;
-  throw new ConfigurationError(
-    "createBounda names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
+  throw runtimeText(
+    new ConfigurationError(
+      "createBounda names a tenant for each request, and bounda.config.ts gives every tenant one configuration, and so one database: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })). If the app serves a single tenant, leave tenant out and set BOUNDA_TENANT",
+    ),
   );
 };
 

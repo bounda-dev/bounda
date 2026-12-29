@@ -34,17 +34,6 @@ const withFallback = (module: Readonly<Record<string, unknown>>, fallback: Error
   };
 };
 
-// Every tenant would get the same configuration, and so the same database.
-const forTenants =
-  (importConfig: ImportModuleFunction): ImportModuleFunction =>
-  async () => {
-    const module = await importConfig();
-    if (module.default === undefined || typeof module.default === "function") return module;
-    throw new ConfigurationError(
-      "boundaMiddleware names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
-    );
-  };
-
 const explainWorkers =
   (importConfig: ImportModuleFunction, errorText: ErrorText | undefined): ImportModuleFunction =>
   async () => {
@@ -83,10 +72,7 @@ export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>
       boot<R>({
         ...(root === undefined ? {} : { root }),
         registry,
-        importConfig: explainWorkers(
-          args?.tenant === undefined ? importConfig : forTenants(importConfig),
-          errorText,
-        ),
+        importConfig: explainWorkers(importConfig, errorText),
         ...(args?.tenant === undefined ? {} : { tenant: args.tenant }),
       }),
     consistency,

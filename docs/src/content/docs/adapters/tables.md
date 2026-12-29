@@ -205,8 +205,8 @@ operator accepts it.
 
 ### `bounda_tenancy`
 
-The [tenant](/personal-data/keys/#tenants) the database belongs to, the random id its tenant's key names it
-by, when it was bound, and when the tenant was [forgotten](/personal-data/forgetting-a-tenant/).
+The [tenant](/personal-data/keys/#a-database-serves-one-tenant) the database belongs to, the random id
+its tenant's key names it by, empty while the app has no keys, when it was bound, and when the tenant was [forgotten](/personal-data/forgetting-a-tenant/).
 
 ### `bounda_tenant_fence`
 

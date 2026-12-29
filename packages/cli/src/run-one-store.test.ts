@@ -20,18 +20,28 @@ const cli = async (...argv: readonly string[]) => {
   return { code, stdout: out.join(""), stderr: err.join("") };
 };
 
+// Named in BOUNDA_TENANT, as the app of a single configuration is.
 const started = async (tenant?: string): Promise<string> => {
-  const app = await boot({
+  const before = process.env.BOUNDA_TENANT;
+  if (tenant !== undefined) process.env.BOUNDA_TENANT = tenant;
+  try {
+    const app = await bootOne();
+    await app.stop();
+    return app.tenant;
+  } finally {
+    if (before === undefined) delete process.env.BOUNDA_TENANT;
+    else process.env.BOUNDA_TENANT = before;
+  }
+};
+
+const bootOne = () =>
+  boot({
     root: fixture,
     configPath: CONFIG,
     registryPath: REGISTRY,
     signals: false,
     logger: silentLogger,
-    ...(tenant === undefined ? {} : { tenant }),
   });
-  await app.stop();
-  return app.tenant;
-};
 
 afterEach(() => {
   vi.unstubAllEnvs();

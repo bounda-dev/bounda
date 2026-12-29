@@ -269,40 +269,6 @@ describe("createHost in Node", () => {
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
   });
 
-  it("refuses one configuration for every tenant a request names, and none that a request without one uses", async () => {
-    const single = { storage: { kind: "bounda-adapter", name: "sqlite", options: {} } };
-    for (const errorText of ["include", undefined] as const) {
-      host = createHost({
-        registry,
-        importConfig: async () => ({ default: single }),
-        consistency: "eventual",
-        ...(errorText === undefined ? {} : { errorText }),
-      });
-      await served(host, { tenant: () => "acme" });
-      await expect(booted.at(-1)?.importConfig?.()).rejects.toThrow(
-        new ConfigurationError(
-          "boundaMiddleware names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
-        ),
-      );
-      await served(host);
-      expect(await booted.at(-1)?.importConfig?.()).toMatchObject({ default: single });
-      await host.dispose();
-    }
-    const perTenant = () => single;
-    host = createHost({
-      registry,
-      importConfig: async () => ({ default: perTenant }),
-      consistency: "eventual",
-    });
-    await served(host, { tenant: () => "acme" });
-    expect(await booted.at(-1)?.importConfig?.()).toEqual({ default: perTenant });
-    await host.dispose();
-    // `boot()` says what is missing.
-    host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
-    await served(host, { tenant: () => "acme" });
-    expect(await booted.at(-1)?.importConfig?.()).toEqual({});
-  });
-
   it("records the requests it refuses in the project's bounda.audit.ts", async () => {
     const refused: HostRejection[] = [];
     host = createHost<Registry>({

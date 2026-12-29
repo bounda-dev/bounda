@@ -234,6 +234,37 @@ describe("the tenant", () => {
     expect(named.tenants).toHaveLength(4);
   });
 
+  it("refuses a tenant named to a configuration module that is no function of the tenant", async () => {
+    const start = (args: Partial<Parameters<typeof boot<typeof registry>>[0]>) =>
+      boot({
+        root,
+        loadEnv: false,
+        signals: false,
+        logger: silentLogger,
+        registry,
+        importConfig: async () => ({ default: { storage: memory() } }),
+        ...args,
+      });
+    const message = (where: string) =>
+      new ConfigurationError(
+        `Tenant acme was named, and ${where} gives every tenant one configuration, and so one database: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })). If the app serves a single tenant, name none and set BOUNDA_TENANT`,
+      );
+    await expect(start({ tenant: "acme" })).rejects.toThrow(message("bounda.config.ts"));
+    await expect(
+      boot({
+        root,
+        signals: false,
+        logger: silentLogger,
+        registry,
+        tenant: "acme",
+      }),
+    ).rejects.toThrow(message("bounda.config.ts"));
+    process.env.BOUNDA_TENANT = "acme";
+    const app = await start({});
+    expect(app.tenant).toBe("acme");
+    await app.stop();
+  });
+
   it("reads BOUNDA_TENANT once .env is loaded, and boots the app for the tenant", async () => {
     const named = perTenant();
     process.env.BOUNDA_TENANT = " acme ";

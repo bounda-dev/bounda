@@ -216,6 +216,13 @@ This database belongs to tenant acme, and the app serves globex: give globex its
   started with, as an id rather than what its people call it.
 - **Two tenants that shared a database before Bounda kept its tenant** stay mixed: the first to start
   has it, and the other is refused.
+- **A Durable Object is one tenant's by what it is**, so without keys it keeps no name.
+- **It is the database of the events that is checked.** A read model with a
+  [database of its own](/reference/configuration/) is not: make that one a function of the tenant too.
+
+`boot({ tenant })` refuses to start when `bounda.config.ts` is no function of the tenant, before it
+opens anything: every tenant it is called with would get the same database. An app of a single tenant
+names it in `BOUNDA_TENANT`. A `config` given to `boot` itself is taken as that tenant's.
 
 ## In the database
 

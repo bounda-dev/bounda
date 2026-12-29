@@ -2,6 +2,7 @@ import type { ErrorText } from "../config/types.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { BoundaApp } from "../kernel/app.ts";
 import { type Consistency, checkConsistency, readYourWrites } from "../kernel/read-your-writes.ts";
+import { runtimeText } from "../kernel/shared/runtime-text.ts";
 import type { Registry } from "../modules/registry.ts";
 import type { AppRegistry } from "../register/index.ts";
 
@@ -199,8 +200,10 @@ const bootTenant = async <R extends Registry>(
   const app = await boot(tenant);
   if (app.tenant === tenant) return app;
   await app.stop();
-  throw new ConfigurationError(
-    `The request is for tenant ${tenant}, and boot gave the app of tenant ${app.tenant}: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })`,
+  throw runtimeText(
+    new ConfigurationError(
+      `The request is for tenant ${tenant}, and boot gave the app of tenant ${app.tenant}: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })`,
+    ),
   );
 };
 

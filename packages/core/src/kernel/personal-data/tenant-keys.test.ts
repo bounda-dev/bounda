@@ -154,28 +154,25 @@ describe("openTenantKeys", () => {
     expect((await open({ ...at, tenancy: bound })).forgotten()).toEqual(forgetting);
   });
 
-  it("takes the id of its own database bound before it had keys, unless that holds keys of another", async () => {
-    const at = world();
-    const record = await open(at);
-    const { kid } = await record.current();
-    const unkeyed = createMemoryTenancyStore();
-    await unkeyed.bind({ tenant: "acme", store: "unkeyed", boundAt: "2026-01-01T00:00:00.000Z" });
-    await expect(
-      open({ ...at, tenancy: unkeyed }, { claims: true, holdsTenantWrapped: async () => true }),
-    ).rejects.toThrow("for another database than this one");
-    let refused = 0;
-    const contended: TenantKeyStore = {
-      ...at.store,
-      put: async (...args) => {
-        refused += 1;
-        return refused > 1 && at.store.put(...args);
-      },
+  it("takes a database bound to the tenant without keys as one never bound", async () => {
+    const unkeyed = async (tenant: string) => {
+      const tenancy = createMemoryTenancyStore();
+      await tenancy.bind({ tenant, store: "", boundAt: "2025-01-01T00:00:00.000Z" });
+      return tenancy;
     };
-    const own = await open({ ...at, store: contended, tenancy: unkeyed }, { claims: true });
-    expect(own.store).toBe("unkeyed");
-    expect((await own.current()).kid).toBe(kid);
-    expect(refused).toBe(2);
-    expect((await open({ ...at, tenancy: unkeyed })).store).toBe("unkeyed");
+    const at = { ...world(), tenancy: await unkeyed("acme") };
+    const { store } = await open(at);
+    expect(store).not.toBe("");
+    expect(await at.tenancy.get()).toMatchObject({ tenant: "acme", store });
+    expect((await open(at)).store).toBe(store);
+    const another = { ...at, tenancy: await unkeyed("acme") };
+    await expect(open(another)).rejects.toThrow("for another database");
+    expect(await another.tenancy.get()).toMatchObject({ store: "" });
+    expect((await open(another, { claims: true })).store).toBe(store);
+    expect(await another.tenancy.get()).toMatchObject({ store });
+    await expect(open({ ...at, tenancy: await unkeyed("globex") })).rejects.toThrow(
+      "This database belongs to tenant globex",
+    );
   });
 
   it("lets a database in memory opened anew take over the record, never a forgotten one", async () => {

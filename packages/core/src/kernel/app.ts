@@ -150,7 +150,7 @@ import {
   moveFormerTenantKey,
   type RemovedStaleTenantKeys,
 } from "./personal-data/tenant-key-stores.ts";
-import { newKid, type TenantKeys } from "./personal-data/tenant-keys.ts";
+import type { TenantKeys } from "./personal-data/tenant-keys.ts";
 import { witnessedWrapping } from "./personal-data/witness.ts";
 import { keylessWrapping, type PersonalKeys } from "./personal-data/wrapped-keys.ts";
 import { createDelayedPolicies } from "./policy/delayed.ts";
@@ -1335,7 +1335,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await bindUnkeyed({
         tenancy: adapted.tenancy,
         tenant: tenantId,
-        store: newKid(),
         at: clock.now(),
       });
     }
