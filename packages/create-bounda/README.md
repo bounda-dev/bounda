@@ -33,7 +33,8 @@ npm create bounda@latest my-app -- --runtime node --framework react-router --dat
 
 On `node`, `none` gives a script that boots the app and places an order, and `react-router` a
 React Router 8 app in framework mode with a page that dispatches a command from an action and
-reads a query from a loader. On `cloudflare` the store is a Durable Object per tenant, so there
+reads a query from a loader. A project on PostgreSQL brings a `compose.yaml` that starts a server
+with the three databases it needs. On `cloudflare` the store is a Durable Object per tenant, so there
 is no database to pick: `none` gives a Worker with a JSON API, and `react-router` the same React
 Router app, served from the Worker.
 

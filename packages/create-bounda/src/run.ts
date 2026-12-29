@@ -69,6 +69,7 @@ const nextSteps = (options: CreateOptions, cwd: string): string => {
   if (!options.install) lines.push(runCommand(options.packageManager, "install"));
   lines.push(
     runCommand(options.packageManager, "test"),
+    ...(options.database === "postgresql" ? ["docker compose up --wait"] : []),
     runCommand(
       options.packageManager,
       options.runtime === "node" && options.framework === "none" ? "start" : "dev",

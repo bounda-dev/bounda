@@ -78,8 +78,10 @@ describe("create-bounda", () => {
       { exec },
     );
     expect(result.code).toBe(EXIT_OK);
-    expect(result.stdout).toContain("(18 files, node, postgresql)");
-    expect(result.stdout).toContain("next:\n  cd shop\n  npm install\n  npm test\n  npm start\n");
+    expect(result.stdout).toContain("(19 files, node, postgresql)");
+    expect(result.stdout).toContain(
+      "next:\n  cd shop\n  npm install\n  npm test\n  docker compose up --wait\n  npm start\n",
+    );
     expect(calls).toEqual([]);
   });
 
@@ -231,7 +233,7 @@ describe("create-bounda", () => {
     );
     expect(result.code).toBe(EXIT_OK);
     expect(result.stdout).toContain(
-      "created web in web (29 files, cloudflare, react-router, durable-object)",
+      "created web in web (30 files, cloudflare, react-router, durable-object)",
     );
     expect(result.stdout).toContain("next:\n  cd web\n  pnpm install\n  pnpm test\n  pnpm dev\n");
   });
