@@ -44,6 +44,16 @@ const aggregates = buildAggregates({
               z.object({ note: notPersonal(z.string()) }),
             evolve: ({ state }: { state: object }) => state,
           },
+          titled: {
+            payload: ({ z, person, personal }: EventPayloadArgs) =>
+              z.object({ guest: person(z.string()), name: personal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
+          labelled: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ text: notPersonal(z.string()) }),
+            evolve: ({ state }: { state: object }) => state,
+          },
           visited: {
             payload: ({ z, person, personal }: EventPayloadArgs) =>
               z.object({ host: person(z.string()), address: personal(z.string()) }),
@@ -51,6 +61,16 @@ const aggregates = buildAggregates({
           },
         },
         upcasts: {
+          titled: {
+            upcasts: [
+              ({ guest, f, l }: Readonly<Record<string, string>>) => ({ guest, first: f, last: l }),
+              ({ guest, first, last }: Readonly<Record<string, string>>) => ({
+                guest,
+                name: `${first} ${last}`,
+              }),
+            ],
+          },
+          labelled: { upcasts: [({ note }: { note: string }) => ({ text: note })] },
           hosted: {
             upcasts: [
               ({ host, address }: { host: string; address: { street: string } }) => ({
@@ -336,6 +356,39 @@ describe("redactWithin, of an event that names nobody yet", () => {
     ).toBe(true);
   });
 
+  it("leaves one its upcasts cannot read since what it held of the person is gone", async () => {
+    const gone = testSealedValue("c-1", "k-gone");
+    const storage = await storageOf([{ ...hosted(gone), person: "c-1" }]);
+    const named = { ...target, type: "Hosted", fields: ["street"] };
+    expect(await applied(storage, [named])).toBeNull();
+  });
+
+  it("seals what gives a field named in a shape between the stored one and the current", async () => {
+    const storage = await storageOf([
+      { ...visit("c-1"), type: "Titled", payload: { guest: "c-1", f: "Ana", l: "Bilbao" } },
+    ]);
+    const named = { ...target, type: "Titled", fields: ["first"], schemaVersion: 2 };
+    await applied(storage, [named]);
+    const event = await storage.eventStore.readOne({
+      aggregateType: "customer",
+      aggregateId: "v-1",
+      eventId: "v-1",
+    });
+    expect(event?.person).toBe("c-1");
+    expect(JSON.stringify(event?.payload)).not.toContain("Ana");
+  });
+
+  it("keeps to apply one named in the current shape of a type this code marks nothing of", async () => {
+    const storage = await storageOf([
+      { ...visit("c-1"), type: "Labelled", payload: { note: "Bilbao" } },
+    ]);
+    const named = { ...target, type: "Labelled", fields: ["text"], schemaVersion: 2 };
+    expect(await applied(storage, [named])).toMatchObject({
+      waiting: true,
+      blocked: { message: expect.stringContaining('nothing marks "text" in this code') },
+    });
+  });
+
   it("applies the others beside one whose upcasts cannot read it, which a later part completes", async () => {
     const storage = await storageOf([visit("c-1"), { ...hosted(undefined), id: "v-2" }]);
     const named = {
@@ -365,6 +418,8 @@ describe("redactWithin, of an event that names nobody yet", () => {
     });
     await storage.deadLetterStore.add(letter("l-1", "no such street: Bilbao"));
     await storage.deadLetterStore.add(letter("l-2", "no such street: Getxo"));
+    // About an event the store does not hold, so nothing tells it is another's.
+    await storage.deadLetterStore.add(letter("l-5", "no such street: Bilbao", "v-9"));
     // About another person, who said the same.
     await storage.deadLetterStore.add(letter("l-3", "no such street: Bilbao", "v-2"));
     await storage.deadLetterStore.add({
@@ -375,6 +430,9 @@ describe("redactWithin, of an event that names nobody yet", () => {
       payload: { host: "c-2", address: { street: "Bilbao" } },
     });
     await applied(storage, [target]);
+    expect(await storage.deadLetterStore.get("l-5")).toMatchObject({
+      errorMessage: { $personal: { redacted: true } },
+    });
     for (const id of ["l-3", "l-4"]) {
       expect(await storage.deadLetterStore.get(id)).toMatchObject({
         errorMessage: "no such street: Bilbao",
@@ -401,12 +459,13 @@ describe("redactWithin, of an event that names nobody yet", () => {
     await schedule("read", { host: "c-1", address: { street: "Bilbao" } });
     await schedule("of another", { host: "c-2", address: { street: "Bilbao" } });
     await schedule("unread", { host: "c-1", street: "Bilbao", address: null });
+    await schedule("no record", "Bilbao");
     await schedule("unread of another", { host: "c-2", street: "Bilbao", address: null });
     await applied(storage, [target]);
     const left = await storage.scheduler.scan({ limit: 10 });
     expect(
       left.filter(({ command }) => command.type === "Remind").map(({ dedupeKey }) => dedupeKey),
-    ).toEqual(["of another", "unread of another"]);
+    ).toEqual(["no record", "of another", "unread of another"]);
   });
 
   it("reads only what the stores list as the person's once the walk has gone through them", async () => {
