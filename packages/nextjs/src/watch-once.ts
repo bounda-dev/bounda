@@ -1,13 +1,15 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { digest } from "./digest.ts";
 import { appDirOf, failureOf, warningsOf } from "./generate-once.ts";
-import { shareNeededRegistry } from "./needed-registry.ts";
-import { REGISTRY_FILE } from "./project-files.ts";
-import { sourcesOf } from "./sources.ts";
+import { shareGeneration } from "./generation.ts";
+import { changedSince, sourcesOf } from "./sources.ts";
 
 export interface WatchOnceFunction {
   (root: string): Promise<void>;
+}
+
+interface Run {
+  readonly startedAt: number;
+  readonly sources: string;
+  readonly wrote: Promise<boolean>;
 }
 
 const print = (text: string): void => void process.stderr.write(text);
@@ -22,15 +24,15 @@ const watch = async (root: string): Promise<void> => {
   const stop = new AbortController();
   let generated = false;
   let warned = "";
-  // The last run to start, by what it read, and whether it wrote the project.
-  let latest: { readonly sources: string; readonly wrote: Promise<boolean> } | undefined;
+  // The last run to start: when, on what, and whether it wrote the project.
+  let latest: Run | undefined;
   let end: (wrote: boolean) => void = () => undefined;
   const watching = cli.watch({
     ...project,
     signal: stop.signal,
     onStart: () => {
       const run = Promise.withResolvers<boolean>();
-      latest = { sources: sourcesOf(project), wrote: run.promise };
+      latest = { startedAt: Date.now(), sources: sourcesOf(project), wrote: run.promise };
       end = run.resolve;
     },
     onReport: (report) => {
@@ -63,17 +65,17 @@ const watch = async (root: string): Promise<void> => {
     first.reject(error);
   });
   await first.promise;
-  shareNeededRegistry(async () => {
+  shareGeneration(async (reached) => {
     const sources = sourcesOf(project);
-    if (latest?.sources !== sources) {
-      // The watch has yet to hear of the change. It runs again when it does, and words what fails.
+    if (latest?.sources !== sources || changedSince(latest.startedAt, reached)) {
+      // The watch has yet to hear of the change, or looks elsewhere. It words what fails.
       const wrote = cli.generate(project).then(
         () => true,
         () => false,
       );
-      latest = { sources, wrote };
+      latest = { startedAt: Date.now(), sources, wrote };
     }
-    return (await latest.wrote) ? digest(await readFile(join(root, REGISTRY_FILE))) : undefined;
+    return latest.wrote;
   });
 };
 

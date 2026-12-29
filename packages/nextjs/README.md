@@ -142,11 +142,13 @@ export { register } from "@bounda-dev/nextjs/instrumentation";
   `bounda.config.ts` or to a `.env` file starts the app again on the next request that uses it, with
   no restart and no second process. Editing a page does not. With `memory()`, starting again empties
   the store.
-- After you delete a module, Next.js may report it missing until the registry is written again, in
-  about a second. While the project breaks a convention, the terminal says which and the app goes on
+- After you delete a module, Next.js reports it missing until the registry is written again, a
+  second or two later. While the project breaks a convention, the terminal says which and the app goes on
   as it was.
-- With `domain/` and `read/` at the root, a module elsewhere that shapes a state, as a type in
-  `lib/` does, does not regenerate the types by itself: save one in `domain/` too.
+- With `domain/` and `read/` at the root, a change elsewhere that shapes a state, as in a type of
+  `lib/`, regenerates the types on the next request that uses the app, not when you save it.
+- A module imported by a path computed as it runs, `import(name)`, keeps Bounda from telling what
+  changed: the app then starts again each time Next.js compiles a route.
 - Next.js logs the message and the stack of what your code and Bounda throw, and a message can quote
   personal data.
 - Next.js ends the process once its requests are done. Background work it cuts short runs again at

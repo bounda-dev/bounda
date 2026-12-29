@@ -1,104 +1,149 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NeededRegistryFunction } from "./needed-registry.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GenerationFunction } from "./generation.ts";
 import { createReload } from "./reload.ts";
+
+// What the disk holds, by which an evaluation is compiled from it still or not.
+let disk: string;
+
+beforeEach(() => {
+  disk = "a";
+});
 
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for("bounda.nextjs:evaluations"));
 });
 
 interface EvaluationOptions {
-  readonly registry?: string;
+  readonly compiled?: string | undefined;
+  readonly complete?: boolean;
   readonly environment?: string;
-  readonly neededRegistry?: NeededRegistryFunction;
+  readonly generation?: GenerationFunction;
 }
 
-const evaluate = (
-  modules: string | undefined,
-  { registry = "r1", environment = "e1", neededRegistry }: EvaluationOptions = {},
-) => {
+// An evaluation of what the disk holds, unless it says otherwise.
+const evaluate = (options: EvaluationOptions = {}) => {
+  const { complete = true, environment = "e1", generation } = options;
+  const compiled = "compiled" in options ? options.compiled : disk;
   const takeOver = vi.fn();
   const reload = createReload({
-    version: modules === undefined ? undefined : { registry, modules },
+    version:
+      compiled === undefined
+        ? undefined
+        : { source: "registry", files: [["module.ts", compiled]], complete },
     environment,
-    neededRegistry,
+    generation,
+    isOnDisk: async ({ files }) => files[0]?.[1] === disk,
     takeOver,
   });
-  return { reload, takeOver };
+  return { use: () => reload(async () => "app"), reload, takeOver };
 };
 
 describe("createReload", () => {
   it("keeps the running app while nothing it was booted from changes", async () => {
-    const neededRegistry = vi.fn(async () => "r1");
+    const generation = vi.fn(async () => true);
     for (let route = 0; route < 3; route += 1) {
-      const { reload, takeOver } = evaluate("a", { neededRegistry });
-      await reload();
+      const { use, takeOver } = evaluate({ generation });
+      expect(await use()).toBe("app");
       expect(takeOver).not.toHaveBeenCalled();
     }
-    expect(neededRegistry).not.toHaveBeenCalled();
+    expect(generation).toHaveBeenCalledExactlyOnceWith(["module.ts"]);
   });
 
-  it("takes over once per version, going back to an earlier one included", async () => {
-    await evaluate("a").reload();
-    for (const modules of ["b", "a"]) {
-      const { reload, takeOver } = evaluate(modules);
-      await Promise.all([reload(), reload()]);
-      await reload();
+  it("takes over once per change", async () => {
+    await evaluate().use();
+    for (const change of ["b", "a"]) {
+      disk = change;
+      const { use, takeOver } = evaluate();
+      await Promise.all([use(), use()]);
+      await use();
       expect(takeOver).toHaveBeenCalledOnce();
     }
   });
 
-  it("takes over for another environment", async () => {
-    await evaluate("a").reload();
-    const { reload, takeOver } = evaluate("a", { environment: "e2" });
-    await reload();
+  it("goes back to a change undone from an evaluation Next.js kept from before it", async () => {
+    const page = evaluate();
+    await page.use();
+    disk = "b";
+    await evaluate().use();
+    await page.use();
+    expect(page.takeOver).not.toHaveBeenCalled();
+    disk = "a";
+    await page.use();
+    expect(page.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it("takes over for another environment, which every evaluation reads from then on", async () => {
+    const page = evaluate();
+    await page.use();
+    const { use, takeOver } = evaluate({ environment: "e2" });
+    await use();
     expect(takeOver).toHaveBeenCalledOnce();
+    await page.use();
+    expect(page.takeOver).not.toHaveBeenCalled();
   });
 
-  it("does not hand the app back to an evaluation older than the one it runs", async () => {
-    const old = evaluate("a");
-    await old.reload();
-    await evaluate("b").reload();
-    await old.reload();
-    expect(old.takeOver).not.toHaveBeenCalled();
-    // One of the same version keeps those before it from taking over too.
-    const between = evaluate("c");
-    await evaluate("b").reload();
-    await between.reload();
-    expect(between.takeOver).not.toHaveBeenCalled();
-  });
-
-  it("leaves the running app while the project needs another registry, or cannot be generated", async () => {
-    await evaluate("a").reload();
-    const needed = vi.fn<NeededRegistryFunction>(async () => "r2");
-    const { reload, takeOver } = evaluate("b", { neededRegistry: needed });
-    await reload();
-    needed.mockResolvedValue(undefined);
-    await reload();
+  it("leaves the running app until the project is generated, and the registry compiled", async () => {
+    await evaluate().use();
+    disk = "b";
+    const generation = vi.fn<GenerationFunction>(async () => false);
+    const { use, takeOver } = evaluate({ generation });
+    expect(await use()).toBe("app");
+    generation.mockImplementation(async () => {
+      disk = "c";
+      return true;
+    });
+    expect(await use()).toBe("app");
     expect(takeOver).not.toHaveBeenCalled();
-    needed.mockResolvedValue("r1");
-    await reload();
-    expect(takeOver).toHaveBeenCalledOnce();
+    const next = evaluate();
+    await next.use();
+    expect(next.takeOver).toHaveBeenCalledOnce();
   });
 
-  it("takes over once when two evaluations of the same change wait for the generator", async () => {
-    await evaluate("a").reload();
-    const generated = Promise.withResolvers<string>();
-    const neededRegistry = () => generated.promise;
-    const page = evaluate("b", { neededRegistry });
-    const route = evaluate("b", { neededRegistry });
-    const both = Promise.all([page.reload(), route.reload()]);
-    generated.resolve("r1");
+  it("takes over once when two evaluations of one change wait for the generator", async () => {
+    await evaluate().use();
+    disk = "b";
+    const generated = Promise.withResolvers<boolean>();
+    const generation = () => generated.promise;
+    const page = evaluate({ generation });
+    const route = evaluate({ generation });
+    const both = Promise.all([page.use(), route.use()]);
+    generated.resolve(true);
     await both;
     expect(page.takeOver.mock.calls.length + route.takeOver.mock.calls.length).toBe(1);
   });
 
-  it("counts every evaluation as a change when the bundler gives no version", async () => {
-    const neededRegistry = vi.fn(async () => "r1");
-    await evaluate(undefined, { neededRegistry }).reload();
-    const { reload, takeOver } = evaluate(undefined, { neededRegistry });
-    await reload();
-    await reload();
-    expect(takeOver).toHaveBeenCalledOnce();
-    expect(neededRegistry).not.toHaveBeenCalled();
+  it("boots nothing from an outdated evaluation when no app runs, as after a boot that failed", async () => {
+    const down = new Error("database down");
+    const first = evaluate();
+    await expect(
+      first.reload(async () => {
+        throw down;
+      }),
+    ).rejects.toBe(down);
+    const shared = vi.fn(async () => "app");
+    disk = "b";
+    await expect(first.reload(shared)).rejects.toThrow("The project changed while Next.js");
+    expect(shared).not.toHaveBeenCalled();
+    const second = evaluate();
+    expect(await second.reload(shared)).toBe("app");
+    // Undone, the change is one more.
+    disk = "a";
+    const third = evaluate();
+    await third.use();
+    expect(third.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["the bundler gives no version", { compiled: undefined }],
+    ["the version may lack a file", { complete: false }],
+  ])("counts every evaluation as a change when %s, and never goes back", async (_when, options) => {
+    const first = evaluate(options);
+    await first.use();
+    const second = evaluate(options);
+    await second.use();
+    await second.use();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+    await first.use();
+    expect(first.takeOver).not.toHaveBeenCalled();
   });
 });

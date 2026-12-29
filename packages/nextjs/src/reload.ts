@@ -1,31 +1,43 @@
-import type { NeededRegistryFunction } from "./needed-registry.ts";
-import type { ProjectVersion } from "./version.ts";
+import { digest } from "./digest.ts";
+import type { GenerationFunction } from "./generation.ts";
+import type { IsOnDiskFunction, ProjectVersion } from "./version.ts";
 
 export interface CreateReloadArgs {
   /**
-   * What this evaluation was compiled with; without it, every evaluation counts as a change.
+   * What this evaluation was compiled from; without it, every evaluation counts as a change.
    */
   readonly version: ProjectVersion | undefined;
-  readonly environment: string;
-  readonly neededRegistry: NeededRegistryFunction | undefined;
   /**
-   * Stops the running app, so that the next request boots from this evaluation.
+   * What identifies the environment the configuration would read.
+   */
+  readonly environment: string;
+  readonly generation: GenerationFunction | undefined;
+  readonly isOnDisk: IsOnDiskFunction;
+  /**
+   * Stops the running app, so that the next one boots from this evaluation.
    */
   readonly takeOver: () => void;
 }
 
 export interface CreateReloadFunction {
   /**
-   * Called once per evaluation of the project's modules; what it returns, before each use of the
-   * app.
+   * Called once per evaluation of the project's modules. What it returns gives the app to use,
+   * from `shared`, which boots one from this evaluation when none runs.
    */
-  (args: CreateReloadArgs): () => Promise<void>;
+  (args: CreateReloadArgs): <App>(shared: () => Promise<App>) => Promise<App>;
 }
 
 interface Evaluations {
   count: number;
-  // The version the running app was booted from, and the last evaluation known to hold it.
-  serving?: { readonly evaluation: number; readonly version: string };
+  /**
+   * The one the last evaluation found, which all read: Next.js evaluates again when it loads its
+   * `.env` files again.
+   */
+  environment?: string;
+  /**
+   * What the running app was booted from.
+   */
+  serving?: { readonly evaluation: number; readonly version: string } | undefined;
 }
 
 const KEY = Symbol.for("bounda.nextjs:evaluations");
@@ -40,44 +52,64 @@ const evaluationsOf = (): Evaluations => {
 /**
  * Decides, under `next dev`, which evaluation of the project's modules the app runs. Next.js
  * evaluates them again for each part of the project it compiles, changed or not, so only another
- * version takes over from the running app.
+ * version takes over from the running app, and only while it is the one on disk: a request that
+ * began before a change does not bring back what it was compiled from.
  */
 export const createReload: CreateReloadFunction = ({
   version,
   environment,
-  neededRegistry,
+  generation,
+  isOnDisk,
   takeOver,
 }) => {
   const evaluations = evaluationsOf();
   evaluations.count += 1;
   const evaluation = evaluations.count;
-  const own = JSON.stringify([version?.modules ?? evaluation, environment]);
-  const serve = (): void => {
-    evaluations.serving = { evaluation, version: own };
+  evaluations.environment = environment;
+  const compiledFrom = digest(
+    JSON.stringify(version?.complete === true ? [version.source, version.files] : evaluation),
+  );
+  const ownVersion = (): string => `${compiledFrom} ${evaluations.environment}`;
+  const isServed = (): boolean => evaluations.serving?.version === ownVersion();
+  // The files do not tell which of two evaluations is the older when they are not all known.
+  const isNewer = (): boolean =>
+    version?.complete === true || (evaluations.serving?.evaluation ?? 0) <= evaluation;
+  const isCurrent = async (): Promise<boolean> => {
+    if (!isNewer()) return false;
+    if (version === undefined) return true;
+    // Compiled before the generator ran on the change, it holds a registry written for other
+    // modules, on which the app would keep states under the wrong version. Next.js compiles the new
+    // registry next.
+    const upToDate = (await generation?.(version.files.map(([path]) => path))) ?? true;
+    return upToDate && (await isOnDisk(version)) && isNewer();
   };
-  // An evaluation older than the one served is of a request that began before it.
-  const isChange = (): boolean =>
-    evaluations.serving !== undefined &&
-    evaluations.serving.version !== own &&
-    evaluations.serving.evaluation < evaluation;
   let settling: Promise<void> | undefined;
   const settle = async (): Promise<void> => {
-    // Compiled before the generator ran on the change: started on a registry written for other
-    // modules, the app would keep states under the wrong version. Next.js compiles the new registry
-    // next, and until then the running app serves.
-    if (version !== undefined && neededRegistry !== undefined) {
-      if ((await neededRegistry()) !== version.registry) return;
+    const current = await isCurrent();
+    if (isServed()) return;
+    if (!current) {
+      if (evaluations.serving !== undefined) return;
+      throw new Error(
+        "The project changed while Next.js compiled this request, or it breaks a convention, which the terminal names: once that is fixed, reload",
+      );
     }
-    if (!isChange()) return;
-    serve();
-    takeOver();
+    const replaces = evaluations.serving !== undefined;
+    evaluations.serving = { evaluation, version: ownVersion() };
+    if (replaces) takeOver();
   };
-  return async () => {
-    if (isChange()) {
+  return async (shared) => {
+    if (!isServed()) {
       settling ??= settle().finally(() => {
         settling = undefined;
       });
       await settling;
-    } else if ((evaluations.serving?.evaluation ?? 0) < evaluation) serve();
+    }
+    try {
+      return await shared();
+    } catch (error) {
+      // Nothing runs: the next evaluation to ask has to be the one on disk, whatever this one was.
+      if (isServed()) evaluations.serving = undefined;
+      throw error;
+    }
   };
 };

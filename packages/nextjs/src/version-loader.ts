@@ -7,9 +7,9 @@ import { type ProjectVersion, reachedModules } from "./version.ts";
 export interface VersionLoaderContext {
   readonly resourcePath: string;
   readonly getOptions: () => { readonly config: string };
-  readonly getResolve: (
-    options: object,
-  ) => (directory: string, specifier: string) => Promise<unknown>;
+  readonly getResolve: (options: {
+    readonly dependencyType: string;
+  }) => (directory: string, specifier: string) => Promise<unknown>;
   readonly addDependency: (path: string) => void;
 }
 
@@ -23,9 +23,8 @@ export interface VersionLoaderFunction {
  * hand.
  */
 const versionLoader: VersionLoaderFunction = async function (source) {
-  // Turbopack in Next.js 15.5 fails without the options.
-  const resolve = this.getResolve({});
-  const digests = await reachedModules({
+  const resolve = this.getResolve({ dependencyType: "esm" });
+  const reached = await reachedModules({
     entries: [this.resourcePath, this.getOptions().config],
     resolve: (directory, specifier) =>
       resolve(directory, specifier).then(
@@ -34,11 +33,8 @@ const versionLoader: VersionLoaderFunction = async function (source) {
         () => undefined,
       ),
   });
-  for (const path of digests.keys()) this.addDependency(path);
-  const version: ProjectVersion = {
-    registry: digest(source),
-    modules: digest(JSON.stringify([...digests].sort(([a], [b]) => (a < b ? -1 : 1)))),
-  };
+  for (const [path] of reached.files) this.addDependency(path);
+  const version: ProjectVersion = { source: digest(source), ...reached };
   return `${source}\nexport const version = ${JSON.stringify(version)};\n`;
 };
 

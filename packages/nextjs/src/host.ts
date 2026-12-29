@@ -8,9 +8,9 @@ import { type CreateHostedAppsArgs, createHostedApps } from "@bounda-dev/core/ho
 import { boot, createConsoleLogger } from "@bounda-dev/core/node";
 import * as generated from "@bounda-dev/nextjs/registry";
 import { digest } from "./digest.ts";
-import { sharedNeededRegistry } from "./needed-registry.ts";
+import { sharedGeneration } from "./generation.ts";
 import { createReload } from "./reload.ts";
-import type { ProjectVersion } from "./version.ts";
+import { isOnDisk, type ProjectVersion } from "./version.ts";
 
 const { registry } = generated;
 
@@ -39,7 +39,8 @@ const reload =
         version: Reflect.get(generated, "version") as ProjectVersion | undefined,
         // Next.js reads its `.env` files again when they change, and the configuration may read them.
         environment: digest(JSON.stringify(Object.entries(process.env).sort())),
-        neededRegistry: sharedNeededRegistry(),
+        generation: sharedGeneration(),
+        isOnDisk,
         takeOver: () => void createHostedApps<Registry>({ ...hosted, takeover: true }),
       })
     : undefined;
@@ -48,10 +49,8 @@ const reload =
  * The app the server runs, booted and started by whoever asks first, and again by the next one
  * after a boot that failed or, under `next dev`, after a change to what it was booted from.
  */
-export const runningApp = async (): Promise<BoundaApp<Registry>> => {
-  await reload?.();
-  return apps.shared();
-};
+export const runningApp = (): Promise<BoundaApp<Registry>> =>
+  reload === undefined ? apps.shared() : reload(apps.shared);
 
 /**
  * Records in the host log a request refused before the app served its call to `target`.

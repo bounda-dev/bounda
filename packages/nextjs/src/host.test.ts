@@ -27,7 +27,7 @@ describe("runningApp", () => {
       const { registry } = await import("./test-support/registry.ts");
       vi.doMock("@bounda-dev/nextjs/registry", () => ({
         registry,
-        version: { registry: "r", modules },
+        version: { source: modules, files: [], complete: true },
       }));
       return import("./host.ts");
     };

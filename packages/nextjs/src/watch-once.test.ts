@@ -3,8 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { WatchArgs } from "@bounda-dev/cli";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { digest } from "./digest.ts";
-import { sharedNeededRegistry } from "./needed-registry.ts";
+import { sharedGeneration } from "./generation.ts";
 import { watchOnce } from "./watch-once.ts";
 
 const cli = vi.hoisted(() => ({
@@ -134,43 +133,51 @@ describe("watchOnce, what the terminal reads", () => {
   });
 });
 
-describe("the registry the project needs", () => {
-  const needed = () => sharedNeededRegistry()?.();
+describe("the generation an evaluation waits for", () => {
+  const upToDate = (reached: readonly string[] = []) => sharedGeneration()?.(reached);
 
-  it("is the one on disk while the last run read what there is", async () => {
+  it("is the watch's last run while that read what there is", async () => {
     const { root, write, registry } = await project();
     await write(".bounda/registry.ts", "as the watch wrote it");
     await spoken(root);
-    expect(await needed()).toBe(digest("as the watch wrote it"));
+    expect(await upToDate([join(root, ".bounda/registry.ts")])).toBe(true);
     expect(await registry()).toBe("as the watch wrote it");
   });
 
-  it("is generated for a change the watch has yet to hear of, once", async () => {
+  it("is a run of its own for a change the watch has yet to hear of, once", async () => {
     const { root, write, registry } = await project();
     await spoken(root);
     await write("domain/order/order-paid.ts");
-    const [first, second] = await Promise.all([needed(), needed()]);
+    expect(await Promise.all([upToDate(), upToDate()])).toEqual([true, true]);
     expect(await registry()).toContain("order-paid.ts");
-    expect(first).toBe(digest(await registry()));
-    expect(second).toBe(first);
+    await write(".bounda/registry.ts", "kept");
+    expect(await upToDate()).toBe(true);
+    expect(await registry()).toBe("kept");
   });
 
-  it("waits for a run in progress, and is none after one that failed", async () => {
+  it("is one too for a module the watch does not look at", async () => {
+    const { root, write, registry } = await project();
+    await spoken(root);
+    await write("lib/money.ts");
+    expect(await upToDate([join(root, "lib/money.ts")])).toBe(true);
+    expect(await registry()).toContain("order-placed.ts");
+  });
+
+  it("waits for a run in progress, and is false after one that failed", async () => {
     const { root, write } = await project();
-    await write(".bounda/registry.ts", "written");
     const { watching } = await spoken(root);
     watching.onStart?.();
     const settled = vi.fn();
-    const waiting = needed()?.then(settled);
+    const waiting = upToDate()?.then(settled);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(settled).not.toHaveBeenCalled();
     watching.onReport({ written: [], unchanged: [], removed: [], warnings: [] });
     await waiting;
-    expect(settled).toHaveBeenCalledWith(digest("written"));
+    expect(settled).toHaveBeenCalledWith(true);
     watching.onStart?.();
     watching.onError(new Error("broken"));
-    expect(await needed()).toBeUndefined();
+    expect(await upToDate()).toBe(false);
     await write("domain/order/Order_Paid.ts");
-    expect(await needed()).toBeUndefined();
+    expect(await upToDate()).toBe(false);
   });
 });

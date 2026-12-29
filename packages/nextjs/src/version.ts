@@ -5,17 +5,21 @@ import { dirname, join } from "node:path";
 import { digest } from "./digest.ts";
 
 /**
- * What tells one evaluation of the project's modules from another.
+ * What one evaluation of the project's modules was compiled from.
  */
 export interface ProjectVersion {
   /**
-   * The digest of `.bounda/registry.ts`.
+   * `.bounda/registry.ts` as the bundler read it, which another loader may have rewritten.
    */
-  readonly registry: string;
+  readonly source: string;
   /**
-   * The digest of every module it and `bounda.config.ts` reach.
+   * Every file it and `bounda.config.ts` reach, with its digest.
    */
-  readonly modules: string;
+  readonly files: readonly (readonly [path: string, digest: string])[];
+  /**
+   * Whether `files` is all of them: an import of a path computed as it runs names none.
+   */
+  readonly complete: boolean;
 }
 
 export interface ResolveFunction {
@@ -28,7 +32,11 @@ export interface ReachedModulesArgs {
 }
 
 export interface ReachedModulesFunction {
-  (args: ReachedModulesArgs): Promise<ReadonlyMap<string, string>>;
+  (args: ReachedModulesArgs): Promise<Pick<ProjectVersion, "files" | "complete">>;
+}
+
+export interface IsOnDiskFunction {
+  (version: ProjectVersion): Promise<boolean>;
 }
 
 const MODULE = /\.[cm]?[jt]sx?$/;
@@ -37,6 +45,8 @@ const TYPE_IMPORT =
 // It may also match inside a comment or a string: what no file answers to is left out.
 const SPECIFIER =
   /\b(?:from|import|require)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*["'`]([^"'`\n]+)["'`]/g;
+const COMPUTED =
+  /\b(?:import|require)\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*(?:[^\s"'`/)]|`[^`]*\$\{)|\brequire\.context\b/;
 const GENERATED = /(?:^|[\\/])(?:\+types|\.bounda)[\\/]/;
 
 const specifiersOf = (text: string): readonly string[] =>
@@ -56,11 +66,12 @@ const isInstalled = (directory: string, specifier: string): boolean => {
 };
 
 /**
- * The digest of `entries` and of every file of the project they import, however far, by path. What
- * the generator writes is left out, except an entry.
+ * `entries` and every file of the project they import, however far. What the generator writes is left
+ * out, except an entry.
  */
 export const reachedModules: ReachedModulesFunction = async ({ entries, resolve }) => {
   const digests = new Map<string, string>();
+  let complete = true;
   const visit = async (path: string): Promise<void> => {
     if (digests.has(path)) return;
     digests.set(path, "");
@@ -69,8 +80,10 @@ export const reachedModules: ReachedModulesFunction = async ({ entries, resolve 
     digests.set(path, digest(content));
     if (!MODULE.test(path)) return;
     const directory = dirname(path);
+    const text = content.toString();
+    if (COMPUTED.test(text)) complete = false;
     await Promise.all(
-      specifiersOf(content.toString()).map(async (specifier) => {
+      specifiersOf(text).map(async (specifier) => {
         if (GENERATED.test(specifier) || isInstalled(directory, specifier)) return;
         const resolved = await resolve(directory, specifier);
         if (resolved !== undefined) await visit(resolved);
@@ -78,5 +91,18 @@ export const reachedModules: ReachedModulesFunction = async ({ entries, resolve 
     );
   };
   await Promise.all(entries.map(visit));
-  return digests;
+  return { files: [...digests].sort(([a], [b]) => (a < b ? -1 : 1)), complete };
+};
+
+/**
+ * Whether every file of `version` is still as it was compiled.
+ */
+export const isOnDisk: IsOnDiskFunction = async ({ files }) => {
+  const same = await Promise.all(
+    files.map(async ([path, expected]) => {
+      const content = await readFile(path).catch(() => undefined);
+      return (content === undefined ? "" : digest(content)) === expected;
+    }),
+  );
+  return same.every(Boolean);
 };

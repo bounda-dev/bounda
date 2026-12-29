@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { digest } from "./digest.ts";
+import { isOnDisk, type ProjectVersion } from "./version.ts";
 import type { VersionLoaderContext } from "./version-loader.ts";
 import versionLoader from "./version-loader.ts";
 
@@ -37,17 +38,20 @@ const load = async (root: string) => {
   const context: VersionLoaderContext = {
     resourcePath: join(root, REGISTRY),
     getOptions: () => ({ config: join(root, CONFIG) }),
-    getResolve: () => async (directory, specifier) => {
-      asked.push(specifier);
-      if (specifier === "ignored") return false;
-      const path = specifier.startsWith("@/")
-        ? join(root, specifier.slice(2))
-        : specifier.startsWith(".")
-          ? resolve(directory, specifier)
-          : join(root, "node_modules", specifier, "index.ts");
-      await readFile(path);
-      return path;
-    },
+    getResolve:
+      ({ dependencyType }) =>
+      async (directory, specifier) => {
+        expect(dependencyType).toBe("esm");
+        asked.push(specifier);
+        if (specifier === "ignored") return false;
+        const path = specifier.startsWith("@/")
+          ? join(root, specifier.slice(2))
+          : specifier.startsWith(".")
+            ? resolve(directory, specifier)
+            : join(root, "node_modules", specifier, "index.ts");
+        await readFile(path);
+        return path;
+      },
     addDependency: (path) => watched.push(path.slice(root.length + 1).replaceAll("\\", "/")),
   };
   const source = await readFile(join(root, REGISTRY), "utf8");
@@ -58,21 +62,18 @@ const load = async (root: string) => {
     source,
     asked,
     watched: watched.sort(),
-    version: JSON.parse(version) as { readonly registry: string; readonly modules: string },
+    version: JSON.parse(version) as ProjectVersion,
   };
 };
 
-const changes = async (
-  root: string,
-  files: Readonly<Record<string, string>>,
-): Promise<{ readonly registry: boolean; readonly modules: boolean }> => {
-  const before = (await load(root)).version;
+// Whether `files` changes the version, and so what `isOnDisk` says of the one before.
+const changes = async (root: string, files: Readonly<Record<string, string>>): Promise<boolean> => {
+  const { version } = await load(root);
+  expect(await isOnDisk(version)).toBe(true);
   await write(root, files);
-  const after = (await load(root)).version;
-  return {
-    registry: before.registry !== after.registry,
-    modules: before.modules !== after.modules,
-  };
+  const changed = JSON.stringify((await load(root)).version) !== JSON.stringify(version);
+  expect(await isOnDisk(version)).toBe(!changed);
+  return changed;
 };
 
 describe("the version of a project's modules", () => {
@@ -106,15 +107,26 @@ describe("the version of a project's modules", () => {
       "lib/late.ts",
     ]);
     expect(output.startsWith(`${source}\n`)).toBe(true);
-    expect(version.registry).toBe(digest(source));
+    expect(version).toMatchObject({ source: digest(source), complete: true });
     expect((await load(root)).version).toEqual(version);
-    expect(await changes(root, { "lib/d.cjs": "1" })).toEqual({ registry: false, modules: true });
-    expect(await changes(root, { [CONFIG]: "" })).toEqual({ registry: false, modules: true });
-    expect(await changes(root, { [REGISTRY]: "" })).toEqual({ registry: true, modules: true });
-    expect(await changes(root, { "lib/unused.ts": "1" })).toEqual({
-      registry: false,
-      modules: false,
-    });
+    expect(await changes(root, { "lib/unused.ts": "1" })).toBe(false);
+    expect(await changes(root, { "lib/d.cjs": "1" })).toBe(true);
+    expect(await changes(root, { [CONFIG]: "" })).toBe(true);
+    expect(await changes(root, { [REGISTRY]: "" })).toBe(true);
+    await rm(join(root, REGISTRY));
+    expect(await isOnDisk(version)).toBe(false);
+  });
+
+  it.each([
+    ["await import(`./storage/$" + "{name}.ts`)", false],
+    ["await import(/* which */ name)", false],
+    ["require(name)", false],
+    ['require.context("./storage")', false],
+    ["await import(`./storage/sqlite.ts`)", true],
+    ['await import(/* why */ "./storage/sqlite.ts")', true],
+  ])("says whether it knows every file %s reaches: %s", async (code, complete) => {
+    const root = await project({ [CONFIG]: code });
+    expect((await load(root)).version.complete).toBe(complete);
   });
 
   it("leaves out what is only a type, and what the generator writes", async () => {
@@ -162,6 +174,7 @@ describe("the version of a project's modules", () => {
   it("goes on without what the bundler finds no file for, or leaves out", async () => {
     const root = await project({ [CONFIG]: 'import "./missing.ts";\nimport "ignored";' });
     expect((await load(root)).watched).toEqual([".bounda/registry.ts", "bounda.config.ts"]);
-    expect(await changes(root, { "missing.ts": "" })).toEqual({ registry: false, modules: true });
+    await write(root, { "missing.ts": "" });
+    expect((await load(root)).watched).toContain("missing.ts");
   });
 });

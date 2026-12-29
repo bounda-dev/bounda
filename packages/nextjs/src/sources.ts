@@ -42,3 +42,21 @@ export const sourcesOf: SourcesOfFunction = ({ root, appDir }) =>
     .map(stampOf)
     .sort()
     .join("\n");
+
+// A file system may stamp a change with a clock some milliseconds behind.
+const CLOCK_LAG_MS = 50;
+
+/**
+ * Whether any of `paths` has changed since a run of the generator began at `time`, but for what the
+ * generator itself writes.
+ */
+export interface ChangedSinceFunction {
+  (time: number, paths: readonly string[]): boolean;
+}
+
+export const changedSince: ChangedSinceFunction = (time, paths) =>
+  paths.some((path) => {
+    if (GENERATED.test(path)) return false;
+    const found = statSync(path, { throwIfNoEntry: false });
+    return found === undefined || found.ctimeMs > time - CLOCK_LAG_MS;
+  });

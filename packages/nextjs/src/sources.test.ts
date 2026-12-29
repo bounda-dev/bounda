@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { sourcesOf } from "./sources.ts";
+import { changedSince, sourcesOf } from "./sources.ts";
 
 const directories: string[] = [];
 
@@ -51,5 +51,18 @@ describe("sourcesOf", () => {
     const { write, seen } = await project();
     expect(await seen("src", () => write("src/lib/money.ts"))).toBe(true);
     expect(await seen("src", () => write("domain/order/order-paid.ts"))).toBe(false);
+  });
+});
+
+describe("changedSince", () => {
+  it("tells a file changed or gone since, but not what the generator wrote", async () => {
+    const { root, write } = await project();
+    await write(".bounda/registry.ts");
+    const module = join(root, "domain/order/order-placed.ts");
+    const minute = 60_000;
+    expect(changedSince(Date.now() + minute, [module])).toBe(false);
+    expect(changedSince(Date.now() - minute, [module])).toBe(true);
+    expect(changedSince(Date.now() + minute, [module, join(root, "gone.ts")])).toBe(true);
+    expect(changedSince(Date.now() - minute, [join(root, ".bounda/registry.ts")])).toBe(false);
   });
 });
