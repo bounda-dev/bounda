@@ -332,6 +332,7 @@ export const SECTIONS: readonly DocsSection[] = [
           { slug: "reference/fadp" },
           { slug: "reference/lgpd" },
           { slug: "reference/ccpa" },
+          { slug: "reference/versions" },
           { slug: "reference/limitations" },
         ],
       },

@@ -55,7 +55,9 @@ pnpm docs:dev                                # the docs site on localhost, after
 - **The docs change with the code.** A change to the API, the configuration, the CLI or the file
   conventions updates the pages under `docs/src/content/docs/` in the same pull request.
 - **A changeset** when a published package changes: `pnpm changeset`. Until 1.0 a change that
-  breaks something is `minor`, anything else `patch`.
+  asks something of whoever installs it (code to change, a command to run, a table of Bounda
+  migrated) is `minor` and says what to do; anything else, a new feature included, is `patch`.
+  [Versions](https://docs.bounda.dev/reference/versions/) is what users are told.
 - **Mutation testing** runs in CI for the packages you touched, with the score in the job summary.
   Run it locally on that package before you open the pull request; it rewrites the sources while
   it runs, so leave the package alone until it finishes.
