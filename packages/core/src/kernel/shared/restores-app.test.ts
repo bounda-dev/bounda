@@ -21,6 +21,7 @@ import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
 import { stamped } from "../../testing/stamped.ts";
+import { RECONCILED_UNPROJECTED } from "../app/unprojected.ts";
 import { type BoundaApp, createApp } from "../app.ts";
 import { PERSONAL_DATA_ACCESSED } from "../personal-data/access.ts";
 import { createEphemeralKeys } from "../personal-data/ephemeral-keys.ts";
@@ -1516,6 +1517,107 @@ describe("a database restored while the app was stopped", () => {
 });
 
 describe("an instance in the web role", () => {
+  // Emails kept in the clear, whose projection of a forgetting fails while `failing` says so.
+  const withContacts = (failing: () => boolean): Registry =>
+    stamped({
+      ...registry,
+      readModels: {
+        contacts: {
+          view: {
+            fields: ({ f }: FieldsArgs) => ({
+              customerId: f.string().primaryKey().person(),
+              email: f.string().optional().personal({ clear: true }),
+            }),
+          },
+          projections: {
+            customer: {
+              customerRegistered: {
+                project: ({
+                  event,
+                  table,
+                }: {
+                  event: StoredEvent<"CustomerRegistered", { email: string | null }>;
+                  table: Table<{ customerId: string; email: string | null }>;
+                }) => table.upsert({ customerId: event.aggregateId, email: event.payload.email }),
+              },
+            },
+            bounda: {
+              personalDataForgotten: {
+                project: async ({
+                  event,
+                  table,
+                }: {
+                  event: PersonalDataForgottenEvent;
+                  table: Table<{ customerId: string }>;
+                }) => {
+                  if (failing()) throw new Error("the lock timed out");
+                  await table.delete({ customerId: event.payload.personId });
+                },
+              },
+            },
+          },
+          queries: {},
+        },
+      },
+    } as unknown as Registry);
+  const emailsIn = (db: DatabaseSync) =>
+    db.prepare(`SELECT "email" FROM "bounda_rm_contacts"`).all();
+
+  it("projects in the background whom its start forgot again and a projection that failed left shown", async () => {
+    const store = createNodeSqliteAdapter(
+      join(mkdtempSync(join(tmpdir(), "bounda-web-")), "store.db"),
+    );
+    let failures = 0;
+    const args = {
+      adapter: store.adapter,
+      registry: withContacts(() => failures-- > 0),
+      runtime: { role: "web", personalData: { forgetLedger: { store: memory() } } },
+    } as const;
+    const before = await start(args);
+    await register(before.app, "c-1");
+    await before.app.catchUpReadModels();
+    const copy = copyOf(store.db);
+    const shown = emailsIn(store.db);
+    expect(shown).toEqual([{ email: "c-1@example.com" }]);
+    await before.app.forget("c-1");
+    await before.app.stop();
+    restore(store.db, copy);
+    failures = 1;
+    const { app, clock } = await start(args);
+    expect(emailsIn(store.db)).toEqual(shown);
+    app.start();
+    await advanceUntilWaiting(clock, GENERATION_INTERVAL_MS);
+    expect(emailsIn(store.db)).toEqual([]);
+  });
+
+  it("projects once the tenant thaws what a start that died before the freeze had forgotten again", async () => {
+    const store = createNodeSqliteAdapter(
+      join(mkdtempSync(join(tmpdir(), "bounda-web-")), "store.db"),
+    );
+    const args = {
+      adapter: store.adapter,
+      registry: withContacts(() => false),
+      runtime: { role: "web", personalData: { forgetLedger: { store: memory() } } },
+    } as const;
+    const before = await start(args);
+    await register(before.app, "c-1");
+    await before.app.catchUpReadModels();
+    const shown = emailsIn(store.db);
+    const { position } = await before.app.forget("c-1");
+    // As the start that died left it.
+    const storage = await store.adapter.createStorage();
+    await storage.checkpointStore.set(RECONCILED_UNPROJECTED, position);
+    await before.app.freezeTenant(DEFAULT_TENANT);
+    await before.app.stop();
+    const { app, clock } = await start(args);
+    app.start();
+    expect(emailsIn(store.db)).toEqual(shown);
+    await app.unfreezeTenant(DEFAULT_TENANT);
+    await advanceUntilWaiting(clock, TENANT_CHECK_INTERVAL_MS);
+    await advanceUntilWaiting(clock, GENERATION_INTERVAL_MS);
+    expect(emailsIn(store.db)).toEqual([]);
+  });
+
   it("watches for a restore and forgets again at once whom the copy brings back", async () => {
     const directory = mkdtempSync(join(tmpdir(), "bounda-web-"));
     const store = createNodeSqliteAdapter(join(directory, "store.db"));

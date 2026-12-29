@@ -71,6 +71,7 @@ import { subscribersOf } from "./app/subscribers.ts";
 import { createTenantLiveness } from "./app/tenant-liveness.ts";
 import { createTenantOperations } from "./app/tenant-operations.ts";
 import { createThaw } from "./app/thaw.ts";
+import { createUnprojected } from "./app/unprojected.ts";
 import { watchedApp } from "./app/witnessed.ts";
 import { createStoredCommands } from "./command/stored-commands.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
@@ -165,6 +166,7 @@ import {
   readModelsMarkPersonalData,
   readModelsProjectForgetting,
 } from "./read-model/build-read-models.ts";
+import { settleNewerTables, takeTables } from "./read-model/newer-tables.ts";
 import { createReadModelDatabases, watchedDatabasesOf } from "./read-model/read-model-databases.ts";
 import {
   REDACTION_REBUILD_BATCHES,
@@ -1580,6 +1582,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       databaseKey,
       scheduler: written.scheduler,
     });
+    if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
+      await thaw.unlessFrozen(() =>
+        takeTables({ readModels: Object.values(readModels.byName), logger }),
+      );
+    }
     await thaw.unlessFrozen(() =>
       settleReadModels({ readModels: Object.values(readModels.byName), sealing, logger }),
     );
@@ -1774,6 +1781,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    // The dispatcher and its subscribers are built further down; no pass runs before.
+    const unprojected = createUnprojected({
+      checkpoints: written.checkpointStore,
+      subscribers: () => subscribers,
+      positionOf: (subscriber) => dispatcher.positionOf(subscriber),
+    });
     const reconciliation = createLedgerReconciliation({
       forgetLedger,
       formerLedgers,
@@ -1781,13 +1794,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       tenantForgotten,
       aggregates,
       processes: processDefinitions,
-      written,
+      written: unprojected.over(written),
       categories: personalCategories,
       recipients,
       intentions,
       wrapping,
       retentionDue,
-      redactions,
+      redactions: { ...redactions, storage: unprojected.over(redactions.storage) },
       recordAccess,
       // It names the ledger's own error itself, which its reconciliation met.
       declarationCurrent: () =>
@@ -1928,6 +1941,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       fileEncryptions,
       copies,
       restoring,
+      unprojected,
       reconciliation,
       readModelDatabases,
       stranded,
@@ -2017,6 +2031,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         stranded.startOver();
         readModelDatabases.restored();
         restoring.restored(found);
+        const settleTables = (): Promise<void> =>
+          settleNewerTables({
+            readModels: Object.values(readModels.byName),
+            adapterOf: readModelAdapter,
+            logger,
+          });
+        // Left for the next pass when it fails, as while the tenant is frozen: the restore is
+        // handled once, whatever comes of it.
+        await settleTables().catch(() => thaw.defer(settleTables));
         await takeIn();
       },
       reactive: following.map((subscriber) => subscriber.name),
@@ -2099,6 +2122,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       thaw,
       restores,
       restoring,
+      unprojected,
       reconciliation,
       checkUnreadAgain,
       written,
@@ -2132,6 +2156,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         pendingWriters,
         copies,
         restoring,
+        unprojected,
         projected,
         readModelDatabases,
         stranded,

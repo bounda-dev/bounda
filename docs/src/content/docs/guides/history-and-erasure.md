@@ -219,15 +219,7 @@ build, in `package.json`:
 With your routes in `src/app`, it is `bounda generate --app-dir src/app`, Bounda's files go there, and
 `src/lib/bounda.ts` imports from one level further up.
 
-And two lines in `tsconfig.json`, since the generated files are in a hidden folder and import each other
-by their full name:
-
-```json
-"compilerOptions": { "allowImportingTsExtensions": true },
-"include": [".bounda/**/*"]
-```
-
-Add them to what is there, then run `npx bounda generate`. One module starts the app, the first time a
+Run `npx bounda generate` once now, for the types. One module starts the app, the first time a
 request needs it:
 
 ```ts

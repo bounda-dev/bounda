@@ -1,3 +1,4 @@
+/// <reference path="./register.d.ts" />
 import type * as core from "@bounda-dev/core";
 
 export type CustomerState = core.StateOf<typeof import("../app/domain/customer/state.ts")>;

@@ -16,5 +16,7 @@
       "@bounda-dev/core/register": ["../src/register/index.ts"]
     }
   },
-  "include": [".", "fixtures/order-app/.bounda/**/*"]
+  // Both fixtures register their app, and what the first one registers is what the tests see.
+  "files": ["fixtures/order-app/.bounda/register.d.ts"],
+  "include": ["."]
 }

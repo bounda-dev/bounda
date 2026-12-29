@@ -5,12 +5,5 @@
     "isolatedDeclarations": false,
     "declaration": false
   },
-  "include": [
-    "app",
-    "src",
-    ".bounda/**/*",
-    "bounda.config.ts",
-    "bounda.personal-data.ts",
-    "vitest.config.ts"
-  ]
+  "include": ["app", "src", "bounda.config.ts", "bounda.personal-data.ts", "vitest.config.ts"]
 }

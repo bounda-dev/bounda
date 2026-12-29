@@ -469,11 +469,14 @@ const emitMap = (
  * Renders `.bounda/types.ts`: each aggregate's `State`, `Events` and `Ports`, the app's
  * `Events`, the types of the `ports` of the configuration and of `createTestApp`, each
  * read model's `Row` and `Ports`, the `Commands` and `Queries` facade types, and the contracts the
- * files at the project root import. Modules are referenced only through `import(...)` types, so
- * the file never imports the registry.
+ * files at the project root import. Modules are referenced only through `import(...)` types, and the
+ * registry only through `register.d.ts`, which brings the registration to whoever imports this file.
  */
 export const emitTypes: EmitTypesFunction = ({ model, path, inferredStates = {} }) => {
-  const sections: string[] = ['import type * as core from "@bounda-dev/core";'];
+  const sections: string[] = [
+    // A tsconfig's `include` skips `.bounda`, and every module's `+types` leads here.
+    '/// <reference path="./register.d.ts" />\nimport type * as core from "@bounda-dev/core";',
+  ];
   for (const aggregate of model.aggregates) {
     sections.push(
       [

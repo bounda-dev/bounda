@@ -23,6 +23,7 @@ import type { BlindIndexer, DatabaseIndexer } from "../personal-data/blind-index
 import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
+import { takeTable } from "../read-model/newer-table.ts";
 import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.ts";
@@ -475,6 +476,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         const filledFrom = startedAt();
         if (filledFrom !== null) {
           const { checkpointStore } = transaction;
+          await takeTable({ readModel, transaction, position: 0 });
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }

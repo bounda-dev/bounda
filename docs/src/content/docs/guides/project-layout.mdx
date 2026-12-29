@@ -125,6 +125,6 @@ export const onHostRejection: Audit.OnHostRejection = ({ rejection, logger }) =>
 ## Generated files
 
 `bounda generate` writes `.bounda/` and a `+types/` directory next to each module under `app/`. They are
-derived from your code: keep them out of git, include `.bounda/**/*` in `tsconfig.json` and run
-the generator before anything type-checks. [Conventions](/reference/conventions/generated/)
-says what each file holds and how to set it up; `create-bounda` does it for you.
+derived from your code: keep them out of git and run the generator before anything type-checks.
+[Conventions](/reference/conventions/generated/) says what each file holds and how to set it up;
+`create-bounda` does it for you.

@@ -514,11 +514,17 @@ describe("emitRegistry", () => {
   it("prefixes colliding import aliases with their owner and omits absent parts", () => {
     const { content } = emitRegistry({ model, path: "/project/.bounda/registry.ts" });
     expect(content).toBe(`import type { Registry } from "@bounda-dev/core";
+// @ts-ignore
 import * as audit from "../app/domain/order/policies/audit.ts";
+// @ts-ignore
 import * as followUp from "../app/domain/order/processes/follow-up/index.ts";
+// @ts-ignore
 import * as shipmentCreated from "../app/domain/shipment/created.ts";
+// @ts-ignore
 import * as ticketCreated from "../app/domain/ticket/created.ts";
+// @ts-ignore
 import * as shipmentsOnShipmentCreated from "../app/read/shipments/projections/shipment/created.ts";
+// @ts-ignore
 import * as shipmentsView from "../app/read/shipments/view.ts";
 
 export const registry = {
@@ -564,6 +570,15 @@ export const registry = {
     },
   },
 } as const satisfies Registry;
+
+export type Modules = [
+  typeof import("../app/domain/order/policies/audit.ts"),
+  typeof import("../app/domain/order/processes/follow-up/index.ts"),
+  typeof import("../app/domain/shipment/created.ts"),
+  typeof import("../app/domain/ticket/created.ts"),
+  typeof import("../app/read/shipments/projections/shipment/created.ts"),
+  typeof import("../app/read/shipments/view.ts"),
+];
 `);
   });
 });
@@ -791,7 +806,8 @@ describe("emitTypes", () => {
         ticket: { inferred: "{ readonly open?: boolean; readonly title?: string }" },
       },
     });
-    expect(content).toBe(`import type * as core from "@bounda-dev/core";
+    expect(content).toBe(`/// <reference path="./register.d.ts" />
+import type * as core from "@bounda-dev/core";
 
 export type OrderState = core.UnknownState;
 export type OrderCreatedState = OrderState;
