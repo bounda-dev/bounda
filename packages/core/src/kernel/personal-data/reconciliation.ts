@@ -92,6 +92,7 @@ import {
   withdrawnAmong,
 } from "./redaction-withdrawal.ts";
 import { covers, type HoldsForgettingArgs, holdsForgetting } from "./refusal.ts";
+import type { RenamedOriginsFunction } from "./renamed-origins.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { rowIsCurrent } from "./retention.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
@@ -327,6 +328,8 @@ export interface DueKeysOfArgs {
   readonly batchSize: number;
   // Left out where no field is marked personal.
   readonly reaches?: ReachesFunction | undefined;
+  // Left out, what a field renamed since held in the clear is not told.
+  readonly renamed?: RenamedOriginsFunction | undefined;
   // Of the walk that seals what is in the clear. Left out, nothing tells how far it went.
   readonly marks?: string | undefined;
 }
@@ -645,7 +648,20 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     entry.fingerprints?.length === 0 &&
     !foundKept &&
     Object.keys(declaration?.fields ?? {}).length > 0;
-  const told = [...(requested ? clearBy(declaration, origins) : [])].filter(
+  const named =
+    requested && args.renamed !== undefined && (await isUnwalked(stores, personId, args))
+      ? await args.renamed({
+          eventStore: stores.eventStore,
+          checkpointStore: stores.checkpointStore,
+          kept: entry.outcome?.retained ?? null,
+          declaration,
+          personId,
+          origins,
+          marked: categories.fields,
+          scope: scope.kind === "categories" ? scope.categories : null,
+        })
+      : origins;
+  const told = [...(requested ? clearBy(declaration, named) : [])].filter(
     (category) =>
       scope.kind === "whole" ||
       (scope.kind === "categories" && scope.categories.includes(category)),
@@ -704,7 +720,7 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
 // category its field had left by then, as in a copy from before the move, which the retention judges
 // as if that key were of the category it covers, or is what a move had ended or taken on by then.
 export const dueKeysOf: DueKeysOfFunction =
-  ({ entry, categories, retentionDue, clock, batchSize, reaches, marks }) =>
+  ({ entry, categories, retentionDue, clock, batchSize, reaches, renamed, marks }) =>
   async (stores) => {
     const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
@@ -745,6 +761,7 @@ export const dueKeysOf: DueKeysOfFunction =
     const { origins, clear } = await endsElsewhere({
       stores,
       marks,
+      renamed,
       entry,
       categories,
       retentionDue,
@@ -874,6 +891,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     clock,
     batchSize,
     reaches: placing?.reaches,
+    renamed: placing?.renamed,
     marks: placing?.marks,
   });
   // A category's retention destroys the keys it found due, whatever their category's basis.
@@ -902,6 +920,19 @@ export const forgetAgain: ForgetAgainFunction = async ({
   }
   const correlationId = ids.next();
   if (complete) await placing?.unwrap(personId, origins);
+  // Read before the transaction, which holds every other write while it goes through the events.
+  if (complete && reason !== "retention") {
+    await placing?.renamed({
+      eventStore: storage.eventStore,
+      checkpointStore: storage.checkpointStore,
+      kept: entry.outcome?.retained ?? null,
+      declaration: await storage.acceptedDeclaration.get(),
+      personId,
+      origins: origins ?? [],
+      marked: categories.fields,
+      scope: null,
+    });
+  }
   // What moves ended under the keys of a complete entry since it was written. It goes in an entry of
   // its own, under the same keys, before they go: a copy applies that one after this. A ledger that
   // takes none, as a frozen tenant's, holds back no forgetting it already has: the copy keeps those.
@@ -946,6 +977,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
     clock,
     batchSize,
     reaches: placing?.reaches,
+    renamed: placing?.renamed,
     marks: placing?.marks,
   });
   // A complete entry is due only while the person holds a key it names, so it is stale only for what
@@ -989,6 +1021,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           const elsewhere = await endsElsewhere({
             stores: transaction,
             marks: placing?.marks,
+            renamed: placing?.renamed,
             entry,
             categories,
             retentionDue,

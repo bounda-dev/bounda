@@ -164,6 +164,106 @@ describe("a copy from before a value changed place, its person forgotten since, 
     expect(entries).toMatchObject([{ fingerprints: [] }]);
   });
 
+  // What the forgetting names is what the fields were called then.
+  describe("every field of its event renamed since", () => {
+    const both = (contact: Category, email: Category = contact): Shape => ({
+      fields: { address: contact, email },
+    });
+    const renamed = (street: Category, mail: Category = street): Shape => ({
+      fields: { street, mail },
+      upcast: ({ address: was, email }) => ({ street: was, mail: email }),
+    });
+    const before: Shape = { fields: { address: null, email: null } };
+
+    it.each<[string, readonly Category[], boolean]>([
+      ["whole", [], false],
+      ["whole, though the process dies half way", [], true],
+      ["in the category", ["contact"], false],
+    ])("destroys what a forgetting of the person ended: %s", async (_, forget, half) => {
+      const { live, copy, reads } = await ended(
+        before,
+        [{ to: both("contact") }, { forget }],
+        renamed("contact"),
+        { half },
+      );
+      expect(live).toEqual([["gone", "gone"]]);
+      expect(copy).toEqual(live);
+      expect(reads).toBe(false);
+    });
+
+    it.each<[string, Shape, Shape, Shape]>([
+      [
+        "that its upcast copies and leaves behind",
+        before,
+        both("contact"),
+        {
+          fields: { street: "contact", mail: "contact" },
+          upcast: (was) => ({ ...was, street: was.address, mail: was.email }) as never,
+        },
+      ],
+      [
+        "beside one marked before the copy",
+        { fields: { address: null, email: "receipts" } },
+        both("contact", "receipts"),
+        renamed("contact", "receipts"),
+      ],
+    ])("destroys one of the category forgotten: %s", async (_, from, marked, now) => {
+      const { copy } = await ended(from, [{ to: marked }, { forget: ["contact"] }], now, {
+        // Two names gone at once: the move of the one marked before waits.
+        accepted: true,
+      });
+      expect(copy[0]?.at(-2)).toBe("gone");
+    });
+
+    it("destroys what it ended and keeps what the law keeps", async () => {
+      const { live, copy } = await ended(
+        before,
+        [{ to: both("contact", "archive") }, { forget: [] }],
+        renamed("contact", "archive"),
+      );
+      expect(live).toEqual([["gone", "archive, kept"]]);
+      expect(copy).toEqual(live);
+    });
+
+    it.each<[string, Shape, readonly Category[], Shape, readonly string[]]>([
+      // As before: the copy leaves in force what it cannot tell, and ends nothing the law keeps.
+      [
+        "kept by law, whose move waits",
+        both("archive", "offers"),
+        [],
+        renamed("offers"),
+        ["offers", "offers"],
+      ],
+      [
+        "of another field, in the category forgotten since",
+        both("contact", "receipts"),
+        ["contact"],
+        renamed("contact"),
+        ["contact", "contact"],
+      ],
+      [
+        "of another field, the two having changed places",
+        both("contact", "receipts"),
+        ["contact"],
+        renamed("receipts", "contact"),
+        ["receipts", "contact"],
+      ],
+    ])("destroys nothing %s", async (_, marked, forget, now, expected) => {
+      const { copy } = await ended(before, [{ to: marked }, { forget }], now);
+      expect(copy).toEqual([expected]);
+    });
+
+    it("leaves what a forgetting of another category did not reach", async () => {
+      const { live, copy } = await ended(
+        before,
+        [{ to: both("contact", "offers") }, { forget: ["offers"] }],
+        renamed("contact", "offers"),
+      );
+      expect(live).toEqual([["contact", "gone"]]);
+      expect(copy).toEqual(live);
+    });
+  });
+
   it("keeps in its category one the forgetting kept", async () => {
     const { live, copy } = await ended(
       unmarked,
