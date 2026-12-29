@@ -217,6 +217,46 @@ describe("the declarations of recipients", () => {
     expect(recorded).toBe(1);
   });
 
+  it("of a frozen tenant are added to what waits for its thaw, again once it is restored, and written in the ledger after", async () => {
+    const added: unknown[] = [];
+    const { declaring, storage, recorded, held } = await declarations(async () => [], {
+      hierarchy: {} as never,
+      pendingDeclarations: {
+        ...localPendingRecipients(),
+        add: async ({ ports }) => {
+          added.push(ports.map(({ implementation }) => implementation));
+        },
+      },
+    });
+    const since = "2026-03-01T00:00:00.000Z";
+    await storage.fence.set({ state: "frozen", tenant: "acme", since });
+    await declaring.declare({ frozen: true });
+    await declaring.restored();
+    expect(added).toEqual([["brevo"], ["brevo"]]);
+    expect(await held()).toEqual([]);
+    expect(recorded).toEqual([]);
+    await declaring.settle();
+    await declaring.settle();
+    expect(recorded).toEqual([[]]);
+  });
+
+  it("refuse the start a port still to be told that the app has not, though the ledger is down", async () => {
+    const { declaring, storage } = await declarations(down);
+    await storage.recipients.declare([{ ...MAILER, port: "customer.gone" }], 4, "t");
+    await expect(declaring.declare({ frozen: false })).rejects.toThrow(ConfigurationError);
+  });
+
+  it("say which ports the copy lost that the app has not", async () => {
+    const warned: unknown[] = [];
+    const { declaring, held } = await declarations(
+      async () => [{ ...LOST, port: "customer.gone" }],
+      { logger: { ...silentLogger, warn: (_, data) => warned.push(data) } },
+    );
+    await declaring.declare({ frozen: false });
+    expect(warned).toEqual([{ ports: ["customer.gone"] }]);
+    expect(await held()).toEqual(["brevo"]);
+  });
+
   it("need no ledger", async () => {
     const { declaring, held } = await declarations(async () => [LOST], { ledger: null });
     await declaring.declare({ frozen: false });

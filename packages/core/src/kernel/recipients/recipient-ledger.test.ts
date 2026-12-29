@@ -3,7 +3,7 @@ import type { ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import type { DeclaredRecipient, RecipientRename } from "../../adapter/storage/recipient-store.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ForgetLedgerUnavailableError } from "../../contracts/errors.ts";
-import { createRecipientLedger, knownFrom } from "./recipient-ledger.ts";
+import { createRecipientLedger, knownFrom, lostRecipients } from "./recipient-ledger.ts";
 
 const NOW = new Date("2026-03-01T00:00:00.000Z");
 
@@ -268,6 +268,22 @@ describe("the recipients a forget ledger holds", () => {
   });
 });
 
+describe("lostRecipients", () => {
+  it("are those the database does not hold, or not with every category", () => {
+    const list = [
+      known("customer.crm", "hubspot"),
+      known("customer.mailer", "brevo", { categories: ["contact", "profile"] }),
+      known("customer.mailer", "mailchimp"),
+    ];
+    expect(
+      lostRecipients(list, [
+        known("customer.mailer", "brevo"),
+        known("customer.mailer", "mailchimp", { categories: ["contact", "profile"] }),
+      ]),
+    ).toEqual(list.slice(0, 2));
+  });
+});
+
 describe("knownFrom", () => {
   const first = row("customer.mailer", "mailchimp");
   const presumed = (rows: readonly DeclaredRecipient[]) =>
@@ -282,6 +298,8 @@ describe("knownFrom", () => {
   it("presumes none it cannot tell was the first", () => {
     expect(presumed([{ ...BREVO, declaredAt: first.declaredAt }, first])).toEqual([]);
     expect(presumed([row("customer.mailer", null), BREVO])).toEqual([]);
+    const afterwards = { declaredAt: LATER.toISOString() };
+    expect(presumed([row("customer.mailer", null, afterwards), first])).toEqual([]);
     expect(presumed([{ ...BREVO, presumedThrough: 3 }, first])).toEqual(["brevo"]);
   });
 
