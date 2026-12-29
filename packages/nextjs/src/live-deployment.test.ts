@@ -60,11 +60,14 @@ describe("liveDeployment", () => {
   it("passes Vercel's protection with the project's secret, which no other address gets", async () => {
     vi.stubEnv("VERCEL_AUTOMATION_BYPASS_SECRET", "s3cret");
     answering(
+      () => status(308, { location: "https://www.shop.example/" }),
+      () => status(307, { location: "http://www.shop.example/" }),
       () => status(307, { location: "https://login.example/" }),
       () => status(404, NAMED),
     );
     await liveDeployment();
-    expect(sentHeaders).toEqual([{ "x-vercel-protection-bypass": "s3cret" }, {}]);
+    const secret = { "x-vercel-protection-bypass": "s3cret" };
+    expect(sentHeaders).toEqual([secret, secret, {}, {}]);
   });
 
   it("is unknown when the address does not say, which is not asked twice, and logged", async () => {

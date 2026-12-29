@@ -5,6 +5,7 @@ import { errorTextOf, tenantHolder } from "./host.ts";
 import { onVercel } from "./on-vercel.ts";
 import type { WakeMessage } from "./wake-queue.ts";
 
+const MAX_DELIVERIES = 5;
 const FIRST_RETRY_SECONDS = 5;
 const MAX_RETRY_SECONDS = 300;
 
@@ -80,7 +81,11 @@ export const POST: WakeRouteFunction = async (request) => {
         await wake(message, deliveryCount);
       } catch (error) {
         log(message.tenant, "what is due could not run; Vercel tries again", error);
-        throw error;
+        if (message.failingSince === undefined && deliveryCount < MAX_DELIVERIES) throw error;
+        const { wakeWhileFailing } = await import("./wake-queue.ts");
+        if (!(await wakeWhileFailing(message))) {
+          log(message.tenant, "what is due failed for days; the next request tries again", error);
+        }
       }
     },
     {

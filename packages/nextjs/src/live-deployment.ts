@@ -32,9 +32,13 @@ export const headersNaming =
   ];
 
 // What lets a request through Vercel's own protection, when the project made one.
+const withoutWww = ({ host }: URL): string => host.replace(/^www\./, "");
+
 const bypassing = (address: URL, to: URL): Record<string, string> => {
   const { VERCEL_AUTOMATION_BYPASS_SECRET: secret } = process.env;
-  return secret && to.origin === address.origin ? { "x-vercel-protection-bypass": secret } : {};
+  return secret && to.protocol === "https:" && withoutWww(to) === withoutWww(address)
+    ? { "x-vercel-protection-bypass": secret }
+    : {};
 };
 
 const ask = async (address: URL): Promise<string | undefined> => {

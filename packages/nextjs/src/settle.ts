@@ -22,6 +22,9 @@ const MAX_RETRY_MS = 64_000;
 // The steps the retries of a subscriber are rounded up to, by its attempts.
 const MAX_RETRY_STEP_MS = 32_000;
 
+// How far ahead `core` puts what cannot run yet, at most, unless the project says otherwise.
+const PUT_OFF_MS = 2_000;
+
 const roundUp = (at: number, step: number): number => Math.ceil(at / step) * step;
 
 interface Pending {
@@ -37,9 +40,9 @@ interface Found {
   readonly settled: boolean;
   readonly waits: number;
   /**
-   * The end of the stream before the work, when a message began it.
+   * What there was before the work, when a message began it.
    */
-  readonly before?: number | undefined;
+  readonly before?: { readonly position: number; readonly overdue: boolean } | undefined;
 }
 
 const pendingOf = async (
@@ -61,8 +64,12 @@ const pendingOf = async (
     const step = Math.min(MAX_RETRY_STEP_MS, SECOND_MS * 2 ** (failing.attempts - 1));
     return at > now ? roundUp(at, step) : undefined;
   };
-  // Due again at once and nothing came of the last time: what holds it may take long to go.
-  const postponed = due !== null && lag.lastPosition === before && due.getTime() <= now + retryMs;
+  // What was due is due again at once, and nothing came of it: what holds it may take long to go.
+  const postponed =
+    due !== null &&
+    before?.overdue === true &&
+    lag.lastPosition === before.position &&
+    due.getTime() <= now + PUT_OFF_MS;
   const known = [
     ...(due === null || postponed ? [] : [due.getTime()]),
     ...lag.subscribers.flatMap((each) => retryOf(each) ?? []),
@@ -97,6 +104,11 @@ const ask = async (app: App, message: Omit<WakeMessage, "tenant">): Promise<void
   asked.set(app, message.at);
 };
 
+const standing = async (app: App): Promise<Found["before"]> => {
+  const [{ lastPosition: position }, due] = await Promise.all([app.getLag(), app.nextDueAt()]);
+  return { position, overdue: due !== null && due.getTime() <= Date.now() };
+};
+
 const work = async (app: App): Promise<boolean> => {
   const until = Date.now() + WORK_MS;
   for (;;) {
@@ -125,7 +137,7 @@ export const settle = async (app: App, woken?: WakeMessage): Promise<void> => {
     // What was asked for may have been a step on the way, and this its message.
     asked.delete(app);
   }
-  const before = woken && (await app.getLag()).lastPosition;
+  const before = woken && (await standing(app));
   const idle = await work(app);
   const pending = await pendingOf(app, { idle, settled: true, waits, before });
   if (pending === undefined) return;

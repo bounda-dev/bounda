@@ -24,6 +24,10 @@ export interface WakeMessage {
    * How many deployments passed it on, when any did.
    */
   readonly forwarded?: number;
+  /**
+   * Since when, in milliseconds, what it wakes keeps failing, once it has several times.
+   */
+  readonly failingSince?: number;
 }
 
 const pinned = (deployment: string | undefined): QueueClient =>
@@ -84,6 +88,22 @@ export const wakeAt = (message: WakeMessage): Promise<void> => {
  */
 export const takeOverAt = (): number =>
   Math.ceil((Date.now() + TAKE_OVER_MS) / TAKE_OVER_MS) * TAKE_OVER_MS;
+
+const FAILING_MS = 300_000;
+
+/**
+ * Leaves, for a message that keeps failing, one that all those of its tenant share, so that what
+ * visits leave while a database is down does not pile up. `false` once it has failed for as long as
+ * Vercel would have tried.
+ */
+export const wakeWhileFailing = async (message: WakeMessage): Promise<boolean> => {
+  const now = Date.now();
+  const { tenant, waits, failingSince = now } = message;
+  if (now - failingSince > RETENTION_SECONDS * SECOND_MS) return false;
+  const at = (Math.floor(now / FAILING_MS) + 1) * FAILING_MS;
+  await wakeAt({ tenant, at, waits, failingSince });
+  return true;
+};
 
 /**
  * Passes a message that arrived on to `deployment`, which runs it without asking which is

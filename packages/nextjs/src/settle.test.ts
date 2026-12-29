@@ -193,15 +193,24 @@ describe("settle, woken by a message", () => {
   });
 
   it("waits longer each time for work put off when nothing came of the last time", async () => {
-    await settle(appOf({}, { due: NOW }), woken(0));
-    await settle(appOf({}, { due: NOW + 1_000 }), woken(3));
-    await settle(appOf({}, { due: NOW + 1_000, head: 2 }), woken(3));
-    await settle(appOf({}, { due: NOW + 9_000 }), woken(3));
+    const overdue = { due: NOW - 1 };
+    await settle(appOf(overdue, { due: NOW }), woken(0));
+    await settle(appOf(overdue, { due: NOW + 1_000 }), woken(3));
     expect(wakeUps()).toEqual([
       [1_000, 1],
       [8_000, 4],
+    ]);
+  });
+
+  it("is on time for what is due soon, however long something else has waited", async () => {
+    // Something came of what was due; it is due later than what is put off; it was not due before.
+    await settle(appOf({ due: NOW - 1 }, { due: NOW + 1_000, head: 2 }), woken(6));
+    await settle(appOf({ due: NOW - 1 }, { due: NOW + 5_000 }), woken(6));
+    await settle(appOf({ due: NOW + 1_000 }, { due: NOW + 1_000 }), woken(6));
+    expect(wakeUps()).toEqual([
       [1_000, 0],
-      [9_000, 0],
+      [5_000, 0],
+      [1_000, 0],
     ]);
   });
 

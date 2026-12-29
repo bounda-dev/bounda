@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   boots.failing = false;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -109,7 +110,6 @@ describe("POST", () => {
   it.each([
     [1, 5],
     [3, 20],
-    [20, 300],
   ])(
     "has Vercel try again, after delivery %i in %i seconds, what could not run",
     async (deliveries, seconds) => {
@@ -118,10 +118,49 @@ describe("POST", () => {
       queue.deliveries = deliveries;
       await deliver({ ...MESSAGE, tenant: "umbrella" });
       expect(queue.retryAfter).toBe(seconds);
+      expect(queue.sent).toEqual([]);
       const text = JSON.stringify(logged.mock.calls);
       expect(text).toContain("Vercel tries again");
       expect(text).toContain("umbrella");
       expect(text).not.toContain("ada@example.com");
     },
   );
+
+  it("leaves one wake-up for all that keep failing, which goes on to the next one, for a week", async () => {
+    vi.useFakeTimers({ now: AT + 60_000, toFake: ["Date"] });
+    liveIs("dpl_own");
+    boots.failing = true;
+    queue.deliveries = 5;
+    await deliver({ ...MESSAGE, tenant: "umbrella", at: AT - 1_000 });
+    await deliver({ ...MESSAGE, tenant: "umbrella", at: AT + 1_000 });
+    const [left, same] = queue.sent;
+    expect(left?.message).toEqual({
+      tenant: "umbrella",
+      at: AT + 300_000,
+      waits: 0,
+      failingSince: AT + 60_000,
+    });
+    expect(same?.idempotencyKey).toBe(left?.idempotencyKey);
+    queue.deliveries = 1;
+    vi.setSystemTime(AT + 301_000);
+    await deliver(left?.message);
+    expect(queue.sent[2]?.message).toMatchObject({
+      at: AT + 600_000,
+      failingSince: AT + 60_000,
+    });
+    vi.setSystemTime(AT + 8 * 86_400_000);
+    await deliver(left?.message);
+    expect(queue.sent).toHaveLength(3);
+    expect(queue.retryAfter).toBeUndefined();
+    expect(JSON.stringify(logged.mock.calls)).toContain("failed for days");
+  });
+
+  it("has Vercel go on trying, further apart, when that wake-up cannot be left", async () => {
+    liveIs("dpl_own");
+    boots.failing = true;
+    queue.failing = new Error("no network");
+    queue.deliveries = 20;
+    await deliver({ ...MESSAGE, tenant: "umbrella" });
+    expect(queue.retryAfter).toBe(300);
+  });
 });
