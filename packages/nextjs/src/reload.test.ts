@@ -141,12 +141,27 @@ describe("createReload", () => {
     slow.resolve("acme");
     expect(await booting).toBe("acme");
     await expect(first.reload(down)).rejects.toThrow("no database for globex");
-    expect(await first.use()).toBe("app");
-    expect(first.takeOver).not.toHaveBeenCalled();
+    // Asked first after the failure: nothing else has to notice that acme's still runs.
     disk = "b";
     const second = evaluate();
     await second.use();
+    expect(first.takeOver).not.toHaveBeenCalled();
     expect(second.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it("goes on with what took over while a boot from before it was failing", async () => {
+    const first = evaluate();
+    const slow = Promise.withResolvers<string>();
+    const booting = first.reload(() => slow.promise);
+    await vi.waitFor(() => expect(first.becomes).toHaveBeenCalledOnce());
+    disk = "b";
+    const second = evaluate();
+    await second.use();
+    slow.reject(new Error("wrong database"));
+    await expect(booting).rejects.toThrow("wrong database");
+    await second.use();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+    expect(second.becomes).not.toHaveBeenCalled();
   });
 
   it("forgets a boot that failed though the environment has changed since", async () => {
