@@ -4,8 +4,9 @@ import { actAs, IDEMPOTENCY_KEY_HEADER, keyedClient } from "@bounda-dev/core/hos
 import { headers } from "next/headers.js";
 import { connection } from "next/server.js";
 import { cache } from "react";
-import { refuseRequest, runningApp } from "./host.ts";
+import { errorTextOf, refuseRequest, runningApp } from "./host.ts";
 import { lazyClient } from "./lazy-client.ts";
+import { withoutText } from "./without-text.ts";
 
 export type { Failure, FailureFunction } from "./failure.ts";
 export { failure } from "./failure.ts";
@@ -47,6 +48,12 @@ export interface CreateBoundaFunction {
  * when a request dispatches one command twice. A browser sends no such header with a form: there
  * the Server Action passes the option.
  *
+ * In production, Next.js logs the message of what a call throws, and a message may quote personal
+ * data: an error nobody expected keeps its class, its `code` and where it happened, and loses its
+ * message, its `cause` and what else it carries, unless `runtime.telemetry.errorText` is
+ * `"include"`. What refuses a command, as `failure` tells it, and what `actor` throws are left as
+ * they are.
+ *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there.
  *
@@ -66,16 +73,23 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
     clientFor: async (target, named) => {
       await connection();
       const key = (await headers()).get(IDEMPOTENCY_KEY_HEADER);
-      const app = (await runningApp()) as unknown as BoundaClient<R> & { readonly tenant: string };
+      const running = await runningApp().catch((error: unknown) => {
+        throw withoutText(error, errorTextOf());
+      });
+      const errorText = errorTextOf(running);
+      const app = running as unknown as BoundaClient<R>;
       const client = key === null ? app : keyedClient<R>(app, key);
-      if (named !== undefined) return client.as(named);
+      if (named !== undefined) return { client: client.as(named), errorText };
       const request = requestOf();
       request.client ??= actAs<R>({
         client,
         actor,
-        refuse: (reason) => refuseRequest(reason, { tenant: app.tenant, target }),
+        refuse: (reason) =>
+          refuseRequest(reason, { tenant: running.tenant, target }).catch((error: unknown) => {
+            throw withoutText(error, errorText);
+          }),
       });
-      return request.client;
+      return { client: await request.client, errorText };
     },
   });
 };

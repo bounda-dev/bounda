@@ -4,8 +4,10 @@ import {
   IdempotencyKeyConflictError,
   ValidationError,
 } from "@bounda-dev/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runningApp } from "./host.ts";
 import { type ActorFunction, createBounda } from "./server.ts";
+import { boots } from "./test-support/config.ts";
 import { type registry, rejections } from "./test-support/registry.ts";
 
 const next = vi.hoisted(() => ({
@@ -46,6 +48,12 @@ beforeEach(() => {
   next.headers = new Headers();
   next.rendering = false;
   rejections.length = 0;
+});
+
+afterEach(() => {
+  boots.failing = false;
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("createBounda", () => {
@@ -152,5 +160,36 @@ describe("createBounda", () => {
     await expect(bounda().commands.increment({ counterId: "k" })).rejects.toThrow(
       CreationOrderError,
     );
+  });
+
+  it("throws without its text what the app failed on, and whole under next dev", async () => {
+    const reading = () => bounda().events.read({ limit: "ada@example.com" as never });
+    const quoted = new RangeError("no page ada@example.com");
+    const app = await runningApp();
+    vi.spyOn(app.events, "read").mockRejectedValue(quoted);
+    await expect(reading()).rejects.toThrow(/BOUNDA_ERROR_TEXT=include/);
+    vi.stubEnv("NODE_ENV", "development");
+    await expect(reading()).rejects.toBe(quoted);
+  });
+
+  it("throws without its text why a refused request could not be recorded", async () => {
+    vi.spyOn(rejections, "push").mockImplementation(() => {
+      throw new Error("no audit row for ada@example.com");
+    });
+    const client = bounda(() => {
+      throw new Error("NEXT_REDIRECT");
+    });
+    await expect(client.getLag()).rejects.toThrow(/BOUNDA_ERROR_TEXT=include/);
+  });
+
+  it("throws why the app did not boot without its text, unless the environment asks for it", async () => {
+    await (await runningApp()).stop();
+    Object.assign(Reflect.get(globalThis, Symbol.for("bounda.app")) as object, { app: undefined });
+    boots.failing = true;
+    await expect(bounda().getLag()).rejects.toThrow(/BOUNDA_ERROR_TEXT=include/);
+    vi.stubEnv("BOUNDA_ERROR_TEXT", "include");
+    await expect(bounda().getLag()).rejects.toThrow("no database for ada@example.com");
+    boots.failing = false;
+    await bounda().getLag();
   });
 });

@@ -5,13 +5,24 @@ import {
   type QueriesFacade,
   type Registry,
 } from "@bounda-dev/core";
+import { runtimeText } from "@bounda-dev/core/adapter";
+import type { ErrorText } from "@bounda-dev/core/config";
+import { partsWithoutText, withoutText } from "./without-text.ts";
+
+export interface FoundClient<R extends Registry> {
+  readonly client: BoundaClient<R>;
+  /**
+   * Whether what a call throws keeps its text.
+   */
+  readonly errorText: ErrorText;
+}
 
 export interface LazyClientArgs<R extends Registry> {
   /**
    * The client one call goes to: `target` names the call, as the host log does, and `actor` who
-   * `as` was given, when it was.
+   * `as` was given, when it was. What it rejects with reaches the caller as it is.
    */
-  readonly clientFor: (target: string, actor: string | undefined) => Promise<BoundaClient<R>>;
+  readonly clientFor: (target: string, actor: string | undefined) => Promise<FoundClient<R>>;
 }
 
 export interface LazyClientFunction {
@@ -34,14 +45,34 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
   clientFor,
 }: LazyClientArgs<R>): BoundaClient<R> => {
   const clientAs = (actor: string | undefined): BoundaClient<R> => {
-    const of = <T>(target: string, call: (client: BoundaClient<R>) => Promise<T>): Promise<T> =>
-      clientFor(target, actor).then(call);
+    const of = async <T>(
+      target: string,
+      call: (client: BoundaClient<R>, errorText: ErrorText) => Promise<T>,
+    ): Promise<T> => {
+      const { client, errorText } = await clientFor(target, actor);
+      try {
+        return await call(client, errorText);
+      } catch (error) {
+        throw withoutText(error, errorText);
+      }
+    };
     // A method of the client under its own name, its arguments and its type untouched.
     const method = <Name extends keyof BoundaClient<R> & string>(
       name: Name,
     ): BoundaClient<R>[Name] =>
       ((...args: readonly unknown[]) =>
         of(name, (client) => (client[name] as Call)(...args))) as BoundaClient<R>[Name];
+    // One that resolves to what is read later, and may fail then.
+    const streaming = <Name extends "streamPersonalData" | "exportTenant">(
+      name: Name,
+    ): BoundaClient<R>[Name] =>
+      ((...args: readonly unknown[]) =>
+        of(name, async (client, errorText) =>
+          partsWithoutText(
+            (await (client[name] as Call)(...args)) as AsyncIterable<unknown>,
+            errorText,
+          ),
+        )) as BoundaClient<R>[Name];
     const facade = <
       Name extends "commands" | "queries" | "subscriberFailures" | "events" | "deadLetters",
     >(
@@ -52,7 +83,9 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
           (...args) =>
             of(`${name}.${member}`, (client) => {
               const call = (client[name] as Readonly<Record<string, Call | undefined>>)[member];
-              if (call === undefined) throw new TypeError(`${name}.${member} is not a function`);
+              if (call === undefined) {
+                throw runtimeText(new TypeError(`${name}.${member} is not a function`));
+              }
               return call(...args);
             }),
       );
@@ -67,14 +100,14 @@ export const lazyClient: LazyClientFunction = <R extends Registry>({
       rebuildReadModel: method("rebuildReadModel"),
       forget: method("forget"),
       exportPersonalData: method("exportPersonalData"),
-      streamPersonalData: method("streamPersonalData"),
+      streamPersonalData: streaming("streamPersonalData"),
       recipientsOf: method("recipientsOf"),
       getLaws: method("getLaws"),
       restrict: method("restrict"),
       unrestrict: method("unrestrict"),
       redact: method("redact"),
       forgetTenant: method("forgetTenant"),
-      exportTenant: method("exportTenant"),
+      exportTenant: streaming("exportTenant"),
       freezeTenant: method("freezeTenant"),
       unfreezeTenant: method("unfreezeTenant"),
       rotateTenantKey: method("rotateTenantKey"),
