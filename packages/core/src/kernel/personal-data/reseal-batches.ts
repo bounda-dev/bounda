@@ -23,7 +23,7 @@ import {
   processOfStream,
   unreadStatePerson,
 } from "../process/lifecycle.ts";
-import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
+import { recordSealedClear, recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { walkedAhead } from "./accepted-declaration.ts";
 import { openAnswer } from "./answers.ts";
@@ -603,6 +603,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       }
     }
     // Nobody is named: no forgetting can reach them, so no person's key is read first.
+    // Read before any key: a forgetting after it reached none of the copies of what these seal.
+    const head = owned.length === 0 ? 0 : await storage.eventStore.lastPosition();
     const bareLeft =
       bare.length === 0
         ? []
@@ -679,6 +681,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             from: fromOf(event),
           },
           discarded: chosen.discarded,
+          clear: opened.sealing.some(({ from }) => from.length === 0),
         });
       }
       const left = new Set(
@@ -717,6 +720,20 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         await recordSealedForGood({
           checkpoints: transaction.checkpointStore,
           types: [...discardedTypes],
+        });
+      }
+      // The rebuild a seal for good asks for reads these sealed too.
+      const clearTypes = new Set(
+        done.flatMap(({ clear, event }) => {
+          const type = qualified(event);
+          return clear && !discardedTypes.has(type) ? [type] : [];
+        }),
+      );
+      if (clearTypes.size > 0) {
+        await recordSealedClear({
+          checkpoints: transaction.checkpointStore,
+          types: [...clearTypes],
+          head,
         });
       }
       // A snapshot folded from what was in the clear names nobody a forget would remove it for.

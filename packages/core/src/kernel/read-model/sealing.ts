@@ -17,8 +17,6 @@ import type { SealedLayout } from "./sealed-rows.ts";
 import { layoutDigest, settledMark, settlePage, settlingFor } from "./sealed-settle.ts";
 import type { SealingKeySource } from "./sealing-keys.ts";
 import {
-  markedWith,
-  marksDigest,
   otherColumns,
   SOURCED,
   setRows,
@@ -118,7 +116,6 @@ type Settled = Pick<ReadModelRuntime, "name" | "layout" | "storage" | "projectio
 interface OpenSettlingArgs {
   readonly readModel: Settled;
   readonly digest: number;
-  readonly marks: string | null;
 }
 
 interface Opened {
@@ -134,7 +131,7 @@ const NOT_OPENED: Opened = { settles: false, shadow: false };
 // values from before their mark, and that code on other marks writes beside these from here on. A
 // value from before the mark does not say whom it was copied from, and only its projection knows:
 // those rows are not settled, but projected again.
-const openSettling = async ({ readModel, digest, marks }: OpenSettlingArgs): Promise<Opened> => {
+const openSettling = async ({ readModel, digest }: OpenSettlingArgs): Promise<Opened> => {
   const { name, layout, storage } = readModel;
   const subscriber = projectionSubscriberName(name);
   const work = async ({ checkpointStore, unsettled }: ReadModelTransaction): Promise<Opened> => {
@@ -176,9 +173,6 @@ const openSettling = async ({ readModel, digest, marks }: OpenSettlingArgs): Pro
       ]),
     });
     const settles = unsourced.length === 0;
-    for (const { field } of unsourced) {
-      await checkpointStore.set(markedWith(name, field), marksDigest(marks));
-    }
     await checkpointStore.set(settledMark(name), settles ? settlingFor(digest) : digest);
     const { progress } = rebuildFencing(name);
     return { settles, shadow: rows.some((row) => row.subscriber.startsWith(progress)) };
@@ -222,8 +216,6 @@ export interface SettleReadModelsArgs {
   readonly readModels: readonly Settled[];
   readonly adapterOf: (readModel: string) => Pick<Adapter, "rebuildReadModel">;
   readonly sealing: SealingSource;
-  // What the backfill walks for, `null` when nothing is marked.
-  readonly marks: string | null;
   readonly logger: Logger;
 }
 
@@ -241,7 +233,6 @@ export const settleReadModels: SettleReadModelsFunction = async ({
   readModels,
   adapterOf,
   sealing,
-  marks,
   logger,
 }) => {
   for (const readModel of readModels) {
@@ -264,7 +255,7 @@ export const settleReadModels: SettleReadModelsFunction = async ({
       await noteSettled(readModel);
       continue;
     }
-    const { settles, shadow } = await openSettling({ readModel, digest, marks });
+    const { settles, shadow } = await openSettling({ readModel, digest });
     if (!settles) continue;
     // Nothing goes on with it, and what it copied is in the clear.
     if (shadow) await dropShadow({ readModel, adapter: adapterOf(name), logger });

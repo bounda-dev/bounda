@@ -87,6 +87,9 @@ export interface SealingContext {
   readonly onOpen?: (read: KeyedPerson) => void;
   // Told of each with the value itself, what a projection may write back.
   readonly onRead?: (read: ReadValue) => void;
+  // Told of the person of the row each personal value written goes in, and whether anyone holds the
+  // key it goes under.
+  readonly onWrite?: (person: string, held: boolean) => void;
   // The projections so far whose writes through the driver are not settled yet: a value in the clear
   // of a row they left without a key comes from what they read.
   readonly unsettled?: () => readonly Handling[];
@@ -298,6 +301,7 @@ export const sealedValues: SealedValuesFunction = async ({
       person === null || isBlank(value)
         ? null
         : await context.keys.forOpen(person, key.fingerprint);
+    if (person !== null && !isBlank(value)) context.onWrite?.(person, own !== null);
     // A clear value whose source's key is gone waits for the forgetting that took it, which finds it
     // by what is noted here.
     const lost = field.sealed && sources.some((source) => source.key === null);

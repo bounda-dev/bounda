@@ -542,7 +542,6 @@ describe("createProjectionSubscriber", () => {
       const { layout, storage } = await setUp(viewFields);
       const subscriber = createProjectionSubscriber({
         aggregates: { byName: {} },
-        marks: 1,
         tracer,
         readModel: {
           name: "customers",
@@ -574,7 +573,6 @@ describe("createProjectionSubscriber", () => {
     let seals = new Map([["customer.CustomerRegistered", 2]]);
     const subscriber = createProjectionSubscriber({
       aggregates: { byName: {} },
-      marks: 1,
       tracer,
       readModel: {
         ...projecting(async ({ event, table }) => {
@@ -658,7 +656,6 @@ describe("createProjectionSubscriber", () => {
     }).projectionsByEvent["customer.CustomerRegistered"] as readonly object[];
     const subscriber = createProjectionSubscriber({
       aggregates: { byName: {} },
-      marks: 1,
       tracer,
       readModel: {
         name: "customers",

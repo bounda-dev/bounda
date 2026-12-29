@@ -6,8 +6,6 @@ import { fieldBuilder as f } from "../../modules/view.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import {
-  markedWith,
-  marksDigest,
   noteBatch,
   SOURCED,
   setRows,
@@ -26,7 +24,6 @@ const layout = sealedLayoutOf({
   },
 });
 const digest = layoutDigest({ layout });
-const MARKS = marksDigest("these");
 const event = (type: string, aggregateType = "customer"): StoredEvent =>
   ({ type, aggregateType, aggregateId: "ana", position: 7, payload: {} }) as unknown as StoredEvent;
 
@@ -41,14 +38,12 @@ const setUp = async (held: Readonly<Record<string, number>>) => {
       await checkpointStore.set(row, position);
     },
   };
-  const note = (args: { readonly early?: number; readonly event?: StoredEvent }) =>
+  const note = (args: { readonly event?: StoredEvent }) =>
     noteBatch({
       checkpointStore: counted,
       layout,
       indexer: null,
       events: [args.event ?? event("Registered")],
-      early: args.early ?? 0,
-      marks: MARKS,
     });
   const at = (field: string) => checkpointStore.get(sourcedMark("people", field));
   return { store: counted, note, at, writes };
@@ -65,7 +60,6 @@ describe("noteBatch", () => {
     for (const settled of [digest, 0]) {
       const { note, writes } = await setUp({ ...others, [settledMark("people")]: settled });
       await note({});
-      await note({ early: 7 });
       expect(writes).toEqual([]);
     }
   });
@@ -84,21 +78,6 @@ describe("noteBatch", () => {
     const { note, at } = await setUp({ ...others, [settledMark("people")]: digest + 1 });
     await note({ event: event("PersonalDataForgotten", "bounda") });
     expect(await at("gone")).toBe(unsourcedSince(0));
-    expect(await at("name")).toBe(SOURCED);
-  });
-
-  it("notes an event in the clear in the columns the deploy of these marks marked, and never lowers what it holds", async () => {
-    const { note, at } = await setUp({
-      ...others,
-      [settledMark("people")]: digest,
-      [sourcedMark("people", "referrer")]: SOURCED,
-      [markedWith("people", "referrer")]: MARKS,
-      [markedWith("people", "name")]: marksDigest("others"),
-    });
-    await note({ early: 7 });
-    expect(await at("referrer")).toBe(unsourcedSince(7));
-    await note({ early: 3 });
-    expect(await at("referrer")).toBe(unsourcedSince(7));
     expect(await at("name")).toBe(SOURCED);
   });
 });

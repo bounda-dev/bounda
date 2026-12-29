@@ -39,6 +39,7 @@ import {
 } from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
+import { recordSealedClear } from "../read-model/settled-scrubs.ts";
 import { addressed } from "../recipients/addressing.ts";
 import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { causedBy } from "../shared/causation.ts";
@@ -319,6 +320,8 @@ interface Resealed {
   readonly widened: readonly string[];
   // The categories of `fields` where another redaction of the transaction sealed them.
   readonly sealedBeside: readonly string[];
+  // Whether writing it in its current shape sealed a value it held in the clear.
+  readonly clear: boolean;
 }
 
 export type CurrentNaming = NonNullable<RedactedEvent["current"]>;
@@ -1221,6 +1224,18 @@ const redactFields = async (
   return { holder: resealed, fields };
 };
 
+// Whether a field, but for those redacted, is sealed that was not under its name: one of a value held
+// in the clear, or renamed since, which asks a read model at most for a rebuild it does not need.
+const sealsClear = (
+  event: StoredEvent,
+  { holder, fields }: Awaited<ReturnType<typeof redactFields>>,
+): boolean => {
+  const stored = holderOf(event) ?? {};
+  return Object.entries(holder).some(
+    ([field, value]) => isSealed(value) && !fields.includes(field) && !isSealed(stored[field]),
+  );
+};
+
 const resealEvent = async (
   args: RedactWithinArgs,
   target: RedactedEvent,
@@ -1296,6 +1311,7 @@ const resealEvent = async (
     current,
     widened: [...widened].filter((field) => done.fields.includes(field)),
     sealedBeside,
+    clear: rewritten !== null && sealsClear(event, done),
   };
 };
 
@@ -1930,6 +1946,18 @@ export const redactWithin: RedactWithinFunction = async (args) => {
     person: personId,
     identity: { id: parts.next, timestamp: identity.timestamp },
   });
+  const clearTypes = new Set(
+    resealed.flatMap(({ done: { clear, event: sealed } }) =>
+      clear ? [qualifiedEventType(sealed.aggregateType, sealed.type)] : [],
+    ),
+  );
+  if (clearTypes.size > 0) {
+    await recordSealedClear({
+      checkpoints: checkpointStore,
+      types: [...clearTypes],
+      head: event.position,
+    });
+  }
   if (blocked !== null) await checkpointStore.set(blockedRow, Date.parse(identity.timestamp));
   else if (inPart) await checkpointStore.remove(blockedRow);
   const dedupeKey = redactionScrubKey(event.id);

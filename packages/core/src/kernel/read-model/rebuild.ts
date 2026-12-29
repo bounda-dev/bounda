@@ -84,13 +84,14 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
+import { createGiving, givenKnownMark } from "./given-to-others.ts";
 import { unsealedAmong } from "./projected-events.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
 import { openReadModelSealing, rememberingReplaced } from "./sealing.ts";
-import { leftBehind, sealedForGood, settledTypes } from "./settled-scrubs.ts";
-import { filledRows, markedWith, marksDigest, SOURCED, sourcedMark } from "./sourced-columns.ts";
+import { leftBehind, settledTypes, streamSeals } from "./settled-scrubs.ts";
+import { filledRows } from "./sourced-columns.ts";
 import { eventMark, streamMarkOf } from "./stream-marks.ts";
 
 export interface RebuildReadModelArgs {
@@ -421,8 +422,6 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
 }
 
 interface Walk {
-  // What the backfill walks for, `null` when nothing is marked.
-  readonly marks: string | null;
   // Whether every event up to a position is sealed as this code marks it.
   readonly sealedUpTo: (position: number) => Promise<boolean>;
 }
@@ -490,7 +489,6 @@ const walkIn = async ({ storage, registry, config, built, lineage }: WalkInArgs)
     ),
   });
   return {
-    marks,
     sealedUpTo: async (position) => {
       if (marks === null) return true;
       const at = systemClock.now().getTime();
@@ -578,8 +576,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
               args.pendingRecipients,
             ),
     });
-    const { marks, sealedUpTo } =
-      walk ?? (await walkIn({ storage, registry, config, built, lineage }));
+    const { sealedUpTo } = walk ?? (await walkIn({ storage, registry, config, built, lineage }));
     const layout = sealedLayoutOf({
       readModel: name,
       fields: entry.view.fields({ f: fieldBuilder }),
@@ -657,7 +654,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         ? null
         : {
             position: await eventStore.lastPosition(),
-            sealed: await sealedForGood(storage.checkpointStore),
+            sealed: await streamSeals(storage.checkpointStore),
           };
       const from = await rebuild.transact(async ({ checkpointStore }) => {
         if (started !== null) {
@@ -721,7 +718,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           redactions: sealing.redactions,
           run: (keys, redacted) =>
             rebuild.transact(async (transaction) => {
+              const giving = createGiving({ readModel: name, aggregates });
               const projected = await projectBatch({
+                onGiven: giving.onGiven,
                 readModel,
                 events: batch,
                 transaction,
@@ -736,6 +735,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                 rebuilding: { startedAt: from.position },
               });
               if (early !== 0) await transaction.checkpointStore.set(earlyMark(name), early);
+              await giving.note(transaction.checkpointStore);
               await transaction.checkpointStore.set(
                 progress,
                 (batch[projected - 1] as StoredEvent).position,
@@ -762,9 +762,6 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       const rows = await rebuild.checkpointStore.list();
       const held = sealsUnder(rows, sealedFromPrefix(name));
       const unsourced = unsourcedMark(name);
-      const rowHeld = (row: string): number | undefined =>
-        rows.find((checkpoint) => checkpoint.subscriber === row)?.position;
-      const layoutHeld = rowHeld(settledMark(name));
       const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
@@ -778,16 +775,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           ...filledRows({ rows, layout, early }),
           [settledMark(name)]: digest,
-          // Run before the start of the deploy that marks a column, which then finds nothing to do.
-          ...Object.fromEntries(
-            layoutHeld === digest
-              ? []
-              : layout.personal
-                  .filter(({ field }) => rowHeld(sourcedMark(name, field)) !== SOURCED)
-                  .map(({ field }) => [markedWith(name, field), marksDigest(marks)]),
-          ),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
-          ...(personal ? { [resealedMark(name)]: resealed } : {}),
+          ...(personal ? { [resealedMark(name)]: resealed, [givenKnownMark(name)]: 1 } : {}),
           // Its start reads as none from here, through the fence: a write after the commit would
           // land over the start of a rebuild that took over since.
           [startedMark(name)]: 0,

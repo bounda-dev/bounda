@@ -361,6 +361,38 @@ export const markedLaterCases: MarkedLaterCasesFunction = ({ create }) => {
       for (const stop of stops.splice(0)) await stop();
     });
 
+    it("goes with the person it is of once its event is marked, without anyone rebuilding", async () => {
+      const storage = await create();
+      const held = await storage.createStorage();
+      const { deploy, stopAll } = markedLaterWorld(storage);
+      stops.push(stopAll, () => held.close());
+      const columns: Marks = { name: "sealed", referrer: "sealed" };
+      // Who holds a key.
+      const first = await deploy({ marks: columns });
+      for (const person of ["ana", "bo", "cy"]) await first.register(person, "nobody");
+      await first.work();
+      await first.app.stop();
+      const former = await deploy({ marks: { name: "none", referrer: "none" }, columns });
+      await former.refer("bo", "ana");
+      await former.work();
+      const marked = await deploy({ marks: columns });
+      await former.refer("cy", "ana");
+      await marked.app.runUntilIdle();
+      const all = { bo: ["bo Example", "ana Example"], cy: ["cy Example", "ana Example"] };
+      expect(await marked.people()).toMatchObject(all);
+      expect(await former.people()).toMatchObject(all);
+      await former.app.stop();
+      await marked.work();
+      expect(await marked.people()).toMatchObject(all);
+      await marked.app.forget("ana");
+      await marked.work();
+      expect(await marked.people()).toEqual({
+        bo: ["bo Example", null],
+        cy: ["cy Example", null],
+      });
+      await expectForgotten(storage, "ana", { values: ["ana Example"] });
+    });
+
     it.each<[string, Marks, Marks]>([
       ["sealed", { name: "sealed", referrer: "none" }, { name: "sealed", referrer: "sealed" }],
       ["in the clear", { name: "sealed", referrer: "none" }, { name: "sealed", referrer: "clear" }],

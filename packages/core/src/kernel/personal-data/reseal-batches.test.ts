@@ -18,6 +18,7 @@ import { withUpcasting } from "../aggregate/upcasting.ts";
 import { letterCommandOf, scheduledCommandOf } from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
+import { settledTypes } from "../read-model/settled-scrubs.ts";
 import {
   createTestSealer,
   keysOver,
@@ -2930,6 +2931,10 @@ describe("sealing where the database a copy was taken from had the values", () =
     const { storage, reseal, append } = await setup(false);
     await append(event("customer", "c-1", 1, "CustomerRegistered", { email: "ada" }));
     await reseal.events(await all(storage), true, NO_STORED_MARKS);
-    expect(await storage.checkpointStore.list()).toEqual([]);
+    const { sealed, clear } = await settledTypes(storage.checkpointStore, {
+      byName: {},
+    } as unknown as AggregatesRuntime);
+    expect([...sealed]).toEqual([]);
+    expect(clear.at("customer.CustomerRegistered")).toBe(1);
   });
 });

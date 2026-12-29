@@ -395,7 +395,6 @@ describe("settleReadModels", () => {
     const plain = sealedLayoutOf({ readModel: "plans", fields: { plan: f.string().primaryKey() } });
     await settleReadModels({
       adapterOf: () => memory(),
-      marks: null,
       readModels: [
         { name: "customers", layout, storage: busy, projectionsByEvent: {} },
         { name: "plans", layout: plain, storage, projectionsByEvent: {} },
@@ -413,7 +412,6 @@ describe("settleReadModels", () => {
     );
     await settleReadModels({
       adapterOf: () => memory(),
-      marks: null,
       readModels: [{ name: "customers", layout, storage, projectionsByEvent: {} }],
       sealing,
       logger,
@@ -437,7 +435,6 @@ describe("settleReadModels", () => {
     const warnings: unknown[] = [];
     await settleReadModels({
       adapterOf: () => memory(),
-      marks: null,
       readModels: [{ name: "customers", layout, storage, projectionsByEvent: {} }],
       sealing: {
         keys: eachPerson(async (person: string) => [
