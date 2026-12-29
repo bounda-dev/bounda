@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -69,7 +69,8 @@ describe("bounda binary end to end", () => {
   // `create-next-app` leaves both. Against the `dist` of core, as in an app: its sources are for the
   // TypeScript of this repository.
   it("writes types that a project on TypeScript 5.9 compiles, with its tsconfig.json as it was", async () => {
-    const root = await project();
+    // `tsc` writes a path under a symlink, as macOS has its temporary directory, from the real one.
+    const root = await realpath(await project());
     const files = {
       "app/domain/order/mailer.ts":
         "export interface Mailer {\n  (orderId: string): Promise<void>;\n}\n",
@@ -77,6 +78,7 @@ describe("bounda binary end to end", () => {
         "export default async (orderId: string) => console.log(orderId);\n",
       "app/domain/order/infrastructure/mailer/broken.ts":
         "export default async (orderId: number) => console.log(orderId);\n",
+      "app/domain/order/infrastructure/mailer/empty.ts": "",
       "app/server.ts": [
         'import type { BoundaApp } from "@bounda-dev/core";',
         "export const pay = (app: BoundaApp) =>",
@@ -122,8 +124,10 @@ describe("bounda binary end to end", () => {
     // What only a project that reaches the registration, and the registry's checks, sees.
     expect(stdout.match(/^\S+(?=\(\d+,\d+\): error)/gm)).toEqual([
       ".bounda/registry.ts",
+      ".bounda/registry.ts",
       "app/server.ts",
     ]);
+    expect(stdout).toMatch(/infrastructure\/mailer\/empty\.ts' is not a module/);
     expect(stdout).toContain('Type \'"barter"\' is not assignable to type \'"card" | "transfer"\'');
   }, 60_000);
 

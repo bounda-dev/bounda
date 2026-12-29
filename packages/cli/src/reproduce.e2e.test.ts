@@ -101,14 +101,13 @@ export const handler = async ({ event, gateway }: Policy.HandlerArgs) => {
       moduleResolution: "bundler",
       verbatimModuleSyntax: true,
       erasableSyntaxOnly: true,
-      allowImportingTsExtensions: true,
       noEmit: true,
       noUncheckedIndexedAccess: true,
       exactOptionalPropertyTypes: true,
       types: [],
       skipLibCheck: true,
     },
-    include: ["app", "tests", ".bounda/**/*", "bounda.*.ts"],
+    include: ["app", "tests", "bounda.*.ts"],
   }),
 } as const;
 
@@ -283,6 +282,7 @@ describe("bounda reproduce", () => {
     expect(await readFile(join(root, WRITTEN.confirm), "utf8")).toMatchInlineSnapshot(`
       "import { createTestApp } from "@bounda-dev/core/testing";
       import { it } from "vitest";
+      // @ts-ignore
       import { registry } from "../.bounda/registry.ts";
       import reproduction from "./confirm.json" with { type: "json" };
 
@@ -300,6 +300,7 @@ describe("bounda reproduce", () => {
     expect(await readFile(join(root, WRITTEN.charge), "utf8")).toMatchInlineSnapshot(`
       "import { createTestApp } from "@bounda-dev/core/testing";
       import { it } from "vitest";
+      // @ts-ignore
       import { registry } from "../.bounda/registry.ts";
       import reproduction from "./charge.json" with { type: "json" };
 
@@ -326,6 +327,7 @@ describe("bounda reproduce", () => {
     expect(await readFile(join(root, WRITTEN.spot), "utf8")).toMatchInlineSnapshot(`
       "import { createTestApp } from "@bounda-dev/core/testing";
       import { it } from "vitest";
+      // @ts-ignore
       import { registry } from "../../.bounda/registry.ts";
       import reproduction from "./spot.json" with { type: "json" };
 

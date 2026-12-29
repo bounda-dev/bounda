@@ -33,3 +33,14 @@ export const registry = {
   },
   readModels: {},
 } as const satisfies Registry;
+
+export type Modules = [
+  typeof import("../app/domain/order/commands/pay-order.ts"),
+  typeof import("../app/domain/order/commands/place-order.ts"),
+  typeof import("../app/domain/order/order-cancelled.ts"),
+  typeof import("../app/domain/order/order-note-added.ts"),
+  typeof import("../app/domain/order/order-paid.ts"),
+  typeof import("../app/domain/order/order-placed.ts"),
+  typeof import("../app/domain/order/reminder-sent.ts"),
+  typeof import("../app/domain/order/state.ts"),
+];

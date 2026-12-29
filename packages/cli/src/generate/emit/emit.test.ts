@@ -570,6 +570,15 @@ export const registry = {
     },
   },
 } as const satisfies Registry;
+
+export type Modules = [
+  typeof import("../app/domain/order/policies/audit.ts"),
+  typeof import("../app/domain/order/processes/follow-up/index.ts"),
+  typeof import("../app/domain/shipment/created.ts"),
+  typeof import("../app/domain/ticket/created.ts"),
+  typeof import("../app/read/shipments/projections/shipment/created.ts"),
+  typeof import("../app/read/shipments/view.ts"),
+];
 `);
   });
 });
