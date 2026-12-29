@@ -314,6 +314,18 @@ describe("watchProject", testOnDisk, () => {
     expect(listened()).toBe(0);
   });
 
+  it("ends and rejects when the cookie cannot be removed", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, listened } = await start(watcher);
+    const cookie = await cookieIn(root);
+    await cookieIn(join(root, "app"));
+    await rm(join(root, cookie));
+    await mkdir(join(root, cookie));
+    await watcher.hearCookie();
+    await expect(watching).rejects.toBeInstanceOf(Error);
+    expect(listened()).toBe(0);
+  });
+
   it("does not report a cookie it could not write once it has ended", async () => {
     const watcher = fakeWatcher();
     const { watching, controller } = await start(watcher, { appDir: "missing" });
@@ -754,6 +766,31 @@ describe("watchProject with domain/ and read/ at the project root", testOnDisk, 
     expect(clock.pending()).toBe(0);
   });
 
+  it("drops what the watch of a deleted directory still had to say", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock, runs } = await harness(watcher, atRoot);
+    await rm(join(root, "domain"), { recursive: true });
+    watcher.emit("domain", ROOT);
+    for (let event = 0; event < 50; event += 1) watcher.emit("order/a.ts", DOMAIN);
+    await drained();
+    expect(watcher.calls[DOMAIN]?.options.signal?.aborted).toBe(true);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+    expect(clock.pending()).toBe(0);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("leaves no run pending for changes still unread when it ends", async () => {
+    const watcher = fakeWatcher();
+    const { watching, controller, clock, runs } = await harness(watcher, atRoot);
+    for (let event = 0; event < 50; event += 1) watcher.emit("order/a.ts", DOMAIN);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+    expect(clock.pending()).toBe(0);
+    expect(runs()).toBe(0);
+  });
+
   it("watches the root once, for both, when it is the application directory", async () => {
     const root = await mkdtemp(join(tmpdir(), "bounda-watch-"));
     temporary.push(root);
@@ -977,6 +1014,29 @@ describe("watchFromFirstRun", testOnDisk, () => {
     expect(run.firstRuns()).toBe(1);
     run.controller.abort();
     await expect(run.done).resolves.toBeUndefined();
+  });
+
+  it("makes the first run without a listener for the warning", async () => {
+    const watcher = fakeWatcher();
+    const clock = createFixedClock();
+    const controller = new AbortController();
+    let firstRuns = 0;
+    const done = watchFromFirstRun({
+      root: await project(),
+      signal: controller.signal,
+      clock,
+      watch: watcher.watch,
+      firstRun: async () => {
+        firstRuns += 1;
+        return true;
+      },
+      onChange: async () => undefined,
+      onWatching: () => undefined,
+    });
+    await unheard(clock, 20);
+    await vi.waitFor(() => expect(firstRuns).toBe(1), onDisk);
+    controller.abort();
+    await expect(done).resolves.toBeUndefined();
   });
 
   it("still makes the first run when the watcher fails before it listens, then rethrows", async () => {
