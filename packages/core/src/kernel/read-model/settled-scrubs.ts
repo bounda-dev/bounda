@@ -174,7 +174,8 @@ export interface SettledScrubs {
   // while this instance served them, and those whose table went back. One whose rebuild fails lets
   // the next have its slice, rejects then, and waits for the others from there.
   step(): Promise<void>;
-  // Whether the last `step` left behind another it had not come to, nor failed to rebuild.
+  // Whether a `step` has work since the last: that one left behind another it had not come to, nor
+  // failed to rebuild, or a read was refused since for one left behind.
   due(): boolean;
   // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
@@ -285,6 +286,11 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   let left = false;
   // Those whose rebuild failed last, which wait for every other.
   const failed = new Set<string>();
+
+  const refuse = ({ name, reason }: Behind): never => {
+    left = true;
+    throw new ReadModelRestoringError(name, reason);
+  };
 
   const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
 
@@ -428,7 +434,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       }
       const [behind] = found.behind;
       const { filling } = found;
-      if (behind !== undefined) throw new ReadModelRestoringError(behind.name, behind.reason);
+      if (behind !== undefined) refuse(behind);
       passedAll(judged, filling);
     },
     marks: marksOf,
@@ -438,7 +444,7 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         true,
       );
       const [behind] = pending === null ? [] : await judge(pending);
-      if (behind !== undefined) throw new ReadModelRestoringError(behind.name, behind.reason);
+      if (behind !== undefined) refuse(behind);
       for (const [name, mark] of await marksOf(names)) {
         if (marks.get(name) !== mark) throw new ReadModelRestoringError(name, "replaced");
       }

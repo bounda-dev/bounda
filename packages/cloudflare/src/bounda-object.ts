@@ -472,11 +472,11 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       ]);
       const now = clock.now().getTime();
       const at = nextWake({
-        // A frozen tenant has nothing to do until lifting the freeze wakes the object again.
-        idle: idle || lag.frozen,
+        idle,
         settled,
         ...wakeLagOf(lag),
-        rebuild: rebuilds.length === 0 ? "none" : rebuildFailed ? "held" : "next",
+        // A frozen tenant has nothing to do until lifting the freeze wakes the object again.
+        rebuild: rebuilds.length === 0 || lag.frozen ? "none" : rebuildFailed ? "held" : "next",
         due,
         now,
         retryMs: Math.max(app.config.runtime.dispatcher.pollIntervalMs, MIN_RETRY_MS),
@@ -495,7 +495,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       try {
         return await run();
       } catch (error) {
-        if (error instanceof ReadModelRestoringError) await this.#rearm(false, false);
+        if (error instanceof ReadModelRestoringError) await this.#rearm(false, true);
         throw error;
       }
     }

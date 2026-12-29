@@ -381,8 +381,11 @@ describe("createSettledScrubs", () => {
         throw new TenantFrozenError("default", START.toISOString());
       },
     });
+    expect(settled.due()).toBe(false);
     await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.due()).toBe(true);
     await settled.step();
+    expect(settled.due()).toBe(false);
   });
 
   it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {
@@ -406,7 +409,7 @@ describe("createSettledScrubs", () => {
     await expect(settled.step()).rejects.toThrow("its projection fails");
     expect(rebuilt).toEqual(["first"]);
     expect(settled.due()).toBe(true);
-    await expect(settled.step()).rejects.toThrow("its projection fails");
+    await settled.step();
     expect(rebuilt).toEqual(["first", "second"]);
     expect(settled.due()).toBe(false);
     await expect(settled.step()).rejects.toThrow("its projection fails");
