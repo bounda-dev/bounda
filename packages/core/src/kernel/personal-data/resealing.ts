@@ -60,6 +60,7 @@ import {
   olderShapeThrough,
   type RedactedFeeds,
   redactedFeeds,
+  undeclaredIn,
 } from "./older-shapes.ts";
 import { type PastItsDaysArgs, pastItsDays, withinItsDays } from "./past-its-days.ts";
 import { eventPlaces } from "./places.ts";
