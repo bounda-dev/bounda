@@ -1,6 +1,14 @@
 name: Set up the workspace
 description: pnpm, Node with the pnpm store cached, and the workspace's dependencies. Runs after actions/checkout.
 
+inputs:
+  node-version:
+    description: The Node to run on.
+    default: "24"
+  versions:
+    description: Other versions for packages of the catalog, as .github/scripts/use-versions.ts takes them.
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -9,7 +17,7 @@ runs:
         version: 12.31.0
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        node-version: 24
+        node-version: ${{ inputs.node-version }}
         package-manager-cache: false
     - id: store
       shell: bash
@@ -23,8 +31,18 @@ runs:
         path: ${{ steps.store.outputs.path }}
         key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
         restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
-    - shell: bash
+    - if: inputs.versions == ''
+      shell: bash
       run: pnpm install --frozen-lockfile
+    # The lockfile has none of these versions.
+    - if: inputs.versions != ''
+      shell: bash
+      env:
+        VERSIONS: ${{ inputs.versions }}
+      run: |
+        set -f
+        node .github/scripts/use-versions.ts $VERSIONS
+        pnpm install --no-frozen-lockfile
     - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

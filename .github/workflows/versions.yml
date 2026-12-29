@@ -1,0 +1,83 @@
+name: Supported versions
+
+# Every pull request runs on one version of each thing an app brings: the newest. This runs the
+# tests on the oldest the docs and the peer ranges promise, and on what comes next, so that a
+# version we stopped working on, or one about to be released, is known before someone installs it.
+# A failure means that Bounda, or the promise, has to change: never this list alone.
+
+on:
+  schedule:
+    - cron: "17 1 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/versions.yml
+      - .github/actions/setup/**
+      - .github/scripts/use-versions.ts
+      - .github/scripts/versions/**
+
+concurrency:
+  group: versions-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Node, the oldest
+            node: "22.18.0"
+            projects: core sqlite cli react-router create-bounda
+          - name: PostgreSQL, the oldest
+            postgresql: postgres:14
+            projects: postgresql
+          - name: PostgreSQL, the newest
+            postgresql: postgres:latest
+            projects: postgresql
+          - name: React Router and Vite, the oldest
+            versions: react-router=oldest @react-router/*=8.0.0 vite=oldest
+            projects: react-router create-bounda
+          - name: Next.js, the oldest
+            versions: next=oldest react=oldest react-dom=19.0.0
+            # A Next.js before 16.3 cannot read next.config.ts with TypeScript 7.
+            typescript: npm:typescript@5.9.3
+            projects: nextjs
+          - name: Next.js, the next one
+            versions: next=canary
+            projects: nextjs
+    env:
+      # An install script the workspace has no word on, as another version may bring, is not run,
+      # instead of failing the install.
+      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
+      BOUNDA_PG_IMAGE: ${{ matrix.postgresql }}
+      DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: matrix.typescript != ''
+        env:
+          TYPESCRIPT: ${{ matrix.typescript }}
+        run: |
+          manifest=packages/nextjs/test-app/package.json
+          jq --arg typescript "$TYPESCRIPT" '.devDependencies.typescript = $typescript' "$manifest" > "$RUNNER_TEMP/manifest.json"
+          mv "$RUNNER_TEMP/manifest.json" "$manifest"
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node || '24' }}
+          versions: ${{ matrix.versions }}
+      - run: pnpm --filter './packages/*' build
+      - env:
+          PROJECTS: ${{ matrix.projects }}
+        run: pnpm exec vitest run $(printf -- '--project %s ' $PROJECTS)

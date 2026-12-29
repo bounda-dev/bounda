@@ -29,7 +29,7 @@ const onServer = async (
 };
 
 const startServer = (): Promise<StartedPostgreSqlContainer | null> => {
-  const definition = new PostgreSqlContainer("postgres:17");
+  const definition = new PostgreSqlContainer(process.env.BOUNDA_PG_IMAGE || "postgres:17");
   return startContainer(() => (reuseContainer ? definition.withReuse() : definition).start());
 };
 

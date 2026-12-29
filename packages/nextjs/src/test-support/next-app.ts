@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,14 @@ const environment = (database: string): NodeJS.ProcessEnv => {
   } as unknown as NodeJS.ProcessEnv;
 };
 
+const nextVersion = async (app: string): Promise<{ major: number; minor: number }> => {
+  const manifest = await readFile(join(app, "node_modules/next/package.json"), "utf8");
+  const [major = 0, minor = 0] = (JSON.parse(manifest) as { version: string }).version
+    .split(".")
+    .map(Number);
+  return { major, minor };
+};
+
 // The app of `test-app` with the packages npm would install, in a directory of its own: linked
 // from the workspace, Next.js would bundle what it loads from `node_modules` in a real project.
 export const install = async (): Promise<string> => {
@@ -36,6 +44,14 @@ export const install = async (): Promise<string> => {
     ["--filter", "@bounda-dev/nextjs-test-app", "deploy", "--legacy", "--prefer-offline", app],
     { cwd: repoRoot, shell: process.platform === "win32" },
   );
+  const { major, minor } = await nextVersion(app);
+  // The file the README has an older Next.js add; from 16.5 `withBounda` brings it.
+  if (major < 16 || (major === 16 && minor < 5)) {
+    await writeFile(
+      join(app, "instrumentation.ts"),
+      'export { register } from "@bounda-dev/nextjs/instrumentation";\n',
+    );
+  }
   return app;
 };
 
@@ -100,7 +116,9 @@ export const build = async (
   app: string,
   { bundler, database }: { readonly bundler: string; readonly database: string },
 ): Promise<void> => {
-  await run(process.execPath, [next(app), "build", bundler], {
+  // Before 16 webpack is the default, and has no flag.
+  const flags = bundler === "--webpack" && (await nextVersion(app)).major < 16 ? [] : [bundler];
+  await run(process.execPath, [next(app), "build", ...flags], {
     cwd: app,
     env: environment(database),
   });
