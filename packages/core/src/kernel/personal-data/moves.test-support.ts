@@ -398,10 +398,10 @@ export const files = () => {
 };
 
 // Databases in files, their deploys, a clock and a ledger.
-export const setup = (ledger: Adapter = memory()) => {
+export const setup = (ledger: Adapter = memory(), logger: Logger = silentLogger) => {
   const { adapter, copy } = files();
   const clock = runningClock();
-  const deploy = deployment(ledger, clock);
+  const deploy = deployment(ledger, clock, undefined, logger);
   return {
     adapter,
     copy,
