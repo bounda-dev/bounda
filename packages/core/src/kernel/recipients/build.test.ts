@@ -12,6 +12,7 @@ import {
   currentAddress,
   declaredPorts,
   implementationRecipients,
+  portsWithLost,
   recipientRenames,
 } from "./build.ts";
 
@@ -599,5 +600,138 @@ describe("implementationRecipients", () => {
     expect(refusal({ kind: "processor", country: "IN" }, [gdpr])).toBe(
       `${AT}: recipient.country IN is outside the European Economic Area and no adequacy decision of the European Commission covers it: declare the safeguard the transfer rests on, one of "standard-contractual-clauses", "binding-corporate-rules", "code-of-conduct", "certification", "derogation"`,
     );
+  });
+});
+
+describe("portsWithLost", () => {
+  const known = (port: string, implementation: string | null, over: object = {}) => ({
+    port,
+    implementation,
+    categories: ["contact"],
+    presumed: false,
+    ...over,
+  });
+  const row = (port: string, implementation: string | null, over: object = {}) => ({
+    port,
+    implementation,
+    categories: ["contact"],
+    presumedThrough: 0,
+    caughtUpThrough: 0,
+    declaredAt: "t",
+    ...over,
+  });
+  const mailer = { port: "customer.mailer", categories: ["contact"] };
+  const audience = { port: "customers.audience", implementation: "ads", categories: ["contact"] };
+  // What an app whose mailer is `chosen` declares on a database that holds `declared`.
+  const withLost = (
+    list: readonly ReturnType<typeof known>[],
+    declared: readonly ReturnType<typeof row>[] = [],
+    chosen = "mailchimp",
+  ) =>
+    portsWithLost({
+      recipients: built({ mailer: CONTACT }, undefined, { "customer.mailer": chosen }),
+      known: list,
+      declared,
+      categories,
+    });
+
+  it("declares what the app does when nothing was lost", () => {
+    const own = declaredPorts(built({ mailer: CONTACT }));
+    expect(withLost([])).toEqual({ ports: own, left: [] });
+    expect(
+      withLost(
+        [known("customer.mailer", "mailchimp", { presumed: true })],
+        [row("customer.mailer", "mailchimp")],
+      ),
+    ).toEqual({ ports: own, left: [] });
+  });
+
+  it("declares the chosen one as it stood, with every category it was declared with that the app has", () => {
+    const mailchimp = known("customer.mailer", "mailchimp", {
+      categories: ["gone", "invoices"],
+      presumed: true,
+    });
+    const taken = {
+      ...mailer,
+      implementation: "mailchimp",
+      categories: ["invoices", "contact"],
+      presumed: true,
+    };
+    expect(withLost([mailchimp]).ports).toEqual([audience, taken]);
+    // Held, but from before it was declared with the other.
+    expect(withLost([mailchimp], [row("customer.mailer", "mailchimp")]).ports).toEqual([
+      audience,
+      taken,
+    ]);
+  });
+
+  it("says the chosen one is not the first beside another, lost or held", () => {
+    const later = { ...mailer, implementation: "mailchimp", presumed: false };
+    expect(withLost([known("customer.mailer", null)]).ports).toEqual([
+      later,
+      audience,
+      { ...mailer, implementation: null, presumed: false },
+    ]);
+    expect(withLost([], [row("customer.mailer", "brevo")]).ports).toEqual([later, audience]);
+  });
+
+  it("leaves out that nothing leaves through the one chosen beside those known", () => {
+    expect(
+      withLost([known("customer.mailer", "mailchimp", { presumed: true })], [], "memory").ports,
+    ).toEqual([audience, { ...mailer, implementation: "mailchimp", presumed: true }]);
+  });
+
+  it("declares one whose file the app has not, so its dead letters say whom it could not tell", () => {
+    const presumed = { presumed: true };
+    expect(
+      withLost([
+        known("customer.mailer", "sendgrid", presumed),
+        known("customer.mailer", "postmark", { presumed: true }),
+      ]),
+    ).toEqual({
+      ports: [
+        { ...mailer, implementation: "mailchimp", presumed: false },
+        audience,
+        { ...mailer, implementation: "sendgrid", presumed: true },
+        { ...mailer, implementation: "postmark", presumed: true },
+      ],
+      left: [],
+    });
+  });
+
+  it("leaves whole in the ledger a port the app has not", () => {
+    const { ports, left } = withLost([
+      known("customer.gone", "mailchimp", { presumed: true }),
+      known("customer.gone", "brevo"),
+      known("customer.sms", "twilio", { presumed: true }),
+      known("customer.fax", "brevo"),
+    ]);
+    expect(ports.map(({ port }) => port)).toEqual(["customer.mailer", "customers.audience"]);
+    expect(left).toEqual(["customer.gone", "customer.sms"]);
+  });
+
+  it("takes for held one still to be joined with the one it was renamed to", () => {
+    const recipients = built({
+      mailer: {
+        ...handlers,
+        sendsPersonalData: { categories: ["contact"], formerly: ["customer.sender"] },
+      },
+    });
+    expect(
+      portsWithLost({
+        recipients,
+        known: [
+          known("customer.mailer", "mailchimp", {
+            categories: ["contact", "invoices"],
+            presumed: true,
+          }),
+        ],
+        declared: [
+          row("customer.mailer", "mailchimp", { presumedThrough: 4 }),
+          row("customer.sender", "mailchimp", { categories: ["invoices"], presumedThrough: 2 }),
+        ],
+        categories,
+      }),
+    ).toEqual({ ports: declaredPorts(recipients), left: [] });
   });
 });

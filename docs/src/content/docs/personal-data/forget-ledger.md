@@ -12,7 +12,8 @@ The ICO's guidance for backups is to put them beyond use while they exist and, w
 to apply the erasures again. The ledger is how Bounda does the second part. It also keeps every
 change of a person's [restrictions](/personal-data/restrictions-and-restores/), every
 [redaction](/personal-data/correcting/) and whom their data was
-[disclosed](/personal-data/recipients-over-time/#disclosures-and-restores) to. [What the ledger
+[disclosed](/personal-data/recipients-over-time/#disclosures-and-restores) to, with the recipients [each
+port was declared with](/personal-data/recipients-over-time/#who-is-presumed-after-a-restore). [What the ledger
 records](/personal-data/ledger-entries/) lists the fields.
 
 ## Declaring it

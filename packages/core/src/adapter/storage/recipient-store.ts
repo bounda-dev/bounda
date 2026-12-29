@@ -133,6 +133,11 @@ export interface RecipientPort {
   readonly port: string;
   readonly implementation: string | null;
   readonly categories: readonly string[];
+  /**
+   * Whether it is presumed to hold what existed before, for one the store may have lost, as a copy
+   * restored from before it was declared did: left out, only the first implementation of its port is.
+   */
+  readonly presumed?: boolean;
 }
 
 /**
@@ -263,11 +268,12 @@ export interface DeclaredAfterFunction {
 /**
  * The row declaring a port writes to a store that holds `held`, `null` for none. Only the
  * implementation a port is first declared with may hold data sent before, so it alone is presumed
- * to, through `position`: what one chosen later is sent was recorded from its first call.
+ * to, through `position`: what one chosen later is sent was recorded from its first call. A store
+ * that lost which one was first is told so by `presumed`.
  */
 export const declaredAfter: DeclaredAfterFunction = ({
   held,
-  declared: { port, implementation, categories },
+  declared: { port, implementation, categories, presumed },
   position,
   at,
 }) => {
@@ -281,7 +287,7 @@ export const declaredAfter: DeclaredAfterFunction = ({
     port,
     implementation,
     categories: declaredCategories([], categories),
-    presumedThrough: implementation === null || known.length > 0 ? 0 : position,
+    presumedThrough: implementation !== null && (presumed ?? known.length === 0) ? position : 0,
     caughtUpThrough: 0,
     declaredAt: at,
   };

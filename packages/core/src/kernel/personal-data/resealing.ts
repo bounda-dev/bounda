@@ -1,4 +1,3 @@
-import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
@@ -37,6 +36,7 @@ import {
   type PersonalKey,
   seal,
 } from "./crypto.ts";
+import { declaredIn, prunedIn } from "./declared.ts";
 import { endedUnder, mergedEnded } from "./ended-moves.ts";
 import { type EndedTold, endedDigest } from "./ended-told.ts";
 import {
@@ -1541,42 +1541,20 @@ export interface BareRewrite {
  */
 export interface UpcastPlan extends ResealPlan<unknown> {
   readonly schemaVersion: number;
-  // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear.
-  opened(open: OpenSealedFunction, clear?: "left"): Promise<OpenedReseal<unknown>>;
+  // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear. The
+  // fields of `keeping` that the current schema does not declare, which it is written without, stay
+  // there where they are made of one the event held sealed, or, left in the clear, where the event
+  // names nobody yet: a redaction is to end them.
+  opened(
+    open: OpenSealedFunction,
+    clear?: "left",
+    keeping?: readonly string[],
+  ): Promise<OpenedReseal<unknown>>;
 }
 
 export interface PlanUpcastResealFunction {
   (args: UpcastRewriteArgs): UpcastPlan | BareRewrite | "unsealable" | null;
 }
-
-interface Undeclared {
-  readonly current: unknown;
-  readonly derived: ReadonlySet<string>;
-}
-
-interface UndeclaredArgs {
-  readonly schema: z.ZodType | null;
-  // As the event holds it, and with every value it holds sealed opened.
-  readonly stored: unknown;
-  readonly opened: unknown;
-  readonly shape: (payload: unknown) => unknown;
-  readonly places: FieldPlaces;
-  readonly open: OpenSealedFunction;
-}
-
-// What the upcasts make of the payload as stored, or that payload when they make no object of it,
-// as when they cannot read an envelope where they expected a value.
-const passedAlong = (
-  stored: Readonly<Record<string, unknown>>,
-  shape: (payload: unknown) => unknown,
-): Readonly<Record<string, unknown>> => {
-  try {
-    const made = shape(stored);
-    return isRecord(made) ? made : stored;
-  } catch {
-    return stored;
-  }
-};
 
 export interface HoldingFunction {
   (held: Readonly<Record<string, unknown>>, sealed: SealedValue): string | undefined;
@@ -1590,47 +1568,6 @@ export const holding: HoldingFunction = (held, { $personal: { key, iv } }) =>
     const value = held[field];
     return isSealed(value) && value.$personal.key === key && value.$personal.iv === iv;
   });
-
-// A key no schema declares holds, once the upcasts ran over what was opened, an envelope they
-// passed along, which stays under the key it has, or a value they made from an opened one, which is
-// sealed again as `derived`: any value they did not pass along as it is counts as made from one.
-const undeclaredOf = async ({
-  schema,
-  stored,
-  opened,
-  shape,
-  places,
-  open,
-}: UndeclaredArgs): Promise<Undeclared> => {
-  const derived = new Set<string>();
-  if (!isRecord(opened) || !isRecord(stored) || !Object.values(stored).some(isSealed)) {
-    return { current: opened, derived };
-  }
-  const current: Record<string, unknown> = { ...opened };
-  const passed = passedAlong(stored, shape);
-  for (const field of undeclaredIn(schema, opened)) {
-    const sealed = passed[field];
-    if (isSealed(sealed)) {
-      const from = holding(stored, sealed);
-      current[field] =
-        from === undefined || from === field
-          ? sealed
-          : await resealElsewhere({ sealed, from: places(from), to: places(field).place, open });
-    } else if (
-      holdsValue(opened[field]) &&
-      JSON.stringify(passed[field]) !== JSON.stringify(opened[field])
-    ) {
-      derived.add(field);
-    }
-  }
-  return { current, derived };
-};
-
-// A derived field is in no category of the marks, so it is sealed in the default one.
-const withDerived = (marks: PersonalMarks, derived: ReadonlySet<string>): PersonalMarks => ({
-  ...marks,
-  fields: [...marks.fields, ...derived],
-});
 
 interface OpenedPayload {
   readonly fields: Readonly<Record<string, unknown>>;
@@ -1753,18 +1690,19 @@ const upcastPlanOf = (
   return {
     person,
     schemaVersion: runtime.schemaVersion,
-    opened: async (open, clear) => {
+    opened: async (open, clear, keeping = []) => {
       const all = isRecord(held) ? await openedAll(held, open, person, places) : null;
       const stored = all?.fields ?? held;
       const shape = shaped(stored);
-      const { current, derived } = await undeclaredOf({
-        schema: runtime.schema,
-        stored: held,
-        opened: shape,
-        shape: shaped,
-        places,
-        open,
-      });
+      const declared = declaredIn(runtime.schema, shape);
+      const beside = keeping.filter(
+        (field) =>
+          isRecord(shape) &&
+          isRecord(declared) &&
+          !Object.hasOwn(declared, field) &&
+          holdsValue(shape[field]),
+      );
+      const current = beside.length === 0 ? declared : declaredIn(runtime.schema, shape, beside);
       // What a redaction sealed for good reads `null` once opened: what it gives in the current
       // shape is sealed for good again there, never for the person. What holds fields it sealed is
       // a record.
@@ -1778,13 +1716,12 @@ const upcastPlanOf = (
               redacted,
               marked: marks.fields,
             });
-      const sealed = withDerived(marks, derived);
       const unsealed = (field: string): boolean =>
         isRecord(current) && current[field] !== undefined && !isSealed(current[field]);
       const gone = feeds.fields.filter(unsealed);
       // A marked field is one the schema declares, so the upcasts carry no envelope there; one
       // that held one all the same is left as it is, not sealed again.
-      const pending = sealed.fields.filter(
+      const pending = [...marks.fields, ...beside].filter(
         (field) => isRecord(current) && sealable(current[field]) && !gone.includes(field),
       );
       // What each value is made of, which it follows: a redaction's feeds are gone, not followed.
@@ -1830,7 +1767,12 @@ const upcastPlanOf = (
         const sources = mergedSources(made.flatMap((one) => all?.sources.get(one) ?? []));
         return {
           field,
-          category: fieldCategory(sealed, field),
+          category: beside.includes(field)
+            ? (made
+                .map((one) => (held as Record<string, unknown>)[one])
+                .filter(isSealed)
+                .map(categoryOf)[0] ?? DEFAULT_PERSONAL_CATEGORY)
+            : fieldCategory(marks, field),
           from: [...new Set(made.map((one) => all?.from.get(one) as string))],
           sealedIn: made.flatMap((one) => sealedInOf(held, one)),
           ...(sources.length === 0 ? {} : { sources }),
@@ -1845,11 +1787,21 @@ const upcastPlanOf = (
           ...(names === null ? {} : { split: { names, written: event.timestamp } }),
         };
       });
-      // One derived of an opened value is no schema's to mark, so the walk would never seal it.
+      const unmade = given.filter(({ field, from }) => from.length === 0 && beside.includes(field));
+      // One a redaction is to end is sealed whole: what else quotes any of it goes by what it held.
+      const whole = isRecord(current)
+        ? Object.fromEntries(
+            Object.entries(current).filter(
+              ([field]) => keeping.includes(field) && marks.fields.includes(field),
+            ),
+          )
+        : {};
+      // Of an event that names nobody yet, any value may be the person's: left for the redaction.
+      const kept = clear === "left" && event.person === null;
       const sealing =
         clear === "left"
-          ? given.filter(({ field, from }) => from.length > 0 || derived.has(field))
-          : given;
+          ? given.filter(({ from }) => from.length > 0)
+          : given.filter((one) => !unmade.includes(one));
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
@@ -1871,7 +1823,14 @@ const upcastPlanOf = (
         }),
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
-          const written = await sealFields(current, sealing, places, person, keyOf);
+          const written = await sealFields(
+            { ...prunedIn(runtime.schema, current), ...whole },
+            sealing,
+            places,
+            person,
+            keyOf,
+          );
+          if (!kept) for (const { field } of unmade) delete written[field];
           if (gone.length === 0) return withHolder(event, written);
           const disposable = await createDisposableKey();
           for (const field of gone) {
@@ -1879,7 +1838,7 @@ const upcastPlanOf = (
               key: disposable,
               place: places(field).place,
               person,
-              category: fieldCategory(sealed, field),
+              category: fieldCategory(marks, field),
               value: current[field],
               redacted: true,
             });
@@ -1908,10 +1867,8 @@ const personIn = (event: StoredEvent, { marks, state }: UpcastRewrite, current: 
  * marked state is: every value it holds sealed is opened, `null` when no key the person holds
  * opens it any more, as the upcasts read it; the payload, or the state, is brought to its current
  * shape, and what the marks of today name in it is sealed as the event store seals it as it
- * appends, under the person it was sealed for, or else the one the current shape names. Nothing
- * it held sealed is written back in the clear under a key the current schema does not declare: an
- * envelope the upcasts carried there stays under the key it has, and a value they made there from an
- * opened one is sealed in the default category. `null` for any other event.
+ * appends, under the person it was sealed for, or else the one the current shape names. A key the
+ * current schema does not declare is left out of it. `null` for any other event.
  */
 export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
   const rewrite = rewriteOf(args);
@@ -1931,7 +1888,18 @@ export const planUpcastReseal: PlanUpcastResealFunction = (args) => {
     if (person === null) {
       return marked(current).length > 0
         ? "unsealable"
-        : { bare: withHolder(event, current), schemaVersion: runtime.schemaVersion };
+        : {
+            bare: withHolder(
+              event,
+              isRecord(current)
+                ? prunedIn(
+                    runtime.schema,
+                    declaredIn(runtime.schema, current) as Record<string, unknown>,
+                  )
+                : current,
+            ),
+            schemaVersion: runtime.schemaVersion,
+          };
     }
   }
   return upcastPlanOf(args, rewrite, person);

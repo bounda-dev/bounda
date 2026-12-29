@@ -174,6 +174,18 @@ export const tenantKeyStoreContract: TenantKeyStoreContractFunction = ({
                   categories: ["contact", "profile"],
                 },
                 { port: "customer.crm", implementation: "mailchimp", categories: [] },
+                {
+                  port: "customer.crm",
+                  implementation: "hubspot",
+                  categories: ["contact"],
+                  presumed: true,
+                },
+                {
+                  port: "customer.crm",
+                  implementation: "attio",
+                  categories: ["contact"],
+                  presumed: false,
+                },
               ],
               position: 7,
               at: "2026-03-02T00:00:00.000Z",

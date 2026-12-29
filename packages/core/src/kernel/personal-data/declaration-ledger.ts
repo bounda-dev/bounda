@@ -9,6 +9,7 @@ import type {
 import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
 import { placesOf } from "./field-moves.ts";
+import { spelled, spelledIn } from "./mark-text.ts";
 
 type Rule = Omit<AcceptedRule, "acceptedAt">;
 
@@ -53,24 +54,6 @@ const renamedAt = (at: number, field: string, place: number): string =>
 // each in as many marks as its name takes, some bytes in each.
 const nameAt = (at: number, index: number, nth: number): string =>
   `${CHANGES}:${at}:name:${index}:${nth}`;
-const NAME_BYTES = 6;
-const spelled = (name: string): readonly number[] => {
-  const bytes = [...new TextEncoder().encode(name)];
-  return Array.from({ length: Math.ceil(bytes.length / NAME_BYTES) }, (_, nth) =>
-    // Past a leading one, so as not to lose a zero.
-    bytes
-      .slice(nth * NAME_BYTES, (nth + 1) * NAME_BYTES)
-      .reduce((value, byte) => value * 256 + byte, 1),
-  );
-};
-const spelledIn = (marks: readonly number[]): string => {
-  const bytes = marks.flatMap((mark) => {
-    const few: number[] = [];
-    for (let left = mark; left > 1; left = Math.floor(left / 256)) few.unshift(left % 256);
-    return few;
-  });
-  return new TextDecoder().decode(new Uint8Array(bytes));
-};
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
 
 const WITHOUT_END = 0;

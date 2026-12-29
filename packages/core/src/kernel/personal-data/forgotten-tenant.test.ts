@@ -74,6 +74,7 @@ const landedOf = (entries: readonly ForgetLedgerEntry[], from = 0): LandedForget
 const settle = async (
   storage: Awaited<ReturnType<typeof opened>>,
   readLanded: (args: ReadLandedForgetLedgerArgs) => Promise<readonly LandedForgetLedgerEntry[]>,
+  recipientLedger: SettleTenantForgettingArgs["recipientLedger"] = null,
 ) => {
   await settleTenantForgetting({
     storage: storage.forgotten(),
@@ -88,13 +89,17 @@ const settle = async (
       fence: { read: async () => ({ state: "open" }), set: async (fence) => fence },
     },
     left: null,
+    recipientLedger,
     mayBeCopy: true,
     ports: [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
     ids: createSequentialIdGenerator(),
     clock: createFixedClock(new Date(AT)),
     logger: silentLogger,
     concurrencyRetries: 3,
-    addressOf: (address) => address,
+    addressOf: (address) =>
+      address.implementation === "sendgrid"
+        ? { ...address, implementation: "sendgrid-eu" }
+        : address,
     context: startedBy("c", undefined),
   });
   const [event] = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
@@ -165,7 +170,47 @@ describe("addressedTenant", () => {
   });
 });
 
+const lostRecipient = (implementation: string | null, presumed: boolean) => ({
+  port: "customer.mailer",
+  implementation,
+  categories: ["contact"],
+  presumed,
+});
+
+const toldPresumed = (port: string, implementation: string) => ({
+  port,
+  implementation,
+  categories: ["contact"],
+  retained: [],
+  presumed: true,
+});
+
 describe("settling a tenant's forgetting with a forget ledger", () => {
+  it("tells the recipients presumed that the ledger holds and the database lost, and no other of those it lost", async () => {
+    const storage = await opened();
+    const sms = { port: "customer.sms", implementation: "sendgrid", categories: ["contact"] };
+    await storage.recipients.declare([sms], 0, AT);
+    const recipients = await settle(storage, async () => [], {
+      known: async () => [
+        lostRecipient("mailchimp", true),
+        lostRecipient("brevo", false),
+        lostRecipient(null, true),
+        // Declared by the database under the name it had.
+        { ...lostRecipient("sendgrid-eu", true), port: "customer.sms" },
+      ],
+    });
+    expect(recipients).toEqual([toldPresumed("customer.mailer", "mailchimp")]);
+  });
+
+  it("presumes every declared recipient holds the tenant's data when the ledger cannot tell those the database lost", async () => {
+    const recipients = await settle(await opened(), async () => [], {
+      known: async () => {
+        throw new Error("ledger down");
+      },
+    });
+    expect(recipients).toEqual([toldPresumed("customer.crm", "mailchimp")]);
+  });
+
   it("records again the disclosures the ledger holds past the database's cursor, page after page, by landing", async () => {
     const storage = await opened();
     const first = landedOf(
@@ -253,6 +298,7 @@ describe("settling a tenant's forgetting with forget ledger stores left behind",
       forgetting: FORGETTING,
       ledger: null,
       left,
+      recipientLedger: null,
       mayBeCopy: false,
       ports: [{ port: "customer.crm", implementation: "mailchimp", categories: ["contact"] }],
       ids: createSequentialIdGenerator(),
@@ -393,6 +439,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
         fence: fenceOf("ledger"),
       },
       left: null,
+      recipientLedger: null,
       mayBeCopy: false,
       ports: [],
       addressOf: (address) => address,
@@ -440,6 +487,7 @@ describe("settling a tenant's forgetting behind its fences", () => {
         },
       },
       left: null,
+      recipientLedger: null,
       mayBeCopy: false,
       ports: [],
       ids: createSequentialIdGenerator(),

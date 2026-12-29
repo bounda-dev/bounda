@@ -73,11 +73,13 @@ holds sealed is opened, `null` where no key opens it any more, as the upcasters 
 upcasters run, and the fields its schema marks today are sealed under the person it was sealed for,
 or else the one its current shape names, before it is written in place with the current schema
 version. A field an upcaster renamed or computed is sealed under its name of today, and one it
-dropped is gone from the store. Nothing sealed is written back in the clear under a key the current
-schema does not declare: a sealed value the upcasters carry there as it was stays sealed as it was,
-and a value they make there from one is sealed in the default category; when the upcasters cannot
-read an envelope where they expect a value, every such value the stored payload did not hold as it
-is counts as made from one. A process's lifecycle event whose [state](/personal-data/marking/#in-a-processs-state) is
+dropped is gone from the store. So is what they leave under a key the current schema does not
+declare, personal or not, sealed or in the clear, as an event written today never holds it:
+`({ ...payload, street: payload.address })` leaves `address` behind, which no mark says is
+personal, so a `forget` would end `street` and leave its value there. The same goes for the keys of
+a `z.object` the schema declares, alone or in a `z.array`, but not for those inside any other type,
+as a `z.union` or a `z.record`.
+Declare in the schema whatever you still need. A process's lifecycle event whose [state](/personal-data/marking/#in-a-processs-state) is
 stored in an older version is rewritten the same way: the state in its current shape, the event at
 the state's schema version. So is a scheduled command or a dead letter of a command that marks
 fields, stored in an older version and holding, in the clear or sealed in another category, a value

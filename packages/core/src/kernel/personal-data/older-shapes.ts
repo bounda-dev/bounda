@@ -602,7 +602,9 @@ export interface UndeclaredInFunction {
 
 // The keys of the current shape the schema does not declare; none unless it is an object's.
 export const undeclaredIn: UndeclaredInFunction = (schema, payload) =>
-  Object.keys(payload).filter((field) => schema instanceof z.ZodObject && !(field in schema.shape));
+  Object.keys(payload).filter(
+    (field) => schema instanceof z.ZodObject && !Object.hasOwn(schema.shape, field),
+  );
 
 // Whether the upcasts read another value in the field's place, and so tell what it gives: nothing,
 // where none of the fields asked of changes.

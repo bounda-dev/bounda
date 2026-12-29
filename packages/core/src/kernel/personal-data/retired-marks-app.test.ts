@@ -1440,7 +1440,7 @@ describe("restoring a copy of a store whose recorded marks give a field differen
 describe.each(adapters)(
   "an upcast that drops a sealed field from the schema, on %s",
   (_name, adapterOf) => {
-    it("keeps the value it held sealed in its envelope, unopened, as it rewrites the event in its current shape", async () => {
+    it("is written in its current shape without the value it held", async () => {
       const adapter = adapterOf();
       const first = await start(adapter, "invoices");
       await note(first.app, "c-1", "call after five");
@@ -1454,13 +1454,13 @@ describe.each(adapters)(
 
       const [rewritten] = await notes(adapter);
       expect(rewritten?.metadata.schemaVersion).toBe(2);
-      expect(noteOf(rewritten)).toEqual(noteOf(written));
+      expect(isSealed(noteOf(written))).toBe(true);
+      expect(rewritten?.payload).not.toHaveProperty("note");
       expect(isSealed((rewritten?.payload as { email?: unknown } | undefined)?.email)).toBe(true);
       expect(JSON.stringify(rewritten)).not.toContain("call after five");
       expect(await exported(app, "c-1")).toEqual([
         expect.objectContaining({
-          data: expect.objectContaining({ email: "c-1@example.com", note: "call after five" }),
-          categories: expect.objectContaining({ note: "invoices" }),
+          data: { email: "c-1@example.com" },
         }),
       ]);
     });

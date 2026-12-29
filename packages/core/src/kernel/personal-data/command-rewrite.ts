@@ -1,15 +1,13 @@
-import {
-  DEFAULT_PERSONAL_CATEGORY,
-  type KeyedPerson,
-} from "../../adapter/storage/personal-key-store.ts";
+import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
+import { declaredIn, prunedIn } from "./declared.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { copiedFrom, undeclaredIn } from "./older-shapes.ts";
+import { copiedFrom } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
 import {
   type ChosenKey,
@@ -102,12 +100,11 @@ const passedAlong = (
 
 /**
  * For a scheduled command or its letter stored in an older shape than its marked command's: the
- * payload, opened, brought to the current shape, where every value the marks name is sealed, and
- * every value made from a sealed one where no schema declares a field, in the default category: what
- * the command's code writes now. Each is sealed for the person whose envelope fed it, a sealed value
- * never changing person, and otherwise for the one the current shape names. An envelope the upcasts
- * pass along as it is stays under the key it has, unless the marks have its field in another
- * category, whose key it moves to. `null` for a payload a key no longer opens: the
+ * payload, opened, brought to the current shape, with what its schema declares alone and every value
+ * the marks name sealed: what the command's code writes now. Each is sealed for the person whose
+ * envelope fed it, a sealed value never changing person, and otherwise for the one the current shape
+ * names. An envelope the upcasts pass along as it is stays under the key it has, unless the marks
+ * have its field in another category, whose key it moves to. `null` for a payload a key no longer opens: the
  * forgetting that removed it removes the command too.
  */
 export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
@@ -117,7 +114,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   if (marks === null || opened.forgotten || !isRecord(read)) return null;
   let current: unknown;
   try {
-    current = upcastCommand({ of, stored, payload: read });
+    current = declaredIn(of.command.schema, upcastCommand({ of, stored, payload: read }));
   } catch (error) {
     return { left: "throws", error };
   }
@@ -129,9 +126,9 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     payload: read,
     envelopes: opened.envelopes,
   });
-  if (shared.length > 0) return { left: "shared", fields: shared };
+  const unwritable = shared.filter((field) => current[field] !== undefined);
+  if (unwritable.length > 0) return { left: "shared", fields: unwritable };
   const named = marks.person === null ? stored.aggregateId : personNamedBy(current[marks.person]);
-  const undeclared = undeclaredIn(of.command.schema, current);
   const sealedAs = (field: string): readonly SealedValue[] => {
     const value = isRecord(args.payload) ? args.payload[field] : undefined;
     return isSealed(value) ? [value] : [];
@@ -141,14 +138,14 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
   for (const [field, value] of Object.entries(current)) {
     if (value === undefined) continue;
     const marked = marks.fields.includes(field);
-    const category = marked ? fieldCategory(marks, field) : DEFAULT_PERSONAL_CATEGORY;
+    const category = fieldCategory(marks, field);
     const along = passed.get(field);
     if (along !== undefined && (!marked || categoryOf(along.sealed) === category)) {
       kept[field] = along;
       continue;
     }
+    if (!marked) continue;
     const fed = along?.sealed.$personal ?? envelopes[field];
-    if (!marked && (fed === undefined || !undeclared.includes(field))) continue;
     const person = fed?.person ?? named;
     if (person === null) return "unsealable";
     const from =
@@ -179,12 +176,18 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     schemaVersion: of.command.schemaVersion,
     sealing,
     current: {
-      ...current,
+      ...prunedIn(of.command.schema, current),
       ...Object.fromEntries(Object.entries(kept).map(([field, { sealed }]) => [field, sealed])),
     },
     renamed: Object.fromEntries(Object.entries(kept).filter(([field, { from }]) => field !== from)),
     places: commandPlaces(stored),
-    leaving: new Set(sealing.flatMap(({ from }) => from).filter((key) => !beside.has(key))),
+    // Those of what it held and no longer does, moved or left out, too: nothing there is theirs.
+    leaving: new Set(
+      Object.keys(args.payload as object)
+        .flatMap(sealedAs)
+        .map(({ $personal }) => $personal.key)
+        .filter((key) => !beside.has(key)),
+    ),
   };
 };
 
