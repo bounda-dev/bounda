@@ -1670,6 +1670,7 @@ describe("resolvePostgresqlOptions", () => {
     expect(resolvePostgresqlOptions({ url: "postgres://u:p@h:5432/db" })).toEqual({
       url: "postgres://u:p@h:5432/db",
       schema: "public",
+      isSchemaNamed: false,
       tablePrefix: "bounda_",
       maxConnections: 10,
     });
@@ -1685,6 +1686,7 @@ describe("resolvePostgresqlOptions", () => {
       database: "db",
       user: "u",
       schema: "app",
+      isSchemaNamed: true,
       tablePrefix: "bounda_",
       maxConnections: 2,
     });
@@ -1709,6 +1711,7 @@ describe("resolvePostgresqlOptions", () => {
       password: "p",
       ssl: true,
       schema: "public",
+      isSchemaNamed: false,
       tablePrefix: "x_",
       maxConnections: 10,
     });
