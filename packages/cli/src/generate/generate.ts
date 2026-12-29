@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { discoverProject } from "./discover.ts";
+import { discoverProject, SOURCE_DIRECTORIES } from "./discover.ts";
 import { emitProject, GENERATED_DIRECTORY } from "./emit/index.ts";
 import type { GeneratedFile } from "./emit/paths.ts";
 import type { StateTypeSource } from "./emit/types.ts";
@@ -12,7 +12,8 @@ import { removeOrphans, writeGeneratedFile, writeGeneratedFiles } from "./write.
 export interface GenerateArgs {
   readonly root: string;
   /**
-   * The application directory under `root`. Defaults to `app`.
+   * The directory under `root` that holds `domain/` and `read/`; `.` for the root itself. Defaults
+   * to `app`.
    */
   readonly appDir?: string;
   /**
@@ -103,7 +104,7 @@ export const generateProject: GenerateProjectFunction = async ({
   await writeGeneratedFile(typesPath, typesAfter);
   await writeGeneratedFile(registryPath, registryAfter);
   const removed = await removeOrphans({
-    appDirectory: join(root, appDir),
+    directories: SOURCE_DIRECTORIES.map((name) => join(root, appDir, name)),
     keep: new Set(files.map((file) => file.path)),
   });
   const written = [

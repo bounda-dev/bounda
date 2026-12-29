@@ -65,7 +65,7 @@ export const writeGeneratedFiles: WriteGeneratedFilesFunction = async (files) =>
 };
 
 export interface RemoveOrphansArgs {
-  readonly appDirectory: string;
+  readonly directories: readonly string[];
   readonly keep: ReadonlySet<string>;
 }
 
@@ -78,7 +78,7 @@ const isEmpty = async (directory: string): Promise<boolean> =>
 
 // A directory emptied by the removal goes too, so the folder of a deleted module does not outlive
 // it; one that was already empty is the user's and stays.
-export const removeOrphans: RemoveOrphansFunction = async ({ appDirectory, keep }) => {
+export const removeOrphans: RemoveOrphansFunction = async ({ directories, keep }) => {
   const removed: string[] = [];
   const walk = async (directory: string): Promise<boolean> => {
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
@@ -87,10 +87,7 @@ export const removeOrphans: RemoveOrphansFunction = async ({ appDirectory, keep 
       const path = join(directory, entry.name);
       if (!entry.isDirectory()) continue;
       if (entry.name !== "+types") {
-        if ((await walk(path)) && (await isEmpty(path))) {
-          await rm(path, { recursive: true });
-          emptied = true;
-        }
+        if (await clean(path)) emptied = true;
         continue;
       }
       for (const generated of await readdir(path)) {
@@ -107,6 +104,11 @@ export const removeOrphans: RemoveOrphansFunction = async ({ appDirectory, keep 
     }
     return emptied;
   };
-  await walk(appDirectory);
+  const clean = async (directory: string): Promise<boolean> => {
+    if (!(await walk(directory)) || !(await isEmpty(directory))) return false;
+    await rm(directory, { recursive: true });
+    return true;
+  };
+  for (const directory of directories) await clean(directory);
   return removed.sort();
 };

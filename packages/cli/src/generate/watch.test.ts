@@ -1,5 +1,5 @@
 import type { watch as watchDirectory } from "node:fs/promises";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFixedClock } from "@bounda-dev/core";
@@ -46,7 +46,7 @@ afterAll(async () => {
   await Promise.all(temporary.map((root) => rm(root, { recursive: true, force: true })));
 });
 
-type WatchEvent = { readonly filename: string | Buffer | null };
+type WatchEvent = { readonly eventType: string; readonly filename: string | Buffer | null };
 
 interface WatchOptions {
   readonly recursive?: boolean;
@@ -56,7 +56,7 @@ interface WatchOptions {
 interface FakeWatcher {
   readonly watch: typeof watchDirectory;
   // To the watcher of the app directory, the first, unless another is named.
-  readonly emit: (filename: string | null, at?: number) => void;
+  readonly emit: (filename: string | null, at?: number, eventType?: string) => void;
   readonly end: (error?: Error, at?: number) => void;
   readonly hearCookie: () => Promise<string>;
   readonly calls: { path: string; options: WatchOptions }[];
@@ -68,7 +68,7 @@ const abortError = (): Error => {
   return error;
 };
 
-const fakeWatcher = (): FakeWatcher => {
+const fakeWatcher = (aborted: () => Error = abortError): FakeWatcher => {
   const calls: FakeWatcher["calls"] = [];
   const pushes: ((item: WatchEvent | { readonly error: Error | undefined }) => void)[] = [];
   const pushTo = (at: number) => {
@@ -86,7 +86,7 @@ const fakeWatcher = (): FakeWatcher => {
         wake?.();
       };
       pushes.push(push);
-      options.signal?.addEventListener("abort", () => push({ error: abortError() }), {
+      options.signal?.addEventListener("abort", () => push({ error: aborted() }), {
         once: true,
       });
       async function* events(): AsyncGenerator<WatchEvent> {
@@ -107,22 +107,26 @@ const fakeWatcher = (): FakeWatcher => {
       }
       return events();
     }) as unknown as typeof watchDirectory,
-    emit: (filename, at = 0) => pushTo(at)({ filename }),
+    emit: (filename, at = 0, eventType = "rename") => pushTo(at)({ eventType, filename }),
     end: (error, at = 0) => pushTo(at)({ error }),
     hearCookie: async () => {
       const cookie = await cookieIn(calls[0]?.path ?? "");
-      for (const push of pushes) push({ filename: cookie });
+      for (const push of pushes) push({ eventType: "rename", filename: cookie });
       return cookie;
     },
     calls,
   };
 };
 
-const start = async (
-  watcher: FakeWatcher,
-  overrides: { readonly appDir?: string; readonly throwOn?: number } = {},
-) => {
+interface StartOverrides {
+  readonly appDir?: string;
+  readonly throwOn?: number;
+  readonly throwUnconfirmed?: boolean;
+}
+
+const start = async (watcher: FakeWatcher, overrides: StartOverrides = {}) => {
   const root = await project();
+  if (overrides.appDir === ".") await mkdir(join(root, "domain/order"), { recursive: true });
   let runs = 0;
   let listened = 0;
   let unconfirmed = 0;
@@ -146,6 +150,7 @@ const start = async (
     },
     onUnconfirmed: () => {
       unconfirmed += 1;
+      if (overrides.throwUnconfirmed === true) throw new Error("no warning");
     },
   });
   return {
@@ -160,10 +165,7 @@ const start = async (
   };
 };
 
-const harness = async (
-  watcher: FakeWatcher,
-  overrides: { readonly appDir?: string; readonly throwOn?: number } = {},
-) => {
+const harness = async (watcher: FakeWatcher, overrides: StartOverrides = {}) => {
   const started = await start(watcher, overrides);
   await watcher.hearCookie();
   await vi.waitFor(() => expect(started.listened()).toBe(1), onDisk);
@@ -312,6 +314,18 @@ describe("watchProject", testOnDisk, () => {
     expect(listened()).toBe(0);
   });
 
+  it("ends and rejects when the cookie cannot be removed", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, listened } = await start(watcher);
+    const cookie = await cookieIn(root);
+    await cookieIn(join(root, "app"));
+    await rm(join(root, cookie));
+    await mkdir(join(root, cookie));
+    await watcher.hearCookie();
+    await expect(watching).rejects.toBeInstanceOf(Error);
+    expect(listened()).toBe(0);
+  });
+
   it("does not report a cookie it could not write once it has ended", async () => {
     const watcher = fakeWatcher();
     const { watching, controller } = await start(watcher, { appDir: "missing" });
@@ -330,6 +344,38 @@ describe("watchProject", testOnDisk, () => {
     await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
     controller.abort();
     await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("keeps watching with onChange alone, whether it listens or not, and when that throws", async () => {
+    for (const hears of [true, false]) {
+      const watcher = fakeWatcher();
+      const clock = createFixedClock();
+      const controller = new AbortController();
+      let runs = 0;
+      const root = await project();
+      const watching = watchProject({
+        root,
+        signal: controller.signal,
+        debounceMs: 10,
+        clock,
+        watch: watcher.watch,
+        onChange: async () => {
+          runs += 1;
+          throw new Error("boom");
+        },
+      });
+      if (hears) await watcher.hearCookie();
+      else await unheard(clock, 20);
+      await vi.waitFor(async () => expect(await cookies(root)).toEqual([]), onDisk);
+      for (const expected of [1, 2]) {
+        watcher.emit("domain/order/a.ts");
+        await drained();
+        clock.advance(10);
+        await vi.waitFor(() => expect(runs).toBe(expected));
+      }
+      controller.abort();
+      await expect(watching).resolves.toBeUndefined();
+    }
   });
 
   it("passes what onListening throws to onError and keeps watching", async () => {
@@ -527,6 +573,313 @@ describe("watchProject", testOnDisk, () => {
   });
 });
 
+describe("watchProject with domain/ and read/ at the project root", testOnDisk, () => {
+  const atRoot = { appDir: "." };
+  // The watchers of a project with `domain/` alone, in the order they start, and the next one.
+  const ROOT = 0;
+  const DOMAIN = 1;
+  const READ = 2;
+
+  const newCall = async (watcher: FakeWatcher, calls: number) => {
+    await vi.waitFor(() => expect(watcher.calls).toHaveLength(calls), onDisk);
+    return watcher.calls.at(-1);
+  };
+
+  it("watches read/ once it is created, and regenerates once more when that watch listens", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, runs, clock } = await harness(watcher, atRoot);
+    const read = join(root, "read");
+    await mkdir(read);
+    watcher.emit("read", ROOT);
+    const call = await newCall(watcher, 3);
+    expect([call?.path, call?.options.recursive]).toEqual([read, true]);
+    // The regeneration, and the wait for the cookie.
+    await vi.waitFor(() => expect(clock.pending()).toBe(2), onDisk);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+    watcher.emit(await cookieIn(read), READ);
+    await vi.waitFor(async () => expect(await cookies(read)).toEqual([]), onDisk);
+    await vi.waitFor(() => expect(clock.pending()).toBe(1), onDisk);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(2));
+
+    watcher.emit("orders/view.ts", READ);
+    await drained();
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(3));
+    watcher.end(undefined, ROOT);
+    await expect(watching).resolves.toBeUndefined();
+    expect(watcher.calls.map(({ options }) => options.signal?.aborted)).toEqual([true, true, true]);
+  });
+
+  it("warns when the watch of a directory created later does not listen, and regenerates", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, runs, unconfirmed, clock } = await harness(watcher, atRoot);
+    await mkdir(join(root, "read"));
+    watcher.emit("read", ROOT);
+    await vi.waitFor(() => expect(clock.pending()).toBe(2), onDisk);
+    clock.advance(50);
+    await unheard(clock, 19);
+    await vi.waitFor(() => expect(unconfirmed()).toBe(1), onDisk);
+    expect(await cookies(join(root, "read"))).toEqual([]);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(2));
+    watcher.end(undefined, ROOT);
+    await watching;
+  });
+
+  it("stops the watch of a deleted directory, and starts another when it is back", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, runs, clock } = await harness(watcher, atRoot);
+    const domain = join(root, "domain");
+    await rm(domain, { recursive: true });
+    watcher.emit("domain", ROOT);
+    await drained();
+    expect(watcher.calls[DOMAIN]?.options.signal?.aborted).toBe(true);
+    expect(watcher.calls).toHaveLength(2);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+
+    await mkdir(domain);
+    watcher.emit(null, ROOT);
+    expect((await newCall(watcher, 3))?.path).toBe(domain);
+    watcher.end(undefined, ROOT);
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("goes on when the watch of a deleted directory fails, as Windows does", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, runs, clock } = await harness(watcher, atRoot);
+    await rm(join(root, "domain"), { recursive: true });
+    watcher.end(new Error("EPERM"), DOMAIN);
+    await drained();
+    watcher.emit("bounda.audit.ts", ROOT);
+    await drained();
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("watches a deleted directory that is back by the time its watch fails", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller } = await harness(watcher, atRoot);
+    const domain = join(root, "domain");
+    await rename(domain, join(root, "old"));
+    await mkdir(domain);
+    watcher.end(new Error("EPERM"), DOMAIN);
+    expect((await newCall(watcher, 3))?.path).toBe(domain);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("ignores the failure of a watch it has already replaced", async () => {
+    const failures = [new Error("EPERM")];
+    const watcher = fakeWatcher(() => failures.pop() ?? abortError());
+    const { root, watching, controller } = await harness(watcher, atRoot);
+    await rename(join(root, "domain"), join(root, "old"));
+    await mkdir(join(root, "domain"));
+    watcher.emit("domain", ROOT);
+    await newCall(watcher, 3);
+    await drained();
+    expect(failures).toEqual([]);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("goes on when a directory becomes a file before its watch listens", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock } = await harness(watcher, atRoot);
+    const read = join(root, "read");
+    await mkdir(read);
+    watcher.emit("read", ROOT);
+    await cookieIn(read);
+    await vi.waitFor(() => expect(clock.pending()).toBe(2), onDisk);
+    await rm(read, { recursive: true });
+    await writeFile(read, "");
+    watcher.emit("read", ROOT);
+    await drained();
+    expect(watcher.calls[READ]?.options.signal?.aborted).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(watcher.calls[ROOT]?.options.signal?.aborted).toBe(false);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("passes what onUnconfirmed throws for a directory created later to onError, and regenerates", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, errors, runs, clock } = await harness(watcher, {
+      ...atRoot,
+      throwUnconfirmed: true,
+    });
+    await mkdir(join(root, "read"));
+    watcher.emit("read", ROOT);
+    await vi.waitFor(() => expect(clock.pending()).toBe(2), onDisk);
+    clock.advance(50);
+    await unheard(clock, 19);
+    await vi.waitFor(() => expect(errors).toEqual([new Error("no warning")]), onDisk);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(2));
+    watcher.end(undefined, ROOT);
+    await watching;
+  });
+
+  it("watches a directory created before the root is heard, whose creation nothing reported", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock, listened } = await start(watcher, atRoot);
+    await cookieIn(root);
+    await mkdir(join(root, "read"));
+    await watcher.hearCookie();
+    expect((await newCall(watcher, 3))?.path).toBe(join(root, "read"));
+    await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
+    watcher.emit(await cookieIn(join(root, "read")), READ);
+    await vi.waitFor(() => expect(clock.pending()).toBe(1), onDisk);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+    expect(clock.pending()).toBe(0);
+  });
+
+  it("listens without a directory that is a file by the time its cookie is written again", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock, listened } = await start(watcher, atRoot);
+    const cookie = await cookieIn(root);
+    const domain = join(root, "domain");
+    await cookieIn(domain);
+    await vi.waitFor(() => expect(clock.pending()).toBe(1), onDisk);
+    await rm(domain, { recursive: true });
+    await writeFile(domain, "");
+    clock.advance(50);
+    watcher.emit(cookie, ROOT);
+    await vi.waitFor(() => expect(listened()).toBe(1), onDisk);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("starts no watch for a directory whose creation it hears of once aborted", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock } = await harness(watcher, atRoot);
+    await mkdir(join(root, "read"));
+    watcher.emit("read", ROOT);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+    expect(watcher.calls).toHaveLength(2);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it("drops what the watch of a deleted directory still had to say", async () => {
+    const watcher = fakeWatcher();
+    const { root, watching, controller, clock, runs } = await harness(watcher, atRoot);
+    await rm(join(root, "domain"), { recursive: true });
+    watcher.emit("domain", ROOT);
+    for (let event = 0; event < 50; event += 1) watcher.emit("order/a.ts", DOMAIN);
+    await drained();
+    expect(watcher.calls[DOMAIN]?.options.signal?.aborted).toBe(true);
+    clock.advance(10);
+    await vi.waitFor(() => expect(runs()).toBe(1));
+    expect(clock.pending()).toBe(0);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("leaves no run pending for changes still unread when it ends", async () => {
+    const watcher = fakeWatcher();
+    const { watching, controller, clock, runs } = await harness(watcher, atRoot);
+    for (let event = 0; event < 50; event += 1) watcher.emit("order/a.ts", DOMAIN);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+    expect(clock.pending()).toBe(0);
+    expect(runs()).toBe(0);
+  });
+
+  it("watches the root once, for both, when it is the application directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bounda-watch-"));
+    temporary.push(root);
+    for (const directory of ["domain/order", "read", "node_modules/pkg", "app/orders"]) {
+      await mkdir(join(root, directory), { recursive: true });
+    }
+    const watcher = fakeWatcher();
+    const clock = createFixedClock();
+    const controller = new AbortController();
+    let runs = 0;
+    const listening = Promise.withResolvers<void>();
+    const watching = watchProject({
+      root,
+      appDir: ".",
+      signal: controller.signal,
+      debounceMs: 10,
+      clock,
+      watch: watcher.watch,
+      onChange: async () => {
+        runs += 1;
+      },
+      onListening: listening.resolve,
+    });
+    expect(watcher.calls.map(({ path, options }) => [path, options.recursive])).toEqual([
+      [root, false],
+      [join(root, "domain"), true],
+      [join(root, "read"), true],
+    ]);
+    await watcher.hearCookie();
+    await listening.promise;
+    for (const name of ["node_modules", "app", ".next"]) watcher.emit(name, 0);
+    await drained();
+    expect(clock.pending()).toBe(0);
+    for (const [index, [name, at]] of (
+      [
+        ["order/a.ts", 1],
+        ["orders/view.ts", 2],
+        ["bounda.audit.ts", 0],
+      ] as const
+    ).entries()) {
+      watcher.emit(name, at);
+      await drained();
+      clock.advance(10);
+      await vi.waitFor(() => expect(runs).toBe(index + 1));
+    }
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
+  it("follows domain/ and read/ as they are deleted, created and moved into place, on the real file system", async () => {
+    const root = await project();
+    const domain = join(root, "domain");
+    let runs = 0;
+    const controller = new AbortController();
+    const listening = Promise.withResolvers<void>();
+    const watching = watchProject({
+      root,
+      appDir: ".",
+      signal: controller.signal,
+      debounceMs: 20,
+      onChange: async () => {
+        runs += 1;
+      },
+      onListening: listening.resolve,
+    });
+    await listening.promise;
+    const seesA = async (write: () => Promise<unknown>) => {
+      // What the last step set off is over, so the run counted is this one's.
+      let settled = -1;
+      while (settled !== runs) {
+        settled = runs;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      await write();
+      await vi.waitFor(() => expect(runs).toBeGreaterThan(settled), onDisk);
+    };
+    await seesA(() => mkdir(join(domain, "order"), { recursive: true }));
+    await seesA(() => writeFile(join(domain, "order/a.ts"), "export {};\n"));
+    await seesA(() => rm(domain, { recursive: true }));
+    await seesA(() => mkdir(join(domain, "order"), { recursive: true }));
+    await seesA(() => writeFile(join(domain, "order/b.ts"), "export {};\n"));
+    await mkdir(join(root, "elsewhere/orders"), { recursive: true });
+    await seesA(() => rename(join(root, "elsewhere"), join(root, "read")));
+    await seesA(() => writeFile(join(root, "read/orders/view.ts"), "export {};\n"));
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+});
+
 describe("watchFromFirstRun", testOnDisk, () => {
   const begin = async (watcher: FakeWatcher, firstRun: () => Promise<boolean>) => {
     const controller = new AbortController();
@@ -661,6 +1014,29 @@ describe("watchFromFirstRun", testOnDisk, () => {
     expect(run.firstRuns()).toBe(1);
     run.controller.abort();
     await expect(run.done).resolves.toBeUndefined();
+  });
+
+  it("makes the first run without a listener for the warning", async () => {
+    const watcher = fakeWatcher();
+    const clock = createFixedClock();
+    const controller = new AbortController();
+    let firstRuns = 0;
+    const done = watchFromFirstRun({
+      root: await project(),
+      signal: controller.signal,
+      clock,
+      watch: watcher.watch,
+      firstRun: async () => {
+        firstRuns += 1;
+        return true;
+      },
+      onChange: async () => undefined,
+      onWatching: () => undefined,
+    });
+    await unheard(clock, 20);
+    await vi.waitFor(() => expect(firstRuns).toBe(1), onDisk);
+    controller.abort();
+    await expect(done).resolves.toBeUndefined();
   });
 
   it("still makes the first run when the watcher fails before it listens, then rethrows", async () => {
