@@ -44,7 +44,7 @@ const nextVersion = (root: string): string => {
 const checkVersion = (version: string): void => {
   if (Number.parseInt(version, 10) >= 16) return;
   throw new ConfigurationError(
-    `Bounda needs Next.js 16 or newer, and this project has ${version}: upgrade next`,
+    `Bounda needs Next.js 16 or newer, and this project has ${version}: install next@latest, react@latest and react-dom@latest`,
   );
 };
 

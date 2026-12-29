@@ -189,7 +189,7 @@ describe("withBounda, generating", () => {
     const root = await project({ next });
     for (const phase of [BUILD, DEVELOPMENT]) {
       await expect(withBounda()(phase, context)).rejects.toThrow(
-        `Bounda needs Next.js 16 or newer, and this project has ${next}`,
+        `Bounda needs Next.js 16 or newer, and this project has ${next}: install next@latest`,
       );
     }
     expect(existsSync(join(root, ".bounda"))).toBe(false);
