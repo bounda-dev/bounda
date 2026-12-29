@@ -127,6 +127,45 @@ describe("a copy in someone else's row of what an event marked later gave", () =
   });
 });
 
+describe("a forgetting while an event of the previous code is in the clear", () => {
+  it("has the backfill go on at once", async () => {
+    const { deploy } = await world(["ana", "bo"]);
+    const former = await deploy(before);
+    const next = await deploy(after);
+    await next.work();
+    await former.refer("bo", "ana");
+    await next.app.runUntilIdle();
+    expect(await referrerOf(next, "bo")).toBe("ana Example");
+    await next.app.forget("ana");
+    await next.app.runUntilIdle();
+    expect(await referrerOf(next, "bo")).toBeNull();
+  });
+});
+
+describe("what a read model gave to others before a rebuild", () => {
+  it("asks for no other once the events are sealed", async () => {
+    const { deploy } = await world(["ana", "bo", "cy"]);
+    const former = await deploy(before);
+    await former.refer("bo", "ana");
+    await former.work();
+    await former.app.stop();
+    const next = await deploy(after);
+    await next.work();
+    expect(next.rebuilt()).toBe(1);
+    await next.refer("cy", "bo");
+    await next.work();
+    await next.app.stop();
+    const again = await deploy(before);
+    await again.refer("bo", "bo");
+    await again.work();
+    await again.app.stop();
+    const last = await deploy(after);
+    await last.work();
+    expect(last.rebuilt()).toBe(0);
+    expect(await referrerOf(last, "cy")).toBe("bo Example");
+  });
+});
+
 describe("an event marked later that gave its values to its own person's row alone", () => {
   it("neither rebuilds nor refuses the read model", async () => {
     const { deploy, clock } = await world(["ana", "bo"]);

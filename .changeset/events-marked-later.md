@@ -9,5 +9,6 @@
 
 - **It goes on serving meanwhile.** Only if someone is forgotten before the rebuild is done are its queries and exports refused, with `READ_MODEL_RESTORING`, until it is.
 - **In a rolling deploy**, what the previous code writes gets the same once that code has stopped.
-- **Nothing is rebuilt** when the events only gave their values to the rows of the person they are of.
+- **Nothing is rebuilt** when the events named their person already and only gave their values to that person's rows.
+- **Upgrade first, mark later**: an earlier version of Bounda leaves no word of what it sealed, projected or forgot. Mark the field in a deploy after the one that upgrades, or stop the previous code before it.
 - **If you already marked an event's field later** with an earlier version, nothing is rebuilt for you: that database does not tell. Run `bounda rebuild <read-model>` once for each read model that copies from it.

@@ -1956,6 +1956,8 @@ export const redactWithin: RedactWithinFunction = async (args) => {
       checkpoints: checkpointStore,
       types: [...clearTypes],
       head: event.position,
+      // The person may have been forgotten before, which nothing here tells.
+      kept: clearTypes,
     });
   }
   if (blocked !== null) await checkpointStore.set(blockedRow, Date.parse(identity.timestamp));

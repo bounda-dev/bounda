@@ -15,6 +15,13 @@ const stream = async () => {
   return {
     seal: (head: number, type = TYPE) =>
       recordClearSealed({ checkpoints: checkpointStore, types: [type], head }),
+    sealKept: (head: number) =>
+      recordClearSealed({
+        checkpoints: checkpointStore,
+        types: [TYPE],
+        head,
+        kept: new Set([TYPE]),
+      }),
     forget: (position: number) => noteForgotten(checkpointStore, position),
     read: async () => clearSealedIn(await checkpointStore.list()),
   };
@@ -59,6 +66,19 @@ describe("clearSealedIn", () => {
     ]);
     await seal(8);
     expect((await read()).forgottenSince(TYPE, 2)).toBe(true);
+  });
+});
+
+describe("a seal of what a forgetting before it kept", () => {
+  it("counts as forgotten for the tables filled before it", async () => {
+    const { seal, sealKept, forget, read } = await stream();
+    await forget(2);
+    await sealKept(3);
+    expect((await read()).forgottenSince(TYPE, 1)).toBe(true);
+    expect((await read()).forgottenSince(TYPE, 4)).toBe(false);
+    await seal(6);
+    expect((await read()).forgottenSince(TYPE, 1)).toBe(true);
+    expect((await read()).forgottenSince(TYPE, 4)).toBe(false);
   });
 });
 

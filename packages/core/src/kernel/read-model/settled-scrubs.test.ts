@@ -586,6 +586,30 @@ describe("createSettledScrubs", () => {
     expect(rebuilt).toEqual(["late", "late"]);
   });
 
+  it("rebuilds those it refuses before those it serves meanwhile", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4, soon: 4 });
+    await noteForgotten(stream, 5);
+    await recordSealedClear({ checkpoints: stream, types: ["customer.late"], head: 6 });
+    await set(stream, { "read-model:redacted-from:late": 5 });
+    const { settled, rebuilt } = gate({ stream, readModels });
+    await settled.step();
+    expect(rebuilt).toEqual(["soon"]);
+    await settled.step();
+    expect(rebuilt).toEqual(["soon", "late"]);
+  });
+
+  it("judges again one found past every seal once it is told to give values to others", async () => {
+    const { stream, readModels } = await sealedClear({ late: 4 });
+    await set(stream, { "read-model:gives-known:late": 1 });
+    const { settled, rebuilt } = gate({ stream, readModels });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    // By a batch that read the event before the seal and committed after.
+    await set(stream, { "read-model:gives:late:customer.late": 1 });
+    await settled.step();
+    expect(rebuilt).toEqual(["late"]);
+  });
+
   it("rebuilds none that holds nothing personal, or gave none of it to someone else's row", async () => {
     const { stream, readModels } = await sealedClear({ late: 8, soon: 4 });
     const [late, soon] = readModels as [ReadModelRuntime, ReadModelRuntime];

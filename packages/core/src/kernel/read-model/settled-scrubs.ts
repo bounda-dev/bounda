@@ -25,7 +25,7 @@ import {
   sealsOfTable,
   tableSeals,
 } from "./clear-seals.ts";
-import { givesOthers } from "./given-to-others.ts";
+import { givenKnownMark, givenPrefix, givesOthers } from "./given-to-others.ts";
 import { projectsAny } from "./projected-events.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
@@ -270,7 +270,9 @@ interface Filled extends FilledFrom {
   readonly unsourced: boolean;
   // As `unsourcedThrough` says of its columns; `null` too for a table all of whose rows are so.
   readonly copiedThrough: number | null;
-  // As `givesOthers` says; never of one that keeps nothing personal.
+  // What `givesOthers` goes by, as one text.
+  readonly given: string;
+  // As it says; never of one that keeps nothing personal.
   readonly givesOthers: (type: string) => boolean;
 }
 
@@ -321,6 +323,10 @@ const tableOf = (
     sealed: sealsUnder(rows, sealedFromPrefix(name)),
     unsourced: at(unsourcedMark(name)) !== 0 || copiedThrough !== null,
     copiedThrough,
+    given: JSON.stringify([
+      at(givenKnownMark(name)),
+      [...sealsUnder(rows, givenPrefix(name))].sort(),
+    ]),
     givesOthers:
       layout.personal.length === 0
         ? () => false
@@ -333,6 +339,7 @@ const sameTable = (left: Table, right: Table): boolean =>
     ? left === right
     : left.position === right.position &&
       left.unsourced === right.unsourced &&
+      left.given === right.given &&
       left.sealed.size === right.sealed.size &&
       [...left.sealed].every(([type, mark]) => right.sealed.get(type) === mark);
 
@@ -561,7 +568,10 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await rebuildable(await judge(pending));
-      const names = behind.map(({ name }) => name);
+      // Those refused before those served meanwhile.
+      const names = behind
+        .toSorted((left, right) => Number(left.serves) - Number(right.serves))
+        .map(({ name }) => name);
       for (const name of [...failed]) if (!names.includes(name)) failed.delete(name);
       const ordered = [...names.filter((name) => !failed.has(name)), ...failed];
       const failures: unknown[] = [];

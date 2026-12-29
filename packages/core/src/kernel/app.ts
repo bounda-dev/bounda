@@ -2246,6 +2246,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       status,
       events,
       rebuild,
+      sealedUpTo,
       storage,
       written,
       failureUnderCurrentName: failureNames,

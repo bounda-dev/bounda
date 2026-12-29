@@ -7,7 +7,8 @@ import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
 // and how far the stream went then.
 const SEALED_CLEAR_PREFIX = "read-models:sealed-clear:";
 const SEALED_CLEAR_AT_PREFIX = "read-models:sealed-clear-at:";
-// How far the stream went at the last such seal a forgetting came after, before the next one.
+// How far the stream went at the last such seal that a table filled before it may show someone
+// forgotten for, whatever is forgotten since.
 const FORGOTTEN_SINCE_PREFIX = "read-models:forgotten-since:";
 const LAST_FORGOTTEN = "read-models:last-forgotten";
 
@@ -27,6 +28,8 @@ export interface RecordClearSealedArgs {
   // The last event of the stream, read no later than that transaction: a forgetting after it may
   // have missed a copy.
   readonly head: number;
+  // Those of which it sealed a value of someone already forgotten, kept under an exemption.
+  readonly kept?: ReadonlySet<string>;
 }
 
 export interface RecordClearSealedFunction {
@@ -38,12 +41,14 @@ export const recordClearSealed: RecordClearSealedFunction = async ({
   checkpoints,
   types,
   head,
+  kept,
 }) => {
   const mark = freshMark();
   const forgotten = await checkpoints.get(LAST_FORGOTTEN);
   for (const type of types) {
     const before = await checkpoints.get(`${SEALED_CLEAR_AT_PREFIX}${type}`);
-    if (before !== 0 && forgotten > before) {
+    if (kept?.has(type)) await checkpoints.set(`${FORGOTTEN_SINCE_PREFIX}${type}`, head);
+    else if (before !== 0 && forgotten > before) {
       await checkpoints.set(`${FORGOTTEN_SINCE_PREFIX}${type}`, before);
     }
     await checkpoints.set(`${SEALED_CLEAR_AT_PREFIX}${type}`, head);

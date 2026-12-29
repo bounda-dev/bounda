@@ -84,7 +84,13 @@ import {
   readModelsMarkPersonal,
 } from "./build-read-models.ts";
 import { digest, fingerprintReadModel } from "./fingerprint.ts";
-import { createGiving, givenKnownMark } from "./given-to-others.ts";
+import {
+  createGiving,
+  givenKnownMark,
+  givenPrefix,
+  shadowGivenKnownMark,
+  shadowGivenPrefix,
+} from "./given-to-others.ts";
 import { unsealedAmong } from "./projected-events.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
@@ -270,7 +276,13 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
     wait: true,
     work: async ({ table, checkpointStore }) => {
       await table.delete({});
-      const prefixes = [progressPrefix(name), startedSealedPrefix(name), sealedFromPrefix(name)];
+      const prefixes = [
+        progressPrefix(name),
+        startedSealedPrefix(name),
+        sealedFromPrefix(name),
+        givenPrefix(name),
+        shadowGivenPrefix(name),
+      ];
       for (const { subscriber: row } of await checkpointStore.list()) {
         if (prefixes.some((prefix) => row.startsWith(prefix))) await checkpointStore.remove(row);
       }
@@ -661,6 +673,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           await checkpointStore.set(startedMark(name), started.position);
           await checkpointStore.set(earlyMark(name), 0);
           await setSeals(checkpointStore, startedSealedPrefix(name), started.sealed);
+          await setSeals(checkpointStore, shadowGivenPrefix(name), new Map());
+          if (personal) await checkpointStore.set(shadowGivenKnownMark(name), 1);
         }
         return {
           position: await checkpointStore.get(startedMark(name)),
@@ -718,7 +732,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           redactions: sealing.redactions,
           run: (keys, redacted) =>
             rebuild.transact(async (transaction) => {
-              const giving = createGiving({ readModel: name, aggregates });
+              const giving = createGiving({ prefix: shadowGivenPrefix(name), aggregates });
               const projected = await projectBatch({
                 onGiven: giving.onGiven,
                 readModel,
@@ -761,6 +775,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
             ).id;
       const rows = await rebuild.checkpointStore.list();
       const held = sealsUnder(rows, sealedFromPrefix(name));
+      const given = sealsUnder(rows, shadowGivenPrefix(name));
+      const known =
+        rows.find(({ subscriber: row }) => row === shadowGivenKnownMark(name))?.position ?? 0;
       const unsourced = unsourcedMark(name);
       const digest = layoutDigest({ layout, epoch: indexer?.epoch ?? null });
       // The table it puts in place is as this layout and key would settle it.
@@ -776,7 +793,15 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           ...filledRows({ rows, layout, early }),
           [settledMark(name)]: digest,
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),
-          ...(personal ? { [resealedMark(name)]: resealed, [givenKnownMark(name)]: 1 } : {}),
+          ...(personal
+            ? {
+                [resealedMark(name)]: resealed,
+                [givenKnownMark(name)]: known,
+                [shadowGivenKnownMark(name)]: 0,
+                ...sealRows(givenPrefix(name), given, sealsUnder(rows, givenPrefix(name))),
+                ...sealRows(shadowGivenPrefix(name), new Map<string, number>(), given),
+              }
+            : {}),
           // Its start reads as none from here, through the fence: a write after the commit would
           // land over the start of a rebuild that took over since.
           [startedMark(name)]: 0,

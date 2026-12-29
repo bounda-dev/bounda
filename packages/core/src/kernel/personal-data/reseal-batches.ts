@@ -602,9 +602,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         if (plan.unsealable === true) nameless.push(event);
       }
     }
-    // Nobody is named: no forgetting can reach them, so no person's key is read first.
     // Read before any key: a forgetting after it reached none of the copies of what these seal.
     const head = owned.length === 0 ? 0 : await storage.eventStore.lastPosition();
+    // Nobody is named: no forgetting can reach them, so no person's key is read first.
     const bareLeft =
       bare.length === 0
         ? []
@@ -682,6 +682,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           },
           discarded: chosen.discarded,
           clear: opened.sealing.some(({ from }) => from.length === 0),
+          kept: opened.sealing.some(
+            ({ from, field }) => from.length === 0 && chosen.keys.get(field)?.retained === true,
+          ),
         });
       }
       const left = new Set(
@@ -734,6 +737,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           checkpoints: transaction.checkpointStore,
           types: [...clearTypes],
           head,
+          kept: new Set(done.flatMap(({ kept, event }) => (kept ? [qualified(event)] : []))),
         });
       }
       // A snapshot folded from what was in the clear names nobody a forget would remove it for.

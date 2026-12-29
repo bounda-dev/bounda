@@ -25,14 +25,14 @@ import type { BlindIndexer, DatabaseIndexer } from "../personal-data/blind-index
 import { openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
-import { createGiving, givenKnownMark } from "../read-model/given-to-others.ts";
+import { createGiving, givenKnownMark, givenPrefix } from "../read-model/given-to-others.ts";
 import { takeTable } from "../read-model/newer-table.ts";
 import { projectsAny } from "../read-model/projected-events.ts";
 import { type Seals, setSeals } from "../read-model/seal-marks.ts";
 import { sealedClient } from "../read-model/sealed-client.ts";
 import { applyForgetting, isForgetting } from "../read-model/sealed-forgetting.ts";
 import { applyRedaction, isRedaction } from "../read-model/sealed-redaction.ts";
-import type { SealedLayout, SealingContext } from "../read-model/sealed-rows.ts";
+import type { PersonalWrite, SealedLayout, SealingContext } from "../read-model/sealed-rows.ts";
 import { settleUnsettled } from "../read-model/sealed-settle.ts";
 import { openAll, sealedTable } from "../read-model/sealed-table.ts";
 import {
@@ -100,9 +100,8 @@ export interface ProjectBatchArgs {
   // The columns whose rows from before their mark wait in the clear for a rebuild, which would all
   // be sealed here with what was written around the runtime.
   readonly awaiting?: () => Promise<readonly string[]>;
-  // Told of the person of each row an event gives a personal value to, `null` where it was written
-  // through the driver, or is lost, sealed under a key nobody holds.
-  readonly onGiven?: (event: StoredEvent, person: string | null) => void;
+  // Told of each personal value an event gives a row, `null` for one written through the driver.
+  readonly onGiven?: (event: StoredEvent, write: PersonalWrite | null) => void;
 }
 
 export interface ProjectionBudget {
@@ -191,8 +190,8 @@ export const projectBatch: ProjectBatchFunction = async ({
     onOpen: (read) => {
       opened.push(read);
     },
-    onWrite: (person, held) => {
-      if (current !== null) onGiven?.(current, held ? person : null);
+    onWrite: (write) => {
+      if (current !== null) onGiven?.(current, write);
     },
   };
   const table = sealedTable({ context, table: transaction.table });
@@ -502,6 +501,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
           const rows = await checkpointStore.list();
           await setRows({ checkpointStore, rows, wanted: filledRows({ rows, layout, early: 0 }) });
+          await setSeals(checkpointStore, givenPrefix(readModel.name), new Map());
           if (forgets) await checkpointStore.set(givenKnownMark(readModel.name), 1);
         }
         const tableIndex = await tableIndexer({
@@ -517,7 +517,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
           indexer: tableIndex,
           events,
         });
-        const giving = createGiving({ readModel: readModel.name, aggregates });
+        const giving = createGiving({ prefix: givenPrefix(readModel.name), aggregates });
         const projected = await projectBatch({
           readModel,
           events,

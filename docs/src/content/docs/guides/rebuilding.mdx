@@ -98,10 +98,12 @@ read models, as the stream held it when the rebuild that put the table in place 
 marked personal has a row of its own, `read-model:sourced:<read model>:<column>`: 1 while every value in
 it says whom it is of, and more once one may not, because code that does not mark the column wrote to the
 table, or a rebuild filled it from an event whose fields were not sealed yet.
-`read-model:gives:<read model>:<event type>` tells the event types that gave a personal value to a row: 1
-where the row is of someone the event does not name, another number where it is of the person it names.
-`read-model:gives-known:<read model>` is 1 for a table that has noted it since it started to fill. Each
-seal draws a mark of its own, which no seal made again
+`read-model:gives:<read model>:<event type>` tells the event types that gave a row a personal value that
+does not say whom it comes from: 1 where the row is of someone the event does not name, another number
+where it is of the person it names. `read-model:gives-known:<read model>` is 1 for a table that has noted
+it since it started to fill. A rebuild under way keeps both of its own table, under
+`read-model:rebuild-gives:<read model>:<event type>` and `read-model:rebuild-gives-known:<read model>`,
+until it is in place. Each seal draws a mark of its own, which no seal made again
 on a copy of the stream draws: a table filled after a seal of a type it projects that the stream no
 longer holds, or holds under another mark, as once the stream alone went back to a copy, is rebuilt
 too.

@@ -151,15 +151,19 @@ it, and a forgetting would miss the copy. So once the walk has sealed such value
 - **If someone is forgotten before it is done**, once events it copied from are sealed, its queries and
   exports are refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) until it is,
   since it may show them. The rebuild then starts at once.
-- **A forgetting that comes before the walk sealed the person's events** reaches the copy with them: they
-  are sealed for good, as above, and the read model is rebuilt.
-- **It rebuilds nothing** when the events only gave their values to the rows of the person they are of.
+- **A forgetting that comes before the walk sealed the person's events** reaches the copy with them: the
+  walk goes on at once, seals them for good, as above, and the read model is rebuilt. Until then the copy
+  is shown, as what the events hold is.
+- **It rebuilds nothing** when the events named their person already and only gave their values to that
+  person's rows.
 - **In a rolling deploy**, it waits until the last instance of the previous code has stopped, about a
   minute after. What that code writes meanwhile is served by both, except for a person who had no key yet:
   the new code reads their values as `null` until the rebuild.
 
-Events that an earlier version of Bounda sealed did not leave word of it: if you marked an event's field
-later with one, run `bounda rebuild` once for each read model that copies from it.
+**Upgrade first, mark later**: an earlier version of Bounda leaves no word of what it sealed, projected or
+forgot. Mark the field in a deploy after the one that upgrades, or stop the previous code before it. If you
+marked an event's field later with an earlier version, or one still projected after a read model was
+rebuilt or first filled by this one, run `bounda rebuild` once for each read model that copies from it.
 
 A column of a read model marked later is another matter: the read model is
 [rebuilt](/personal-data/read-models/#a-column-marked-later) once the walk has caught up, and refused
