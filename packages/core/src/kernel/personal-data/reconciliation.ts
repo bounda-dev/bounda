@@ -1768,25 +1768,63 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone += 1;
     };
 
+    // The stores of this pass yet to be read through, and whether the one in force stopped it.
+    const open = new Map<ForgetLedger, PassStore>();
+    let stoppedInForce = false;
+    // Each entry of the person those stores hold, beside its store. A former one that cannot be asked
+    // while another is read fails the pass, and is asked no more in it.
+    const heldByStores = async (
+      personId: string,
+      reading: ForgetLedger,
+    ): Promise<ReadonlyMap<ForgetLedgerEntry, ForgetLedger>> => {
+      const entries = new Map<ForgetLedgerEntry, ForgetLedger>();
+      for (const [store, { inForce }] of [...open]) {
+        try {
+          for (const entry of await entriesOfPerson(store, personId)) entries.set(entry, store);
+        } catch (error) {
+          stoppedInForce ||= inForce;
+          if (inForce || store === reading) throw error;
+          open.delete(store);
+          failure ??= { error };
+        }
+      }
+      return entries;
+    };
+    const readsWhole = (entry: ForgetLedgerEntry): boolean =>
+      entryAheadError(entry) === null &&
+      categoriesOfEntry(entry).every((name) => categories.of(name) !== undefined);
     // The forgettings read that the database lacks and nothing of them was due.
     const notDue = new Set<string>();
-    // Commits again first the forgettings of the person asked for before this one whose commit
-    // reached the store after it, which the pass is yet to read: this one keeps what a law keeps of
+    // Commits the forgetting again, and first those the person asked for before it whose commit
+    // reached a store after it, which the pass is yet to read: this one keeps what a law keeps of
     // the values it finds, and they would no longer reach those. With the redactions asked for
-    // before it, which find nothing to redact after a forgetting.
-    const applyAskedBefore = async (
+    // before it, which find nothing to redact after a forgetting. An intention is committed as the
+    // store that read it commit tells it, the only one that says what it did.
+    const forgottenInTurn = async (
       entry: ForgetLedgerEntry,
       store: ForgetLedger,
-    ): Promise<void> => {
-      for (const earlier of askedBefore(await entriesOfPerson(store, entry.personId), entry)) {
-        const leftWhereItIs =
-          entryAheadError(earlier) !== null ||
-          categoriesOfEntry(earlier).some((name) => categories.of(name) === undefined) ||
-          notDue.has(appliedEntryOf(earlier).eventId);
-        if (leftWhereItIs || (await heldNow(earlier))) continue;
+    ): Promise<{
+      readonly entry: ForgetLedgerEntry;
+      readonly kind: Awaited<ReturnType<typeof appliedAgain>>;
+    }> => {
+      const held = await heldByStores(entry.personId, store);
+      const { eventId } = appliedEntryOf(entry);
+      const own =
+        entry.committed === false
+          ? ([...held.keys()].find(
+              (one) =>
+                forgets(one) &&
+                one.committed !== false &&
+                appliedEntryOf(one).eventId === eventId &&
+                readsWhole(one),
+            ) ?? entry)
+          : entry;
+      for (const earlier of askedBefore([...held.keys()], own)) {
+        if (!readsWhole(earlier) || notDue.has(appliedEntryOf(earlier).eventId)) continue;
+        if (await heldNow(earlier)) continue;
         let kind: Awaited<ReturnType<typeof appliedAgain>>;
         try {
-          kind = await appliedAgain(earlier, store);
+          kind = await appliedAgain(earlier, held.get(earlier) ?? store);
         } catch (error) {
           // It waits where it landed, and holds back nothing that landed before it.
           if (!metNewerCode(error)) throw error;
@@ -1796,6 +1834,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         tally.add(earlier, kind);
         applied(earlier);
       }
+      const kind = await appliedAgain(own, held.get(own) ?? store);
+      if (kind === null) notDue.add(eventId);
+      return { entry: own, kind };
     };
 
     // Reads the store through, giving where each entry landed before it is applied.
@@ -1885,11 +1926,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               continue;
             }
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
+            let commits: ForgetLedgerEntry = entry;
             try {
-              const lacked = forgets(entry) && !(await heldNow(entry));
-              if (lacked) await applyAskedBefore(entry, store);
-              kind = await appliedAgain(entry, store);
-              if (lacked && kind === null) notDue.add(appliedEntryOf(entry).eventId);
+              if (forgets(entry) && !(await heldNow(entry))) {
+                ({ entry: commits, kind } = await forgottenInTurn(entry, store));
+              } else kind = await appliedAgain(entry, store);
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;
@@ -1910,8 +1951,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               leaveFor(entry, blocked);
               continue;
             }
-            if (kind !== null) tally.add(entry, kind);
-            if (kind !== null && kind !== "disclosure") applied(entry);
+            if (kind !== null) tally.add(commits, kind);
+            if (kind !== null && kind !== "disclosure") applied(commits);
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
@@ -1951,29 +1992,33 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     };
 
     // Reads the stores together, each entry in the turn it landed in whichever took it, as what a
-    // person asked before the ledger moved, or moved back, comes before what they asked after. One
-    // that fails is left for the others, and fails the pass once they are read.
+    // person asked before the ledger moved, or moved back, comes before what they asked after. A
+    // former one that fails is left for the others, and fails the pass once they are read; the one
+    // in force ends it there, as what landed after where it stopped would run ahead of the rest.
     const readAll = async (stores: readonly PassStore[]): Promise<void> => {
-      const reading: { readonly entries: AsyncGenerator<number, void>; landed: number }[] = [];
-      const goOn = async (entries: AsyncGenerator<number, void>): Promise<number | null> => {
+      let reading: {
+        readonly store: PassStore;
+        readonly entries: AsyncGenerator<number, void>;
+        landed: number;
+      }[] = stores.map((store) => ({ store, entries: read(store), landed: 0 }));
+      for (const store of stores) open.set(store.ledger, store);
+      const goOn = async (one: (typeof reading)[number]): Promise<void> => {
         try {
-          const next = await entries.next();
-          return next.done === true ? null : next.value;
+          const next = await one.entries.next();
+          if (next.done !== true) {
+            one.landed = next.value;
+            return;
+          }
         } catch (error) {
+          if (one.store.inForce || stoppedInForce) throw error;
           failure ??= { error };
-          return null;
         }
+        reading = reading.filter((other) => other !== one);
+        open.delete(one.store.ledger);
       };
-      for (const store of stores) {
-        const entries = read(store);
-        const landed = await goOn(entries);
-        if (landed !== null) reading.push({ entries, landed });
-      }
+      for (const one of reading) await goOn(one);
       while (reading.length > 0) {
-        const next = reading.reduce((first, one) => (one.landed < first.landed ? one : first));
-        const landed = await goOn(next.entries);
-        if (landed === null) reading.splice(reading.indexOf(next), 1);
-        else next.landed = landed;
+        await goOn(reading.reduce((first, one) => (one.landed < first.landed ? one : first)));
       }
     };
 

@@ -201,4 +201,99 @@ describe("the forgettings of a person a reconciliation commits again", () => {
     expect(await committed()).toEqual(["last"]);
     expect(judged).toBe(1);
   });
+
+  it("commit nothing of another store past where the ledger in force stopped, and in order once it answers", async () => {
+    const down = new Error("ledger down");
+    const back = await ledgerOf([entry("first", 30)], 2e15);
+    let failing: "readLanded" | "read" | null = "readLanded";
+    const failsAs = (call: "readLanded" | "read"): void => {
+      if (failing === call) throw down;
+    };
+    const { reconciliation, committed } = await setUp({
+      ledger: {
+        ...back,
+        readLanded: async (args) => {
+          failsAs("readLanded");
+          return back.readLanded(args);
+        },
+        read: async (args) => {
+          failsAs("read");
+          return back.read(args);
+        },
+      },
+      formers: [
+        await ledgerOf([entry("earliest", 40)], 1e15),
+        await ledgerOf([entry("last", 10)], 3e15),
+      ],
+      keys: ["earliest", "first", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: down });
+    failing = "read";
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: down });
+    expect(await committed()).toEqual([]);
+    failing = null;
+    expect(await reconciliation.reconcile(NOW)).toBe(3);
+    expect(await committed()).toEqual(["earliest", "first", "last"]);
+  });
+
+  it("commit in the order they were asked for, though the first committed in another store after the last landed", async () => {
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("last", 10)], 2e15),
+      formers: [await ledgerOf([entry("first", 30)], 3e15)],
+      keys: ["first", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await committed()).toEqual(["first", "last"]);
+    expect(reconciliation.undone()).toBe(2);
+  });
+
+  it("commit though another store cannot be asked for the earlier ones, which is asked once", async () => {
+    const down = new Error("former down");
+    const former = await ledgerOf([entry("late", 40)], 5e15);
+    let asked = 0;
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("first", 30), entry("last", 10)], 2e15),
+      formers: [
+        {
+          ...former,
+          read: async () => {
+            asked += 1;
+            throw down;
+          },
+        },
+      ],
+      keys: ["first", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: down });
+    expect(await committed()).toEqual(["first", "last"]);
+    expect(asked).toBe(1);
+  });
+
+  it("commit an intention as another store that read it commit tells it, before what landed in between", async () => {
+    const retained = { reason: "retention" } as const;
+    const known: (boolean | undefined)[] = [];
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("last", 10), entry("first", 30, retained)], 3e15),
+      formers: [await ledgerOf([entry("first", 30, { ...retained, committed: false })], 2e15)],
+      keys: ["first", "last"],
+      retentionDue: async (_stores, _person, _now, _keys, _asked, done) => {
+        known.push(done);
+        return true;
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(2);
+    expect(await committed()).toEqual(["first", "last"]);
+    expect(new Set(known)).toEqual(new Set([true]));
+    expect(reconciliation.undone()).toBe(2);
+  });
+
+  it("commit an intention for itself while this code cannot apply what another store tells of it", async () => {
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("first", 30, { categories: ["newer"] })], 3e15),
+      formers: [await ledgerOf([entry("first", 30, { committed: false })], 2e15)],
+      keys: ["first"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await committed()).toEqual(["first"]);
+  });
 });

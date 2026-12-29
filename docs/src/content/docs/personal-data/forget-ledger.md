@@ -284,8 +284,9 @@ read as a forgetting, it would forget the person as a whole.
 - The ledger hands its entries out in the order it took them. A SQL or Durable Object ledger numbers
   each write as it commits, behind every one before. So an entry that lands long after its time, as
   one whose call was given up for the `timeout`, is read all the same.
-- Before it commits a forgetting the database lacks, it reads that person's entries, for those asked
-  for earlier.
+- Before it commits a forgetting the database lacks, it reads that person's entries, in the
+  [former ledgers](/personal-data/moving-the-ledger/) it is still reading too, for those asked for
+  earlier.
 - The database keeps a cursor: where the last write it read landed in the ledger. A restore takes
   the cursor back with the copy, which is why the read then returns what the copy lacks.
 - No clock decides what a read reaches. Every write lands past the highest landing the database has
