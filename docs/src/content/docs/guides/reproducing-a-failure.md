@@ -30,6 +30,7 @@ It is a [test app](/guides/testing/) with the captured history in it, and the le
 ```ts
 import { createTestApp } from "@bounda-dev/core/testing";
 import { it } from "vitest";
+// @ts-ignore
 import { registry } from "../.bounda/registry.ts";
 import reproduction from "./overdrawn.json" with { type: "json" };
 
@@ -46,6 +47,7 @@ it("account.debitOnOrderPlaced handles OrderPlaced", async () => {
 
 - The test app holds the captured history and the letter, still `failed`. Its clock starts at the
   moment of the failure.
+- `@ts-ignore` lets the import end in `.ts` whatever your `tsconfig.json` allows.
 - The [retry](/guides/dead-letters/#retrying-and-discarding) runs the failed handler alone. It rejects
   with the handler's error until the bug is fixed.
 - Every [port](/guides/ports/) you leave out of `ports` is a double, the one the failure was captured

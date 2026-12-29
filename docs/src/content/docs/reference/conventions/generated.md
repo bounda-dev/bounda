@@ -1,6 +1,6 @@
 ---
 title: Generated files
-description: "What bounda generate writes, what each file holds, and the setup it needs: tsconfig, .gitignore and prepare."
+description: "What bounda generate writes, what each file holds, and the setup it needs: .gitignore and prepare."
 ---
 
 [`bounda generate`](/reference/cli/generate/) writes the files that tie your modules together. They
@@ -18,20 +18,28 @@ are derived from your code: never edit them, and keep them out of git.
 A project from `create-bounda` comes with this done. On Cloudflare its scripts run the generator first,
 instead of `prepare`.
 
-1. Include `.bounda/**/*` in `tsconfig.json`. TypeScript skips a bare `.bounda`, since the directory
-   starts with a dot.
-2. Add them to `.gitignore`:
+1. Add them to `.gitignore`:
 
    ```
    .bounda/
    **/+types/
    ```
 
-3. Run the generator before anything type-checks, in `package.json`:
+2. Run the generator before anything type-checks, in `package.json`:
 
    ```json
    { "scripts": { "prepare": "bounda generate", "dev": "bounda generate --watch" } }
    ```
+
+`tsconfig.json` needs nothing of its own as long as it includes `app/`: each `+types` file leads
+TypeScript to `.bounda/`. Three kinds of project need a line:
+
+- **`tsc` writes the JavaScript you run**: set `rewriteRelativeImportExtensions`. The registry imports
+  your modules by their full name, `.ts` included, and without it the output does too.
+- **`composite` is on**: add `.bounda/**/*` to `include`, since such a project has to list every file. A
+  bare `.bounda` is skipped, because the directory starts with a dot.
+- **It imports modules of another Bounda app**: put its own `.bounda/register.d.ts` in `files`. Both apps
+  register their types, and the first one TypeScript reads wins.
 
 If your formatter or linter picks the files up, exclude the same two patterns: the generator fixes
 their layout.
@@ -47,6 +55,9 @@ their layout.
   `merged`, or `{}`. The start [holds the modules to
   it](/reference/conventions/checks/#a-literal-that-changed);
 - `audit` and `personalData`, for `bounda.audit.ts` and `bounda.personal-data.ts` when there are.
+
+Each import has a `@ts-ignore`, so that it can end in `.ts` whatever your `tsconfig.json` allows. The
+`Modules` type names the same files again, where TypeScript does report one that is missing or empty.
 
 ### The registered types
 

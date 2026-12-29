@@ -124,6 +124,8 @@ export const reproductionTest: ReproductionTestFunction = ({
     ...(isOnCloudflare ? ['import { env } from "cloudflare:workers";'] : []),
     'import { createTestApp } from "@bounda-dev/core/testing";',
     'import { it } from "vitest";',
+    // Its name ends in `.ts`, which TypeScript refuses in a project that does not allow it.
+    "// @ts-ignore",
     `import { registry } from ${JSON.stringify(registryPath)};`,
     `import reproduction from ${JSON.stringify(reproductionPath)} with { type: "json" };`,
     "",

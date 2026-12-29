@@ -18,6 +18,8 @@ interface ImportEntry {
 interface Aliases {
   readonly of: (path: string) => string;
   readonly lines: readonly string[];
+  // Of the modules the registry imports as values.
+  readonly specifiers: readonly string[];
 }
 
 const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
@@ -111,21 +113,45 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
   return entries;
 };
 
+// Node needs the `.ts` of an import, and TypeScript refuses it, but for a type, in a project that does
+// not set `allowImportingTsExtensions`. Line by line and not `@ts-nocheck`, which would also silence
+// the check of each implementation against its port. What else it hides on its line, a module that is
+// gone or empty, `emitModules` brings back.
+const IGNORE_EXTENSION = "// @ts-ignore";
+
 const resolveAliases = (model: ProjectModel, registryPath: string): Aliases => {
   const entries = collectImports(model);
   const aliases = uniqueAliases({ entries });
   const byPath = new Map(entries.map((entry, index) => [entry.path, aliases[index] as string]));
-  const lines = entries
-    .map((entry, index) => ({ entry, alias: aliases[index] as string }))
-    .sort((a, b) => (a.entry.path < b.entry.path ? -1 : a.entry.path > b.entry.path ? 1 : 0))
-    .map(({ entry, alias }) => {
-      const specifier = importPath({ from: registryPath, to: entry.path });
-      return entry.kind === "type"
-        ? `import type * as ${alias} from "${specifier}";`
-        : `import * as ${alias} from "${specifier}";`;
-    });
-  return { of: (path) => byPath.get(path) as string, lines };
+  const imports = entries
+    .map(({ path, kind }, index) => ({
+      path,
+      kind,
+      alias: aliases[index] as string,
+      specifier: importPath({ from: registryPath, to: path }),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return {
+    of: (path) => byPath.get(path) as string,
+    lines: imports.flatMap(({ kind, alias, specifier }) =>
+      kind === "type"
+        ? [`import type * as ${alias} from "${specifier}";`]
+        : [IGNORE_EXTENSION, `import * as ${alias} from "${specifier}";`],
+    ),
+    specifiers: imports.filter(({ kind }) => kind !== "type").map(({ specifier }) => specifier),
+  };
 };
+
+// A type may name a module with its `.ts` in any project, so TypeScript says here which one is not
+// there or exports nothing.
+const emitModules = ({ specifiers }: Aliases): readonly string[] =>
+  specifiers.length === 0
+    ? ["export type Modules = [];"]
+    : [
+        "export type Modules = [",
+        ...specifiers.map((specifier) => `  typeof import("${specifier}"),`),
+        "];",
+      ];
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -488,6 +514,8 @@ export const emitRegistry: EmitRegistryFunction = ({ model, path, fingerprints =
       ? []
       : [`  ${record([["personalData", aliases.of(model.personalData.path)]]).slice(2, -2)},`]),
     "} as const satisfies Registry;",
+    "",
+    ...emitModules(aliases),
     "",
   ].join("\n");
   return { path, content };
