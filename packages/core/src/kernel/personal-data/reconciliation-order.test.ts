@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import type { ForgetLedger, ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { createFixedClock } from "../../contracts/clock.ts";
+import { createSequentialIdGenerator } from "../../contracts/ids.ts";
+import { silentLogger } from "../../contracts/logger.ts";
+import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
+import { NO_RECIPIENTS } from "../recipients/build.ts";
+import { NEVER_DUE, withoutLedger } from "../test-support.ts";
+import { buildPersonalCategories } from "./categories.ts";
+import { landingOf } from "./landing.ts";
+import {
+  createForgetLedgerReconciliation,
+  FORGET_LEDGER_GRACE_MS,
+  type RetentionDueFunction,
+} from "./reconciliation.ts";
+
+const NOW = new Date("2026-03-01T00:00:00.000Z");
+
+// Each names a key of its own, so each commits whatever the others did.
+const entry = (
+  eventId: string,
+  minutesAgo: number,
+  rest: Partial<ForgetLedgerEntry> = {},
+): ForgetLedgerEntry => ({
+  personId: "c-1",
+  eventId,
+  forgottenAt: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString(),
+  categories: null,
+  reason: "requested",
+  fingerprints: [`f-${eventId}`],
+  ...rest,
+});
+
+const ledgerOf = async (entries: readonly ForgetLedgerEntry[]): Promise<ForgetLedger> => {
+  const ledger = await memory().createForgetLedger({ tenant: "default" });
+  for (const each of entries) await ledger.append([each]);
+  return ledger;
+};
+
+const setUp = async ({
+  ledger,
+  formers = [],
+  keys,
+  retentionDue = NEVER_DUE,
+}: {
+  readonly ledger: ForgetLedger | null;
+  readonly formers?: readonly ForgetLedger[];
+  readonly keys: readonly string[];
+  readonly retentionDue?: RetentionDueFunction;
+}) => {
+  const storage = await memory().createStorage();
+  const clock = createFixedClock(NOW);
+  for (const eventId of keys) {
+    await storage.transact(({ personalKeys }) =>
+      personalKeys.add("c-1", `of-${eventId}`, {
+        key: `key-${eventId}`,
+        fingerprint: `f-${eventId}`,
+        kid: null,
+      }),
+    );
+  }
+  const reconciliation = createForgetLedgerReconciliation({
+    ledger,
+    formers: async () => ({
+      ledgers: formers.map((former) => ({
+        ledger: former,
+        landing: landingOf({ ledger: former, clock, raises: () => true }),
+      })),
+      failure: null,
+    }),
+    recipients: NO_RECIPIENTS,
+    intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
+    retentionDue,
+    storage,
+    ids: createSequentialIdGenerator(),
+    clock,
+    logger: silentLogger,
+    concurrencyRetries: 3,
+    categories: buildPersonalCategories({ module: undefined, retention: null }),
+    batchSize: 10,
+    reconcileEveryMs: 5 * 60_000,
+    keepForMs: null,
+    pageSize: 2,
+  });
+  const committed = async (): Promise<readonly string[]> =>
+    (
+      await storage.eventStore.load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: "c-1" })
+    ).events.map(({ id }) => id);
+  return { reconciliation, committed };
+};
+
+describe("the forgettings of a person a reconciliation commits again", () => {
+  it("commit in the order they were asked for, though the first landed pages after the last, each counted once", async () => {
+    const other = (eventId: string) => entry(eventId, 90, { personId: "c-2", committed: false });
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([
+        entry("last", 10),
+        other("o-1"),
+        other("o-2"),
+        entry("middle", 20),
+        other("o-3"),
+        entry("first", 30),
+      ]),
+      keys: ["first", "middle", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(3);
+    expect(await committed()).toEqual(["first", "middle", "last"]);
+    expect(reconciliation.undone()).toBe(3);
+  });
+
+  it("commit those of every store the ledger was kept in before first, with no ledger in force too", async () => {
+    const stores = () =>
+      Promise.all([
+        ledgerOf([entry("last", 10)]),
+        ledgerOf([entry("middle", 20)]),
+        ledgerOf([entry("first", 30)]),
+      ]);
+    const keys = ["first", "middle", "last"];
+    const [inForce, ...formers] = await stores();
+    const one = await setUp({ ledger: inForce, formers, keys });
+    expect(await one.reconciliation.reconcile(NOW)).toBe(3);
+    expect(await one.committed()).toEqual(keys);
+    const alone = await setUp({ ledger: null, formers: await stores(), keys });
+    expect(await alone.reconciliation.reconcile(NOW)).toBe(3);
+    expect(await alone.committed()).toEqual(keys);
+  });
+
+  it("commit though a store the ledger was kept in before cannot be read for the earlier ones, and the reconciliation fails", async () => {
+    const down = new Error("former down");
+    const former: ForgetLedger = {
+      ...(await ledgerOf([entry("first", 30)])),
+      read: async () => {
+        throw down;
+      },
+    };
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("last", 10)]),
+      formers: [former],
+      keys: ["first", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toEqual({ failed: down });
+    expect(await committed()).toEqual(["last", "first"]);
+  });
+
+  it("leave where it is an earlier one that may be committing, or that this code cannot apply", async () => {
+    const graced = FORGET_LEDGER_GRACE_MS / 60_000;
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([
+        entry("last", graced / 4),
+        entry("young", graced / 2, { committed: false }),
+        entry("unknown", 20, { categories: ["newer"] }),
+        { ...entry("ahead", 30), scope: {} } as ForgetLedgerEntry,
+      ]),
+      keys: ["last", "young", "unknown", "ahead"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await committed()).toEqual(["last"]);
+    expect((await reconciliation.status()).waiting).toBe(2);
+    expect(reconciliation.nextDueAt()).not.toBeNull();
+  });
+
+  it("judge an earlier one that was not due once, though a later one commits after it", async () => {
+    let judged = 0;
+    const { reconciliation, committed } = await setUp({
+      ledger: await ledgerOf([entry("first", 30, { reason: "retention" }), entry("last", 10)]),
+      keys: ["first", "last"],
+      retentionDue: async () => {
+        judged += 1;
+        return false;
+      },
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(await committed()).toEqual(["last"]);
+    expect(judged).toBe(1);
+  });
+});

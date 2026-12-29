@@ -72,6 +72,7 @@ import {
 } from "./landing.ts";
 import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import { askedBefore, entriesOfPerson, forgets } from "./person-entries.ts";
 import type { PlacedAsOf, ReachesFunction } from "./placing.ts";
 import { type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
@@ -1524,7 +1525,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // says, and resolves what it committed, `null` for nothing.
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
-    ledger: ForgetLedger,
+    ledger: ForgetLedger | null,
   ): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -1771,6 +1772,41 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone += 1;
     };
 
+    // A committed entry's event committed before the entry was written: only an intention may be of
+    // a forgetting still committing.
+    const isYoung = ({ committed, forgottenAt }: ForgetLedgerEntry): boolean =>
+      graced && committed === false && Date.parse(forgottenAt) + FORGET_LEDGER_GRACE_MS > at;
+    // The forgettings read that the database lacks and nothing of them was due.
+    const notDue = new Set<string>();
+    // Commits again first the forgettings of the person asked for before this one that the pass is
+    // yet to read, as one whose commit reached the ledger late, or that a former store holds: this
+    // one keeps what a law keeps of the values it finds, and they would no longer reach those.
+    const applyAskedBefore = async (entry: ForgetLedgerEntry): Promise<void> => {
+      const entries =
+        named === null ? [] : [...(await entriesOfPerson(named.ledger, entry.personId))];
+      for (const former of (await formers?.())?.ledgers ?? []) {
+        // One that cannot be read holds back no forgetting, and fails the pass.
+        try {
+          entries.push(...(await entriesOfPerson(former.ledger, entry.personId)));
+        } catch (error) {
+          failure ??= { error };
+        }
+      }
+      for (const earlier of askedBefore(entries, entry)) {
+        const leftWhereItIs =
+          isYoung(earlier) ||
+          entryAheadError(earlier) !== null ||
+          categoriesOfEntry(earlier).some((name) => categories.of(name) === undefined) ||
+          notDue.has(appliedEntryOf(earlier).eventId);
+        if (leftWhereItIs || (await heldNow(earlier))) continue;
+        // No store is asked for a forgetting's withdrawal: only a redaction has one.
+        const kind = await appliedAgain(earlier, null);
+        if (kind !== "forgetting") continue;
+        tally.add(earlier, kind);
+        applied(earlier);
+      }
+    };
+
     const read = async ({ ledger: store, row: own, inForce }: PassStore): Promise<void> => {
       let from = 0;
       let row: string | null = null;
@@ -1806,10 +1842,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             pageReachedPast = ahead;
           }
           for (const entry of page) {
-            const time = Date.parse(entry.forgottenAt);
-            // A committed entry's event committed before the entry was written: only an intention
-            // may be of a forgetting still committing.
-            if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
+            if (isYoung(entry)) {
+              const time = Date.parse(entry.forgottenAt);
               youngest = Math.max(youngest ?? time, time);
               youngRedaction ||= entry.redaction !== undefined;
               leave(entry);
@@ -1849,7 +1883,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             let kind: Awaited<ReturnType<typeof appliedAgain>>;
             try {
+              const lacked = forgets(entry) && !(await heldNow(entry));
+              if (lacked) await applyAskedBefore(entry);
               kind = await appliedAgain(entry, store);
+              if (lacked && kind === null) notDue.add(appliedEntryOf(entry).eventId);
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;
