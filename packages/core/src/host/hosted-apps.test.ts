@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ErrorText } from "../config/types.ts";
-import { type BoundaApp, ConfigurationError, type Consistency } from "../index.ts";
+import { type BoundaApp, ConfigurationError, type Consistency, errorFields } from "../index.ts";
 import {
   createHostedApps,
   DEFAULT_TENANT_APPS,
@@ -19,6 +19,8 @@ interface HostOptions {
   readonly tenantApps?: TenantAppsOptions;
   readonly errorText?: ErrorText;
   readonly takeover?: boolean;
+  // The tenant the app a boot gives serves. Defaults to the one asked for.
+  readonly serving?: (name: string) => string;
   // What a boot, or a stop, of the app named waits for.
   readonly booting?: (name: string) => Promise<void> | undefined;
   readonly stopping?: (name: string) => Promise<void> | undefined;
@@ -31,6 +33,7 @@ const hosted = ({
   tenantApps,
   errorText = "omit",
   takeover,
+  serving = (name) => name,
   booting = () => undefined,
   stopping = () => undefined,
 }: HostOptions = {}) => {
@@ -45,7 +48,7 @@ const hosted = ({
       timeline.push(`boot ${name}`);
       await booting(name);
       return {
-        tenant: name,
+        tenant: serving(name),
         commands: { placeOrder: async () => ({ scheduled: false, eventIds: [] }) },
         catchUpReadModels: async () => void timeline.push(`catch up ${name}`),
         start: () => void timeline.push(`start ${name}`),
@@ -61,6 +64,19 @@ const hosted = ({
     apps.withTenant(tenant, work);
   return { apps, timeline, serve };
 };
+
+describe("createHostedApps, a boot that drops the tenant", () => {
+  it("stops the app of another tenant and refuses the request, saying why in the log", async () => {
+    const { timeline, serve } = hosted({ serving: () => "default" });
+    const error = await serve("acme").catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConfigurationError);
+    expect(errorFields({ error }).errorMessage).toBe(
+      "The request is for tenant acme, and boot gave the app of tenant default: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })",
+    );
+    expect(timeline).toEqual(["boot acme", "stop acme"]);
+    await serve("default");
+  });
+});
 
 describe("createHostedApps, the shared app", () => {
   it("boots and starts it once, on the first call", async () => {

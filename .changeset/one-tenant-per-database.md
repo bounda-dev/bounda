@@ -2,6 +2,7 @@
 "@bounda-dev/core": minor
 "@bounda-dev/react-router": minor
 "@bounda-dev/cli": minor
+"@bounda-dev/sqlite": minor
 ---
 
 **Two tenants no longer share a database without you knowing.** The database of the events now keeps the name of its tenant in every project, not only in those that declare personal data, and an app of another tenant refuses to start on it. Before, a project that named a `tenant` per request with one configuration for all of them gave every tenant the same database, and each read what the others wrote.
@@ -13,3 +14,6 @@ What may ask something of you:
 - A tenant that already has a database keeps its name: under another, its database is refused.
 - If several tenants already share a database, the first to start keeps it. Bounda cannot tell their data apart.
 - `bounda --tenant` on a project with one configuration and no keys takes only the tenant an app has served, or the one in `BOUNDA_TENANT`.
+- A read model with a database of its own is not checked: make that database a function of the tenant too.
+
+The log also says why an encrypted SQLite file of another tenant does not open, where it only named the error.
