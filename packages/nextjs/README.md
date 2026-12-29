@@ -3,7 +3,7 @@
 The Next.js integration of [Bounda](https://github.com/bounda-dev/bounda), the event sourcing and
 CQRS framework for TypeScript. It is not on npm yet.
 
-For the App Router, on Next.js 15.5 or newer, with Turbopack or webpack, in a server that stays up.
+For the App Router, on Next.js 16 or newer, with Turbopack or webpack, in a server that stays up.
 
 ## Set it up
 

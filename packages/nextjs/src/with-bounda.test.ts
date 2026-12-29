@@ -129,7 +129,7 @@ describe("withBounda, the configuration", () => {
   });
 
   it.each([
-    ["15.5.31", false],
+    ["16.0.0", false],
     ["16.4.9", false],
     ["16.5.0", true],
     ["16.10.0-canary.1", true],
@@ -183,6 +183,16 @@ describe("withBounda, generating", () => {
     await expect(withBounda()(BUILD, context)).rejects.toThrow(
       `There is no bounda.config.ts in ${root}`,
     );
+  });
+
+  it.each(["15.5.31", "9.5.0"])("stops Next.js %s, before it generates", async (next) => {
+    const root = await project({ next });
+    for (const phase of [BUILD, DEVELOPMENT]) {
+      await expect(withBounda()(phase, context)).rejects.toThrow(
+        `Bounda needs Next.js 16 or newer, and this project has ${next}`,
+      );
+    }
+    expect(existsSync(join(root, ".bounda"))).toBe(false);
   });
 
   it("stops next with the conventions the project breaks", async () => {
