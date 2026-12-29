@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import {
   type DeployArgs,
@@ -86,6 +87,39 @@ describe("a rebuild before the backfill sealed the events a column marked later 
     await expect(next.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
     await expectForgets(here, next);
     expect(next.rebuilt()).toBe(2);
+  });
+
+  it("puts one in place that is rebuilt again though the backfill sealed them once it had read them", async () => {
+    const here = world();
+    await (await here.leave({ marks: nothing })).app.stop();
+    // Walks, and projects nothing of its own.
+    const walking = await here.deploy({ marks: sealed, projects: false });
+    let walked = false;
+    const storage: Adapter = {
+      ...here.adapter,
+      createStorage: async () => {
+        const opened = await here.adapter.createStorage();
+        return {
+          ...opened,
+          eventStore: {
+            ...opened.eventStore,
+            readAll: async (range) => {
+              const read = await opened.eventStore.readAll(range);
+              if (!walked) {
+                walked = true;
+                await walking.work();
+              }
+              return read;
+            },
+          },
+        };
+      },
+    };
+    expect((await here.rebuild({ marks: sealed, storage })).done).toBe(true);
+    expect(walked).toBe(true);
+    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await walking.app.stop();
+    await expectForgets(here, await here.deploy({ marks: sealed }));
   });
 
   it("does not go on after with what it projected before", async () => {
