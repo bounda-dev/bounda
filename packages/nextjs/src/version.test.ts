@@ -55,7 +55,7 @@ const load = async (root: string) => {
     addDependency: (path) => watched.push(path.slice(root.length + 1).replaceAll("\\", "/")),
   };
   const source = await readFile(join(root, REGISTRY), "utf8");
-  const output = await versionLoader.call(context, source);
+  const output = await versionLoader.call(context);
   const [, version = ""] = /^export const version = (.*);$/m.exec(output) ?? [];
   return {
     output,
@@ -107,7 +107,8 @@ describe("the version of a project's modules", () => {
       "lib/late.ts",
     ]);
     expect(output.startsWith(`${source}\n`)).toBe(true);
-    expect(version).toMatchObject({ source: digest(source), complete: true });
+    expect(version.complete).toBe(true);
+    expect(version.files).toContainEqual([join(root, REGISTRY), digest(source)]);
     expect((await load(root)).version).toEqual(version);
     expect(await changes(root, { "lib/unused.ts": "1" })).toBe(false);
     expect(await changes(root, { "lib/d.cjs": "1" })).toBe(true);
@@ -117,12 +118,33 @@ describe("the version of a project's modules", () => {
     expect(await isOnDisk(version)).toBe(false);
   });
 
+  it("follows no import in a comment, and reads a string with slashes whole", async () => {
+    const root = await project({
+      [CONFIG]: '// import "./gone.ts"\nconst url = "https://a";\nimport "./kept.ts";',
+      "gone.ts": "",
+      "kept.ts": "",
+    });
+    const { asked, watched } = await load(root);
+    expect(asked).toEqual(["./kept.ts"]);
+    expect(watched).toContain("kept.ts");
+  });
+
   it.each([
     ["await import(`./storage/$" + "{name}.ts`)", false],
     ["await import(/* which */ name)", false],
+    ["await import(name) // which", false],
+    ['await import("./storage/" + name)', false],
+    ['await import("./storage/".concat(name))', false],
+    ['await import(// one of them\n"./storage/" + name)', false],
+    ['import.meta.glob("./storage/*.ts")', false],
     ["require(name)", false],
     ['require.context("./storage")', false],
     ["await import(`./storage/sqlite.ts`)", true],
+    ['await import("./storage/sqlite.ts", { with: {} })', true],
+    ["// the import (see the docs)\n/* import(name) */", true],
+    ["throw new Error('no import (yet)')", true],
+    ["csv.import(rows)", true],
+    ["const csv = { import(rows: Rows): void { rows.read() } }", true],
     ['await import(/* why */ "./storage/sqlite.ts")', true],
   ])("says whether it knows every file %s reaches: %s", async (code, complete) => {
     const root = await project({ [CONFIG]: code });

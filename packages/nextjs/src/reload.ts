@@ -30,8 +30,7 @@ export interface CreateReloadFunction {
 interface Evaluations {
   count: number;
   /**
-   * The one the last evaluation found, which all read: Next.js evaluates again when it loads its
-   * `.env` files again.
+   * The one the last evaluation found: Next.js evaluates again when it loads its `.env` files again.
    */
   environment?: string;
   /**
@@ -66,16 +65,17 @@ export const createReload: CreateReloadFunction = ({
   evaluations.count += 1;
   const evaluation = evaluations.count;
   evaluations.environment = environment;
-  const compiledFrom = digest(
-    JSON.stringify(version?.complete === true ? [version.source, version.files] : evaluation),
+  const own = digest(
+    JSON.stringify([environment, version?.complete === true ? version.files : evaluation]),
   );
-  const ownVersion = (): string => `${compiledFrom} ${evaluations.environment}`;
-  const isServed = (): boolean => evaluations.serving?.version === ownVersion();
+  const isServed = (): boolean => evaluations.serving?.version === own;
   // The files do not tell which of two evaluations is the older when they are not all known.
   const isNewer = (): boolean =>
     version?.complete === true || (evaluations.serving?.evaluation ?? 0) <= evaluation;
   const isCurrent = async (): Promise<boolean> => {
-    if (!isNewer()) return false;
+    // Its configuration may have read the environment already.
+    const isOutdated = environment !== evaluations.environment && evaluations.serving !== undefined;
+    if (isOutdated || !isNewer()) return false;
     if (version === undefined) return true;
     // Compiled before the generator ran on the change, it holds a registry written for other
     // modules, on which the app would keep states under the wrong version. Next.js compiles the new
@@ -94,7 +94,7 @@ export const createReload: CreateReloadFunction = ({
       );
     }
     const replaces = evaluations.serving !== undefined;
-    evaluations.serving = { evaluation, version: ownVersion() };
+    evaluations.serving = { evaluation, version: own };
     if (replaces) takeOver();
   };
   return async (shared) => {
@@ -104,11 +104,12 @@ export const createReload: CreateReloadFunction = ({
       });
       await settling;
     }
+    const { serving } = evaluations;
     try {
       return await shared();
     } catch (error) {
       // Nothing runs: the next evaluation to ask has to be the one on disk, whatever this one was.
-      if (isServed()) evaluations.serving = undefined;
+      if (evaluations.serving === serving) evaluations.serving = undefined;
       throw error;
     }
   };

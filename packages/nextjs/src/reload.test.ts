@@ -26,10 +26,7 @@ const evaluate = (options: EvaluationOptions = {}) => {
   const compiled = "compiled" in options ? options.compiled : disk;
   const takeOver = vi.fn();
   const reload = createReload({
-    version:
-      compiled === undefined
-        ? undefined
-        : { source: "registry", files: [["module.ts", compiled]], complete },
+    version: compiled === undefined ? undefined : { files: [["module.ts", compiled]], complete },
     environment,
     generation,
     isOnDisk: async ({ files }) => files[0]?.[1] === disk,
@@ -72,7 +69,7 @@ describe("createReload", () => {
     expect(page.takeOver).toHaveBeenCalledOnce();
   });
 
-  it("takes over for another environment, which every evaluation reads from then on", async () => {
+  it("takes over for another environment, which no evaluation from before it brings back", async () => {
     const page = evaluate();
     await page.use();
     const { use, takeOver } = evaluate({ environment: "e2" });
@@ -131,6 +128,28 @@ describe("createReload", () => {
     const third = evaluate();
     await third.use();
     expect(third.takeOver).toHaveBeenCalledOnce();
+  });
+
+  it("forgets a boot that failed though the environment has changed since", async () => {
+    const first = evaluate();
+    const booting = Promise.withResolvers<string>();
+    const failed = first.reload(() => booting.promise);
+    await vi.waitFor(() => expect(first.takeOver).not.toHaveBeenCalled());
+    const outdated = evaluate({ environment: "e2" });
+    disk = "b";
+    booting.reject(new Error("wrong database"));
+    await expect(failed).rejects.toThrow("wrong database");
+    await expect(outdated.use()).rejects.toThrow("The project changed while Next.js");
+  });
+
+  it("boots from an evaluation of an earlier environment only when no app runs", async () => {
+    const first = evaluate();
+    const second = evaluate({ environment: "e2" });
+    expect(await first.use()).toBe("app");
+    await second.use();
+    expect(second.takeOver).toHaveBeenCalledOnce();
+    await first.use();
+    expect(first.takeOver).not.toHaveBeenCalled();
   });
 
   it.each([

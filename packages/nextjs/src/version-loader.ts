@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { digest } from "./digest.ts";
 import { type ProjectVersion, reachedModules } from "./version.ts";
 
@@ -14,7 +15,7 @@ export interface VersionLoaderContext {
 }
 
 export interface VersionLoaderFunction {
-  (this: VersionLoaderContext, source: string): Promise<string>;
+  (this: VersionLoaderContext): Promise<string>;
 }
 
 /**
@@ -22,10 +23,14 @@ export interface VersionLoaderFunction {
  * with, by which the app knows when to start again. Set by `withBounda`; not meant to be used by
  * hand.
  */
-const versionLoader: VersionLoaderFunction = async function (source) {
+const versionLoader: VersionLoaderFunction = async function () {
+  const registry = this.resourcePath;
+  // Read here, not taken from the bundler: the generator may have written it since, or another
+  // loader changed it, and the version has to be of the very text that is compiled.
+  const source = await readFile(registry, "utf8");
   const resolve = this.getResolve({ dependencyType: "esm" });
-  const reached = await reachedModules({
-    entries: [this.resourcePath, this.getOptions().config],
+  const { files, complete } = await reachedModules({
+    entries: [registry, this.getOptions().config],
     resolve: (directory, specifier) =>
       resolve(directory, specifier).then(
         (path) => (typeof path === "string" ? path : undefined),
@@ -33,8 +38,11 @@ const versionLoader: VersionLoaderFunction = async function (source) {
         () => undefined,
       ),
   });
-  for (const [path] of reached.files) this.addDependency(path);
-  const version: ProjectVersion = { source: digest(source), ...reached };
+  for (const [path] of files) this.addDependency(path);
+  const version: ProjectVersion = {
+    files: files.map(([path, read]) => [path, path === registry ? digest(source) : read]),
+    complete,
+  };
   return `${source}\nexport const version = ${JSON.stringify(version)};\n`;
 };
 

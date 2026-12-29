@@ -9,11 +9,7 @@ import { digest } from "./digest.ts";
  */
 export interface ProjectVersion {
   /**
-   * `.bounda/registry.ts` as the bundler read it, which another loader may have rewritten.
-   */
-  readonly source: string;
-  /**
-   * Every file it and `bounda.config.ts` reach, with its digest.
+   * Every file `.bounda/registry.ts` and `bounda.config.ts` reach, themselves included, with its digest.
    */
   readonly files: readonly (readonly [path: string, digest: string])[];
   /**
@@ -32,7 +28,7 @@ export interface ReachedModulesArgs {
 }
 
 export interface ReachedModulesFunction {
-  (args: ReachedModulesArgs): Promise<Pick<ProjectVersion, "files" | "complete">>;
+  (args: ReachedModulesArgs): Promise<ProjectVersion>;
 }
 
 export interface IsOnDiskFunction {
@@ -40,17 +36,31 @@ export interface IsOnDiskFunction {
 }
 
 const MODULE = /\.[cm]?[jt]sx?$/;
+// A string, kept, or a comment. A regular expression with a quote in it may hide a comment.
+const STRING_OR_COMMENT =
+  /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const TYPE_IMPORT =
   /\b(?:import|export)\s+type\s+(?!from\b)(?:\{[^}]*\}|\*(?:\s+as\s+\w+)?|\w+)\s*from\s*["'][^"'\n]+["']/g;
-// It may also match inside a comment or a string: what no file answers to is left out.
-const SPECIFIER =
-  /\b(?:from|import|require)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*["'`]([^"'`\n]+)["'`]/g;
+// It may also match inside a string: what no file answers to is left out.
+const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g;
+// A call with anything but one whole string, which reads "" by then, and is no method's definition.
 const COMPUTED =
-  /\b(?:import|require)\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*(?:[^\s"'`/)]|`[^`]*\$\{)|\brequire\.context\b/;
+  /(?<![\w$.])(?:import|require)\s*\((?!\s*""\s*[,)])(?![^()]*\)\s*(?::[^;={]+)?\{)|\brequire\.context\b|\bimport\.meta\.(?:glob|webpackContext)\b/;
 const GENERATED = /(?:^|[\\/])(?:\+types|\.bounda)[\\/]/;
 
-const specifiersOf = (text: string): readonly string[] =>
-  [...text.replace(TYPE_IMPORT, "").matchAll(SPECIFIER)].map(([, specifier = ""]) => specifier);
+const importsOf = (
+  content: string,
+): { readonly specifiers: readonly string[]; readonly complete: boolean } => {
+  const code = content.replace(STRING_OR_COMMENT, (_match, text?: string) => text ?? " ");
+  const specifiers = [...code.replace(TYPE_IMPORT, "").matchAll(SPECIFIER)];
+  const bare = code.replace(STRING_OR_COMMENT, (text) =>
+    text.startsWith("`") && text.includes("${") ? "computed" : '""',
+  );
+  return {
+    specifiers: specifiers.map(([, specifier = ""]) => specifier),
+    complete: !COMPUTED.test(bare),
+  };
+};
 
 // A package installed from a registry does not change under `next dev`; one linked from the
 // workspace does, and an alias of the project is no package.
@@ -80,10 +90,10 @@ export const reachedModules: ReachedModulesFunction = async ({ entries, resolve 
     digests.set(path, digest(content));
     if (!MODULE.test(path)) return;
     const directory = dirname(path);
-    const text = content.toString();
-    if (COMPUTED.test(text)) complete = false;
+    const imports = importsOf(content.toString());
+    if (!imports.complete) complete = false;
     await Promise.all(
-      specifiersOf(text).map(async (specifier) => {
+      imports.specifiers.map(async (specifier) => {
         if (GENERATED.test(specifier) || isInstalled(directory, specifier)) return;
         const resolved = await resolve(directory, specifier);
         if (resolved !== undefined) await visit(resolved);

@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -27,7 +29,7 @@ describe("runningApp", () => {
       const { registry } = await import("./test-support/registry.ts");
       vi.doMock("@bounda-dev/nextjs/registry", () => ({
         registry,
-        version: { source: modules, files: [], complete: true },
+        version: { files: [[join(tmpdir(), `gone-${modules}`), ""]], complete: true },
       }));
       return import("./host.ts");
     };
