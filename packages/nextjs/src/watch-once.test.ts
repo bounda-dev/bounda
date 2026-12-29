@@ -8,10 +8,19 @@ import { watchOnce } from "./watch-once.ts";
 
 const cli = vi.hoisted(() => ({
   watch: undefined as undefined | ((args: WatchArgs) => Promise<void>),
+  watching: [] as Promise<void>[],
+  testEnded: new AbortController(),
 }));
 vi.mock("@bounda-dev/cli", async (original) => {
   const actual = await original<typeof import("@bounda-dev/cli")>();
-  return { ...actual, watch: vi.fn((args: WatchArgs) => (cli.watch ?? actual.watch)(args)) };
+  // Each watch on disk ends with its test: a run still to come would write in the next one's terminal.
+  const onDisk = (args: WatchArgs): Promise<void> => {
+    const signal = AbortSignal.any([args.signal, cli.testEnded.signal]);
+    const watching = actual.watch({ ...args, signal });
+    cli.watching.push(watching);
+    return watching;
+  };
+  return { ...actual, watch: vi.fn((args: WatchArgs) => (cli.watch ?? onDisk)(args)) };
 });
 
 const { watch } = await import("@bounda-dev/cli");
@@ -29,8 +38,11 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   cli.watch = undefined;
+  cli.testEnded.abort();
+  await Promise.allSettled(cli.watching.splice(0));
+  cli.testEnded = new AbortController();
 });
 
 afterAll(async () => {
