@@ -55,7 +55,11 @@ import { createLedgerReconciliation } from "./app/ledger-reconciliation.ts";
 import { createLifecycle } from "./app/lifecycle.ts";
 import { createPasses } from "./app/passes.ts";
 import { createReactions } from "./app/reactions.ts";
-import { createPendingWriters, declareRecipients } from "./app/recipient-declarations.ts";
+import {
+  createPendingWriters,
+  createRecipientDeclarations,
+  type RecipientDeclarations,
+} from "./app/recipient-declarations.ts";
 import { createRedactions } from "./app/redactions.ts";
 import { createRekeying } from "./app/rekeying.ts";
 import { createReproductions } from "./app/reproductions.ts";
@@ -184,7 +188,7 @@ import {
   openDroppedTables,
   strandedDatabasesOf,
 } from "./read-model/stranded-read-models.ts";
-import { buildRecipients, currentAddress } from "./recipients/build.ts";
+import { buildRecipients, currentAddress, recipientRenames } from "./recipients/build.ts";
 import { createDisclosures } from "./recipients/gate.ts";
 import { recipientStatuses } from "./recipients/listing.ts";
 import {
@@ -198,6 +202,7 @@ import {
   recordedPendingRecipients,
   withPendingDeclarations,
 } from "./recipients/pending.ts";
+import { createRecipientLedger } from "./recipients/recipient-ledger.ts";
 import type { CapturedFailure } from "./reproduction/reproduce.ts";
 import {
   type CapturedSamples,
@@ -1235,7 +1240,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // Built once the declaration is, before anything of a person is stored or forgotten.
     let acceptance: DeclarationAcceptance | null = null;
-    const declarationCurrent = async (): Promise<void> => acceptance?.current();
+    let recipientDeclarations: RecipientDeclarations | null = null;
+    const declarationCurrent = async (): Promise<void> => {
+      await acceptance?.current();
+      await recipientDeclarations?.current();
+    };
     const newKeys = createNewKeys();
     let placing: ValuePlacing | undefined;
     const intentions = createForgetIntentions({
@@ -1459,6 +1468,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
     });
     const recipients = buildRecipients({ registry, categories: personalCategories, ports });
+    const recipientLedger =
+      ledgerStore === undefined
+        ? null
+        : createRecipientLedger({
+            ledger: ledgerStore,
+            ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+            renames: recipientRenames(recipients),
+            clock,
+          });
     const personalReadModels = new Set(
       Object.entries(readModels.byName)
         .filter(([, { layout }]) => layout.personal.length > 0)
@@ -1540,6 +1558,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       pendingDeclarations,
       pendingWriters,
       forgetLedger,
+      recipientLedger,
       keepForMs,
       restores,
       forgettingRecord,
@@ -1608,20 +1627,29 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
       }),
     );
-    const declaredRecipients = await declareRecipients({
+    const declaring = createRecipientDeclarations({
       recipients,
+      categories: personalCategories,
       written,
       opened: adapted,
       hierarchy,
       pendingDeclarations,
       pendingWriters,
       recordedCategories,
-      frozenAtStart,
+      ledger: recipientLedger,
       tenant: tenantId,
       ids,
       clock,
       logger,
     });
+    const declaredRecipients = await declaring.declare({ frozen: frozenAtStart });
+    recipientDeclarations = declaring;
+    const declarationWriters = {
+      settlePending: async (): Promise<void> => {
+        await pendingWriters.settlePending();
+        await declaring.settle();
+      },
+    };
     const disclosures = createDisclosures({ recipients, storage, intentions, recordAccess, clock });
     // The settlement is built further down; nothing runs before the app is assembled.
     const workVouch: WorkVouch = {
@@ -1920,7 +1948,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       });
       // Before the reconciliation the restore brings: the copy takes what was accepted since from
       // the ledger, and nothing is forgotten while it cannot, which the settle logs.
-      if (!tenantForgotten()) await accepting.settle().catch(() => undefined);
+      if (tenantForgotten()) return;
+      await accepting.settle().catch(() => undefined);
+      // As with whom it was sent to, whom a forgetting applied again tells.
+      await declaring.restored();
     };
     const restoring = createRestoreSettlement({
       restores,
@@ -1961,7 +1992,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       freezeKeeper,
       fences,
       thaw,
-      pendingWriters,
+      pendingWriters: declarationWriters,
       fileEncryptions,
       copies,
       restoring,
@@ -2188,7 +2219,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         freezeKeeper,
         fences,
         thaw,
-        pendingWriters,
+        pendingWriters: declarationWriters,
         copies,
         restoring,
         unprojected,

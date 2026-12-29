@@ -33,6 +33,7 @@ import type { ReadModelsRuntime } from "../read-model/build-read-models.ts";
 import { currentAddress, declaredPorts, type RecipientsRuntime } from "../recipients/build.ts";
 import { createRecipientDelivery, createRecipientNotices } from "../recipients/notices.ts";
 import type { PendingRecipients } from "../recipients/pending.ts";
+import type { RecipientLedger } from "../recipients/recipient-ledger.ts";
 import { startedBy } from "../shared/causation.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
 import type { RestoreWatch } from "../shared/restores.ts";
@@ -71,6 +72,7 @@ export interface CreateForgettingSettlementArgs {
   readonly pendingDeclarations: PendingRecipients;
   readonly pendingWriters: Pick<PendingWriters, "writePending">;
   readonly forgetLedger: LedgerInForce | null;
+  readonly recipientLedger: Pick<RecipientLedger, "known"> | null;
   readonly keepForMs: number | null;
   readonly restores: RestoreWatch;
   readonly forgettingRecord: Pick<ForgettingRecord, "takeOver">;
@@ -124,6 +126,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
   pendingDeclarations,
   pendingWriters: { writePending },
   forgetLedger,
+  recipientLedger,
   keepForMs,
   restores,
   forgettingRecord: { takeOver: takeOverForgettingRecord },
@@ -185,6 +188,7 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
       forgetting,
       ledger: forgetLedger?.store ?? null,
       left: ledgersLeft,
+      recipientLedger,
       mayBeCopy,
       ports: declaredPorts(recipients),
       addressOf: currentAddress(recipients),

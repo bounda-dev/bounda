@@ -25,6 +25,7 @@ import { isPresumed } from "../recipients/addressing.ts";
 import { discloseAgain } from "../recipients/again.ts";
 import type { CurrentAddressFunction } from "../recipients/build.ts";
 import { RECIPIENTS_SUBSCRIBER, type RecipientDelivery } from "../recipients/notices.ts";
+import type { KnownRecipient, RecipientLedger } from "../recipients/recipient-ledger.ts";
 import { appendSystemEvent } from "../system-events.ts";
 import { appliedEntryOf } from "./applied-record.ts";
 import type { StoredCategoryName } from "./categories.ts";
@@ -75,6 +76,8 @@ export interface AddressedTenantFunction {
     transaction: Pick<StorageTransaction, "recipients">,
     presumedAll: readonly RecipientPort[] | null,
     addressOf: CurrentAddressFunction,
+    // Those the forget ledger holds, of which a restored copy may have lost some.
+    known?: readonly KnownRecipient[],
   ): Promise<readonly NotifiedRecipient[]>;
 }
 
@@ -94,21 +97,34 @@ const byCurrentAddress = (
 /**
  * The recipient of every implementation a disclosure of any person was recorded through, with every
  * category it received, and of every one first declared after data already existed, with what its
- * declaration names, presumed. For a database that may have lost disclosures no one can tell, every
- * one it declared and every one of `presumedAll` is presumed so. Each once, by its address now, with
- * what it holds under every one it had.
+ * declaration names, presumed, those a restored copy lost included. For a database that may have
+ * lost disclosures no one can tell, every one it declared and every one of `presumedAll` is presumed
+ * so. Each once, by its address now, with what it holds under every one it had.
  */
 export const addressedTenant: AddressedTenantFunction = async (
   transaction,
   presumedAll,
   addressOf,
+  known = [],
 ) => {
   const received = byCurrentAddress(await transaction.recipients.received(), addressOf);
   const declared = await transaction.recipients.declared();
   const presumed = byCurrentAddress(
-    (presumedAll === null ? declared.filter(isPresumed) : [...declared, ...presumedAll]).flatMap(
-      ({ port, implementation, categories }) =>
-        implementation === null ? [] : [{ port, implementation, categories }],
+    [
+      ...(presumedAll === null ? declared.filter(isPresumed) : [...declared, ...presumedAll]),
+      ...known.filter(
+        (each) =>
+          each.presumed &&
+          !declared.some((row) => {
+            const { port, implementation } = addressOf({
+              port: row.port,
+              implementation: row.implementation ?? "",
+            });
+            return port === each.port && implementation === each.implementation;
+          }),
+      ),
+    ].flatMap(({ port, implementation, categories }) =>
+      implementation === null ? [] : [{ port, implementation, categories }],
     ),
     addressOf,
   );
@@ -213,6 +229,10 @@ export interface SettleTenantForgettingArgs {
    */
   readonly left: (() => Promise<LedgersLeft>) | null;
   /**
+   * What the forget ledger holds of the recipients the database declared.
+   */
+  readonly recipientLedger: Pick<RecipientLedger, "known"> | null;
+  /**
    * Whether the database may be a copy taken before the forgetting, as for any settling but the
    * forgetting's own: without a ledger to tell what the copy lost, the recipients of `ports`
    * and those the database declared are presumed to hold the tenant's data.
@@ -255,6 +275,7 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
   forgetting,
   ledger,
   left,
+  recipientLedger,
   mayBeCopy,
   ports,
   addressOf,
@@ -282,9 +303,21 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
       eventId: forgetting.eventId,
     })) === null;
   // A recipient of a disclosure the database lost would hear nothing of the forgetting.
+  let known: readonly KnownRecipient[] = [];
+  const knownUnread = async (): Promise<{ readonly failed: unknown } | null> => {
+    try {
+      const all = (await recipientLedger?.known()) ?? [];
+      // The app declared again those of its own ports, and left the others in the ledger.
+      known = mayBeCopy ? all : all.filter((each) => ports.every(({ port }) => port !== each.port));
+      return null;
+    } catch (failed) {
+      return { failed };
+    }
+  };
   const lost =
     unrecorded && ledger !== null
-      ? await discloseLostAgain({ storage, ledger, concurrencyRetries, addressOf })
+      ? ((await discloseLostAgain({ storage, ledger, concurrencyRetries, addressOf })) ??
+        (await knownUnread()))
       : null;
   if (lost !== null) {
     logger.error(
@@ -314,7 +347,12 @@ export const settleTenantForgetting: SettleTenantForgettingFunction = async ({
         eventId: forgetting.eventId,
       });
       if (recorded !== null) return;
-      const recipients = await addressedTenant(transaction, presumeAll ? ports : null, addressOf);
+      const recipients = await addressedTenant(
+        transaction,
+        presumeAll ? ports : null,
+        addressOf,
+        known,
+      );
       const payload: TenantForgottenPayload = {
         tenant,
         categories: (await transaction.personalKeys.categories()) as StoredCategoryName[],

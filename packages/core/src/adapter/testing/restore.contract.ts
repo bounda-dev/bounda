@@ -1015,6 +1015,8 @@ type Commands = Readonly<
   >
 >;
 interface StartOptions {
+  // The implementation of the mailer chosen.
+  readonly mailer?: string;
   readonly role?: RuntimeRole;
   readonly registry?: Registry;
   readonly formers?: readonly ForgetLedgerSource[];
@@ -1149,6 +1151,31 @@ const withMailer = (base: typeof registry): Registry =>
     },
   }) as unknown as Registry;
 
+// The same with a second provider, so the configuration says which one the mailer sends through.
+const withTwoMailers = (base: typeof registry): Registry => {
+  const { customer } = withMailer(base).aggregates as unknown as {
+    readonly customer: {
+      readonly ports: { readonly mailer: { readonly mailchimp: { readonly recipient: object } } };
+    };
+  };
+  const { mailchimp } = customer.ports.mailer;
+  return {
+    ...base,
+    aggregates: {
+      customer: {
+        ...customer,
+        ports: {
+          mailer: {
+            brevo: { ...mailchimp, recipient: { name: "Brevo", kind: "processor", country: "FR" } },
+            mailchimp,
+          },
+        },
+        policies: base.aggregates.customer?.policies,
+      },
+    },
+  } as unknown as Registry;
+};
+
 // What the registry's own handlers were handed: every email and note a command, a policy or a process
 // read, with what runs as the policy is.
 interface Tape {
@@ -1261,12 +1288,14 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         formers = [],
         keepFor,
         retention,
+        mailer,
       }: StartOptions = {},
     ): Promise<Started> => {
       const app = await createApp({
         registry: chosen,
         config: {
           storage,
+          ...(mailer === undefined ? {} : { ports: { customer: { mailer } } as never }),
           runtime: {
             role,
             personalData: {
@@ -2958,6 +2987,61 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         expect(await counted(restored)).toEqual(expect.arrayContaining(expected));
         expect(await counted(restored)).toHaveLength(2);
       },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // Of an app that declared a mailer after the copy was taken, and chose another provider since.
+    const mailersOf = async (restoring: "hot" | "at start"): Promise<void> => {
+      const target = await create();
+      const clock = createFixedClock(START);
+      const mailed = (storage: Adapter, mailer: string) =>
+        start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: withTwoMailers(registry),
+          mailer,
+        });
+      const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock);
+      for (const person of ["ana", "bob"]) await write(first, person);
+      await target.backUp();
+      await first.app.stop();
+      const declared = await mailed(target.storage, "mailchimp");
+      await declared.app.runUntilIdle();
+      await declared.app.stop();
+      let running = await mailed(target.storage, "brevo");
+      await running.app.runUntilIdle();
+      if (restoring === "hot") {
+        await target.restore(openedAs(running.app.config.storage));
+        await running.app.restored();
+      } else {
+        await running.app.stop();
+        running = await mailed(await target.restore(), "brevo");
+      }
+      expect(
+        (await running.app.recipientsOf("bob")).map(({ implementation, status }) => [
+          implementation,
+          status,
+        ]),
+      ).toEqual([
+        ["mailchimp", "presumed"],
+        ["brevo", "declared"],
+      ]);
+      await running.app.forget("ana");
+      const [forgotten] = (await running.app.events.read({ limit: 1_000 })).filter(
+        ({ type, aggregateId }) => type === "PersonalDataForgotten" && aggregateId === "ana",
+      );
+      expect(forgotten?.payload).toMatchObject({
+        recipients: [{ port: "customer.mailer", implementation: "mailchimp", presumed: true }],
+      });
+    };
+
+    it(
+      "presumes, in a copy restored from before a port was declared, the implementation it was first declared with",
+      () => mailersOf("at start"),
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "presumes it in a copy restored under the running app",
+      () => mailersOf("hot"),
       RESTORE_CASE_TIMEOUT_MS,
     );
 

@@ -858,10 +858,10 @@ describe("the forget ledger of a database whose moves end values, on SQLite (nod
     await live.app.stop();
     const copied = await ledger.asking(() => deploy(before, address("census")));
     expect({ start, walk, idle, copied, rows }).toEqual({
-      start: { reads: 8, writes: 13 },
+      start: { reads: 9, writes: 13 },
       walk: { reads: 30, writes: 6 },
       idle: { reads: 6, writes: 0 },
-      copied: { reads: 66, writes: 5 },
+      copied: { reads: 68, writes: 5 },
       rows: 16,
     });
   });
