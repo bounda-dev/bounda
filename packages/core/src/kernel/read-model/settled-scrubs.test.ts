@@ -599,6 +599,44 @@ describe("createSettledScrubs", () => {
     await vouch();
   });
 
+  it("waits for the last of the seals of several types it projects", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 9 });
+    for (const [type, head] of [
+      ["customer.first", 4],
+      ["customer.last", 8],
+    ] as const) {
+      await recordSealedClear({ checkpoints: stream, types: [type], head });
+    }
+    let through = 4;
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.first", "customer.last"])],
+      sealedUpTo: async (position) => position <= through,
+    });
+    await settled.step();
+    expect(rebuilt).toEqual([]);
+    through = 8;
+    await settled.step();
+    expect(rebuilt).toEqual(["names"]);
+  });
+
+  it("refuses one of several types when someone was forgotten after the seal of one of them", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 9 });
+    await recordSealedClear({ checkpoints: stream, types: ["customer.first"], head: 4 });
+    await noteForgotten(stream, 5);
+    await recordSealedClear({ checkpoints: stream, types: ["customer.last"], head: 6 });
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.first", "customer.last"])],
+      sealedUpTo: async () => false,
+    });
+    await expect(settled.vouch(["names"], await settled.marks(["names"]))).rejects.toBeInstanceOf(
+      ReadModelRestoringError,
+    );
+  });
+
   it("rebuilds those it refuses before those it serves meanwhile", async () => {
     const { stream, readModels } = await sealedClear({ late: 4, soon: 4 });
     await noteForgotten(stream, 5);

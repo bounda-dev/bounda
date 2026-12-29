@@ -128,6 +128,17 @@ describe("givesOthers", () => {
     expect(await other.gives(byReferrer)).toBe(true);
   });
 
+  it("is so whatever the last of those categories, in one batch or in two", async () => {
+    const contact = [ana, "ana", { category: "contact" }] as const;
+    const one = await table();
+    await one.batch(byReferrer, contact, [ana, "ana"]);
+    expect(await one.gives(byReferrer)).toBe(true);
+    const two = await table();
+    await two.batch(byReferrer, contact);
+    await two.batch(byReferrer, [ana, "ana"]);
+    expect(await two.gives(byReferrer)).toBe(true);
+  });
+
   it("is so of any type for a table that never noted it", async () => {
     const { gives, note } = await table(false);
     // Another's, whose name starts alike.
