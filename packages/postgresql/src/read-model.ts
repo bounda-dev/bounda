@@ -4,6 +4,7 @@ import {
   type ReadModelRebuild,
   type ReadModelStorage,
   rebuildFencing,
+  unsourcedMark,
 } from "@bounda-dev/core/adapter";
 import {
   columnsOf,
@@ -19,11 +20,13 @@ import {
   type ExistingColumn,
   emptyReadModelStatements,
   evolveTableStatements,
+  lacksSources,
   postgresqlDialect,
   quoteIdentifier,
   rebuildTablesFor,
   runInOrder,
   type SqlExecutor,
+  sameColumns,
   selectUnsettled,
   shadowTableStatements,
   storageTableNameFor,
@@ -171,6 +174,13 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
           tx,
           statements.map((sql) => ({ sql, params: [] })),
         );
+        if (lacksSources({ columns, existing })) {
+          await createSqlCheckpointStore({
+            dialect: postgresqlDialect,
+            db: tx,
+            table: checkpoints,
+          }).set(unsourcedMark(name), 1);
+        }
         if (existing.length > 0 && statements.length > 0) {
           logger.info("read model table evolved", {
             readModel: name,
@@ -351,7 +361,9 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
         rows.find((row) => row.subscriber === subscriber)?.position ?? 0;
       const generation = positionOf(fencing.generation) + 1;
       const saved = positionOf(progress);
-      const resumed = saved > 0 && (await tableExists(tx, schema, shadow));
+      // A shadow of other columns is one an older version left, or code from before a field changed.
+      const held = saved > 0 ? await existingColumns(tx, schema, shadow) : [];
+      const resumed = saved > 0 && sameColumns({ columns, existing: held });
       await store.set(fencing.generation, generation);
       if (!resumed) {
         await runInOrder(

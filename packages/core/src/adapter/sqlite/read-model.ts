@@ -21,9 +21,11 @@ import {
   type ExistingColumn,
   emptyReadModelStatements,
   evolveTableStatements,
+  lacksSources,
   quoteIdentifier,
   quoteName,
   rebuildTablesFor,
+  sameColumns,
   shadowTableStatements,
   swapTableStatements,
   tableNameFor,
@@ -35,6 +37,7 @@ import {
 import type { SqlExecutor } from "../sql/sql-table.ts";
 import { createSqlTenantFence } from "../sql/tenant-fence.ts";
 import { selectUnsettled } from "../sql/unsettled.ts";
+import { unsourcedMark } from "../unsourced-rows.ts";
 import { migrateSqlite, sqliteCheckpointsScope } from "./migrations.ts";
 import { storageTablesFor } from "./schema.ts";
 
@@ -120,6 +123,14 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
           : evolveTableStatements({ readModel: name, table, columns, existing }),
     };
   };
+  await migrateSqlite({
+    db,
+    isBusy,
+    prefix: tablePrefix,
+    scopes: [
+      sqliteCheckpointsScope({ checkpoints, restrictedPersons, restrictedPositions, tenantFence }),
+    ],
+  });
   // A change runs in a write transaction that reads the table again, so another process changing
   // it at the same time is waited for, not undone or repeated.
   if ((await plan(db)).statements.length > 0) {
@@ -129,6 +140,13 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
         tx,
         statements.map((sql) => ({ sql, params: [] })),
       );
+      if (lacksSources({ columns, existing })) {
+        await createSqlCheckpointStore({
+          dialect: sqliteDialect,
+          db: tx,
+          table: checkpoints,
+        }).set(unsourcedMark(name), 1);
+      }
       if (existing.length > 0 && statements.length > 0) {
         logger.info("read model table evolved", {
           readModel: name,
@@ -138,14 +156,6 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
       }
     });
   }
-  await migrateSqlite({
-    db,
-    isBusy,
-    prefix: tablePrefix,
-    scopes: [
-      sqliteCheckpointsScope({ checkpoints, restrictedPersons, restrictedPositions, tenantFence }),
-    ],
-  });
   return {
     table: createSqlTable<Row>({
       readModel: name,
@@ -279,7 +289,9 @@ export const rebuildSqliteReadModel: RebuildSqliteReadModelFunction = async <
         rows.find((row) => row.subscriber === subscriber)?.position ?? 0;
       const generation = positionOf(fencing.generation) + 1;
       const saved = positionOf(progress);
-      const resumed = saved > 0 && (await tableExists(tx, shadow));
+      // A shadow of other columns is one an older version left, or code from before a field changed.
+      const held = saved > 0 ? await existingColumns(tx, shadow) : [];
+      const resumed = saved > 0 && sameColumns({ columns, existing: held });
       await store.set(fencing.generation, generation);
       if (!resumed) {
         await runInOrder(

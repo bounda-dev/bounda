@@ -7,6 +7,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import {
   RebuildSupersededError,
   TenantForgottenError,
@@ -23,7 +24,10 @@ import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { createApp } from "../app.ts";
 import { masterKey } from "../personal-data/master-key.ts";
 import { defineTenantKeyStore } from "../personal-data/tenant-key-source.ts";
+import { DEFAULT_TENANT } from "../personal-data/tenant-keys.ts";
+import { keylessWrapping } from "../personal-data/wrapped-keys.ts";
 import { redactedFromMark, sealedFromPrefix, tableMark } from "../projection/runner.ts";
+import { tracer } from "../telemetry.ts";
 import {
   createRecordingLogger,
   orderAggregateEntry,
@@ -33,6 +37,7 @@ import {
   pendingRebuilds,
   rebuildProgressOf,
   rebuildReadModel,
+  rebuildReadModelWith,
   rebuildsPassed,
   resealedMark,
   resetReadModel,
@@ -776,6 +781,55 @@ describe("rebuildReadModel", () => {
     await app.stop();
   });
 
+  it("leaves the table as it is, and no rebuild pending, when it is no longer needed once it starts, and carries on with a paused one all the same", async () => {
+    mode = "halved";
+    const { app, config, rows } = await setUp();
+    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
+    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    await app.runUntilIdle();
+    mode = "ok";
+    const args = {
+      registry,
+      config,
+      name: "orderSummary",
+      tenant: DEFAULT_TENANT,
+      wrapping: keylessWrapping(),
+      pendingRecipients: [],
+      tracer,
+    };
+    const halved = [
+      { orderId: "o-1", total: 5 },
+      { orderId: "o-2", total: 10 },
+    ];
+
+    expect(await rebuildReadModelWith({ ...args, needed: async () => false })).toEqual({
+      events: 0,
+      position: 0,
+      done: true,
+    });
+    expect(await rows()).toEqual(halved);
+    expect(await app.pendingRebuilds()).toEqual([]);
+
+    expect(await rebuildReadModelWith({ ...args, maxEvents: 1, needed: async () => true })).toEqual(
+      {
+        events: 1,
+        position: 1,
+        done: false,
+      },
+    );
+    expect(await rows()).toEqual(halved);
+    expect(await rebuildReadModelWith({ ...args, needed: async () => false })).toEqual({
+      events: 1,
+      position: 2,
+      done: true,
+    });
+    expect(await rows()).toEqual([
+      { orderId: "o-1", total: 10 },
+      { orderId: "o-2", total: 20 },
+    ]);
+    await app.stop();
+  });
+
   it("starts again from a fresh table when the read model's code changed while it was paused", async () => {
     mode = "ok";
     const { app, config, storage, rows } = await setUp();
@@ -1175,6 +1229,7 @@ describe("rebuildReadModel", () => {
     ];
     for (const mark of marks) await storage.checkpointStore.set(mark, 1);
     await storage.checkpointStore.set(tableMark("orderSummary"), 1);
+    await storage.checkpointStore.set(unsourcedMark("orderSummary"), 1);
     let release = (): void => undefined;
     const holding = new Promise<void>((started) => {
       void storage.transact({
@@ -1216,7 +1271,9 @@ describe("rebuildReadModel", () => {
     expect(await storage.table.findMany()).toEqual([]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(0);
     const left = (await storage.checkpointStore.list()).map(({ subscriber }) => subscriber);
-    for (const mark of marks) expect(left).not.toContain(mark);
+    for (const mark of [...marks, unsourcedMark("orderSummary")]) {
+      expect(left).not.toContain(mark);
+    }
     // The table emptied takes the place of the one before, and keeps its mark as it fills.
     const table = await storage.checkpointStore.get(tableMark("orderSummary"));
     expect(table).not.toBe(0);

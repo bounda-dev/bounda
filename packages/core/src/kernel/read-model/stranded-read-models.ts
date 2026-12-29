@@ -3,6 +3,7 @@ import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import { tableNameFor } from "../../adapter/sql/identifiers.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { epochMark } from "../personal-data/blind-index.ts";
@@ -148,6 +149,7 @@ const forgetRows = async (store: CheckpointStore, name: string): Promise<void> =
     redactedFromMark(name),
     tableMark(name),
     openedMark(name),
+    unsourcedMark(name),
     startedMark(name),
     resealedMark(name),
     settledMark(name),

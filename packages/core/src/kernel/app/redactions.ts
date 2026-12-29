@@ -214,7 +214,7 @@ export const createRedactions: CreateRedactionsFunction = ({
         await serving.renew();
         await settledScrubs.step().catch((error: unknown) => {
           logger.error(
-            "a read model a redaction's scrub or the backfill left behind could not be rebuilt",
+            "a read model left behind, which serves nothing until it is rebuilt, could not be rebuilt",
             {
               error,
             },

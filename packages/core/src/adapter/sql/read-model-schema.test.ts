@@ -8,7 +8,9 @@ import {
   createTableStatements,
   dropShadowTableStatements,
   evolveTableStatements,
+  lacksSources,
   rebuildTablesFor,
+  sameColumns,
   shadowTableStatements,
   swapTableStatements,
 } from "./read-model-schema.ts";
@@ -350,6 +352,53 @@ describe("evolveTableStatements with keys and indexes", () => {
         column("code", { unique: true }),
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("lacksSources", () => {
+  const columns = columnsOf({
+    readModel: "people",
+    fields: storedFields({
+      readModel: "people",
+      fields: {
+        personId: f.string().primaryKey().person(),
+        fullName: f.string().personal(),
+        homeAddress: f.string().optional().personal({ clear: true }),
+      },
+    }),
+    dialect: sqliteDialect,
+  });
+  const missing = (...names: readonly string[]) =>
+    lacksSources({ columns, existing: columns.filter(({ name }) => !names.includes(name)) });
+
+  it("tells a table with a personal column whose rows do not say whom they were copied from", () => {
+    expect(missing("full_name__from", "home_address__from")).toBe(true);
+    expect(missing("home_address__from")).toBe(true);
+  });
+
+  it("tells none that says it, nor one that kept no personal value there or does not exist yet", () => {
+    expect(missing()).toBe(false);
+    expect(missing("home_address", "home_address__key", "home_address__from")).toBe(false);
+    expect(missing("home_address__key", "home_address__from")).toBe(false);
+    expect(lacksSources({ columns, existing: [] })).toBe(false);
+  });
+});
+
+describe("sameColumns", () => {
+  const [column] = columnsOf({
+    readModel: "people",
+    fields: { id: f.string().primaryKey() },
+    dialect: sqliteDialect,
+  });
+  const named = (...names: readonly string[]) =>
+    names.map((name) => ({ ...(column as NonNullable<typeof column>), name }));
+
+  it("holds for a table with the columns, in any order, and for no table that lacks one or has another", () => {
+    const columns = named("id", "city");
+    expect(sameColumns({ columns, existing: named("city", "id") })).toBe(true);
+    expect(sameColumns({ columns, existing: named("id") })).toBe(false);
+    expect(sameColumns({ columns, existing: named("id", "city", "from") })).toBe(false);
+    expect(sameColumns({ columns, existing: named("id", "from") })).toBe(false);
   });
 });
 

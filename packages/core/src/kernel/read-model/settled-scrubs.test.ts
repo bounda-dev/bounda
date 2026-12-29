@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
+import {
+  ReadModelRestoringError,
+  RebuildSupersededError,
+  TenantFrozenError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
@@ -90,7 +95,7 @@ const NO_AGGREGATES = { byName: {} } as unknown as AggregatesRuntime;
 
 type Rebuild = (
   name: string,
-  options: { readonly maxEvents: number },
+  options: { readonly maxEvents: number; readonly needed: () => Promise<boolean> },
 ) => Promise<RebuildReadModelResult>;
 
 interface GateArgs {
@@ -307,7 +312,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         const next = results.shift();
         return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
@@ -320,6 +325,230 @@ describe("createSettledScrubs", () => {
     await settled.pass(["lengths"]);
     expect(calls).toEqual([{ maxEvents: 10 }, { maxEvents: 10 }, { maxEvents: 10 }]);
     expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("finds after a read, and on a step, a table gone back to one whose rows do not say whom they were copied from", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5 });
+    const names = readModel("names", stream, ["customer.NameSet"]);
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [names],
+      rebuild: async (name) => {
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["names"]);
+    const marks = await settled.marks(["names"]);
+    await settled.vouch(["names"], marks);
+    await stream.set(unsourcedMark("names"), 1);
+    await expect(settled.vouch(["names"], marks)).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+      message: expect.stringContaining("before Bounda 0.9.0"),
+    });
+    await settled.step();
+    expect(rebuilt).toEqual(["names"]);
+    await settled.vouch(["names"], marks);
+  });
+
+  it("spares a rebuild whose read model another instance rebuilt once it was judged", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5, [unsourcedMark("names")]: 1 });
+    const asked: boolean[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.NameSet"])],
+      rebuild: async (_name, { needed }) => {
+        asked.push(await needed());
+        await stream.set(unsourcedMark("names"), 0);
+        asked.push(await needed());
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["names"]);
+    expect(asked).toEqual([true, false]);
+  });
+
+  it("spares it though another read model is left behind still", async () => {
+    const stream = await checkpoints();
+    const names = ["names", "cities"];
+    for (const name of names) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const asked: boolean[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name, { needed }) => {
+        await stream.set(unsourcedMark(name), 0);
+        asked.push(await needed());
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.step();
+    expect(asked[0]).toBe(false);
+  });
+
+  it("leaves alone the rows without a source of a read model that projects none of the app's events, which no rebuild would fill", async () => {
+    const stream = await checkpoints();
+    const mark = async (name: string) =>
+      set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    for (const name of ["none", "unprojected", "lifecycle", "both"]) await mark(name);
+    const unprojected = {
+      ...readModel("unprojected", stream, []),
+      projectionsByEvent: { "customer.NameSet": [] },
+    } as unknown as ReadModelRuntime;
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [
+        readModel("none", stream, []),
+        unprojected,
+        readModel("lifecycle", stream, ["bounda.PersonForgotten"]),
+        readModel("both", stream, ["bounda.PersonForgotten", "customer.NameSet"]),
+      ],
+      rebuild: async (name) => {
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["none", "unprojected", "lifecycle"]);
+    expect(rebuilt).toEqual([]);
+    await settled.pass(["both"]);
+    expect(rebuilt).toEqual(["both"]);
+  });
+
+  // Rebuilds as `slices` says of each name, one after the other, and leaves the rest whole at once.
+  const scripted = async (
+    names: readonly string[],
+    slices: Record<string, (Error | boolean)[]>,
+  ) => {
+    const stream = await checkpoints();
+    const leave = async (name: string) =>
+      set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    for (const name of names) await leave(name);
+    const asked: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        asked.push(name);
+        const next = slices[name]?.shift() ?? true;
+        if (next instanceof Error) throw next;
+        if (next) await stream.set(unsourcedMark(name), 0);
+        return { events: 1, position: 1, done: next };
+      },
+    });
+    const step = () => settled.step().catch(() => undefined);
+    return { settled, asked, leave, step };
+  };
+
+  it("tries the one that failed last after those that failed before", async () => {
+    const down = new Error("down");
+    const { asked, step } = await scripted(["broken", "good"], {
+      broken: [down, down, down],
+      good: [down, false, true],
+    });
+    for (let steps = 0; steps < 3; steps += 1) await step();
+    expect(asked).toEqual(["broken", "good", "broken", "good", "good"]);
+  });
+
+  it("takes one rebuilt since it failed as any other when it is left behind again", async () => {
+    const { settled, asked, leave, step } = await scripted(["first", "second"], {
+      first: [new Error("down")],
+    });
+    await step();
+    await settled.pass(["first"]);
+    await step();
+    for (const name of ["first", "second"]) await leave(name);
+    asked.length = 0;
+    await step();
+    expect(asked).toEqual(["first"]);
+    expect(settled.due()).toBe(true);
+  });
+
+  it("holds nothing against the read models a frozen tenant kept from being rebuilt, due once it thaws", async () => {
+    const frozen = () => new TenantFrozenError("default", START.toISOString());
+    const { settled, asked, step } = await scripted(["first", "second"], {
+      first: [frozen(), frozen()],
+    });
+    await expect(settled.pass(["first"])).rejects.toBeInstanceOf(TenantFrozenError);
+    expect(settled.due()).toBe(true);
+    await expect(settled.step()).rejects.toBeInstanceOf(TenantFrozenError);
+    expect(asked).toEqual(["first", "first"]);
+    expect(settled.due()).toBe(true);
+    await step();
+    expect(asked).toEqual(["first", "first", "first"]);
+    expect(settled.due()).toBe(true);
+  });
+
+  it("has a step due once a read was refused, until it ran", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5, [unsourcedMark("names")]: 1 });
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.NameSet"])],
+      rebuild: async () => {
+        throw new RebuildSupersededError("names");
+      },
+    });
+    expect(settled.due()).toBe(false);
+    await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    expect(settled.due()).toBe(true);
+    await settled.step();
+    expect(settled.due()).toBe(false);
+  });
+
+  it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {
+    const stream = await checkpoints();
+    const names = ["broken", "first", "second"];
+    for (const name of names) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const rebuilt: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        if (name === "broken") throw new Error("its projection fails");
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    expect(settled.due()).toBe(false);
+    await expect(settled.step()).rejects.toThrow("its projection fails");
+    expect(rebuilt).toEqual(["first"]);
+    expect(settled.due()).toBe(true);
+    await settled.step();
+    expect(rebuilt).toEqual(["first", "second"]);
+    expect(settled.due()).toBe(false);
+    await expect(settled.step()).rejects.toThrow("its projection fails");
+    expect(settled.due()).toBe(false);
+  });
+
+  it("gives every slice to the others once one's rebuild failed, though it fails late", async () => {
+    const stream = await checkpoints();
+    for (const name of ["broken", "good"]) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const sliced: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: ["broken", "good"].map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        sliced.push(name);
+        const slices = sliced.filter((other) => other === name).length;
+        if (name === "broken" && slices % 2 === 0) throw new Error("its projection fails");
+        const done = name === "good" && slices === 3;
+        if (done) await stream.set(unsourcedMark(name), 0);
+        return { events: 1, position: slices, done };
+      },
+    });
+    for (let step = 0; step < 5; step += 1) await settled.step().catch(() => undefined);
+    expect(sliced).toEqual(["broken", "broken", "good", "good", "good", "broken"]);
   });
 
   it("rebuilds a slice on each step of the worker, and passes the last settling once none is left behind", async () => {
@@ -336,7 +565,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         const next = results.shift();
         return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
@@ -364,7 +593,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         await held;
         return done([lengths], rebuilt, stream)(name, options);
       },

@@ -1705,6 +1705,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       options: RebuildReadModelOptions & {
         readonly actor?: string;
         readonly resumeOnly?: boolean;
+        readonly needed?: () => Promise<boolean>;
       } = {},
     ) =>
       rebuildReadModelWith({
@@ -2072,6 +2073,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       backfill,
       restoring,
       stranded,
+      settledScrubs,
       clock,
     });
 

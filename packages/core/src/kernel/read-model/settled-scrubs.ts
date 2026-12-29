@@ -1,6 +1,12 @@
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
+import {
+  ReadModelRestoringError,
+  RebuildSupersededError,
+  TenantFrozenError,
+} from "../../contracts/errors.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import {
@@ -11,6 +17,7 @@ import {
   sealedFromPrefix,
   tableMark,
 } from "../projection/runner.ts";
+import { qualifiedEventType } from "../shared/qualified-event.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
 import type { RebuildReadModelResult } from "./rebuild.ts";
 import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
@@ -147,9 +154,10 @@ export interface TableMarks extends ReadonlyMap<string, number> {}
 // What this code does about the scrubs settled while it did not serve its read models, as when an
 // instance of it comes back after its row lapsed, and about the values the backfill sealed for
 // good, which wait for no code: it rebuilds each read model left holding what was made unreadable
-// before it serves it. A read model found past them all is judged again once the stream settles
-// more, or its table is found filled otherwise, as when its database went back to a copy that no
-// watch for a restore tells.
+// before it serves it, and each whose rows do not say whom they were copied from, as those of a copy
+// from before 0.9.0, which no forgetting of that person reaches. A read model found past them all is
+// judged again once the stream settles more, or its table is found filled otherwise, as when its
+// database went back to a copy that no watch for a restore tells.
 export interface SettledScrubs {
   // Before the read models named are read: rejects, serving nothing, with
   // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild,
@@ -163,8 +171,12 @@ export interface SettledScrubs {
   // from before a seal does, which leaves the marks it is judged by as they were.
   vouch(names: readonly string[], marks: TableMarks): Promise<void>;
   // A slice of such a rebuild, on a pass of the worker, which also finds those a seal left behind
-  // while this instance served them, and those whose table went back.
+  // while this instance served them, and those whose table went back. One whose rebuild fails lets
+  // the next have its slice, rejects then, and waits for the others from there.
   step(): Promise<void>;
+  // Whether a `step` has work since the last: that one left behind another it had not come to, nor
+  // failed to rebuild, or one was held back since, by a read refused or a frozen tenant.
+  due(): boolean;
   // Whether a slice of such a rebuild ended since the last call, a read's included: a write the
   // watch for a restore counts as activity, so a copy taken before it is found.
   wrote(): boolean;
@@ -183,7 +195,7 @@ export interface CreateSettledScrubsArgs {
   readonly serving: Pick<Serving, "servedSince">;
   readonly rebuild: (
     name: string,
-    options: { readonly maxEvents: number },
+    options: { readonly maxEvents: number; readonly needed: () => Promise<boolean> },
   ) => Promise<RebuildReadModelResult>;
   // The events of a slice, a read's as the worker's.
   readonly maxEvents: number;
@@ -196,8 +208,13 @@ export interface CreateSettledScrubsFunction {
   (args: CreateSettledScrubsArgs): SettledScrubs;
 }
 
+interface Filled extends FilledFrom {
+  // As `unsourcedMark` says.
+  readonly unsourced: boolean;
+}
+
 // When a read model's table started to fill, `null` while the projection has yet to start it.
-type Table = FilledFrom | null;
+type Table = Filled | null;
 
 interface Passed {
   // The mark of the last settling when the read model was last found past them all.
@@ -209,11 +226,11 @@ interface Passed {
 
 interface Behind {
   readonly name: string;
-  readonly reason: "restored" | "redacted" | "sealed";
+  readonly reason: "restored" | "redacted" | "sealed" | "unsourced";
 }
 
 interface Found {
-  readonly behind: Behind | null;
+  readonly behind: readonly Behind[];
   // Those not to pass yet.
   readonly filling: ReadonlySet<string>;
 }
@@ -229,13 +246,27 @@ const tableOf = (rows: readonly Checkpoint[], name: string): Table => {
   const at = (row: string): number =>
     rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
   if (at(projectionSubscriberName(name)) === 0) return null;
-  return { position: at(redactedFromMark(name)), sealed: sealsUnder(rows, sealedFromPrefix(name)) };
+  return {
+    position: at(redactedFromMark(name)),
+    sealed: sealsUnder(rows, sealedFromPrefix(name)),
+    unsourced: at(unsourcedMark(name)) !== 0,
+  };
 };
+
+const LIFECYCLE = qualifiedEventType(BOUNDA_AGGREGATE, "");
+
+// The rows of a read model that projects none of the app's own events are the app's to write: no
+// rebuild fills them.
+const projectsAny = ({ projectionsByEvent }: Pick<ReadModelRuntime, "projectionsByEvent">) =>
+  Object.entries(projectionsByEvent).some(
+    ([type, projections]) => projections.length > 0 && !type.startsWith(LIFECYCLE),
+  );
 
 const sameTable = (left: Table, right: Table): boolean =>
   left === null || right === null
     ? left === right
     : left.position === right.position &&
+      left.unsourced === right.unsourced &&
       left.sealed.size === right.sealed.size &&
       [...left.sealed].every(([type, mark]) => right.sealed.get(type) === mark);
 
@@ -252,6 +283,14 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   const passed = new Map<string, Passed>();
   let slicing = false;
   let sliced = false;
+  let left = false;
+  // Those left behind whose rebuild failed, in the order they did, which wait for every other.
+  const failed = new Set<string>();
+
+  const refuse = ({ name, reason }: Behind): never => {
+    left = true;
+    throw new ReadModelRestoringError(name, reason);
+  };
 
   const passedAt = (name: string): number => passed.get(name)?.at ?? Number.NEGATIVE_INFINITY;
 
@@ -319,9 +358,13 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
 
   // A table the projection has yet to start holds nothing, but may be filling from what it read
   // before the last settling: one that projects what was settled is not passed.
-  const firstBehind = async ({ readModels: among, tables }: Due): Promise<Found> => {
+  const behindAmong = async ({
+    readModels: among,
+    tables,
+  }: Pick<Due, "readModels" | "tables">): Promise<Found> => {
     const settled = await settledTypes(checkpointStore, aggregates);
     const filling = new Set<string>();
+    const behind: Behind[] = [];
     for (const readModel of among) {
       const { name } = readModel;
       const from = tables.get(name) ?? null;
@@ -331,18 +374,29 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         }
         continue;
       }
-      const reason = leftBehind({ readModel, settled, from, aggregates });
-      if (reason !== null) return { behind: { name, reason }, filling };
+      const reason =
+        from.unsourced && projectsAny(readModel)
+          ? "unsourced"
+          : leftBehind({ readModel, settled, from, aggregates });
+      if (reason !== null) behind.push({ name, reason });
     }
-    return { behind: null, filling };
+    return { behind, filling };
   };
 
   // Passes them all unless one is left behind, which each read then finds so until it is rebuilt.
-  const judge = async (pending: Due): Promise<Behind | null> => {
-    const { behind, filling } = await firstBehind(pending);
-    if (behind === null) passedAll(pending, filling);
+  const judge = async (pending: Due): Promise<readonly Behind[]> => {
+    const { behind, filling } = await behindAmong(pending);
+    if (behind.length === 0) passedAll(pending, filling);
     else for (const { name } of pending.readModels) passed.delete(name);
     return behind;
+  };
+
+  // Whether it is left behind still, read again: another instance may have rebuilt it since it was
+  // judged, and a rebuild begun anew after that would do it twice, or leave its shadow for good.
+  const needed = async (name: string): Promise<boolean> => {
+    const own = readModels.filter((readModel) => readModel.name === name);
+    const { behind } = await behindAmong({ readModels: own, tables: await tablesOf(own) });
+    return behind.length > 0;
   };
 
   // `false` when another instance's rebuild took over, which this one carries on from where it
@@ -350,10 +404,11 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
   const slice = async (name: string): Promise<boolean> => {
     slicing = true;
     try {
-      return (await rebuild(name, { maxEvents })).done;
+      return (await rebuild(name, { maxEvents, needed: () => needed(name) })).done;
     } catch (error) {
-      if (!(error instanceof RebuildSupersededError)) throw error;
-      return false;
+      if (error instanceof RebuildSupersededError) return false;
+      if (error instanceof TenantFrozenError) left = true;
+      throw error;
     } finally {
       slicing = false;
       // Once it wrote: a read's slice under way when the worker asks counts on its next pass.
@@ -369,13 +424,15 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
       );
       if (pending === null) return;
       let judged = pending;
-      let found = await firstBehind(judged);
-      if (found.behind !== null && !slicing && (await slice(found.behind.name))) {
+      let found = await behindAmong(judged);
+      const [first] = found.behind;
+      if (first !== undefined && !slicing && (await slice(first.name))) {
         judged = { ...pending, tables: await tablesOf(pending.readModels) };
-        found = await firstBehind(judged);
+        found = await behindAmong(judged);
       }
-      const { behind, filling } = found;
-      if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
+      const [behind] = found.behind;
+      const { filling } = found;
+      if (behind !== undefined) refuse(behind);
       passedAll(judged, filling);
     },
     marks: marksOf,
@@ -384,19 +441,38 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         readModels.filter(({ name }) => names.includes(name)),
         true,
       );
-      const behind = pending === null ? null : await judge(pending);
-      if (behind !== null) throw new ReadModelRestoringError(behind.name, behind.reason);
+      const [behind] = pending === null ? [] : await judge(pending);
+      if (behind !== undefined) refuse(behind);
       for (const [name, mark] of await marksOf(names)) {
         if (marks.get(name) !== mark) throw new ReadModelRestoringError(name, "replaced");
       }
     },
     step: async () => {
       if (slicing) return;
+      left = false;
       const pending = await due(readModels, true);
       if (pending === null) return;
       const behind = await judge(pending);
-      if (behind !== null && !slicing) await slice(behind.name);
+      const names = behind.map(({ name }) => name);
+      for (const name of [...failed]) if (!names.includes(name)) failed.delete(name);
+      const ordered = [...names.filter((name) => !failed.has(name)), ...failed];
+      const failures: unknown[] = [];
+      for (const [index, name] of ordered.entries()) {
+        if (slicing) return;
+        try {
+          await slice(name);
+          left ||= ordered.slice(index + 1).some((other) => !failed.has(other));
+          break;
+        } catch (error) {
+          if (error instanceof TenantFrozenError) throw error;
+          failed.delete(name);
+          failed.add(name);
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw failures[0];
     },
+    due: () => left,
     wrote: () => {
       const wrote = sliced;
       sliced = false;

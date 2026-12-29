@@ -63,7 +63,8 @@ whose process died needs no clean-up either: the next one simply takes over.
 The worker rebuilds a read model of its own accord after a
 [redaction](/personal-data/correcting/) reaches an event type it projects, or
 after the backfill [seals for good](/personal-data/marking-later/) what such an
-event held of a person forgotten before the field was marked, a few batches of
+event held of a person forgotten before the field was marked, or when its rows are [from before
+0.9.0](/personal-data/read-models/#rows-from-before-090), a few batches of
 `dispatcher.batchSize` events a pass, as `rebuildReadModel` does. A rebuild under way goes on
 whenever it started: one that started before the redaction, and may have copied the old value,
 hides the person's values in its table as the live read model does, and another rebuild follows it;
@@ -88,7 +89,8 @@ or one emptied to be projected again, under `read-model:table:<read model>`, whi
 to. A read model that holds personal data also keeps the mark a
 [reseal](/personal-data/rotating-keys/#recovering-from-a-full-compromise) draws as it starts rebuilding the
 read models, as the stream held it when the rebuild that put the table in place started, under
-`read-model:resealed:<read model>`. Each seal draws a mark of its own, which no seal made again on a
+`read-model:resealed:<read model>`. The start that finds rows from before 0.9.0 sets
+`read-model:unsourced:<read model>` to 1, and the table that takes their place removes it. Each seal draws a mark of its own, which no seal made again on a
 copy of the stream draws: a table filled after a seal of a type it projects that the stream no
 longer holds, or holds under another mark, as once the stream alone went back to a copy, is rebuilt
 too.

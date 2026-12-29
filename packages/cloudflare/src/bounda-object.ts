@@ -32,6 +32,7 @@ import {
   privacyLawsOf,
   type QueryOptions,
   type ReadEventsArgs,
+  ReadModelRestoringError,
   type RebuildReadModelResult,
   RebuildSupersededError,
   type RedactOptions,
@@ -474,7 +475,8 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
         idle,
         settled,
         ...wakeLagOf(lag),
-        rebuild: rebuilds.length === 0 ? "none" : rebuildFailed ? "held" : "next",
+        // A frozen tenant has nothing to do until lifting the freeze wakes the object again.
+        rebuild: rebuilds.length === 0 || lag.frozen ? "none" : rebuildFailed ? "held" : "next",
         due,
         now,
         retryMs: Math.max(app.config.runtime.dispatcher.pollIntervalMs, MIN_RETRY_MS),
@@ -485,6 +487,17 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       }
       // `at` is on the app's clock, which need not be the wall clock the alarm is set on.
       await this.ctx.storage.setAlarm(Date.now() + (at - now));
+    }
+
+    // A read refused until its read model is rebuilt has the alarm go on with the rebuild, instead
+    // of waiting for enough reads to do it.
+    async #read<T>(run: () => Promise<T>): Promise<T> {
+      try {
+        return await run();
+      } catch (error) {
+        if (error instanceof ReadModelRestoringError) await this.#rearm(false, true);
+        throw error;
+      }
     }
 
     async #continueRebuilds(): Promise<boolean> {
@@ -555,7 +568,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
           await this.#refused("unknown-query", `queries.${name}`, actor);
           throw new NotFoundError(`Unknown query "${name}"`);
         }
-        return run(payload, options);
+        return this.#read(() => run(payload, options));
       });
     }
 
@@ -649,7 +662,10 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       actor?: string,
       ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<PersonalDataExportUnder>> {
-      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, ...options));
+      return settle(async () => {
+        const client = await this.#as(actor);
+        return this.#read(() => client.exportPersonalData(personId, ...options));
+      });
     }
 
     streamPersonalData(
@@ -658,7 +674,11 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<ReadableStream<Uint8Array>>> {
       return settle(async () =>
-        partLines(await (await this.#as(actor)).streamPersonalData(personId, ...options)),
+        partLines(
+          await this.#read(async () =>
+            (await this.#as(actor)).streamPersonalData(personId, ...options),
+          ),
+        ),
       );
     }
 

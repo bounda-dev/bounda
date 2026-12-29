@@ -3,6 +3,7 @@ import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { checkConfigNames } from "../../config/names.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
@@ -267,6 +268,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       await checkpointStore.remove(resealedMark(name));
       await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
+      await checkpointStore.remove(unsourcedMark(name));
       await checkpointStore.set(tableMark(name), freshMark());
       await checkpointStore.set(subscriber, 0);
     },
@@ -401,6 +403,9 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
   // Go on only with a shadow this code left that projected something: any other rebuild under way
   // is dropped instead, as the worker does with one a redaction waits for.
   readonly resumeOnly?: boolean;
+  // Asked once a rebuild that resumes none has fenced off every other: `false` ends it, done, with
+  // the table in place as it is.
+  readonly needed?: () => Promise<boolean>;
 }
 
 // The kinds of event the catalogue held when the app started.
@@ -468,6 +473,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     actor,
     storage: given,
     resumeOnly = false,
+    needed,
   } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
@@ -579,6 +585,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
     try {
+      if (!rebuild.resumed && (await needed?.()) === false) {
+        await rebuild.abort();
+        return { events, position, done: true };
+      }
       // A reseal that drew its mark since the read above found this rebuild not yet open, so nothing
       // fences it off: it starts again under the mark, and the key, in force.
       if (personal && (await storage.checkpointStore.get(RESEAL_MARK)) !== resealed) {
@@ -675,7 +685,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
               (await eventStore.readReadable({ afterPosition: position - 1, limit: 1 }))
                 .events[0] as StoredEvent
             ).id;
-      const held = sealsUnder(await rebuild.checkpointStore.list(), sealedFromPrefix(name));
+      const rows = await rebuild.checkpointStore.list();
+      const held = sealsUnder(rows, sealedFromPrefix(name));
+      const unsourced = unsourcedMark(name);
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
         subscriber,
@@ -684,6 +696,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           [redactedFromMark(name)]: from.position,
           ...sealRows(sealedFromPrefix(name), from.sealed, held),
           [tableMark(name)]: freshMark(),
+          ...(rows.some(({ subscriber: row }) => row === unsourced) ? { [unsourced]: 0 } : {}),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),

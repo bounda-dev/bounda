@@ -12,7 +12,7 @@ after.
 | --- | --- | --- |
 | A read refused with [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled) | The database went back to a copy, and the [forget ledger](/personal-data/forget-ledger/) was not reconciled with it when the read ran | [Try again](#reads-after-a-restore) |
 | A command refused with `RESTORE_UNRECONCILED` | The database went back to a copy, and the ledger cannot be read | Try again once the ledger answers: [the command did nothing](#commands-and-pending-work) |
-| A read refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) | The read model's rows are not from the same moment as the stream | Try again once it [caught up](#read-models-in-another-database) |
+| A read refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) | The read model's rows are not from the same moment as the stream, or are [from before 0.9.0](#a-copy-from-before-090) | Try again once it [caught up](#read-models-in-another-database) or was rebuilt |
 | An email sent twice | [What ran after the copy was taken runs again](#what-runs-again) | Deduplicate at the receiver |
 
 How the runtime finds a restore, and what each job does then, is in [restoring a
@@ -40,6 +40,16 @@ back in step.
 - **The third is found** on every pass of the worker, and by every query or export [once it
   read](#reads-after-a-restore). It is refused until the read model is rebuilt.
 
+## A copy from before 0.9.0
+
+The read models of a copy that 0.8.0 or earlier wrote do not say [whom a value was copied
+from](/personal-data/read-models/#rows-from-before-090), so a row could show someone forgotten since.
+The app serves nothing of those with personal fields until it has rebuilt them, by itself: a query or
+export of one is refused with `READ_MODEL_RESTORING` meanwhile.
+
+A copy taken after 0.9.0 upgraded that database, and before its read models were rebuilt, does not
+tell. Run [`bounda rebuild`](/guides/rebuilding/) for each once it is restored.
+
 ## Reads after a restore
 
 In an app with a [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it),
@@ -49,13 +59,14 @@ that:
 
 - the database did not go back meanwhile;
 - the read model's database of its own stands where it did;
-- the read model's table was filled after every seal for good the stream holds.
+- the read model's table was filled after every seal for good the stream holds;
+- its rows are not from before 0.9.0.
 
 | The read | Is refused with |
 | --- | --- |
 | Finds a restore, or ran while the instance learnt of one, or while the ledger is not reconciled with one yet | [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), the ledger's error as its `cause` when it could not be read |
 | Is of a read model whose own database was found behind or emptied while it ran | [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) |
-| Is of a read model whose table lacks a seal, or was replaced by another while it ran | `READ_MODEL_RESTORING` |
+| Is of a read model whose table lacks a seal, has rows [from before 0.9.0](#a-copy-from-before-090), or was replaced by another while it ran | `READ_MODEL_RESTORING` |
 
 **Try again.** A read refused with `RESTORE_UNRECONCILED` runs the reconciliation at once, and the
 read models project what it committed again before anything is served. A read under way when the
@@ -160,7 +171,7 @@ chosen](/personal-data/recipients-over-time/#disclosures-and-restores) if the co
 - **Nothing read from a copy restored under the running app is handed out** before the ledger is
   reconciled with it: not by a read, not by a command, and not to a handler or a port.
 - **A start resolves once its read models show it.** Whoever was forgotten, restricted or corrected
-  again is so in every read model, fields kept in the clear included. That holds when an earlier
+  again is so in every read model that serves, fields kept in the clear included. That holds when an earlier
   start stopped half way, and when another instance started beside it. Two starts do not wait: one
   whose projection fails, which is tried again in the background, and one of a [frozen
   tenant](/personal-data/freezing-a-tenant/), which is brought up to date once it thaws.

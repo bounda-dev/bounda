@@ -222,7 +222,7 @@ export interface ReadModelRebuild<Row extends object = Record<string, unknown>, 
   readonly client: StoredReadClient<Row, Raw>;
   /**
    * Whether `table` is the shadow a paused rebuild left under the same `progress`, rows included,
-   * rather than a fresh one.
+   * rather than a fresh one, as when that shadow has other fields than `fields`.
    */
   readonly resumed: boolean;
   /**
@@ -315,7 +315,8 @@ export interface Adapter<Name extends string = string, Options = unknown>
   createStorage(): Promise<Storage>;
   /**
    * Opens a read model's table, creating or evolving it from `fields`; throws `ConfigurationError`
-   * on a change that needs a rebuild. Releases what it took when it throws, as `createStorage`.
+   * on a change that needs a rebuild. Sets `unsourcedMark(name)` as that says. Releases what it
+   * took when it throws, as `createStorage`.
    */
   createReadModel<Row extends object>(args: CreateReadModelArgs): Promise<ReadModelStorage<Row>>;
   /**
