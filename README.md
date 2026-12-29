@@ -1,49 +1,123 @@
 <p align="center">
   <a href="https://bounda.dev">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/public/wordmark-dark.svg" />
-      <img src="docs/public/wordmark-light.svg" alt="Bounda" width="200" />
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp" />
+      <img src=".github/assets/hero-light.webp" alt="Bounda: event sourcing without the ceremony. Event sourcing and CQRS for TypeScript." width="100%" />
     </picture>
   </a>
 </p>
 
-<p align="center">Event sourcing and CQRS for TypeScript without the ceremony.</p>
+<h3 align="center">Your data keeps its whole history. Personal data stays sealed inside it.</h3>
+
+<p align="center">
+  <a href="https://docs.bounda.dev/getting-started/"><b>Get started</b></a> ·
+  <a href="https://docs.bounda.dev">Docs</a> ·
+  <a href="https://demo.bounda.dev">Live demo</a> ·
+  <a href="https://bounda.dev/blog/">Blog</a> ·
+  <a href="https://github.com/bounda-dev/bounda/discussions">Discussions</a>
+</p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@bounda-dev/core"><img src="https://img.shields.io/npm/v/@bounda-dev/core?style=flat&label=npm&color=b07114" alt="npm version" /></a>
   <a href="https://github.com/bounda-dev/bounda/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bounda-dev/bounda/ci.yml?branch=main&style=flat&label=CI" alt="CI status" /></a>
   <a href="https://dashboard.stryker-mutator.io/reports/github.com/bounda-dev/bounda/main"><img src="https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2Fbounda-dev%2Fbounda%2Fmain" alt="Mutation score" /></a>
-  <img src="https://img.shields.io/node/v/@bounda-dev/core?style=flat&label=node&color=b07114" alt="Node version" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-b07114?style=flat" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-b07114?style=flat" alt="License: Apache 2.0" /></a>
 </p>
 
-Your tables keep the last write. Bounda keeps every change, so any view can be rebuilt from it
-and any past state explained. Commands, events and projections are plain TypeScript modules,
-every type is inferred from them, and it all runs on one database with no broker, or on one
-Cloudflare Durable Object per tenant.
+Most apps save the latest state and lose how they got there. Bounda is a TypeScript framework that
+stores every change as an event and builds your tables from them. You write small files, every type
+is inferred, and it runs on one PostgreSQL or SQLite database, with no broker.
 
 ```bash
 npm create bounda@latest my-app
 ```
 
-[bounda.dev](https://bounda.dev) ·
-[Live demo](https://demo.bounda.dev) ·
-**[Documentation](https://docs.bounda.dev)** ·
-[Getting started](https://docs.bounda.dev/getting-started/) ·
-[Core concepts](https://docs.bounda.dev/getting-started/core-concepts/) ·
-[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/bounda-dev/bounda-cloudflare-template)
+<p align="center">
+  <a href="https://demo.bounda.dev">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/demo-still.webp" />
+      <img src=".github/assets/demo-rewind.webp" alt="A theatre's seats, drawn from its event stream. The stream is rewound from position 235 to 17 and the seats go back to how they were; a note says that nothing was overwritten." width="100%" />
+    </picture>
+  </a>
+</p>
 
-## What it looks like
+<p align="center">A theatre you can rewind, running on Bounda. <a href="https://demo.bounda.dev"><b>Take a seat in the live demo →</b></a></p>
 
-A command decides; the event it returns becomes the state. The file's place and name are the
-declaration, and `bounda generate` writes the types next to it:
+## What the history gives you
+
+### A production failure becomes a test on your machine
+
+```bash
+bounda reproduce 019a0c4e-3c9e-7a1b-9f1e-2b3c4d5e6f70 --output tests/overdrawn.test.ts
+```
+
+A handler gave up in production. This captures the events it read and writes a test that fails the
+same way, with every value you marked personal replaced.
+[How it works →](https://docs.bounda.dev/guides/reproducing-a-failure/)
+
+### New questions get answers from day one
+
+```ts
+// app/read/my-orders/projections/order/order-placed.ts
+import type { Projection } from "./+types/order-placed";
+
+export const project = async ({ event, table }: Projection.Args) => {
+  await table.insert({
+    orderId: event.aggregateId,
+    customerId: event.payload.customerId,
+    status: "placed",
+    total: event.payload.total,
+  });
+};
+```
+
+A read model is a table built from events. Add one today and it fills from the first event you ever
+stored. Got it wrong? Fix the file and run `bounda rebuild`: no migration script, and the events are
+never touched. [Read models →](https://docs.bounda.dev/guides/read-models/)
+
+### Forget a person, keep the history
+
+```ts
+// tests/orders.test.ts
+await app.forget("ada");
+```
+
+Personal fields are encrypted under a key of the person they describe. Forgetting destroys the key:
+the order stays, and what Ada wrote on it reads as `null`. A text field that does not say whether it
+is personal does not compile. The keys, and the record of who was forgotten, live in two small stores
+apart from the database, so restoring a backup brings nobody back. [Personal data →](https://docs.bounda.dev/personal-data/)
+
+### Deadlines, without a cron job or a queue
+
+```ts
+// app/domain/order/processes/order-lifecycle/at-payment-deadline.ts
+import type { Process } from "./+types/at-payment-deadline";
+
+export const handler = async ({ aggregateId, commands }: Process.DeadlineArgs) => {
+  await commands.cancelOrder({ orderId: aggregateId, reason: "not paid in time" });
+  return { paymentDeadline: null };
+};
+```
+
+A workflow of several steps is a process with its own state and deadlines. The wait is a row in your
+database, so it outlives a deploy. [Processes →](https://docs.bounda.dev/guides/processes/)
+
+## A feature is a few small files
+
+A command decides, and the event it returns becomes the state. This is the one a new project starts
+with:
 
 ```ts
 // app/domain/order/commands/place-order.ts
 import type { Command } from "./+types/place-order";
 
-export const payload = ({ z }: Command.PayloadArgs) =>
-  z.object({ orderId: z.uuid(), customerId: z.string().min(1), total: z.number().positive() });
+export const payload = ({ z, person, personal, notPersonal }: Command.PayloadArgs) =>
+  z.object({
+    orderId: notPersonal(z.uuid()),
+    customerId: person(z.string().min(1)),
+    total: z.number().positive(),
+    deliveryNote: personal(z.string().min(1), { category: "delivery" }).optional(),
+  });
 
 export const rejections = ({ command }: Command.RejectionsArgs) => ({
   AlreadyPlaced: `Order ${command.aggregateId} was already placed`,
@@ -51,61 +125,50 @@ export const rejections = ({ command }: Command.RejectionsArgs) => ({
 
 export const handler = ({ command, state, events, reject }: Command.HandlerArgs) => {
   if (state.status !== undefined) return reject("AlreadyPlaced");
-  return [events.orderPlaced({ customerId: command.payload.customerId, total: command.payload.total })];
+  const { customerId, total, deliveryNote } = command.payload;
+  return [events.orderPlaced({ customerId, total, deliveryNote })];
 };
 ```
 
-`command.payload` is typed from the schema, `state` from the order's events, `events` only offers
-this aggregate's events and `reject` only the codes above. A projection turns `OrderPlaced` into a
-row a query reads; [the getting started guide](https://docs.bounda.dev/getting-started/) builds
-the whole slice in fifteen minutes.
+There is no command bus, repository or registry to keep in sync: the file's place and name are the
+declaration. `state` comes from the order's events, `events` offers only this aggregate's, and
+`reject` only the codes above. Change a field and the compiler points at every place that breaks.
+[Build the whole slice in fifteen minutes →](https://docs.bounda.dev/getting-started/)
 
-## Why Bounda
+## Runs where your app runs
 
-- **Types are inferred.** A file's place and name are its declaration, and `bounda generate`
-  infers every type from them: no command bus, repository or registry to keep in sync. Change a
-  field and the compiler points at every place that breaks.
-- **Read models rebuild.** A wrong dashboard is a fixed projection and `bounda rebuild`, not a
-  migration script. The events are never touched.
-- **Workflows have a home.** A workflow of several steps is a process next to its aggregate, with
-  its own state and deadlines, not a state machine buried in a handler. Policies react to events,
-  and retries, dead letters and upcasters come with the runtime.
-- **Nothing else to run.** Events, read models and the work still pending share one database:
-  PostgreSQL, SQLite or libSQL. Start there; when a read model outgrows it, it gets a database of
-  its own. On Cloudflare, the database is a Durable Object per tenant.
-
-React Router has its own integration, and the runtime reports OpenTelemetry spans and metrics.
-[How Bounda runs](https://docs.bounda.dev/concepts/how-it-runs/) says how far one store goes, and
-[what is not there yet](https://docs.bounda.dev/reference/limitations/) is one honest list.
-
-## Status
-
-0.x. Until 1.0 the API can still change between minor versions (0.1 to 0.2), and every change
-that breaks something is called out in the changelog of the package it touches.
-
-## Packages
-
-| Package | Purpose |
+| Where | What you can use |
 |---|---|
-| [`@bounda-dev/core`](packages/core) | Runtime and public API, with the docs as Markdown for your agent |
-| [`@bounda-dev/cli`](packages/cli) | `bounda` CLI: reads the layout, writes the registry and the types |
-| [`@bounda-dev/sqlite`](packages/sqlite) | SQLite and libSQL storage |
-| [`@bounda-dev/postgresql`](packages/postgresql) | PostgreSQL storage |
-| [`@bounda-dev/cloudflare`](packages/cloudflare) | A Durable Object per tenant on Cloudflare |
-| [`@bounda-dev/react-router`](packages/react-router) | React Router integration and its Vite plugin |
-| [`create-bounda`](packages/create-bounda) | Project scaffolder |
+| **Database** | [PostgreSQL](https://docs.bounda.dev/adapters/postgresql/) · [SQLite and libSQL](https://docs.bounda.dev/adapters/sqlite/) · [Cloudflare Durable Objects](https://docs.bounda.dev/adapters/cloudflare/), one per tenant |
+| **Runtime** | Node.js · [Bun](https://docs.bounda.dev/guides/deployment/#on-bun) · Cloudflare Workers |
+| **Web** | [React Router](https://docs.bounda.dev/guides/react-router/), with its own integration · [Next.js](https://docs.bounda.dev/guides/history-and-erasure/#in-nextjs), connected by hand · [any server](https://docs.bounda.dev/guides/serving-requests/) |
+| **Observability** | [OpenTelemetry](https://docs.bounda.dev/reference/observability/) spans and metrics |
+| **Coding agents** | The docs of the version you installed ship inside `@bounda-dev/core`, and a new project's `AGENTS.md` points there |
 
-Each package README carries its own mutation score; the badge above is the whole repository.
-`@bounda-dev/cloudflare` has none: its tests run inside workerd, where Stryker cannot mutate.
+Or start on Cloudflare in one click:
+[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/bounda-dev/bounda-cloudflare-template).
 
-Two runnable examples live here: [`examples/storefront`](examples/storefront), on Node and SQLite,
-and [`examples/onboarding`](examples/onboarding), on React Router.
+## Is it for you?
 
-## Contributing
+**Yes**, if what happened matters as much as how things stand: orders, payments, bookings, claims,
+anything somebody will ask you to explain.
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to set the
-repository up, what a pull request needs and how to report a security problem.
+**Not yet**, if you need an API that no longer changes. Bounda is 0.x: a minor version can break
+something, and the changelog says what to change. [How Bounda runs](https://docs.bounda.dev/concepts/how-it-runs/)
+says how far one database goes, and [what is not there yet](https://docs.bounda.dev/reference/limitations/)
+is one honest list.
 
-## License
+**No**, if your app only stores and shows forms. A table is enough.
 
-Apache 2.0. See [LICENSE](LICENSE).
+## Join in
+
+- **Try it**: [getting started](https://docs.bounda.dev/getting-started/), or read a whole app:
+  [`storefront`](examples/storefront) on Node and SQLite, [`onboarding`](examples/onboarding) on
+  React Router.
+- **Ask** in [Discussions](https://github.com/bounda-dev/bounda/discussions), or
+  [open an issue](https://github.com/bounda-dev/bounda/issues) when something breaks.
+- **Contribute**: [CONTRIBUTING.md](CONTRIBUTING.md) says how to set the repository up and how to
+  report a security problem in private.
+- **Star the repository** if you want more people to find it. It helps.
+
+[Apache 2.0](LICENSE), all of it.

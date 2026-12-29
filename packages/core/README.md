@@ -27,14 +27,22 @@ next to it, so nothing is registered by hand:
 // app/domain/order/commands/place-order.ts
 import type { Command } from "./+types/place-order";
 
-export const payload = ({ z }: Command.PayloadArgs) =>
-  z.object({ orderId: z.uuid(), customerId: z.string().min(1), total: z.number().positive() });
+export const payload = ({ z, person, personal, notPersonal }: Command.PayloadArgs) =>
+  z.object({
+    orderId: notPersonal(z.uuid()),
+    customerId: person(z.string().min(1)),
+    total: z.number().positive(),
+    deliveryNote: personal(z.string().min(1), { category: "delivery" }).optional(),
+  });
 
-export const rejections = () => ({ AlreadyPlaced: "Order already placed" });
+export const rejections = ({ command }: Command.RejectionsArgs) => ({
+  AlreadyPlaced: `Order ${command.aggregateId} was already placed`,
+});
 
 export const handler = ({ command, state, events, reject }: Command.HandlerArgs) => {
   if (state.status !== undefined) return reject("AlreadyPlaced");
-  return [events.orderPlaced(command.payload)];
+  const { customerId, total, deliveryNote } = command.payload;
+  return [events.orderPlaced({ customerId, total, deliveryNote })];
 };
 ```
 
