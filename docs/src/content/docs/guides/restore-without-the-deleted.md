@@ -41,7 +41,7 @@ It asks for three databases, and that is what makes the restore safe:
 | `FORGET_LEDGER_URL` | The list of who was deleted | Stays as it is |
 | `TENANT_KEYS_URL` | A key that the customers' keys need to open | Stays as it is |
 
-Create the three, and uncomment their addresses in `.env`:
+Create the three on your server, and set their addresses in `.env`:
 
 ```bash
 createdb shop && createdb shop_ledger && createdb shop_keys

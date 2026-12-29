@@ -41,6 +41,21 @@ describe("renderTemplate", () => {
       'template refers to an unknown value "nope"',
     );
   });
+
+  it("keeps the lines of a section that applies, drops those of one that does not and rejects unknown ones", () => {
+    const content = "a\n{{#x}}\n{{v}}\nb\n{{/x}}\nc\n{{#y}}\nd\n{{/y}}\n{{#x}}\ne\n{{/x}}\n";
+    const values = { v: "1" };
+    expect(renderTemplate({ content, values, sections: { x: true, y: false } })).toBe(
+      "a\n1\nb\nc\ne\n",
+    );
+    expect(renderTemplate({ content, values, sections: { x: false, y: true } })).toBe("a\nc\nd\n");
+    expect(() => renderTemplate({ content, values, sections: { x: true } })).toThrow(
+      'template refers to an unknown section "y"',
+    );
+    expect(() =>
+      renderTemplate({ content: "{{#x}}\nnever closed\n", values, sections: { x: true } }),
+    ).toThrow('template refers to an unknown value "#x"');
+  });
 });
 
 describe("scaffoldProject", () => {
@@ -130,10 +145,10 @@ describe("scaffoldProject", () => {
     expect(report.files).toContain(".env.example");
     expect(await readFile(join(target, ".env.example"), "utf8")).toContain("5432/shop");
     expect(await readFile(join(target, ".env.example"), "utf8")).toMatch(
-      /^FORGET_LEDGER_URL=postgres:\/\/user:password@localhost:5432\/shop_ledger$/m,
+      /^FORGET_LEDGER_URL=postgres:\/\/postgres:postgres@localhost:5432\/shop_ledger$/m,
     );
     expect(await readFile(join(target, ".env"), "utf8")).toMatch(
-      /^# FORGET_LEDGER_URL=postgres:\/\/user:password@localhost:5432\/shop_ledger$/m,
+      /^FORGET_LEDGER_URL=postgres:\/\/postgres:postgres@localhost:5432\/shop_ledger$/m,
     );
     expect(await readFile(join(target, ".env.example"), "utf8")).not.toMatch(
       /^BOUNDA_MASTER_KEY=/m,
@@ -154,6 +169,50 @@ describe("scaffoldProject", () => {
       "@bounda-dev/core": "^0.1.0-alpha.0",
       "@bounda-dev/postgresql": "^0.1.0-alpha.0",
     });
+  });
+
+  it("says in a PostgreSQL project's README how to start its three databases, and nothing of them in a SQLite one's", async () => {
+    for (const framework of ["none", "react-router"] as const) {
+      const readmeOn = async (database: "sqlite" | "postgresql") => {
+        const target = await directory();
+        const { files } = await scaffoldProject({
+          templateRoot,
+          options: {
+            directory: target,
+            name: "shop",
+            runtime: "node",
+            framework,
+            database,
+            packageManager: "npm",
+            install: true,
+            git: true,
+          },
+          versions,
+        });
+        return { target, files, readme: await readFile(join(target, "README.md"), "utf8") };
+      };
+      const postgresql = await readmeOn("postgresql");
+      expect(postgresql.files).toContain("compose.yaml");
+      // Before the first command that needs them.
+      expect(postgresql.readme).toMatch(
+        framework === "none"
+          ? /\nnpm test\ndocker compose up --wait .*\nnpm start /
+          : /\nnpm test .*\ndocker compose up --wait .*\nnpm run dev /,
+      );
+      expect(postgresql.readme).toContain("three PostgreSQL databases: `shop`, `shop_keys`");
+      expect(postgresql.readme).toContain("`shop_ledger`");
+      expect(postgresql.readme).not.toContain("{{");
+      // Data of its own, though another project was created under the same name.
+      const volumeOf = async ({ target }: { readonly target: string }) =>
+        /name: (bounda-postgres-[0-9a-f]{12})$/m.exec(
+          await readFile(join(target, "compose.yaml"), "utf8"),
+        )?.[1];
+      expect(await volumeOf(postgresql)).toBeDefined();
+      expect(await volumeOf(postgresql)).not.toBe(await volumeOf(await readmeOn("postgresql")));
+      const sqlite = await readmeOn("sqlite");
+      expect(sqlite.files).not.toContain("compose.yaml");
+      expect(sqlite.readme).not.toMatch(/postgres|docker|compose|\{\{/i);
+    }
   });
 
   it("lays React Router and its Node files over the base and the database", async () => {
