@@ -72,12 +72,25 @@ import {
 } from "./landing.ts";
 import { forgetLedgerCarryAge } from "./ledger-carry.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
-import { askedBefore, entriesOfPerson, forgets } from "./person-entries.ts";
+import {
+  askedBefore,
+  disclosedBefore,
+  entriesOfPerson,
+  forgets,
+  redactionsBeside,
+  sealedBy,
+} from "./person-entries.ts";
 import type { PlacedAsOf, ReachesFunction } from "./placing.ts";
-import { type Redactions, redactIntended } from "./redact.ts";
+import { type BesideDone, type Redactions, redactIntended } from "./redact.ts";
 import { redactionSeals } from "./redaction.ts";
+import { blockedRowOf } from "./redaction-parts.ts";
 import { dropWaitsRows } from "./redaction-waits.ts";
-import { isWithdrawal, tidyRedactionRows, withdrawn } from "./redaction-withdrawal.ts";
+import {
+  isWithdrawal,
+  tidyRedactionRows,
+  withdrawn,
+  withdrawnAmong,
+} from "./redaction-withdrawal.ts";
 import { covers, type HoldsForgettingArgs, holdsForgetting } from "./refusal.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { rowIsCurrent } from "./retention.ts";
@@ -1065,6 +1078,15 @@ export interface ApplyEntryAgainArgs {
   // from elsewhere than the ledger.
   readonly record: boolean;
   readonly actor?: string | undefined;
+  // For a redaction, those of its person still to apply that name an event it names too. It leaves
+  // those events in the shape they are stored in, and where it cannot, they commit with it.
+  readonly beside?: readonly ForgetLedgerEntry[];
+  // The ids of the events that redactions left for later name, which stay as they are stored.
+  readonly heldBack?: ReadonlySet<string>;
+  // Run before those beside it commit with it, which is ahead of their turn.
+  readonly beforeBeside?: () => Promise<void>;
+  // Told what each of those did, but one left to its own turn.
+  readonly besideDone?: (entry: ForgetLedgerEntry, did: BesideDone) => void;
 }
 
 // What `drain` rejects with for a redaction that waits for the previous code, as
@@ -1074,6 +1096,15 @@ const waitingRedaction = (eventId: string): ValidationError =>
     `The forget ledger holds a redaction, ${eventId}, that waits to apply to an event stored in an older shape, while an instance of the previous code runs or until the backfill writes the event in its current shape: the tenant is not frozen without it, so freeze it again once the deploy has finished`,
     [{ path: [], message: "Expected no redaction waiting to apply" }],
   );
+
+const eventsNamed = ({ redaction }: ForgetLedgerEntry): readonly string[] =>
+  redaction?.events.map(({ id }) => id) ?? [];
+
+// Whether all it waits for is to write an event in its current shape.
+const waitsToRewrite = (outcome: Awaited<ReturnType<typeof redactIntended>>): boolean =>
+  outcome !== null && "waiting" in outcome && outcome.ahead === null && outcome.blocked === null;
+
+const REDACTED_AGAIN = "redaction committed again from the forget ledger";
 
 const BLOCKED_REDACTION =
   "a redaction the forget ledger holds names a target this code can never apply, as the error says, and applies every other one; it is read again on every reconciliation, and the prune keeps it while that target's event holds the person's data";
@@ -1113,6 +1144,10 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
   entry,
   record,
   actor,
+  beside = [],
+  heldBack = new Set(),
+  beforeBeside,
+  besideDone,
 }) => {
   const { personId, eventId, forgottenAt } = entry;
   const newer = entryAheadError(entry);
@@ -1131,30 +1166,57 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       return null;
     };
     if (ledger !== null && (await withdrawn(ledger, entry))) return inapplicable();
-    if (
-      record &&
-      !(await redactionSeals({
+    const seals = (one: ForgetLedgerEntry): Promise<boolean> =>
+      redactionSeals({
         eventStore: redactions.storage.eventStore,
         keys: redactions.storage.personalKeys,
         aggregates: redactions.aggregates,
         processes: redactions.processes,
         personId,
-        targets,
-        redaction: eventId,
-      }))
-    ) {
-      return inapplicable();
-    }
-    const redacted = await redactIntended({
+        targets: one.redaction?.events ?? [],
+        redaction: one.eventId,
+      });
+    if (record && !(await seals(entry))) return inapplicable();
+    // Who asked for it, over who commits it again.
+    const contextOf = (one: ForgetLedgerEntry) => startedBy(ids.next(), one.actor ?? actor);
+    const intended = {
       redactions,
       personId,
       targets,
       identity: { id: eventId, timestamp: forgottenAt },
-      // Who asked for it, over who commits it again.
-      context: startedBy(ids.next(), entry.actor ?? actor),
+      context: contextOf(entry),
       strict: false,
+    };
+    let redacted = await redactIntended({
+      ...intended,
       record,
+      heldBack: new Set([...heldBack, ...beside.flatMap(eventsNamed)]),
     });
+    if (beside.length > 0 && waitsToRewrite(redacted)) {
+      await beforeBeside?.();
+      const besides = new Map<string, ForgetLedgerEntry>();
+      for (const one of beside) {
+        if (!record || (await seals(one))) besides.set(one.eventId, one);
+        else besideDone?.(one, "nothing");
+      }
+      redacted = await redactIntended({
+        ...intended,
+        record: false,
+        recordBeside: record,
+        heldBack,
+        beside: [...besides.values()].map((one) => ({
+          targets: one.redaction?.events ?? [],
+          identity: { id: one.eventId, timestamp: one.forgottenAt },
+          context: contextOf(one),
+        })),
+        besideDone: (id, did) => {
+          const one = besides.get(id);
+          if (one === undefined) return;
+          if (did === "applied") logger.info(REDACTED_AGAIN, { personId, eventId: id });
+          besideDone?.(one, did);
+        },
+      });
+    }
     if (redacted === null || "held" in redacted) return null;
     if ("waiting" in redacted) {
       if (redacted.ahead !== null) return { waits: redacted.ahead };
@@ -1162,7 +1224,7 @@ export const applyEntryAgain: ApplyEntryAgainFunction = async ({
       logger.warn(BLOCKED_REDACTION, { personId, eventId, error: redacted.blocked });
       return "blocked";
     }
-    logger.info("redaction committed again from the forget ledger", { personId, eventId });
+    logger.info(REDACTED_AGAIN, { personId, eventId });
     if (redacted.blocked === null) return "redaction";
     logger.warn(BLOCKED_REDACTION, { personId, eventId, error: redacted.blocked });
     return "blocked";
@@ -1558,6 +1620,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   const appliedAgain = async (
     entry: ForgetLedgerEntry,
     ledger: ForgetLedger,
+    beside: Partial<
+      Pick<
+        ApplyEntryAgainArgs,
+        "beside" | "heldBack" | "beforeBeside" | "besideDone" | "redactions"
+      >
+    > = {},
   ): Promise<AppliedEntryKind | WaitingEntry | UnappliedRedaction | null> => {
     const kind = await applyEntryAgain({
       storage,
@@ -1574,6 +1642,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       ledger,
       entry: appliedEntryOf(entry),
       record: false,
+      ...beside,
     });
     if (kind === "forgetting") onForgotten?.(entry.personId);
     return kind;
@@ -1733,7 +1802,13 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         liftsLeft.add(entry.personId);
       }
     };
+    // The events that redactions this pass left young or waiting name.
+    const namedByLeft = new Set<string>();
+    const leftNaming = (entry: ForgetLedgerEntry): void => {
+      for (const id of eventsNamed(entry)) namedByLeft.add(id);
+    };
     const leaveFor = (entry: ForgetLedgerEntry, reason: Set<string>): void => {
+      if (reason === waiting) leftNaming(entry);
       reason.add(appliedEntryOf(entry).eventId);
       stand(entry);
       leftLift(entry);
@@ -1800,6 +1875,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       undone += 1;
     };
 
+    // A committed entry's event committed before the entry was written: only an intention may be of a
+    // forgetting still committing.
+    const isYoung = ({ committed, forgottenAt }: ForgetLedgerEntry): boolean =>
+      graced && committed === false && Date.parse(forgottenAt) + FORGET_LEDGER_GRACE_MS > at;
+
     // The stores of this pass yet to be read through, and whether the one in force stopped it.
     const open = new Map<ForgetLedger, PassStore>();
     let stoppedInForce = false;
@@ -1829,6 +1909,63 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const readsWhole = (entry: ForgetLedgerEntry): boolean =>
       entryAheadError(entry) === null &&
       categoriesOfEntry(entry).every((name) => categories.of(name) !== undefined);
+    const wholeNow = async (entry: ForgetLedgerEntry): Promise<boolean> =>
+      (await heldNow(entry)) &&
+      (await checkpointStore.get(blockedRowOf(appliedEntryOf(entry).eventId))) === 0;
+    // Commits the entry again, a redaction with regard to the others of its person that name the same
+    // events: the first to write one in its current shape would leave them naming one it no longer has.
+    const appliedWhole = async (
+      entry: ForgetLedgerEntry,
+      store: ForgetLedger,
+      reading = store,
+    ): ReturnType<typeof appliedAgain> => {
+      if (entry.redaction === undefined || isWithdrawal(entry) || (await wholeNow(entry))) {
+        return appliedAgain(entry, store);
+      }
+      const entries = [...(await heldByStores(entry.personId, reading)).keys()];
+      const refused = withdrawnAmong(entries);
+      const beside: ForgetLedgerEntry[] = [];
+      const done: ForgetLedgerEntry[] = [];
+      const heldBack = new Set(namedByLeft);
+      for (const one of redactionsBeside(entries, entry)) {
+        if (await wholeNow(one)) done.push(one);
+        else if (isWithdrawal(one) || refused(one)) continue;
+        else if (isYoung(one) || !readsWhole(one)) {
+          for (const id of eventsNamed(one)) heldBack.add(id);
+        } else beside.push(one);
+      }
+      // Asked again of what another had sealed, it would read as naming fields its events no longer
+      // have once they are written in their current shape.
+      if (sealedBy(entry, done)) {
+        const { eventId, forgottenAt } = appliedEntryOf(entry);
+        await dropWaitsRows({
+          checkpoints: checkpointStore,
+          intention: { eventId, forgottenAt },
+          targets: entry.redaction.events,
+        });
+        return null;
+      }
+      return appliedAgain(entry, store, {
+        // One a store that failed holds may name its events as they are stored yet.
+        ...(failure !== null && redactions !== undefined
+          ? { redactions: { ...redactions, rewrites: async () => false } }
+          : {}),
+        beside,
+        heldBack,
+        // Committed ahead of their turn, they tell whoever was given the values before each.
+        beforeBeside: async () => {
+          for (const one of await disclosedBefore(entries, beside, heldNow)) {
+            if (isYoung(one) || !readsWhole(one)) continue;
+            if ((await appliedAgain(one, store)) === "disclosure") tally.add(one, "disclosure");
+          }
+        },
+        besideDone: (one, did) => {
+          if (did !== "applied") return;
+          tally.add(one, "redaction");
+          applied(one);
+        },
+      });
+    };
     // The forgettings read that the database lacks and nothing of them was due.
     const notDue = new Set<string>();
     // Commits the forgetting again, and first those the person asked for before it whose commit
@@ -1860,7 +1997,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         if (await heldNow(earlier)) continue;
         let kind: Awaited<ReturnType<typeof appliedAgain>>;
         try {
-          kind = await appliedAgain(earlier, held.get(earlier) ?? store);
+          kind = await appliedWhole(earlier, held.get(earlier) ?? store, store);
         } catch (error) {
           // It waits where it landed, and holds back nothing that landed before it.
           if (!metNewerCode(error)) throw error;
@@ -1924,11 +2061,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           for (const entry of page) {
             yield entry.landed;
             const time = Date.parse(entry.forgottenAt);
-            // A committed entry's event committed before the entry was written: only an intention
-            // may be of a forgetting still committing.
-            if (graced && entry.committed === false && time + FORGET_LEDGER_GRACE_MS > at) {
+            if (isYoung(entry)) {
               youngest = Math.max(youngest ?? time, time);
               youngRedaction ||= entry.redaction !== undefined;
+              leftNaming(entry);
               leave(entry);
               stand(entry);
               leftLift(entry);
@@ -1969,7 +2105,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             try {
               if (forgets(entry) && !(await heldNow(entry))) {
                 ({ entry: commits, kind } = await forgottenInTurn(entry, store));
-              } else kind = await appliedAgain(entry, store);
+              } else kind = await appliedWhole(entry, store);
             } catch (error) {
               if (!metNewerCode(error)) throw error;
               met = true;

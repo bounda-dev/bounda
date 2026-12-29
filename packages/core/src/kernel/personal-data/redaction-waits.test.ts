@@ -7,7 +7,13 @@ import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { ProcessStateArgs } from "../../modules/process.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import { dropWaitsRows, holdsBack, waitingIntentionOf, waitsRowOf } from "./redaction-waits.ts";
+import {
+  dropWaitsRows,
+  heldBackEvents,
+  holdsBack,
+  waitingIntentionOf,
+  waitsRowOf,
+} from "./redaction-waits.ts";
 
 const INTENTION = { eventId: "r-1", forgottenAt: "2026-03-01T00:00:00.000Z" };
 
@@ -86,6 +92,17 @@ describe("the rows by which a redaction that waits holds the backfill off", () =
     ]) {
       expect(waitingIntentionOf(row), row).toBeNull();
     }
+  });
+
+  it("names the events they hold back, but for the intentions given", () => {
+    const rows = [
+      { subscriber: waitsRowOf(INTENTION, "o-1"), position: 1 },
+      { subscriber: waitsRowOf({ ...INTENTION, eventId: "r-2" }, "o-2"), position: 2 },
+      { subscriber: "redaction-waits:[]", position: 3 },
+      { subscriber: "projection:o-3", position: 3 },
+    ];
+    expect([...heldBackEvents(rows, new Set())]).toEqual(["o-1", "o-2"]);
+    expect([...heldBackEvents(rows, new Set(["r-1"]))]).toEqual(["o-2"]);
   });
 
   it("drops the rows of the targets it holds back, and writes nothing for the others", async () => {

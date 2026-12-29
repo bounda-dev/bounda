@@ -148,6 +148,12 @@ reaches every field sealed for the person, one its type no longer marks included
 backup holds in an older shape is reached as [one stored in an older
 shape](#an-event-stored-in-an-older-shape).
 
+**Several redactions of the same event** are applied again each in its turn. While others are left to
+apply, the event stays in the shape it is stored in, so renaming a field after them leaves none
+naming a field the event no longer has. Where the first cannot be applied in that shape, they
+commit together. [`applyAgain`](/personal-data/moving-the-ledger/#entries-no-app-applies) does the
+same with those given in one call.
+
 **A redaction and a forgetting at once.** Whichever commits first settles it. The other finds
 nothing left to open.
 
@@ -295,7 +301,7 @@ back.
 | The entry names | Why |
 | --- | --- |
 | An event of a type that marks nothing now, in an older shape, where sealing would change another field or an upcaster cannot read `null` | The backfill never writes such an event anew. Code whose upcasters read that `null`, and make no other field of the value, applies it. Code that marks a field of the type does once its backfill can write the event |
-| Fields in a schema version older than the one the event is stored in. Older code recorded it before the backfill wrote the event, and a restored copy kept it | No upcaster reads back: `it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back` |
+| Fields in a schema version older than the one the event is stored in. Older code recorded it before the event was written in its current shape, and no reconciliation read it until after | No upcaster reads back: `it names its fields as schema version 1 held them, and is stored in version 2 since, which no upcaster reads back` |
 | Fields of an earlier shape whose fields in the current one cannot be told | `... and which fields of its current shape that gives cannot be told` |
 | A type with no module, as one it retired, in another schema version than the event's, where no recorded marks tie a field to the person | Nothing tells which values are the person's, so every one counts, in the clear too. Where marks do, those fields are sealed |
 

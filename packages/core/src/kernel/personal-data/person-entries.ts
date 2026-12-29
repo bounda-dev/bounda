@@ -68,3 +68,80 @@ export const askedBefore: AskedBeforeFunction = (entries, entry) =>
         !stoodPast(one, entry),
     )
     .sort((a, b) => askedAt(a) - askedAt(b));
+
+export interface RedactionsBesideFunction {
+  (entries: readonly ForgetLedgerEntry[], entry: ForgetLedgerEntry): readonly ForgetLedgerEntry[];
+}
+
+// Of a person's entries, the redactions that name an event the one given names, or one another of
+// them does, each once, as its commit made it where the entries hold that: what applies with it.
+export const redactionsBeside: RedactionsBesideFunction = (entries, entry) => {
+  const eventsOf = ({ redaction }: ForgetLedgerEntry) => redaction?.events ?? [];
+  const others = new Map<string, ForgetLedgerEntry>();
+  for (const one of entries) {
+    const applied = appliedEntryOf(one);
+    if (applied.redaction === undefined || applied.eventId === appliedEntryOf(entry).eventId) {
+      continue;
+    }
+    const known = others.get(applied.eventId);
+    if (known === undefined || (known.committed === false && applied.committed !== false)) {
+      others.set(applied.eventId, applied);
+    }
+  }
+  const named = new Set(eventsOf(entry).map(({ id }) => id));
+  const beside = new Map<string, ForgetLedgerEntry>();
+  for (let found = true; found; ) {
+    found = false;
+    for (const [eventId, one] of others) {
+      if (beside.has(eventId) || !eventsOf(one).some(({ id }) => named.has(id))) continue;
+      beside.set(eventId, one);
+      for (const { id } of eventsOf(one)) named.add(id);
+      found = true;
+    }
+  }
+  return [...others.values()].filter(({ eventId }) => beside.has(eventId));
+};
+
+export interface DisclosedBeforeFunction {
+  (
+    entries: readonly ForgetLedgerEntry[],
+    redactions: readonly ForgetLedgerEntry[],
+    held: (entry: ForgetLedgerEntry) => Promise<boolean>,
+  ): Promise<readonly ForgetLedgerEntry[]>;
+}
+
+// Of a person's entries, the disclosures made before the last of those redactions was asked for,
+// whose recipients it tells, and before any forgetting the database lacks, which would tell of itself
+// whoever was given values after it.
+export const disclosedBefore: DisclosedBeforeFunction = async (entries, redactions, held) => {
+  let last = Math.max(...redactions.map(askedAt));
+  for (const one of entries) {
+    if (forgets(one) && askedAt(one) < last && !(await held(one))) last = askedAt(one);
+  }
+  const before: ForgetLedgerEntry[] = [];
+  for (const one of entries) {
+    if (one.disclosure !== undefined && askedAt(one) < last && !(await held(one))) before.push(one);
+  }
+  return before;
+};
+
+export interface SealedByFunction {
+  (entry: ForgetLedgerEntry, done: readonly ForgetLedgerEntry[]): boolean;
+}
+
+// Whether redactions the database holds whole named every field the entry names, in the same shape
+// of the same events: nothing of it is left to seal.
+export const sealedBy: SealedByFunction = ({ redaction }, done) => {
+  const nameOf = (id: string, version: number | undefined, field: string): string =>
+    JSON.stringify([id, version ?? null, field]);
+  const sealed = new Set(
+    done.flatMap((one) =>
+      (one.redaction?.events ?? []).flatMap(({ id, schemaVersion, fields }) =>
+        fields.map((field) => nameOf(id, schemaVersion, field)),
+      ),
+    ),
+  );
+  return (redaction?.events ?? []).every(({ id, schemaVersion, fields }) =>
+    fields.every((field) => sealed.has(nameOf(id, schemaVersion, field))),
+  );
+};
