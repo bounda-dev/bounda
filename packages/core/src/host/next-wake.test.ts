@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextWake, wakeLagOf } from "../src/wake.ts";
+import { nextWake, wakeLagOf } from "./next-wake.ts";
 
 const base = {
   idle: true,

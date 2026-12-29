@@ -1,20 +1,32 @@
-import type { AppLag } from "@bounda-dev/core";
+import type { AppLag } from "../kernel/app.ts";
 
 export interface NextWakeArgs {
-  // `false` when the last round of work ran out of passes with work left.
+  /**
+   * What `runUntilIdle` said: `false` when it ran out of passes with work left.
+   */
   readonly idle: boolean;
-  // `true` after an alarm: events still behind the head are held by a retry back-off, not new.
-  // `false` after a command: they are new and should be handled at once.
+  /**
+   * `true` after a round of work: events still behind the head are held by a retry back-off, not
+   * new. `false` after a command: they are new and should be handled at once.
+   */
   readonly settled: boolean;
-  // How far the furthest subscriber read is behind the head of the stream.
+  /**
+   * How far the furthest subscriber read is behind the head of the stream.
+   */
   readonly lag: number;
-  // `true` when a subscriber's checkpoint could not be read: it may be behind, so the object tries
-  // again after `retryMs`.
+  /**
+   * `true` when a subscriber's checkpoint could not be read: it may be behind, so the host tries
+   * again after `retryMs`.
+   */
   readonly unread: boolean;
-  // A paused read model rebuild: `"next"` when its next slice can run at once, `"held"` when the
-  // last one failed and should wait `retryMs`.
+  /**
+   * A paused read model rebuild: `"next"` when its next slice can run at once, `"held"` when the
+   * last one failed and should wait `retryMs`.
+   */
   readonly rebuild: "none" | "next" | "held";
-  // When the next scheduled command or process time-out is due.
+  /**
+   * What `nextDueAt` said.
+   */
   readonly due: Date | null;
   readonly now: number;
   readonly retryMs: number;
@@ -24,7 +36,10 @@ export interface NextWakeFunction {
   (args: NextWakeArgs): number | null;
 }
 
-// A time on the app clock, in milliseconds like `now`, not a delay.
+/**
+ * When a host with no background loop has to run the app again: a time on the app's clock, in
+ * milliseconds like `now`, not a delay, and never before it; `null` when nothing is pending.
+ */
 export const nextWake: NextWakeFunction = ({
   idle,
   settled,
@@ -48,8 +63,10 @@ export interface WakeLagOfFunction {
   (lag: Pick<AppLag, "subscribers" | "maxLag" | "frozen">): Pick<NextWakeArgs, "lag" | "unread">;
 }
 
-// The lag the subscribers read are behind, and whether one could not be read; none while the
-// tenant is frozen, whose lag stays until lifting the freeze wakes the object again.
+/**
+ * What `nextWake` asks of the app's lag; none while the tenant is frozen, whose lag stays until
+ * lifting the freeze wakes the host again.
+ */
 export const wakeLagOf: WakeLagOfFunction = ({ subscribers, maxLag, frozen }) =>
   frozen
     ? { lag: 0, unread: false }
