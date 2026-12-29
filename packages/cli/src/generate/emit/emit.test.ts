@@ -206,6 +206,23 @@ const withPorts: ProjectModel = {
   ],
 };
 
+const BIOME_OFF = [
+  "// biome-ignore-all lint: written by bounda generate",
+  "// biome-ignore-all format: written by bounda generate",
+  "// biome-ignore-all assist/source/organizeImports: written by bounda generate",
+];
+const OPT_OUT = ["/* eslint-disable */", ...BIOME_OFF];
+
+describe("emitProject and the project's linters", () => {
+  it("turns ESLint and Biome off in every file, and ends each without a newline", () => {
+    for (const { path, content } of emitProject({ model: withPorts })) {
+      const header = path.endsWith("register.d.ts") ? BIOME_OFF : OPT_OUT;
+      expect(content.split("\n").slice(0, header.length)).toEqual(header);
+      expect(content.endsWith("\n")).toBe(false);
+    }
+  });
+});
+
 describe("emitRegistry", () => {
   it("lists bounda.audit.ts as the registry's audit when the project has one, under an alias of its own beside a policy of the same name", () => {
     const audit = { path: "/project/bounda.audit.ts", relativePath: "bounda.audit.ts" };
@@ -1349,6 +1366,7 @@ describe("emitProject with a port that sends personal data", () => {
       files.find((file) => slashed(file.path).endsWith(suffix))?.content;
     expect(contentOf("order/+types/mailer.ts")).toBe(
       [
+        ...OPT_OUT,
         'import type * as core from "@bounda-dev/core";',
         'import type * as generated from "../../../../.bounda/types.ts";',
         "",
@@ -1365,18 +1383,17 @@ describe("emitProject with a port that sends personal data", () => {
         "  type OnPersonalDataRedactedArgs = core.RecipientRedactedArgs<Ports>;",
         "  type OnTenantForgottenArgs = core.RecipientTenantForgottenArgs<Ports>;",
         "}",
-        "",
       ].join("\n"),
     );
     expect(contentOf("order/+types/sms.ts")).toBe(
       [
+        ...OPT_OUT,
         'import type * as core from "@bounda-dev/core";',
         'import type * as generated from "../../../../.bounda/types.ts";',
         "",
         "export declare namespace Port {",
         '  type ReturnsPersonalData = core.ReturnsPersonalData<generated.OrderPorts["sms"]>;',
         "}",
-        "",
       ].join("\n"),
     );
   });
