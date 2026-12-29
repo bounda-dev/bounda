@@ -68,6 +68,29 @@ describe("what a forgetting kept by a rule the code has shortened since, on SQLi
     expect(restored).toEqual(live);
   });
 
+  it("stays ended in a copy once the retention ended it where another copy took over", async () => {
+    const { adapter, copy, deploy } = setup();
+    const moved = address("contact", { contact: "receipts" });
+    const first = await deploy(adapter, { fields: { address: "receipts" } });
+    await first.order();
+    await first.pass(0.01);
+    const [other, later] = [copy("other"), copy("later")];
+    await first.app.forget("c-1");
+    await first.pass(0.01);
+    await first.app.stop();
+    await (await deploy(adapter, moved)).app.stop();
+    const live = await deploy(other, moved);
+    await live.pass(0.01);
+    expect(await live.held()).toEqual({ address: "contact" });
+    await live.pass(370.3);
+    expect(await live.held()).toEqual({ address: null });
+    await live.app.stop();
+    const restored = await deploy(later, address("census", { contact: "invoices" }));
+    await restored.pass(0.01);
+    await restored.pass(0.01);
+    expect(await restored.held()).toEqual({ address: null });
+  });
+
   it("is ended by a copy once its database has", async () => {
     const [live, restored] = await ended(
       address("contact"),

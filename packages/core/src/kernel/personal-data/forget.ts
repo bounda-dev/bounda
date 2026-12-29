@@ -211,7 +211,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   const expired = new Set<string>();
   let destroyed = 0;
   // Since when and from what activity on it keeps a key of the category, `null` when it does not.
-  const keptAs = async (category: string): Promise<RetainKeyArgs | null> => {
+  const keptAs = async (category: string, fingerprint: string): Promise<RetainKeyArgs | null> => {
     if (scope.kind === "keys" || !keeping.keeps(category, intention.reason)) return null;
     const { until, lastActiveAt } = await keptUntil(args, current, category, lastActive);
     // Its days may have been over by then under a rule that has been made longer since.
@@ -219,13 +219,21 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       checked &&
       intention.outcome === undefined &&
       keeping.endOf(category, Date.parse(lastActiveAt)) <= Date.parse(intention.forgottenAt);
-    const told = checked && intention.outcome !== undefined;
-    return (told || until > now.getTime()) && !over
+    const { outcome, origins = [] } = checked ? intention : {};
+    // It kept what a move had taken elsewhere by the rules of there, and by those of then.
+    const heldIn = [
+      category,
+      ...origins.flatMap(({ category: there, from }) =>
+        from.includes(fingerprint) ? [there] : [],
+      ),
+    ].filter((there) => outcome?.retained.includes(there));
+    const ends = [until, ...heldIn.map((there) => keeping.endOf(there, Date.parse(lastActiveAt)))];
+    return Math.max(...ends) > now.getTime() && !over
       ? { since: now.toISOString(), lastActiveAt }
       : null;
   };
   for (const { category, key, retainedSince } of asked) {
-    const from = await keptAs(category);
+    const from = await keptAs(category, key.fingerprint);
     if (from !== null) {
       await transaction.personalKeys.retain(personId, key.fingerprint, from);
       continue;
@@ -238,7 +246,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
   for (const fingerprint of [...own, ...ended]) {
     const made = await transaction.personalKeys.find(personId, fingerprint);
     if (made === null) continue;
-    if (own.includes(fingerprint) && (await keptAs(made.category)) !== null) continue;
+    if (own.includes(fingerprint) && (await keptAs(made.category, fingerprint)) !== null) continue;
     if (await transaction.personalKeys.remove(personId, fingerprint)) destroyed += 1;
     if (scope.kind === "keys") expired.add(made.category);
   }
