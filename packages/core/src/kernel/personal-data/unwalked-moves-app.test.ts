@@ -14,6 +14,7 @@ import {
   files,
   type Held,
   onceAllRead,
+  ordersOf,
   runningClock,
   type Shape,
   stoppingPast,
@@ -1042,6 +1043,41 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
       // The copy leaves it in its older shape, whose upcasts give the address no event holds.
       { email: "books" },
     ]);
+  });
+
+  it("tells apart, of one person, the event a walk moved from those it left whole around it", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast = [
+      (payload: Held) => ({ ...payload, address: "the address" }),
+      (payload: Held) => ({ ...payload }),
+    ];
+    const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    const second = await deploy(adapter, {
+      fields: { email: "contact", address: "invoices" },
+      upcast: upcast.slice(0, 1),
+    });
+    await second.order("c-2");
+    await first.order();
+    await second.order();
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, shape("books"));
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, shape("contact"));
+    await back.app.forget("c-1");
+    await back.pass();
+    const live = await ordersOf(adapter);
+    await back.app.stop();
+    const restored = await deploy(before, shape("contact"));
+    await restored.pass();
+    const emails = (orders: typeof live) => orders.map(([email]) => email);
+    // The first is of another person, whose keys these leave out.
+    expect(emails(live)).toEqual(["gone", "books, kept", "gone"]);
+    expect(emails(await ordersOf(before))).toEqual(emails(live));
   });
 
   it("keeps what a walk moved though the ledger holds its place from before", async () => {
