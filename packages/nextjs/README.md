@@ -283,10 +283,9 @@ are created by the first request that uses Bounda.
   unpaid order, not to time a second.
 - **After a deployment**, what an earlier one had scheduled runs with the code in production. Each
   asks the production domain which deployment it is, so keep Vercel's system variables exposed, as
-  they are by default. A preview wakes itself, and runs what is due in the database it is given.
+  they are by default. A `proxy.ts` that asks for a session changes none of it. A preview wakes itself, and runs what is due in the database it is given.
 - **If you delete a deployment**, what it was to wake waits for the next request that uses Bounda, of
   the same tenant.
-- **If `proxy.ts` asks for a session**, leave `/api/bounda` out of it.
 - **The message holds the tenant's name and a time**, and nothing else of yours. Vercel keeps it for
   up to seven days, so do not name a tenant after a person. A wake-up further away goes in steps.
 - `runtime.role` is always `web` there. A read model rebuilt with `bounda rebuild`, and anything else
