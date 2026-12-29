@@ -279,6 +279,40 @@ const registry = stamped({
   },
 } as unknown as Registry);
 
+// The registry with events alone, and that once it names the fields of a registration anew.
+const eventsAlone = stamped({
+  aggregates: { customer: { ...registry.aggregates.customer, policies: {}, processes: {} } },
+  readModels: {},
+} as unknown as Registry);
+const renamed = stamped({
+  aggregates: {
+    customer: {
+      ...eventsAlone.aggregates.customer,
+      events: {
+        ...registry.aggregates.customer?.events,
+        customerRegistered: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({ mail: personal(z.string()), fullName: personal(z.string()) }),
+          evolve: ({ event }: { event: { payload: { mail: string | null } } }) => ({
+            email: event.payload.mail,
+          }),
+        },
+      },
+      upcasts: {
+        customerRegistered: {
+          upcasts: [
+            ({ email, name }: { email: string | null; name: string | null }) => ({
+              mail: email,
+              fullName: name,
+            }),
+          ],
+        },
+      },
+    },
+  },
+  readModels: {},
+} as unknown as Registry);
+
 interface SealedRow {
   readonly customerId: string;
   readonly email: string | null;
@@ -4125,6 +4159,48 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         const again = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, options);
         await again.app.runUntilIdle();
         expect(await redactions(again.app, "ana")).toEqual(redacted);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "seals again two redactions of one event a restore undid, though the code has renamed the fields each names",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const first = await start(target.storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: eventsAlone,
+        });
+        const { email, name } = valuesOf("ana");
+        await first.commands.registerCustomer?.({ customerId: "ana", email, name });
+        await first.app.runUntilIdle();
+        await target.backUp();
+        const redacted: string[] = [];
+        for (const value of [email, name]) {
+          const events = await holding(first.app, "ana", value);
+          redacted.push(...(await first.app.redact("ana", { events })).eventIds);
+          clock.advance(1_000);
+        }
+        await first.app.stop();
+
+        const storage = await target.restore();
+        // Past the lease of the instance the copy was taken of, which may read only the old names.
+        clock.advance(BACKFILL_LEASE_MS * 2);
+        const restored = await start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+          registry: renamed,
+        });
+        await restored.app.runUntilIdle();
+        expect([...(await redactions(restored.app, "ana"))].sort()).toEqual([...redacted].sort());
+        const exported = await restored.app.exportPersonalData("ana");
+        expect(exported.events[0]?.data).toEqual({ mail: null, fullName: null });
+        await expectRedacted(openedAs(restored.app.config.storage), "ana", {
+          values: [email, name],
+          places: { export: exported },
+        });
+        expect((await restored.app.status()).forgetLedger).toMatchObject({
+          waiting: 0,
+          blocked: 0,
+        });
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

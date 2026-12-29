@@ -7,7 +7,14 @@ import type {
 } from "../../adapter/storage/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import { entryAgain } from "./applied-record.ts";
-import { askedBefore, entriesOfPerson, forgets, PERSON_PAGE } from "./person-entries.ts";
+import {
+  askedBefore,
+  entriesOfPerson,
+  forgets,
+  PERSON_PAGE,
+  redactionsBeside,
+  sealedBy,
+} from "./person-entries.ts";
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 2, 1, 0, minute)).toISOString();
 
@@ -85,5 +92,55 @@ describe("the entries of a person in a ledger", () => {
     };
     expect(askedBefore([carried], given)).toEqual([carried]);
     expect(askedBefore([{ ...entry("e-10", 0), committed: false }], given)).toEqual([]);
+  });
+
+  it("that redact beside one are those that name an event it does, or another of them, each once, as it committed", () => {
+    const redaction = (eventId: string, minute: number, ...events: readonly string[]) => ({
+      ...entry(eventId, minute),
+      redaction: {
+        events: events.map((id) => ({
+          id,
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "Ordered",
+          fields: ["address"],
+        })),
+      },
+    });
+    const given = redaction("r-1", 1, "a");
+    const [far, near, apart] = [
+      redaction("r-2", 2, "c"),
+      redaction("r-3", 3, "a", "b", "c"),
+      redaction("r-4", 4, "d"),
+    ];
+    const asked = { ...near, committed: false as const };
+    const carried = entryAgain(given, { eventId: "again", forgottenAt: at(9) });
+    expect(
+      redactionsBeside([entry("e-1", 0), far, asked, near, asked, apart, given, carried], given),
+    ).toEqual([far, near]);
+    expect(redactionsBeside([given, apart], given)).toEqual([]);
+  });
+
+  it("that redact leave nothing to one that names fields others named, in the same shape of the same events", () => {
+    const redaction = (...events: readonly [string, number, readonly string[]][]) => ({
+      ...entry("e-1", 1),
+      redaction: {
+        events: events.map(([id, schemaVersion, fields]) => ({
+          id,
+          aggregateType: "customer",
+          aggregateId: "c-1",
+          type: "Ordered",
+          fields,
+          schemaVersion,
+        })),
+      },
+    });
+    const asked = redaction(["o-1", 1, ["name", "alias"]]);
+    expect(
+      sealedBy(asked, [redaction(["o-1", 1, ["name"]]), redaction(["o-1", 1, ["alias"]])]),
+    ).toBe(true);
+    expect(sealedBy(asked, [redaction(["o-1", 1, ["name"]])])).toBe(false);
+    expect(sealedBy(asked, [redaction(["o-1", 2, ["name", "alias"]])])).toBe(false);
+    expect(sealedBy(asked, [redaction(["o-2", 1, ["name", "alias"]])])).toBe(false);
   });
 });

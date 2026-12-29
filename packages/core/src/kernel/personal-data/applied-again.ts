@@ -5,6 +5,7 @@ import { appliedEntryOf, createApplicationRecords } from "./applied-record.ts";
 import { logForgotten } from "./forget.ts";
 import { commitsAfterLifts, type ForgetIntentions } from "./intention.ts";
 import { heldEntry } from "./ledger-prune.ts";
+import { disclosedBefore, redactionsBeside } from "./person-entries.ts";
 import { type ReadLedger, reconciledReadsOf } from "./reconciled-reads.ts";
 import {
   type AppliedEntryKind,
@@ -14,6 +15,7 @@ import {
   type ForgetAgainEntry,
   forgetAgain,
 } from "./reconciliation.ts";
+import type { BesideDone } from "./redact.ts";
 import { isWithdrawal, withdrawn, withdrawnAmong } from "./redaction-withdrawal.ts";
 import { checkPersonId } from "./transact.ts";
 
@@ -125,6 +127,29 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
   const ordered = [...entries.entries()].sort(
     ([, a], [, b]) => Number(commitsAfterLifts(a)) - Number(commitsAfterLifts(b)),
   );
+  // What the entries did that were applied with a redaction listed before them.
+  const doneBeside = new Map<string, BesideDone>();
+  // Recorded with one that waited all the same: the ledger holds them by this call alone.
+  const recordedBeside = new Set<string>();
+  // The other redactions listed that name an event this one does, still to apply, and the events
+  // named by those left to the reconciliation.
+  const besideOf = async (
+    entry: ForgetLedgerEntry,
+  ): Promise<{
+    readonly beside: readonly ForgetLedgerEntry[];
+    readonly heldBack: ReadonlySet<string>;
+  }> => {
+    const beside: ForgetLedgerEntry[] = [];
+    const heldBack = new Set<string>();
+    const listed = entries.filter(({ personId }) => personId === entry.personId);
+    for (const one of entry.redaction === undefined ? [] : redactionsBeside(listed, entry)) {
+      if (isWithdrawal(one) || listedWithdrawn(one) || (await withdrawnInStores(one))) continue;
+      if (await heldEntry(storage, one, currentAddress(applying.recipients))) continue;
+      if (reads === null || !(await reads.reads(one))) beside.push(one);
+      else for (const { id } of one.redaction?.events ?? []) heldBack.add(id);
+    }
+    return { beside, heldBack };
+  };
   for (const [index, listed] of ordered) {
     const entry = appliedEntryOf(listed);
     const of = { personId: entry.personId, eventId: entry.eventId, kind: kindOf(entry) };
@@ -133,7 +158,14 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       each?.(entry, applied);
     };
     if (await heldEntry(storage, entry, currentAddress(applying.recipients))) {
-      told({ ...of, outcome: "held" });
+      const applied = doneBeside.get(entry.eventId) === "applied";
+      // Listed again, it is held.
+      doneBeside.delete(entry.eventId);
+      told({ ...of, outcome: applied ? "applied" : "held" });
+      continue;
+    }
+    if (doneBeside.get(entry.eventId) === "nothing") {
+      told({ ...of, outcome: "inapplicable" });
       continue;
     }
     // Refused when it was asked: nothing applies it, the reconciliation no more than this.
@@ -141,32 +173,56 @@ export const applyEntriesAgain: ApplyEntriesAgainFunction = async ({
       told({ ...of, outcome: "inapplicable" });
       continue;
     }
-    if (reads !== null && (await reads.reads(entry))) {
+    if (reads !== null && !recordedBeside.has(entry.eventId) && (await reads.reads(entry))) {
       told({ ...of, outcome: "reconciled" });
       continue;
     }
-    // Its record names it read committed only as the ledger read it, whatever the record rebuilds.
-    const recording: ForgetIntentions =
-      entry.committed === false
-        ? {
-            ...records.intentions,
-            record: (made) =>
-              records.intentions.record(
-                made.eventId === entry.eventId ? { ...made, committed: false } : made,
-              ),
-          }
-        : records.intentions;
-    const kind = await applyEntryAgain({
+    const { beside, heldBack } = await besideOf(entry);
+    // Each record names what it stands for read committed only as the ledger read it, whatever the
+    // record rebuilds.
+    const uncommitted = new Set(
+      [entry, ...beside].filter(({ committed }) => committed === false).map((one) => one.eventId),
+    );
+    const recording: ForgetIntentions = {
+      ...records.intentions,
+      record: (made) => {
+        if (made.eventId !== entry.eventId) recordedBeside.add(made.eventId);
+        return records.intentions.record(
+          uncommitted.has(made.eventId) ? { ...made, committed: false } : made,
+        );
+      },
+    };
+    const again = {
       ...applying,
       intentions: recording,
       redactions: redactions === undefined ? undefined : { ...redactions, intentions: recording },
       ledger,
-      entry,
       record: true,
       actor,
+    };
+    const kind = await applyEntryAgain({
+      ...again,
+      entry,
+      beside,
+      heldBack,
+      // Committed ahead of their turn, they tell whoever was given the values before each.
+      beforeBeside: async () => {
+        const listed = entries.map(appliedEntryOf).filter((one) => one.personId === entry.personId);
+        for (const one of disclosedBefore(listed, beside)) {
+          if (await heldEntry(storage, one, currentAddress(applying.recipients))) continue;
+          if (reads !== null && (await reads.reads(one))) continue;
+          if ((await applyEntryAgain({ ...again, entry: one })) === "disclosure") {
+            doneBeside.set(one.eventId, "applied");
+          }
+        }
+      },
+      besideDone: ({ eventId }, did) => doneBeside.set(eventId, did),
     });
     const left = (kind !== null && typeof kind === "object") || kind === "blocked";
-    await records.settle(kind !== null && !left);
+    const others = new Set(beside.map(({ eventId }) => eventId));
+    await records.settle((eventId) =>
+      others.has(eventId) ? doneBeside.get(eventId) === "applied" : kind !== null && !left,
+    );
     if (kind === "forgetting") forgotten(entry.personId);
     // Recorded first in the ledger in force, which every app that redacts keeps.
     if (left) {

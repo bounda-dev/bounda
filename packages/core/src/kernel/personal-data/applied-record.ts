@@ -68,9 +68,10 @@ export interface ApplicationRecords {
   // now, naming it.
   readonly intentions: ForgetIntentions;
   // Appends committed what was recorded since the last call, once what it applies committed, but a
-  // disclosure's, which stays an intention as every disclosure does; forgets them otherwise.
+  // disclosure's, which stays an intention as every disclosure does; forgets them otherwise. By the
+  // id of the entry each record names, where it differs from one to another.
   // Never rejects: a record left an intention still tells a copy taken before it.
-  settle(committed: boolean): Promise<void>;
+  settle(committed: boolean | ((eventId: string) => boolean)): Promise<void>;
 }
 
 export interface CreateApplicationRecordsArgs {
@@ -134,9 +135,13 @@ export const createApplicationRecords: CreateApplicationRecordsFunction = ({
       },
     },
     settle: async (committed) => {
-      const settled = recorded.filter(({ disclosure }) => disclosure === undefined);
+      const settled = recorded.filter(
+        (made) =>
+          made.disclosure === undefined &&
+          (typeof committed === "boolean" ? committed : committed(appliedEntryOf(made).eventId)),
+      );
       recorded = [];
-      if (!committed || settled.length === 0 || ledger === null) return;
+      if (settled.length === 0 || ledger === null) return;
       try {
         await ledger.append(settled);
       } catch (error) {

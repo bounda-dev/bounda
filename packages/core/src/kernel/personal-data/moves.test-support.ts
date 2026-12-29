@@ -231,7 +231,12 @@ export const deployment = (
   keys: Partial<ReturnType<typeof createTestKeys>> = createTestKeys(),
   logger: Logger = silentLogger,
 ) => {
-  return async (adapter: Adapter, shape: Shape, ledger: Adapter = store) => {
+  return async (
+    adapter: Adapter,
+    shape: Shape,
+    ledger: Adapter = store,
+    formers: readonly Adapter[] = [],
+  ) => {
     starts += 1;
     const app = await createApp({
       registry: registryOf(shape),
@@ -242,6 +247,7 @@ export const deployment = (
           personalData: {
             ...keys,
             forgetLedger: { store: ledger },
+            formerForgetLedgers: formers,
             ...(shape.appRetention === undefined ? {} : { retention: shape.appRetention }),
           },
         },

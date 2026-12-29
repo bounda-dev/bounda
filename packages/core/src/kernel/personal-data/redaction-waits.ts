@@ -53,17 +53,23 @@ const namesOf = (text: string): unknown => {
   }
 };
 
-// The intention a checkpoint row is a waits row of, `null` for any other row, or one the runtime
-// never wrote.
-export const waitingIntentionOf: WaitingIntentionOfFunction = (subscriber) => {
+// What a waits row names, `null` for any other row, or one the runtime never wrote.
+const waitsNamed = (
+  subscriber: string,
+): { readonly intention: WaitingIntention; readonly event: string } | null => {
   if (!subscriber.startsWith(WAITS_ROW)) return null;
   const named = namesOf(subscriber.slice(WAITS_ROW.length));
   if (!Array.isArray(named) || named.length !== 3) return null;
-  const [forgottenAt, eventId] = named as readonly unknown[];
-  return typeof forgottenAt === "string" && typeof eventId === "string"
-    ? { eventId, forgottenAt }
+  const [forgottenAt, eventId, event] = named as readonly unknown[];
+  return typeof forgottenAt === "string" && typeof eventId === "string" && typeof event === "string"
+    ? { intention: { eventId, forgottenAt }, event }
     : null;
 };
+
+// The intention a checkpoint row is a waits row of, `null` for any other row, or one the runtime
+// never wrote.
+export const waitingIntentionOf: WaitingIntentionOfFunction = (subscriber) =>
+  waitsNamed(subscriber)?.intention ?? null;
 
 export interface HeldBackPositionsFunction {
   (rows: readonly Checkpoint[]): ReadonlySet<number>;
@@ -75,6 +81,20 @@ export const heldBackPositions: HeldBackPositionsFunction = (rows) =>
     rows
       .filter(({ subscriber }) => subscriber.startsWith(WAITS_ROW))
       .map(({ position }) => position),
+  );
+
+export interface HeldBackEventsFunction {
+  (rows: readonly Checkpoint[], but: ReadonlySet<string>): ReadonlySet<string>;
+}
+
+// The ids of the events the rows hold back for a redaction that waits, but those of the intentions
+// given.
+export const heldBackEvents: HeldBackEventsFunction = (rows, but) =>
+  new Set(
+    rows.flatMap(({ subscriber }) => {
+      const waiting = waitsNamed(subscriber);
+      return waiting === null || but.has(waiting.intention.eventId) ? [] : [waiting.event];
+    }),
   );
 
 export interface HoldsBackArgs {

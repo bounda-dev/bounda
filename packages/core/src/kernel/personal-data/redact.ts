@@ -41,12 +41,12 @@ import {
   type RefusedRedaction,
   type RewritesFunction,
   redactedMatcher,
-  redactWithin,
   scrubKeyHolders,
   scrubPlaces,
   scrubStores,
 } from "./redaction.ts";
 import { checkRedactionTargets, targetUnderCurrentName } from "./redaction-targets.ts";
+import { type IntendedRedaction, redactTogether } from "./redaction-together.ts";
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { openCopy } from "./sealed-copy.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
@@ -97,7 +97,19 @@ export interface RedactIntendedArgs {
   readonly strict: boolean;
   // Whether the intention goes to the forget ledger first: not for one the ledger holds already.
   readonly record: boolean;
+  // Whether those beside it go there first.
+  readonly recordBeside?: boolean;
+  // Those of the person still to apply that name an event this one names too, which commit with it,
+  // as `redactTogether` tells; none for a strict one.
+  readonly beside?: readonly IntendedRedaction[];
+  // The ids of the events it leaves in the shape they are stored in, as `RedactWithinArgs` tells.
+  readonly heldBack?: ReadonlySet<string> | undefined;
+  // Told what each of those did, once committed, but one left to its own turn.
+  readonly besideDone?: (eventId: string, did: BesideDone) => void;
 }
+
+// Of a redaction applied beside another, whether it applied whole, or found nothing left to seal.
+export type BesideDone = "applied" | "nothing";
 
 export interface RedactIntendedFunction {
   (args: RedactIntendedArgs): Promise<Exclude<RedactOutcome, RefusedRedaction>>;
@@ -190,29 +202,34 @@ export const redactIntended: RedactIntendedFunction = async ({
   context,
   strict,
   record,
+  recordBeside = false,
+  beside = [],
+  heldBack,
+  besideDone,
 }) => {
   const { storage, wrapping, intentions, aggregates, processes, ids, clock } = redactions;
-  if (record) {
+  const intended = [{ targets, identity, context }, ...beside];
+  for (const one of [...(recordBeside ? beside : []), ...(record ? intended.slice(0, 1) : [])]) {
     await intentions.record({
       personId,
       categories: null,
-      eventId: identity.id,
-      forgottenAt: identity.timestamp,
+      eventId: one.identity.id,
+      forgottenAt: one.identity.timestamp,
       reason: "requested",
       redaction: {
-        events: await asStored(storage.eventStore, { aggregates, processes }, targets),
+        events: await asStored(storage.eventStore, { aggregates, processes }, one.targets),
       },
-      ...actedBy(context.actor),
+      ...actedBy(one.context.actor),
     });
   }
   await unwrapAhead(redactions, personId);
-  const outcome = await throughFreeze<RedactOutcome>({
+  const [outcome = null, ...others] = await throughFreeze<readonly (RedactOutcome | undefined)[]>({
     work: () =>
       transactRetrying({
         storage,
         concurrencyRetries: redactions.concurrencyRetries,
         work: (transaction) =>
-          redactWithin({
+          redactTogether({
             transaction,
             keys: wrapping.over(transaction.personalKeys),
             aggregates,
@@ -220,9 +237,8 @@ export const redactIntended: RedactIntendedFunction = async ({
             ids,
             clock,
             personId,
-            targets,
-            identity,
-            context,
+            intended,
+            heldBack,
             strict,
             addressOf: redactions.addressOf,
             // One the ledger holds already was read there, by a reconciliation that applies it again.
@@ -240,7 +256,7 @@ export const redactIntended: RedactIntendedFunction = async ({
         aggregateId: personId,
         eventId: identity.id,
       });
-      return held === null ? null : { held };
+      return held === null ? null : [{ held }];
     },
   });
   // Only `redact` redacts strictly, and it records its intention first.
@@ -251,6 +267,19 @@ export const redactIntended: RedactIntendedFunction = async ({
       outcome.refused,
     );
   }
+  for (const committed of [outcome, ...others]) told(redactions, personId, committed ?? null);
+  for (const [index, { identity: one }] of beside.entries()) {
+    const other = others[index];
+    if (other === null) besideDone?.(one.id, "nothing");
+    else if (other !== undefined && "values" in other && other.blocked === null) {
+      besideDone?.(one.id, "applied");
+    }
+  }
+  return outcome;
+};
+
+// Tells what a redaction did, once it committed.
+const told = (redactions: Redactions, personId: string, outcome: RedactOutcome): void => {
   if (outcome !== null && "values" in outcome) {
     logRedacted(redactions.logger, outcome);
     if (outcome.widened.length > 0) {
@@ -265,7 +294,6 @@ export const redactIntended: RedactIntendedFunction = async ({
       outcome.disposable,
     );
   }
-  return outcome;
 };
 
 const logRedacted = (logger: Logger, { payload, event }: Redacted): void => {

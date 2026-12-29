@@ -85,7 +85,7 @@ import { commandPlaces, eventPlaces, textPersons } from "./places.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
-import { dropWaitsRows, holdsBack, waitsRowOf } from "./redaction-waits.ts";
+import { dropWaitsRows, heldBackEvents, holdsBack, waitsRowOf } from "./redaction-waits.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
 import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
 import {
@@ -221,6 +221,14 @@ export interface RedactWithinArgs {
   // back, and one that waits rejects, for its caller to try again.
   readonly kept: boolean;
   readonly rewrites: RewritesFunction;
+  // The ids of the events it leaves in the shape they are stored in, though it may write them in
+  // their current one: another redaction names them so, and is still to apply.
+  readonly heldBack?: ReadonlySet<string> | undefined;
+  // The ids of the redactions of its transaction, whose waits hold back nothing of each other.
+  readonly among?: ReadonlySet<string> | undefined;
+  // By the id of each event another of them may write in its current shape first, the fields of that
+  // shape this one seals. It commits as having sealed those another sealed too.
+  readonly beside?: ReadonlyMap<string, readonly ReachedField[]> | undefined;
   // By which a move of a value waits; none does without, as in a store no app runs on.
   readonly categories?: PersonalCategories | undefined;
   // By which a value past its days where it was ends with them rather than moving; none does without.
@@ -300,9 +308,11 @@ interface Resealed {
   readonly fields: readonly string[];
   readonly current: CurrentNaming | null;
   readonly widened: readonly string[];
+  // The categories of `fields` where another redaction of the transaction sealed them.
+  readonly sealedBeside: readonly string[];
 }
 
-type CurrentNaming = NonNullable<RedactedEvent["current"]>;
+export type CurrentNaming = NonNullable<RedactedEvent["current"]>;
 
 // Whether an event stored in an older shape may be written in its current one now, as the
 // backfill's walk tells it from the checkpoints: while an instance on other marks runs, as in a
@@ -313,8 +323,8 @@ export interface RewritesFunction {
 
 // How a redaction writes an event stored in an older shape in its current one first, sealed as
 // the walk writes it.
-interface Rewriting {
-  allowed(): Promise<boolean>;
+export interface Rewriting {
+  allowed(event: Pick<StoredEvent, "id">): Promise<boolean>;
   // The move of a value the event holds that waits, which the walk leaves the event as stored for.
   waitsFor(
     holder: Readonly<Record<string, unknown>>,
@@ -325,7 +335,7 @@ interface Rewriting {
 
 // As the walk tells it, of what the stores have accepted by the first event asked of: once a check,
 // or once a transaction.
-const waitingIn =
+export const waitingIn =
   (
     stores: Pick<StorageTransaction, "acceptedDeclaration">,
     categories: PersonalCategories | undefined,
@@ -365,7 +375,7 @@ const refusal = (target: RedactedEvent, why: string): ValidationError =>
   ]);
 
 // A field a redaction seals for a field the target names.
-interface ReachedField {
+export interface ReachedField {
   // As the holder names it.
   readonly field: string;
   // As the target names it, which a refusal names.
@@ -396,7 +406,7 @@ const checkFields = (
   }
 };
 
-interface ReachedTarget {
+export interface ReachedTarget {
   readonly event: StoredEvent;
   // The payload, or, for a process's lifecycle event, the state it carries: for an event written
   // in its current shape first, that shape.
@@ -411,7 +421,7 @@ interface ReachedTarget {
   readonly widened: ReadonlySet<string>;
 }
 
-interface ReachTargetArgs {
+export interface ReachTargetArgs {
   readonly eventStore: Pick<EventStore, "readOne">;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
@@ -429,7 +439,7 @@ interface ReachTargetArgs {
 
 // A target that applies nothing now, as `WaitingRedaction` tells, and what of its event a
 // redaction could still make unreadable, whichever fields it names.
-interface Unapplied {
+export interface Unapplied {
   // Why this code can never apply it, `null` for one that waits.
   readonly blocked: ValidationError | null;
   readonly ahead: SchemaAheadError | null;
@@ -631,7 +641,7 @@ const reachOlder = async ({
   const moving =
     rewriting === null || plan === null ? null : await rewriting.waitsFor(holder, marks);
   const rewrite =
-    rewriting !== null && plan !== null && moving === null && (await rewriting.allowed())
+    rewriting !== null && plan !== null && moving === null && (await rewriting.allowed(event))
       ? rewriteWith(args, event, plan, rewriting)
       : null;
   // Why a client's redaction is refused, with the ways out where accepting a move is one.
@@ -839,7 +849,9 @@ const reachedByMarks = (
 // names: one past what this code reads is newer code's, as an event that code wrote is, and one
 // older than the event's stored shape names fields no upcaster reads back, which this code can never
 // apply.
-const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapplied | null> => {
+export const reachTarget = async (
+  args: ReachTargetArgs,
+): Promise<ReachedTarget | Unapplied | null> => {
   const { eventStore, aggregates, processes, personId, strict } = args;
   const holding = holdingOf(
     await eventStore.readOne({
@@ -926,7 +938,7 @@ const reachTarget = async (args: ReachTargetArgs): Promise<ReachedTarget | Unapp
   });
 };
 
-const once = <Value>(read: () => Promise<Value>): (() => Promise<Value>) => {
+export const once = <Value>(read: () => Promise<Value>): (() => Promise<Value>) => {
   let value: Promise<Value> | undefined;
   return () => {
     value ??= read();
@@ -1121,7 +1133,7 @@ const redactFields = async (
   reached: ReachedTarget,
   disposable: PersonalKey,
   values: RedactedValue[],
-): Promise<{ readonly holder: Record<string, unknown>; readonly fields: readonly string[] }> => {
+): Promise<{ readonly holder: Record<string, unknown>; fields: readonly string[] }> => {
   const { personId, keys } = args;
   const places = eventPlaces(args.aggregates, reached.event);
   const resealed: Record<string, unknown> = { ...reached.holder };
@@ -1152,16 +1164,32 @@ const resealEvent = async (
   disposable: PersonalKey,
   values: RedactedValue[],
 ): Promise<Resealed | Unapplied | null> => {
-  const reached = await reachTarget({
-    eventStore: args.transaction.eventStore,
-    aggregates: args.aggregates,
-    processes: args.processes,
-    personId: args.personId,
-    target,
-    strict: args.strict,
-    told: { redaction: args.identity.id },
-    ...reading,
-  });
+  const reach = (rewriting: Rewriting | null) =>
+    reachTarget({
+      eventStore: args.transaction.eventStore,
+      aggregates: args.aggregates,
+      processes: args.processes,
+      personId: args.personId,
+      target,
+      strict: args.strict,
+      told: { redaction: args.identity.id },
+      ...reading,
+      rewriting,
+    });
+  const beside = args.beside?.get(target.id);
+  let reached: Awaited<ReturnType<typeof reach>>;
+  try {
+    reached = await reach(reading.rewriting);
+  } catch (error) {
+    // A client is not refused for a redaction that waits: what the stored shape cannot give up
+    // alone goes as if none did.
+    if (!(args.strict && error instanceof ValidationError) || reading.rewriting === null) {
+      throw error;
+    }
+    const { rewrites, transaction } = args;
+    const allowed = once(() => rewrites(transaction.checkpointStore));
+    reached = await reach({ ...reading.rewriting, allowed });
+  }
   if (reached === null) return null;
   if ("held" in reached) {
     // One this code can never apply that holds nothing of the person's any more, as once their
@@ -1173,9 +1201,25 @@ const resealEvent = async (
         0;
     return left ? reached : null;
   }
-  const done = await redactFields(args, reached, disposable, values);
-  if (done.fields.length === 0) return null;
   const { event, rewritten, current, widened } = reached;
+  // By name alone, one the current shape leaves unmarked would be left in the clear.
+  const fields =
+    beside !== undefined &&
+    rewritten === null &&
+    event.metadata.schemaVersion === target.current?.schemaVersion
+      ? beside
+      : reached.fields;
+  const done = await redactFields(args, { ...reached, fields }, disposable, values);
+  const sealedBeside: string[] = [];
+  if (done.fields.length === 0) {
+    const sealed = (beside ?? []).flatMap(({ field }) => {
+      const value = reached.holder[field];
+      return isSealed(value) ? [{ field, value }] : [];
+    });
+    if (sealed.length === 0) return null;
+    sealedBeside.push(...sealed.map(({ value }) => categoryOf(value)));
+    done.fields = sealed.map(({ field }) => field);
+  }
   return {
     event,
     written: {
@@ -1187,6 +1231,7 @@ const resealEvent = async (
     fields: done.fields,
     current,
     widened: [...widened].filter((field) => done.fields.includes(field)),
+    sealedBeside,
   };
 };
 
@@ -1433,6 +1478,32 @@ const scrubbed = async (
   return sealed;
 };
 
+export interface AllowedArgs
+  extends Pick<RedactWithinArgs, "rewrites" | "heldBack" | "among" | "identity"> {
+  readonly checkpoints: Pick<CheckpointStore, "list">;
+}
+
+export interface AllowedFunction {
+  (args: AllowedArgs): Rewriting["allowed"];
+}
+
+// Any event may be written in its current shape while `rewrites` says so, but those held back, by
+// the caller or by the row of a redaction that waits, as they hold the backfill off.
+export const allowedIn: AllowedFunction = ({
+  checkpoints,
+  rewrites,
+  heldBack,
+  among,
+  identity,
+}) => {
+  const allowed = once(() => rewrites(checkpoints));
+  const waitedFor = once(async () =>
+    heldBackEvents(await checkpoints.list(), among ?? new Set([identity.id])),
+  );
+  return async ({ id }) =>
+    heldBack?.has(id) !== true && (await allowed()) && !(await waitedFor()).has(id);
+};
+
 // Written in its current shape as the walk writes it, in the transaction that redacts it, which a
 // store runs one at a time with the walk's: each value under the key the walk would choose.
 const rewritingIn = (
@@ -1440,11 +1511,23 @@ const rewritingIn = (
   keys: ResealKeys,
   {
     rewrites,
+    heldBack,
+    among,
+    identity,
     categories,
     ...declared
-  }: Pick<RedactWithinArgs, "rewrites" | "categories" | "aggregates" | "processes">,
+  }: Pick<
+    RedactWithinArgs,
+    "rewrites" | "heldBack" | "among" | "identity" | "categories" | "aggregates" | "processes"
+  >,
 ): Rewriting => ({
-  allowed: once(() => rewrites(transaction.checkpointStore)),
+  allowed: allowedIn({
+    checkpoints: transaction.checkpointStore,
+    rewrites,
+    heldBack,
+    among,
+    identity,
+  }),
   waitsFor: waitingIn(transaction, categories),
   payload: async (plan, event) => {
     const opened = await plan.opened(keys.open);
@@ -1603,7 +1686,12 @@ export const redactWithin: RedactWithinFunction = async (args) => {
   const payload: PersonalDataRedactedPayload = {
     personId,
     events,
-    categories: [...new Set(values.map(({ category }) => category))].sort() as StoredCategoryName[],
+    categories: [
+      ...new Set([
+        ...values.map(({ category }) => category),
+        ...resealed.flatMap(({ done }) => done.sealedBeside),
+      ]),
+    ].sort() as StoredCategoryName[],
     cancelledCommands,
     removedDeadLetters,
   };
