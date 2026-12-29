@@ -111,6 +111,11 @@ const collectImports = (model: ProjectModel): readonly ImportEntry[] => {
   return entries;
 };
 
+// Node needs the `.ts` of an import, and TypeScript refuses it, but for a type, in a project that does
+// not set `allowImportingTsExtensions`. Line by line and not `@ts-nocheck`, which would also silence
+// the check of each implementation against its port.
+const IGNORE_EXTENSION = "// @ts-ignore";
+
 const resolveAliases = (model: ProjectModel, registryPath: string): Aliases => {
   const entries = collectImports(model);
   const aliases = uniqueAliases({ entries });
@@ -118,11 +123,11 @@ const resolveAliases = (model: ProjectModel, registryPath: string): Aliases => {
   const lines = entries
     .map((entry, index) => ({ entry, alias: aliases[index] as string }))
     .sort((a, b) => (a.entry.path < b.entry.path ? -1 : a.entry.path > b.entry.path ? 1 : 0))
-    .map(({ entry, alias }) => {
+    .flatMap(({ entry, alias }) => {
       const specifier = importPath({ from: registryPath, to: entry.path });
       return entry.kind === "type"
-        ? `import type * as ${alias} from "${specifier}";`
-        : `import * as ${alias} from "${specifier}";`;
+        ? [`import type * as ${alias} from "${specifier}";`]
+        : [IGNORE_EXTENSION, `import * as ${alias} from "${specifier}";`];
     });
   return { of: (path) => byPath.get(path) as string, lines };
 };

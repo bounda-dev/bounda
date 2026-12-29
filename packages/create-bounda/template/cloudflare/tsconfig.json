@@ -14,13 +14,5 @@
     "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
     "skipLibCheck": true
   },
-  "include": [
-    "app",
-    "src",
-    "tests",
-    ".bounda/**/*",
-    "bounda.*.ts",
-    "vitest.config.ts",
-    "worker-configuration.d.ts"
-  ]
+  "include": ["app", "src", "tests", "bounda.*.ts", "vitest.config.ts", "worker-configuration.d.ts"]
 }

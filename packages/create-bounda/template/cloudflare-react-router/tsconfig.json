@@ -21,7 +21,6 @@
     "app",
     "workers",
     "tests",
-    ".bounda/**/*",
     ".react-router/types/**/*",
     "bounda.*.ts",
     "react-router.config.ts",

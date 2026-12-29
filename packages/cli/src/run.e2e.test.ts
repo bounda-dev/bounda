@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { PersonalDataInventory } from "@bounda-dev/core";
@@ -65,10 +65,29 @@ describe("bounda binary end to end", () => {
     );
   }, 60_000);
 
-  // The oldest the docs promise, which `create-next-app` installs. Against the `dist` of core, as in
-  // an app: its sources are for the TypeScript of this repository.
-  it("writes types that a project on TypeScript 5.9 compiles", async () => {
+  // The oldest TypeScript the docs promise and a tsconfig.json that says nothing of Bounda, as
+  // `create-next-app` leaves both. Against the `dist` of core, as in an app: its sources are for the
+  // TypeScript of this repository.
+  it("writes types that a project on TypeScript 5.9 compiles, with its tsconfig.json as it was", async () => {
     const root = await project();
+    const files = {
+      "app/domain/order/mailer.ts":
+        "export interface Mailer {\n  (orderId: string): Promise<void>;\n}\n",
+      "app/domain/order/infrastructure/mailer/live.ts":
+        "export default async (orderId: string) => console.log(orderId);\n",
+      "app/domain/order/infrastructure/mailer/broken.ts":
+        "export default async (orderId: number) => console.log(orderId);\n",
+      "app/server.ts": [
+        'import type { BoundaApp } from "@bounda-dev/core";',
+        "export const pay = (app: BoundaApp) =>",
+        '  app.commands.payOrder({ orderId: "order-1", method: "barter" });',
+        "",
+      ].join("\n"),
+    };
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
     await writeFile(
       join(root, "tsconfig.json"),
       JSON.stringify({
@@ -80,14 +99,13 @@ describe("bounda binary end to end", () => {
           strict: true,
           noEmit: true,
           skipLibCheck: true,
-          allowImportingTsExtensions: true,
           types: [],
           paths: {
             "@bounda-dev/core": [join(repoRoot, "packages/core/dist/index.d.ts")],
             "@bounda-dev/core/register": [join(repoRoot, "packages/core/dist/register/index.d.ts")],
           },
         },
-        include: [".", ".bounda/**/*"],
+        include: ["**/*.ts"],
       }),
     );
     await run(process.execPath, [join(repoRoot, "packages/cli/src/cli.ts"), "generate"], {
@@ -98,10 +116,15 @@ describe("bounda binary end to end", () => {
       "readonly placedAt: Date;",
     );
     const tsc = fileURLToPath(import.meta.resolve("typescript-5/bin/tsc"));
-    const { stdout } = await run(process.execPath, [tsc, "-p", root]).catch(
+    const { stdout } = await run(process.execPath, [tsc, "-p", root], { cwd: root }).catch(
       (error: { readonly stdout: string }) => error,
     );
-    expect(stdout).toBe("");
+    // What only a project that reaches the registration, and the registry's checks, sees.
+    expect(stdout.match(/^\S+(?=\(\d+,\d+\): error)/gm)).toEqual([
+      ".bounda/registry.ts",
+      "app/server.ts",
+    ]);
+    expect(stdout).toContain('Type \'"barter"\' is not assignable to type \'"card" | "transfer"\'');
   }, 60_000);
 
   it("ends a reproduction once it is answered, though the handler left something running", async () => {
