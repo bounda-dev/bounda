@@ -197,12 +197,12 @@ const copiedClear = ({
       const type = qualifiedUnderCurrentName(aggregates, stored);
       return (
         (readModel.projectionsByEvent[type]?.length ?? 0) > 0 &&
-        from.givesOthers(type, clear.at(stored))
+        from.givesOthers(type, clear.through(stored))
       );
     });
   if (types.length === 0) return null;
   return {
-    through: Math.max(...types.map(clear.at)),
+    through: Math.max(...types.map(clear.through)),
     missed: types.some(
       (type) =>
         clear.forgottenSince(type, from.position) ||

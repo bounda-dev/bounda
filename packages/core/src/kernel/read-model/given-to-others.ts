@@ -117,7 +117,10 @@ export interface GivesOthersFunction {
 // Whether an event of the type up to there may have given a personal value to a row that does not say
 // whom these marks say it is of, and in which category, under whatever name the type had then.
 export const givesOthers: GivesOthersFunction = ({ rows, readModel, aggregates }) => {
-  if (sealsUnder(rows, givenKnownMark(readModel)).size === 0) return () => true;
+  const known = givenKnownMark(readModel);
+  if (!rows.some(({ subscriber, position }) => subscriber === known && position !== 0)) {
+    return () => true;
+  }
   const under = (kind: string) =>
     [...sealsUnder(rows, `${givenPrefix(readModel)}${kind}`)].map(([stored, value]) => ({
       type: qualifiedUnderCurrentName(aggregates, stored),

@@ -34,14 +34,26 @@ describe("clearSealedIn", () => {
     const other = await seal(4, "customer.Moved");
     const last = await seal(7);
     expect(last).not.toBe(first);
-    const { marks, at } = await read();
+    const { marks, through } = await read();
     expect(marks).toEqual(
       new Map([
         [TYPE, last],
         ["customer.Moved", other],
       ]),
     );
-    expect([at(TYPE), at("customer.Moved"), at("customer.Unknown")]).toEqual([7, 4, 0]);
+    expect([through(TYPE), through("customer.Moved"), through("customer.Unknown")]).toEqual([
+      7, 4, 0,
+    ]);
+  });
+
+  it("tells the furthest any of them went, whichever committed last", async () => {
+    const { seal, forget, read } = await stream();
+    await seal(6);
+    await seal(5);
+    await forget(6);
+    const { through, forgottenSince } = await read();
+    expect(through(TYPE)).toBe(6);
+    expect(forgottenSince(TYPE, 0)).toBe(true);
   });
 
   it("tells a forgetting after the last seal, and none before it", async () => {

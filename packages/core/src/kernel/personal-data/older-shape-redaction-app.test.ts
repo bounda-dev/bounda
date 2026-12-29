@@ -953,7 +953,14 @@ describe("a redaction of an event stored in an older shape that holds in the cle
 
   it("tells what else it sealed of what the event held in the clear, for the read models that copied it", async () => {
     for (const [label, sealed] of [
-      ["personal", ["read-models:sealed-clear-at:", "read-models:sealed-clear:"]],
+      [
+        "personal",
+        [
+          "read-models:sealed-clear-at:",
+          "read-models:sealed-clear-through:",
+          "read-models:sealed-clear:",
+        ],
+      ],
       ["notPersonal", []],
     ] as const) {
       const store = inMemory();

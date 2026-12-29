@@ -36,6 +36,7 @@ const table = async (known = true) => {
   const { checkpointStore } = await memory().createStorage();
   if (known) await checkpointStore.set(givenKnownMark("people"), 1);
   return {
+    note: (readModel: string) => checkpointStore.set(givenKnownMark(readModel), 1),
     // A batch in which each event gives a value to a row of the person beside it.
     batch: async (
       aggregates: AggregatesRuntime,
@@ -128,7 +129,9 @@ describe("givesOthers", () => {
   });
 
   it("is so of any type for a table that never noted it", async () => {
-    const { gives } = await table(false);
+    const { gives, note } = await table(false);
+    // Another's, whose name starts alike.
+    await note("peopleByCity");
     expect(await gives(byReferrer)).toBe(true);
   });
 });

@@ -7,6 +7,8 @@ import { freshMark, type Seals, sealsUnder } from "./seal-marks.ts";
 // and how far the stream went then.
 const SEALED_CLEAR_PREFIX = "read-models:sealed-clear:";
 const SEALED_CLEAR_AT_PREFIX = "read-models:sealed-clear-at:";
+// The furthest it went at any, as seals of two walks may commit in another order.
+const SEALED_CLEAR_THROUGH_PREFIX = "read-models:sealed-clear-through:";
 // How far the stream went at the last such seal a forgetting came after, before the next one.
 const FORGOTTEN_SINCE_PREFIX = "read-models:forgotten-since:";
 // The mark of the last such seal of what a forgetting before it kept, under an exemption.
@@ -52,6 +54,8 @@ export const recordClearSealed: RecordClearSealedFunction = async ({
       await checkpoints.set(`${FORGOTTEN_SINCE_PREFIX}${type}`, before);
     }
     await checkpoints.set(`${SEALED_CLEAR_AT_PREFIX}${type}`, head);
+    const through = `${SEALED_CLEAR_THROUGH_PREFIX}${type}`;
+    await checkpoints.set(through, Math.max(await checkpoints.get(through), head));
     await checkpoints.set(`${SEALED_CLEAR_PREFIX}${type}`, mark);
     if (kept?.has(type)) await checkpoints.set(`${SEALED_KEPT_PREFIX}${type}`, mark);
   }
@@ -62,8 +66,8 @@ export interface ClearSealed {
   readonly marks: Seals;
   // Those of the seals of what a forgetting kept alone.
   readonly kept: Seals;
-  // How far the stream went at the last seal of the type.
-  at(type: string): number;
+  // How far into the stream the seals of the type may have reached.
+  through(type: string): number;
   // Whether someone was forgotten after a seal of the type that a table which started to fill with
   // the stream at `from` was filled before.
   forgottenSince(type: string, from: number): boolean;
@@ -75,13 +79,14 @@ export interface ClearSealedInFunction {
 
 export const clearSealedIn: ClearSealedInFunction = (rows) => {
   const heads = sealsUnder(rows, SEALED_CLEAR_AT_PREFIX);
+  const furthest = sealsUnder(rows, SEALED_CLEAR_THROUGH_PREFIX);
   const since = sealsUnder(rows, FORGOTTEN_SINCE_PREFIX);
   const forgotten = rows.find(({ subscriber }) => subscriber === LAST_FORGOTTEN)?.position ?? 0;
   const at = (type: string): number => heads.get(type) ?? 0;
   return {
     marks: sealsUnder(rows, SEALED_CLEAR_PREFIX),
     kept: sealsUnder(rows, SEALED_KEPT_PREFIX),
-    at,
+    through: (type) => furthest.get(type) ?? 0,
     forgottenSince: (type, from) => {
       const earlier = since.get(type);
       return forgotten > at(type) || (earlier !== undefined && earlier >= from);

@@ -2958,7 +2958,7 @@ describe("sealing where the database a copy was taken from had the values", () =
       byName: {},
     } as unknown as AggregatesRuntime);
     expect([...sealed]).toEqual([]);
-    expect(clear.at("customer.CustomerRegistered")).toBe(1);
+    expect(clear.through("customer.CustomerRegistered")).toBe(1);
     expect(clear.kept).toEqual(new Map());
   });
 });
