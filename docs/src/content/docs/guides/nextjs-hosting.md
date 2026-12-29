@@ -82,7 +82,10 @@ response. For what is due at a time, such as a [delayed command](/guides/deadlin
 deadline or a retry, Bounda leaves a message in [Vercel's queues](https://vercel.com/docs/queues), which
 wakes the app then, with or without visits.
 
-It takes a route and its trigger, and no secret:
+A project that `create-bounda` made with PostgreSQL has the files below, and runs its functions in
+Frankfurt (`fra1`), inside the `"eu"` its `location` declares: go to [what to do before the first
+deploy](#before-the-first-deploy). In any other, write them. It takes a route and its trigger, and no
+secret:
 
 ```ts
 // app/api/bounda/route.ts
@@ -116,6 +119,7 @@ in beta.
    in `vercel.json`, or they run in Washington, D.C. Choose the one beside the databases. Personal data is
    opened there, so it has to be in the [`location`](/personal-data/transfers/) that `bounda.config.ts`
    declares, if it declares one: Bounda cannot check it.
+   Moving to another jurisdiction changes both.
 3. **Set the variables** your configuration reads, in the project's settings: the addresses of the
    databases and `BOUNDA_MASTER_KEY`. Make a new key for production, with `openssl rand -base64 32`, and
    keep a copy somewhere safe: without it, nobody can read the personal data again.

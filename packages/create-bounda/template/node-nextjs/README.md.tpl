@@ -97,6 +97,6 @@ Then import the repository on Vercel, or run `vercel --prod`. The first request 
 uploads. If you build on your computer with `vercel build`, move them away first: the build packs
 them into the functions.
 
-The [package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs#on-vercel)
-says what else to know there.
+The [Next.js guide](https://docs.bounda.dev/guides/nextjs-hosting/#on-vercel) says what else to know
+there.
 {{/postgresql}}
