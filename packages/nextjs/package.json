@@ -46,6 +46,10 @@
       "types": "./dist/config.d.ts",
       "default": "./dist/config.js"
     },
+    "./version-loader": {
+      "types": "./dist/version-loader.d.ts",
+      "default": "./dist/version-loader.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

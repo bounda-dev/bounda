@@ -4,16 +4,22 @@ import {
   hostLogOf,
   type Registry,
 } from "@bounda-dev/core";
-import { createHostedApps } from "@bounda-dev/core/host";
+import { type CreateHostedAppsArgs, createHostedApps } from "@bounda-dev/core/host";
 import { boot, createConsoleLogger } from "@bounda-dev/core/node";
-import { registry } from "@bounda-dev/nextjs/registry";
+import * as generated from "@bounda-dev/nextjs/registry";
+import { digest } from "./digest.ts";
+import { sharedNeededRegistry } from "./needed-registry.ts";
+import { createReload } from "./reload.ts";
+import type { ProjectVersion } from "./version.ts";
 
-const apps = createHostedApps<Registry>({
+const { registry } = generated;
+
+const hosted: CreateHostedAppsArgs<Registry> = {
   key: "bounda.app",
   consistency: "read-your-writes",
-  // A production server evaluates this module once per bundle that holds it, all of the same
-  // build: one that stopped the running app would fail the requests it is serving.
-  takeover: process.env.NODE_ENV === "development",
+  // Next.js evaluates this module more than once per process: one evaluation that stopped the
+  // running app would fail the requests it is serving.
+  takeover: false,
   boot: () =>
     boot({
       registry,
@@ -23,13 +29,29 @@ const apps = createHostedApps<Registry>({
       // Next.js finishes the requests in flight before it exits, and they need the app.
       signals: false,
     }),
-});
+};
+const apps = createHostedApps<Registry>(hosted);
+
+const reload =
+  process.env.NODE_ENV === "development"
+    ? createReload({
+        // `version-loader.ts` adds it, under `next dev` alone.
+        version: Reflect.get(generated, "version") as ProjectVersion | undefined,
+        // Next.js reads its `.env` files again when they change, and the configuration may read them.
+        environment: digest(JSON.stringify(Object.entries(process.env).sort())),
+        neededRegistry: sharedNeededRegistry(),
+        takeOver: () => void createHostedApps<Registry>({ ...hosted, takeover: true }),
+      })
+    : undefined;
 
 /**
  * The app the server runs, booted and started by whoever asks first, and again by the next one
- * after a boot that failed.
+ * after a boot that failed or, under `next dev`, after a change to what it was booted from.
  */
-export const runningApp = (): Promise<BoundaApp<Registry>> => apps.shared();
+export const runningApp = async (): Promise<BoundaApp<Registry>> => {
+  await reload?.();
+  return apps.shared();
+};
 
 /**
  * Records in the host log a request refused before the app served its call to `target`.

@@ -1,22 +1,37 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { GenerateReport } from "@bounda-dev/cli";
 
 export interface GenerateOnceFunction {
   (root: string): Promise<void>;
 }
 
+type Cli = typeof import("@bounda-dev/cli");
+
 // Where Next.js looks for the routes, in its order: `domain/` and `read/` are beside them.
-const appDirOf = (root: string): string =>
+export const appDirOf = (root: string): string =>
   !existsSync(join(root, "app")) && existsSync(join(root, "src/app")) ? "src" : ".";
+
+export const warningsOf = (cli: Cli, report: GenerateReport): string => {
+  const warnings = cli.formatWarnings(report);
+  return warnings === "" ? "" : `[bounda] ${warnings}\n`;
+};
+
+/**
+ * What stops `next` for a run that failed: a broken convention, worded for the terminal.
+ */
+export const failureOf = (cli: Cli, error: unknown, root: string): unknown =>
+  error instanceof cli.ConventionError
+    ? new Error(`[bounda] ${cli.formatConventionError({ error, root })}`, { cause: error })
+    : error;
 
 const generate = async (root: string): Promise<void> => {
   const cli = await import("@bounda-dev/cli");
   try {
-    const warnings = cli.formatWarnings(await cli.generate({ root, appDir: appDirOf(root) }));
-    if (warnings !== "") process.stderr.write(`[bounda] ${warnings}\n`);
+    const report = await cli.generate({ root, appDir: appDirOf(root) });
+    process.stderr.write(warningsOf(cli, report));
   } catch (error) {
-    if (!(error instanceof cli.ConventionError)) throw error;
-    throw new Error(`[bounda] ${cli.formatConventionError({ error, root })}`, { cause: error });
+    throw failureOf(cli, error, root);
   }
 };
 
