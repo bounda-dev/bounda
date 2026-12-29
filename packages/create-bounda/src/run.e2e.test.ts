@@ -91,37 +91,20 @@ interface Stack {
   readonly database?: Database;
 }
 
-const REACT_ROUTER_TOOLS = [
-  "react",
-  "react-dom",
-  "react-router",
-  "vite",
-  "isbot",
-  "@react-router/dev",
-  "@react-router/node",
-  "@react-router/serve",
-  "@types/react",
-  "@types/react-dom",
-];
-
 /**
- * The tools the template declares, taken from this package's own dev dependencies: the same
- * versions it writes into the generated manifest.
+ * The tools the generated manifest lists, and no other, taken from this package's own dev
+ * dependencies: the versions it writes there.
  */
-const linkTools = async (project: string, { runtime, framework }: Stack): Promise<void> => {
+const linkTools = async (project: string): Promise<void> => {
   const modules = join(project, "node_modules");
   const own = join(repoRoot, "packages/create-bounda/node_modules");
-  const tools = [
-    "typescript",
-    "@types/node",
-    "vitest",
-    ...(runtime === "cloudflare" ? ["wrangler", "@cloudflare/vitest-plugin"] : []),
-    ...(framework === "react-router" ? REACT_ROUTER_TOOLS : []),
-    ...(runtime === "cloudflare" && framework === "react-router"
-      ? ["@cloudflare/vite-plugin"]
-      : []),
-  ];
-  for (const name of tools) await link(join(own, name), join(modules, name));
+  const manifest = JSON.parse(await readFile(join(project, "package.json"), "utf8")) as {
+    readonly dependencies: Readonly<Record<string, string>>;
+    readonly devDependencies: Readonly<Record<string, string>>;
+  };
+  for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
+    if (!name.startsWith("@bounda-dev/")) await link(join(own, name), join(modules, name));
+  }
 };
 
 const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> => {
@@ -143,7 +126,7 @@ const scaffold = async (argv: readonly string[], stack: Stack): Promise<string> 
     stack.runtime === "cloudflare" ? "cloudflare" : (stack.database ?? "sqlite"),
     ...(stack.framework === "react-router" ? ["react-router"] : []),
   ]);
-  await linkTools(project, stack);
+  await linkTools(project);
   return project;
 };
 

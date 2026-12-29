@@ -28,6 +28,30 @@ const directory = async (): Promise<string> => {
   return join(root, "shop");
 };
 
+interface PackageJson {
+  readonly dependencies?: Readonly<Record<string, string>>;
+  readonly devDependencies?: Readonly<Record<string, string>>;
+  readonly peerDependencies?: Readonly<Record<string, string>>;
+  readonly peerDependenciesMeta?: Readonly<Record<string, { readonly optional?: boolean }>>;
+}
+
+const packageJsonAt = async (path: string): Promise<PackageJson> =>
+  JSON.parse(await readFile(path, "utf8")) as PackageJson;
+
+const dependenciesIn = async (path: string): Promise<Readonly<Record<string, string>>> => {
+  const { dependencies, devDependencies } = await packageJsonAt(path);
+  return { ...dependencies, ...devDependencies };
+};
+
+const requiredPeersOf = async (name: string): Promise<readonly string[]> => {
+  const { peerDependencies = {}, peerDependenciesMeta = {} } = await packageJsonAt(
+    resolve(import.meta.dirname, "../node_modules", name, "package.json"),
+  );
+  return Object.keys(peerDependencies).filter(
+    (peer) => peerDependenciesMeta[peer]?.optional !== true,
+  );
+};
+
 afterAll(async () => {
   await Promise.all(temporary.map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -284,7 +308,9 @@ describe("scaffoldProject", () => {
     expect(manifest.devDependencies).toEqual({
       "@bounda-dev/cli": "^0.1.0-alpha.0",
       "@cloudflare/vitest-plugin": "^1.2",
+      "@types/node": "^26",
       typescript: "^7",
+      vite: "^8",
       vitest: "^5",
       wrangler: "^4",
     });
@@ -377,6 +403,7 @@ describe("scaffoldProject", () => {
       "@cloudflare/vite-plugin": "^1.63",
       "@cloudflare/vitest-plugin": "^1.2",
       "@react-router/dev": "^8",
+      "@types/node": "^26",
       "@types/react": "^19",
       "@types/react-dom": "^19.1",
       typescript: "^7",
@@ -416,6 +443,42 @@ describe("scaffoldProject", () => {
     );
     expect(cloudflare.replace(middleware, "\n")).toBe(shared.replace(middleware, "\n"));
   });
+
+  it.each([
+    ["node", "none", "sqlite"],
+    ["node", "none", "postgresql"],
+    ["node", "react-router", "sqlite"],
+    ["node", "react-router", "postgresql"],
+    ["cloudflare", "none", "durable-object"],
+    ["cloudflare", "react-router", "durable-object"],
+  ] as const)(
+    "lists what its tools expect beside them, which yarn 1 does not install: %s, %s, %s",
+    async (runtime, framework, database) => {
+      const target = await directory();
+      await scaffoldProject({
+        templateRoot,
+        options: {
+          directory: target,
+          name: "shop",
+          runtime,
+          framework,
+          database,
+          packageManager: "yarn",
+          install: true,
+          git: true,
+        },
+        versions,
+      });
+      const listed = Object.keys(await dependenciesIn(join(target, "package.json")));
+      const missing: string[] = [];
+      for (const name of listed.filter((name) => !name.startsWith("@bounda-dev/"))) {
+        for (const peer of await requiredPeersOf(name)) {
+          if (!listed.includes(peer)) missing.push(`${peer}, for ${name}`);
+        }
+      }
+      expect(missing).toEqual([]);
+    },
+  );
 
   it("spells every command in the README for the package manager", async () => {
     const target = await directory();
