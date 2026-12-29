@@ -435,7 +435,7 @@ describe("scaffoldProject", () => {
     );
   });
 
-  it("leaves the pnpm settings to the workspace a Cloudflare project is created in", async () => {
+  it("leaves the pnpm settings to the workspace a Cloudflare project belongs to", async () => {
     const workspace = await directory();
     await mkdir(workspace, { recursive: true });
     await writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
