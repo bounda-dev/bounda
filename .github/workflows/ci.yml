@@ -168,7 +168,8 @@ jobs:
   # The release workflow runs `changeset version` only once a change is on main, where a failure
   # blocks every release until fixed. A changeset of its own makes the run version every package
   # of the fixed group and write their changelogs even when none is pending, and the lint checks
-  # what it wrote as the version pull request's CI will.
+  # what it wrote as the version pull request's CI will. The version it gives also tells whether a
+  # change that migrates tables would go out as a patch.
   version:
     name: Version packages (dry run)
     runs-on: ubuntu-latest
@@ -194,6 +195,7 @@ jobs:
             echo "::error::changeset version left the fixed group at: $(tr '\n' ' ' <<<"$after")"
             exit 1
           fi
+      - run: node .github/scripts/patch-check.ts
       - run: pnpm lint
 
   changes:

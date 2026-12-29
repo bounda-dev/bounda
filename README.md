@@ -155,7 +155,8 @@ Or start on Cloudflare in one click:
 anything somebody will ask you to explain.
 
 **Not yet**, if you need an API that no longer changes. Bounda is 0.x: a minor version can break
-something, and the changelog says what to change. [How Bounda runs](https://docs.bounda.dev/concepts/how-it-runs/)
+something, and the changelog says what to change: [Versions](https://docs.bounda.dev/reference/versions/)
+says what each may bring. [How Bounda runs](https://docs.bounda.dev/concepts/how-it-runs/)
 says how far one database goes, and [what is not there yet](https://docs.bounda.dev/reference/limitations/)
 is one honest list.
 
