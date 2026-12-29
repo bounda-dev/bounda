@@ -43,6 +43,13 @@ export interface CreateHostedAppsArgs<R extends Registry = AppRegistry> {
   readonly key: string;
   readonly consistency: Consistency;
   readonly tenantApps?: TenantAppsOptions | undefined;
+  /**
+   * Whether this call stops the apps an earlier one under the same key runs, so that the next
+   * request boots from this one's `boot`. Defaults to `true`. With `false` it serves those apps:
+   * for a framework that evaluates the module that calls it more than once in a process that never
+   * reloads it.
+   */
+  readonly takeover?: boolean;
 }
 
 /**
@@ -69,7 +76,7 @@ export interface HostedApps<R extends Registry = AppRegistry> {
   readonly errorText: () => ErrorText | undefined;
   /**
    * Stops every app and forgets it. Resolves once those booted under the same key have stopped,
-   * including the shared one an earlier `createHostedApps` left stopping.
+   * including those an earlier `createHostedApps` left stopping.
    */
   readonly dispose: () => Promise<void>;
 }
@@ -95,14 +102,20 @@ interface TenantApp {
   readonly drained: (() => void)[];
 }
 
-// The apps of each tenant under a key, the one served last at the end, kept on `globalThis` as
-// each slot is.
-const tenantAppsFor = (key: string): Map<string, TenantApp> => {
-  const store = globalThis as unknown as Record<symbol, Map<string, TenantApp> | undefined>;
+// The apps of each tenant under a key, the one served last at the end, and the stops of those let
+// go: a call that serves the apps of an earlier one also waits for what that one is stopping.
+interface TenantApps {
+  readonly running: Map<string, TenantApp>;
+  readonly stopping: Set<Promise<void>>;
+}
+
+// Kept on `globalThis` as each slot is.
+const tenantAppsFor = (key: string): TenantApps => {
+  const store = globalThis as unknown as Record<symbol, TenantApps | undefined>;
   const symbol = Symbol.for(`${key}:tenants`);
   const existing = store[symbol];
   if (existing !== undefined) return existing;
-  const created = new Map<string, TenantApp>();
+  const created: TenantApps = { running: new Map(), stopping: new Set() };
   store[symbol] = created;
   return created;
 };
@@ -180,8 +193,9 @@ const load = <R extends Registry>(
  * Keeps the apps a host serves its requests from, for a package that ties Bounda to a web
  * framework in a process that stays up: one app for every request, or one for each tenant, each
  * booted once, on its first request. Called again under the same key, as when a development server
- * reloads the module, it stops the previous apps; the shared app boots again only once the
- * previous one has stopped, so the two never hold the storage at once. Throws
+ * reloads the module, it stops the previous apps, unless `takeover` is `false`; the shared app
+ * boots again only once the previous one has stopped, so the two never hold the storage at once.
+ * Throws
  * `ConfigurationError` for a `consistency` it does not know, or for `tenantApps` that hold no
  * whole number of apps or no duration.
  */
@@ -190,21 +204,22 @@ export const createHostedApps: CreateHostedAppsFunction = <R extends Registry = 
   key,
   consistency,
   tenantApps: { max = DEFAULT_TENANT_APPS, idleMs = DEFAULT_TENANT_IDLE_MS } = {},
+  takeover = true,
 }: CreateHostedAppsArgs<R>): HostedApps<R> => {
   checkConsistency(consistency);
   checkTenantApps({ max, idleMs });
   const slot = slotFor<R>(key);
-  void retire(slot);
-  // Each tenant's app, by its name; those of an earlier call under `key` go first.
-  const tenants = tenantAppsFor(key);
-  const stopping = new Set<Promise<void>>();
+  const { running: tenants, stopping } = tenantAppsFor(key);
   const evict = (name: string, app: TenantApp): void => {
     if (tenants.get(name) === app) tenants.delete(name);
     const stopped = retireWhenDrained(app);
     stopping.add(stopped);
     void stopped.finally(() => stopping.delete(stopped));
   };
-  for (const [name, app] of [...tenants]) evict(name, app);
+  if (takeover) {
+    void retire(slot);
+    for (const [name, app] of [...tenants]) evict(name, app);
+  }
 
   // The tenant's app, served last now; the apps past the bound or idle too long go.
   const tenantApp = (name: string): TenantApp => {

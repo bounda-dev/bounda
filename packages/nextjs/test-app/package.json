@@ -1,0 +1,22 @@
+{
+  "name": "@bounda-dev/nextjs-test-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The app the end-to-end test of @bounda-dev/nextjs builds and serves",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@bounda-dev/core": "workspace:*",
+    "@bounda-dev/nextjs": "workspace:*",
+    "@bounda-dev/sqlite": "workspace:*",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@bounda-dev/cli": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "typescript": "catalog:"
+  }
+}

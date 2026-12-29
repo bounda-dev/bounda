@@ -52,7 +52,7 @@ permissions:
 
 env:
   MODE: ${{ inputs.mode || (github.event.schedule == '23 2 * * 0' && 'full') || 'incremental' }}
-  PACKAGES: ${{ inputs.packages || '["core","sqlite","postgresql","cli","react-router","create-bounda","cloudflare","test-containers"]' }}
+  PACKAGES: ${{ inputs.packages || '["core","sqlite","postgresql","cli","react-router","nextjs","create-bounda","cloudflare","test-containers"]' }}
   # Whose reports the run leaves: main's, which every ref starts from, or its own ref's.
   SCOPE: ${{ github.ref == 'refs/heads/main' && 'main' || 'pr' }}
 

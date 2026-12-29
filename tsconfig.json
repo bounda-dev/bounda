@@ -17,6 +17,9 @@
       "path": "packages/react-router"
     },
     {
+      "path": "packages/nextjs"
+    },
+    {
       "path": "packages/create-bounda"
     },
     {

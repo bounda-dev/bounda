@@ -1,0 +1,20 @@
+import { errorFields, resolveErrorText } from "@bounda-dev/core";
+import { createConsoleLogger } from "@bounda-dev/core/node";
+import { runningApp } from "./host.ts";
+
+export const startWithServer = async (): Promise<void> => {
+  try {
+    await runningApp();
+  } catch (error) {
+    // The configuration may be what failed, so its `errorText` is not known here.
+    const errorText = resolveErrorText({
+      env: process.env,
+      fallback: process.env.NODE_ENV === "development" ? "include" : "omit",
+      ignoreInvalidEnv: true,
+    });
+    createConsoleLogger().error(
+      "the app did not start with the server; the next request that uses it tries again",
+      { ...errorFields({ error, errorText }) },
+    );
+  }
+};

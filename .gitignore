@@ -14,6 +14,9 @@ reports/
 examples/**/+types/
 docs/live/**/+types/
 benchmarks/**/+types/
+packages/nextjs/test-app/**/+types/
+packages/nextjs/test-app/.next/
+packages/nextjs/test-app/next-env.d.ts
 benchmarks/data/
 examples/*/data/
 examples/*/ledger/

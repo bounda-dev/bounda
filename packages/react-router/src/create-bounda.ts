@@ -9,9 +9,9 @@ import {
   type Witness,
 } from "@bounda-dev/core";
 import type { ErrorText } from "@bounda-dev/core/config";
-import { createHostedApps, type TenantAppsOptions } from "@bounda-dev/core/host";
+import { actAs, createHostedApps, type TenantAppsOptions } from "@bounda-dev/core/host";
 import { createContext, type MiddlewareFunction, type RouterContext } from "react-router";
-import { type ActorFunction, actAs } from "./actor.ts";
+import type { ActorFunction } from "./actor.ts";
 import { createHandleError, type HandleBoundaErrorFunction } from "./handle-error.ts";
 import { requestRefusals } from "./host-log.ts";
 import { withIdempotencyKey } from "./idempotency-key.ts";
@@ -219,9 +219,11 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
     (actor: ActorFunction | undefined): BoundaMiddleware =>
     async (args, next) => {
       const app = await apps.shared();
-      const client = await actAs(app, actor, args, (reason) =>
-        refuse(args, reason, { tenant: app.tenant }),
-      );
+      const client = await actAs({
+        client: app,
+        actor: actor === undefined ? undefined : () => actor(args),
+        refuse: (reason) => refuse(args, reason, { tenant: app.tenant }),
+      });
       args.context.set(bounda, await withIdempotencyKey(client, args.request));
       return next();
     };
@@ -237,9 +239,11 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
         throw error;
       }
       return apps.withTenant(name, async (app) => {
-        const client = await actAs(app, actor, args, (reason) =>
-          refuse(args, reason, { tenant: name }),
-        );
+        const client = await actAs({
+          client: app,
+          actor: actor === undefined ? undefined : () => actor(args),
+          refuse: (reason) => refuse(args, reason, { tenant: name }),
+        });
         args.context.set(bounda, await withIdempotencyKey(client, args.request));
         return next();
       });

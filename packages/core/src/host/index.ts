@@ -1,3 +1,5 @@
+export type { ActAsArgs, ActAsFunction } from "./act-as.ts";
+export { actAs } from "./act-as.ts";
 export type {
   CreateHostedAppsArgs,
   CreateHostedAppsFunction,

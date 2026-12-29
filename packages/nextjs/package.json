@@ -1,0 +1,93 @@
+{
+  "name": "@bounda-dev/nextjs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Event sourcing and CQRS backend for Next.js: the integration of Bounda, a framework for TypeScript",
+  "keywords": [
+    "bounda",
+    "event-sourcing",
+    "cqrs",
+    "typescript",
+    "nextjs",
+    "next",
+    "backend",
+    "full-stack"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bounda-dev/bounda.git",
+    "directory": "packages/nextjs"
+  },
+  "homepage": "https://docs.bounda.dev",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./instrumentation": {
+      "types": "./dist/instrumentation.d.ts",
+      "default": "./dist/instrumentation.js"
+    },
+    "./registry": {
+      "types": "./dist/registry.d.ts",
+      "default": "./dist/registry.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "test:mutation": "node ../../scripts/heavy-run.ts stryker run"
+  },
+  "dependencies": {
+    "server-only": "catalog:"
+  },
+  "peerDependencies": {
+    "@bounda-dev/cli": "workspace:*",
+    "@bounda-dev/core": "workspace:*",
+    "next": ">=15.5",
+    "react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "@bounda-dev/cli": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@bounda-dev/cli": "workspace:*",
+    "@bounda-dev/core": "workspace:*",
+    "@bounda-dev/sqlite": "workspace:*",
+    "@stryker-mutator/core": "catalog:",
+    "@stryker-mutator/vitest-runner": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
