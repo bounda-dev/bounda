@@ -2,7 +2,7 @@ import { ConfigurationError } from "@bounda-dev/core";
 import { quoteIdentifier } from "@bounda-dev/core/adapter/sql";
 import postgres, { type Sql } from "postgres";
 import { createPostgresqlDatabase, type PostgresqlDatabase } from "./database.ts";
-import type { ResolvedPostgresqlOptions } from "./options.ts";
+import { DEFAULT_SCHEMA, type ResolvedPostgresqlOptions } from "./options.ts";
 
 export interface PostgresqlPool {
   readonly sql: Sql;
@@ -76,31 +76,39 @@ export const connectPostgresql: ConnectPostgresqlFunction = ({
   const pools = new Set([first]);
   let closed = false;
 
-  // Null is a schema still to be created: until it exists, no table is found nor created anywhere.
-  const landed = async (sql: Sql): Promise<string | null> => {
-    const [row] = await sql.unsafe<{ at: string | null }[]>('SELECT current_schema() AS "at"');
-    return row?.at ?? null;
-  };
-  const refusal = (at: string, cause?: unknown): ConfigurationError =>
+  const refusal = (at: string | null, cause?: unknown): ConfigurationError =>
     new ConfigurationError(
-      `PostgreSQL was asked for schema "${schema}" and uses "${at}": something before the server, such as a connection pooler, ignores the search_path of a connection, or the URL names another. Bounda would keep its tables in "${at}", so it does not start. Connect to the server directly, or name the schema only in the \`schema\` option`,
+      `The connection to PostgreSQL uses ${at === null ? "no schema" : `schema "${at}"`} instead of "${schema}": the server, or a connection pooler before it, ignores the schema a connection asks for, or the URL or the role names another. Bounda does not start, so that no table of "${schema}" lands elsewhere. Connect to the server directly and leave \`search_path\` out of the URL; if your tables are in another schema, name it in \`schema\``,
       cause === undefined ? undefined : { cause },
     );
 
+  // The schema `sql` would use instead, or undefined when it is the one asked for. A schema still
+  // to be created is none yet, and only the setting tells it was asked for.
+  const elsewhere = async (sql: Sql): Promise<{ readonly at: string | null } | undefined> => {
+    const [row] = await sql.unsafe<{ at: string | null; path: string }[]>(
+      `SELECT current_schema() AS "at", current_setting('search_path') AS "path"`,
+    );
+    const at = row?.at ?? null;
+    const isOurs = at === schema || (at === null && row?.path === schema);
+    return isOurs ? undefined : { at };
+  };
+
   const settle = async (): Promise<Sql> => {
-    const at = await landed(first);
+    const missed = await elsewhere(first);
     // A pool closed meanwhile answers for itself, and opens no other.
-    if (at === null || at === schema || closed) return first;
+    if (missed === undefined || closed) return first;
+    // Whoever is not in the default schema chose theirs by other means, and has their tables there.
+    if (schema === DEFAULT_SCHEMA) throw refusal(missed.at);
     const second = poolWithOptions();
     pools.add(second);
     try {
-      const then = await landed(second);
-      if (then !== null && then !== schema) throw refusal(then);
+      const again = await elsewhere(second);
+      if (again !== undefined) throw refusal(again.at);
     } catch (error) {
       pools.delete(second);
       await end(second);
       throw error instanceof postgres.PostgresError && REFUSED_PARAMETER.has(error.code)
-        ? refusal(at, error)
+        ? refusal(missed.at, error)
         : error;
     }
     pools.delete(first);

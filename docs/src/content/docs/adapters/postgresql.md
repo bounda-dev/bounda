@@ -60,10 +60,11 @@ Storage and read models opened from the same `postgresql(...)` share one pool, c
 app stops.
 
 The schema travels with each connection, and some hosted servers and connection poolers ignore it
-there. So before it uses a pool, Bounda asks the server which schema it is in. When it is another,
-it asks for `schema` in the connection's `options`, which Neon takes, and when that does not do it
-either the start fails with a `ConfigurationError`: one tenant's data never lands in another's
-tables, nor in `public`. A `search_path` in the `url` has to name that same schema; leave it out.
+there. So before it uses a pool, Bounda asks the server which schema it is in. When it is not
+`schema`, it asks for it again in the connection's `options`, which Neon takes, and when that does
+not do it either the start fails with a `ConfigurationError`: one tenant's data never lands in
+another's tables. Name the schema only here, not in a `search_path` of the `url`, nor in one of its
+`options` or the role's: one that disagrees with `schema`, `public` included, is refused.
 
 An adapter pointed at another database also serves as a [tenant key
 store](/personal-data/keys/#the-tenant-key-store), `tenantKeys: postgresql({ url:

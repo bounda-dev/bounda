@@ -203,7 +203,7 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
     const deaf = await pooler({ drops: ["search_path", "options"] });
     const adapter = postgresql({ url: deaf.url, schema, tablePrefix: "refused_" });
     const refusal = new ConfigurationError(
-      `PostgreSQL was asked for schema "${schema}" and uses "public": something before the server, such as a connection pooler, ignores the search_path of a connection, or the URL names another. Bounda would keep its tables in "public", so it does not start. Connect to the server directly, or name the schema only in the \`schema\` option`,
+      `The connection to PostgreSQL uses schema "public" instead of "${schema}": the server, or a connection pooler before it, ignores the schema a connection asks for, or the URL or the role names another. Bounda does not start, so that no table of "${schema}" lands elsewhere. Connect to the server directly and leave \`search_path\` out of the URL; if your tables are in another schema, name it in \`schema\``,
     );
     await expect(adapter.createStorage()).rejects.toThrow(refusal);
     await expect(adapter.migrate(["storage"])).rejects.toThrow(refusal);
@@ -227,6 +227,36 @@ describe.skipIf(testDatabase === null)("the schema a connection lands in", () =>
     await expect(
       postgresql({ url: `${url}?search_path=public`, schema: newSchema() }).createStorage(),
     ).rejects.toThrow(ConfigurationError);
+  });
+
+  it("gets its schema where the server's own default is none", async () => {
+    const { url } = await pooler(dropping);
+    const sql = direct();
+    const role = `nowhere_${schemas}`;
+    await sql.unsafe(`CREATE ROLE ${role} LOGIN SUPERUSER PASSWORD 'p'`);
+    await sql.unsafe(`ALTER ROLE ${role} SET search_path = missing`);
+    const from = new URL(url);
+    from.username = role;
+    from.password = "p";
+    const schema = newSchema();
+    await openStorage(postgresql({ url: from.toString(), schema }));
+    expect(await schemasWithTables()).toContain(schema);
+    await expect(
+      postgresql({ url: `${from}?options=-c%20search_path%3Dmissing` }).createStorage(),
+    ).rejects.toThrow('uses no schema instead of "public"');
+  });
+
+  it("refuses, instead of moving to `public`, an app whose URL chose another schema", async () => {
+    const { url, asked } = await pooler(dropping);
+    const schema = newSchema();
+    await direct().unsafe(`CREATE SCHEMA ${schema}`);
+    const from = `${url}?options=-c%20search_path%3D${schema}`;
+    await expect(postgresql({ url: from, tablePrefix: "moved_" }).createStorage()).rejects.toThrow(
+      `uses schema "${schema}" instead of "public"`,
+    );
+    expect(asked.map(({ options }) => options)).toEqual([`-c search_path=${schema}`]);
+    await openStorage(postgresql({ url: from, schema, tablePrefix: "moved_" }));
+    expect(await schemasWithTables("moved_")).toEqual([schema]);
   });
 
   it("refuses a name PostgreSQL would read as another schema", async () => {

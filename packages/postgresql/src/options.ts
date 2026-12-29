@@ -49,7 +49,7 @@ export interface ResolvePostgresqlOptionsFunction {
   (options: PostgresqlOptions): ResolvedPostgresqlOptions;
 }
 
-const DEFAULT_SCHEMA: string = "public";
+export const DEFAULT_SCHEMA: string = "public";
 const DEFAULT_MAX_CONNECTIONS: number = 10;
 
 export const resolvePostgresqlOptions: ResolvePostgresqlOptionsFunction = (options) => {
