@@ -219,7 +219,10 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       checked &&
       intention.outcome === undefined &&
       keeping.endOf(category, Date.parse(lastActiveAt)) <= Date.parse(intention.forgottenAt);
-    return until > now.getTime() && !over ? { since: now.toISOString(), lastActiveAt } : null;
+    const told = checked && intention.outcome !== undefined;
+    return (told || until > now.getTime()) && !over
+      ? { since: now.toISOString(), lastActiveAt }
+      : null;
   };
   for (const { category, key, retainedSince } of asked) {
     const from = await keptAs(category);
