@@ -175,6 +175,29 @@ const HISTORIES: readonly History[] = [
     last: inCategory("invoices"),
     left: "invoices, kept",
   },
+  ...[1, 10, 366].flatMap((gap) =>
+    [true, false].map(
+      (forgotten): History => ({
+        // Vitest cuts a long title short, so what tells them apart goes first.
+        name: forgotten
+          ? `(${gap}d) the move back destroyed of what was kept`
+          : `(${gap}d) its days or an objection ended, the field back`,
+        first: inCategory("contact"),
+        steps: [
+          { days: 6 },
+          { deploy: inCategory("census") },
+          ...(forgotten ? [forget] : []),
+          { days: gap },
+          { deploy: inCategory("contact") },
+          accept,
+          objected,
+          { days: 1 },
+        ],
+        last: inCategory("census"),
+        left: "gone",
+      }),
+    ),
+  ),
   {
     name: "a retention left to someone active",
     first: inCategory("contact"),
@@ -212,6 +235,68 @@ it.each(HISTORIES)("holds in a copy restored what $name", async ({ first, steps,
   expect(there.ordered).toEqual([left]);
   expect(await seen(before)).toEqual(there);
 });
+
+// The second order is in the copy before any pass recorded it, and the retention ends the address
+// of both before its field moves.
+it("ends in a copy restored what its retention had ended before the field moved, to keep more", async () => {
+  const { adapter, copy, deploy, stopped } = setup();
+  const fields = (total: Category, address: Category): Shape => ({ fields: { total, address } });
+  let live = await deploy(adapter, fields("receipts", "offers"));
+  await live.order();
+  await live.pass(0.01);
+  await live.order();
+  const before = copy();
+  await live.app.stop();
+  stopped(9);
+  live = await deploy(adapter, fields("receipts", "offers"));
+  await live.pass(0.01);
+  await live.app.stop();
+  stopped(400);
+  const last = fields("census", "census");
+  const seen = async (database: Adapter) => {
+    const deployed = await deploy(database, last);
+    await deployed.app.acceptPersonalDataChanges();
+    await deployed.pass(0.01);
+    const orders = await ordersOf(database);
+    await deployed.app.stop();
+    return orders;
+  };
+  const there = await seen(adapter);
+  expect(there).toEqual([
+    ["census", "gone"],
+    ["census", "gone"],
+  ]);
+  expect(await seen(before)).toEqual(there);
+});
+
+// The code that keeps the field longer is one the database had not run when the copy was taken back,
+// so each is started with it on a ledger of its own.
+it.each([8, 40])(
+  "keeps in a copy restored what its database moved in time, %i days stopped before the next code",
+  async (days) => {
+    const seen = async (on: "the database" | "the copy") => {
+      const { adapter, copy, deploy, stopped } = setup();
+      let live = await deploy(adapter, inCategory("offers"));
+      await live.order();
+      await live.pass(0.01);
+      const before = copy();
+      await live.app.stop();
+      live = await deploy(adapter, inCategory("census"));
+      await live.pass(0.01);
+      await live.app.stop();
+      stopped(days);
+      const database = on === "the copy" ? before : adapter;
+      const deployed = await deploy(database, inCategory("archive"));
+      await deployed.pass(0.01);
+      const held = { orders: await ordersOf(database), asks: await deployed.asked() };
+      await deployed.pass(40);
+      return { ...held, later: await ordersOf(database) };
+    };
+    const there = await seen("the database");
+    expect(there).toEqual({ orders: [["archive"]], asks: [], later: [["archive"]] });
+    expect(await seen("the copy")).toEqual(there);
+  },
+);
 
 describe("what a forgetting did, though the rules of then cannot tell it", () => {
   const short = inCategory("contact");
