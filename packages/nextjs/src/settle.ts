@@ -94,8 +94,10 @@ export const settle = async (app: App, woken?: WakeMessage): Promise<void> => {
     const pending = await pendingOf(app, { idle: true, settled: false, waits });
     if (pending === undefined) return;
     if (pending.at > Date.now()) return ask(app, { at: roundUp(pending.at, SECOND_MS), waits: 0 });
-    // The function may be stopped before it ends.
-    await ask(app, { at: roundUp(Date.now() + TAKE_OVER_MS, TAKE_OVER_MS), waits: 0 });
+    // The function may be stopped before it ends. Without who takes over, it still does what it can.
+    await ask(app, { at: roundUp(Date.now() + TAKE_OVER_MS, TAKE_OVER_MS), waits: 0 }).catch(
+      () => undefined,
+    );
   }
   const idle = await work(app);
   const pending = await pendingOf(app, { idle, settled: true, waits });

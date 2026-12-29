@@ -94,6 +94,16 @@ describe("settle, after a request", () => {
     expect(app.runUntilIdle).toHaveBeenCalledOnce();
   });
 
+  it("runs what is new though no message can be left, and rejects only for what it leaves", async () => {
+    queue.failing = new Error("no network");
+    const app = appOf({ subscribers: [subscriber(1)] }, {});
+    await settle(app);
+    expect(app.runUntilIdle).toHaveBeenCalledOnce();
+    const leaving = appOf({ subscribers: [subscriber(1)] }, { due: NOW + 30_000 });
+    await expect(settle(leaving)).rejects.toThrow("no network");
+    expect(leaving.runUntilIdle).toHaveBeenCalledOnce();
+  });
+
   it("asks to be woken for the deadline what it ran left", async () => {
     await settle(appOf({ subscribers: [subscriber(1)] }, { due: NOW + 30_000 }));
     expect(wakeUps()).toEqual([
