@@ -26,7 +26,7 @@ const logged: unknown[][] = [];
 vi.mock("@bounda-dev/core/node", () => ({
   boot: vi.fn(async (args: BootArgs) => {
     booted.push(args);
-    return app;
+    return args.tenant === undefined ? app : { ...app, tenant: args.tenant };
   }),
   createConsoleLogger: () => ({
     debug: () => undefined,
@@ -149,6 +149,34 @@ describe("createHost in Node", () => {
     expect(await booted[0]?.importConfig?.()).toEqual({});
   });
 
+  it("defaults the errorText of each tenant's configuration, when it is a function of the tenant", async () => {
+    const tenants = async () => ["acme"];
+    host = createHost({
+      registry,
+      importConfig: async () => ({
+        default: ({ tenant }: { readonly tenant: string }) => ({
+          storage: { kind: "bounda-adapter", name: tenant, options: {} },
+          ...(tenant === "globex" ? { runtime: { telemetry: { errorText: "omit" } } } : {}),
+        }),
+        tenants,
+      }),
+      consistency: "eventual",
+      errorText: "include",
+    });
+    await served(host, { tenant: () => "acme" });
+    const module = await booted[0]?.importConfig?.();
+    const configOf = module?.default as (args: { readonly tenant: string }) => unknown;
+    expect(module?.tenants).toBe(tenants);
+    expect(configOf({ tenant: "acme" })).toEqual({
+      storage: { kind: "bounda-adapter", name: "acme", options: {} },
+      runtime: { telemetry: { errorText: "include" } },
+    });
+    expect(configOf({ tenant: "globex" })).toEqual({
+      storage: { kind: "bounda-adapter", name: "globex", options: {} },
+      runtime: { telemetry: { errorText: "omit" } },
+    });
+  });
+
   it("refuses at once a registry an older bounda generate wrote, booting nothing", () => {
     expect(() =>
       createHost({
@@ -235,8 +263,9 @@ describe("createHost in Node", () => {
   it("boots an app for the tenant its middleware names, with that tenant", async () => {
     host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
     const tenant = ({ request }: { readonly request: Request }) => new URL(request.url).hostname;
-    expect(await served(host, { tenant })).toBe(app);
-    expect(await served(host, { tenant })).toBe(app);
+    const first = await served(host, { tenant });
+    expect(first).toMatchObject({ tenant: "localhost" });
+    expect(await served(host, { tenant })).toBe(first);
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
   });
 

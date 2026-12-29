@@ -109,6 +109,9 @@ bounda status --tenant acme
 - Without either, the app serves `default`. Naming `default` is naming that same tenant: `bounda
   export-tenant default` hands back, and `bounda forget-tenant default` forgets, what an app that
   names no tenant wrote, its forget ledger included.
+- With a configuration that is no function of the tenant and names no keys, `--tenant` takes only the
+  tenant an app has served from that database, or the one `BOUNDA_TENANT` names: a mistyped name never
+  [takes the database over](/personal-data/keys/#a-database-serves-one-tenant).
 - An empty `--tenant` is refused.
 
 ## What a command opens

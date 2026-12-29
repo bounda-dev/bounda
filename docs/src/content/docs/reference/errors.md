@@ -374,7 +374,7 @@ succeeds once the read model caught up or was rebuilt.
 | --- | --- |
 | Has a [database of its own](/guides/after-a-restore/#read-models-in-another-database), restored from another moment than the stream | It stands behind where it was, or is projected again from the start |
 | Is rebuilt for a [redaction](/personal-data/correcting/) | The redaction's scrub settled while this code was not serving it |
-| Is rebuilt for a [field marked later](/personal-data/marking-later/) | The backfill sealed for good what it held of persons forgotten before, and one slice of the rebuild did not finish it, or its table went back to a copy filled before that, found once the read was done |
+| Is rebuilt for a [field marked later](/personal-data/marking-later/) | The backfill sealed for good what it held of persons forgotten before, and one slice of the rebuild did not finish it, or its table went back to a copy filled before that, found once the read was done. Or someone was forgotten while it [held copies](/personal-data/marking-later/#what-a-read-model-copied-before) of what the events gave before the mark |
 | Is rebuilt for a [column marked later](/personal-data/read-models/#a-column-marked-later) | Values from before the mark do not say whom they were copied from, and may show someone forgotten |
 | Is rebuilt for rows [from before 0.9.0](/personal-data/read-models/#rows-from-before-090) | They do not say whom a value was copied from, and may show someone forgotten |
 | Changed while it was read, in an app with a forget ledger | The instance found its own database behind or emptied; or any instance projected it on from behind; or another table took the place of its own, a rebuild's or one emptied to be projected again. The read may have read one gone |

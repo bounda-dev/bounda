@@ -92,6 +92,7 @@ import {
 import { redactionSeals } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
+import { createRenamedOrigins, type RenamedOriginsFunction } from "./renamed-origins.ts";
 import { restrictionDue } from "./restriction.ts";
 import { retentionDueOf } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
@@ -301,6 +302,15 @@ const askedOnce = async (
   return asked instanceof ForgetLedgerEntryAheadError ? null : asked;
 };
 
+// One for the rules of a database, which reads its events once for every entry.
+const renamedOrigins = new WeakMap<ReconciliationRules, RenamedOriginsFunction>();
+
+const renamedBy = (rules: ReconciliationRules): RenamedOriginsFunction => {
+  const renamed = renamedOrigins.get(rules) ?? createRenamedOrigins(rules);
+  renamedOrigins.set(rules, renamed);
+  return renamed;
+};
+
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
 export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
@@ -341,6 +351,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     clock: { now: () => now },
     batchSize: rules.batchSize,
     reaches: createReaches({ ...rules, retentionDue }),
+    renamed: renamedBy(rules),
   });
   const keys = await due(storage);
   if (keys === null) return false;

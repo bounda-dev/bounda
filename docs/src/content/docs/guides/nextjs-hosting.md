@@ -202,7 +202,7 @@ export const bounda = createBounda({
 });
 ```
 
-And export the configuration as a function of it, or all of them share one database:
+And export the configuration as a function of it:
 
 ```ts
 // bounda.config.ts
@@ -214,6 +214,11 @@ export default defineConfig(({ tenant }) => ({
   // `runtime.personalData` stays as it was: one key store and one forget ledger serve every tenant.
 }));
 ```
+
+With one configuration for every tenant, each call is refused with a `ConfigurationError`: they would all
+share a database. An app that serves a single tenant leaves `tenant` out and names it in `BOUNDA_TENANT`.
+[A database serves one tenant](/personal-data/keys/#a-database-serves-one-tenant), so keep the name each
+one started with.
 
 **Read the tenant from the session.** A header, the host or a part of the address is the caller's to
 write: taken as it comes, anyone reads any tenant's data. The `tenant` of the user is yours to keep, as

@@ -54,9 +54,11 @@ The worker that runs due commands polls at `pollInterval`. Only the event dispat
 
 ### Several tenants in one database
 
-A tenant is a database with its own key. Tenants that share tables, told apart by a column, cannot be
-forgotten one at a time by destroying a key. Give each its own database, schema or Durable Object. See
-[tenants](/personal-data/keys/#tenants).
+A tenant is a database of its own, and [an app of another refuses to start on
+it](/personal-data/keys/#a-database-serves-one-tenant). Tenants that share tables, told apart by a
+column, cannot be forgotten one at a time by destroying a key. Give each its own database, schema or
+Durable Object. A read model with a database of its own is not checked: two tenants whose
+configuration names the same one share it. See [tenants](/personal-data/keys/#tenants).
 
 ## Backups and copies
 

@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
+  createApp,
   type PersonalDataExportOptions,
   type PersonalDataExportPart,
   personalDataExportJson,
@@ -1461,6 +1462,22 @@ describe("configForObject", () => {
       expect(configForObject({ storage: cloudflare() }, state.storage).storage).not.toHaveProperty(
         "location",
       );
+    });
+  });
+
+  it("leaves an object without keys to no tenant, since it may start under its name or its id", async () => {
+    await runInDurableObject(fresh() as unknown as DurableObjectStub, async (_instance, state) => {
+      const start = async (tenant: string) => {
+        const app = await createApp({
+          registry: { aggregates: {}, readModels: {} },
+          config: configForObject({ storage: cloudflare({ tablePrefix: "un_" }) }, state.storage),
+          tenant,
+        });
+        await app.stop();
+      };
+      await start(state.id.toString());
+      await start("acme");
+      expect(state.storage.sql.exec("SELECT * FROM un_tenancy").toArray()).toEqual([]);
     });
   });
 

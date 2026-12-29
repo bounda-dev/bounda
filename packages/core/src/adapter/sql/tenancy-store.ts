@@ -63,7 +63,7 @@ export const createSqlTenancyStore: CreateSqlTenancyStoreFunction = ({ db, table
     get,
     bind: async ({ tenant, store, boundAt }) => {
       await db.run(
-        `INSERT INTO ${table} ("scope", "tenant", "store", "bound_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("scope") DO NOTHING`,
+        `INSERT INTO ${table} AS "held" ("scope", "tenant", "store", "bound_at") VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}) ON CONFLICT ("scope") DO UPDATE SET "store" = excluded."store", "bound_at" = excluded."bound_at" WHERE "held"."store" = '' AND "held"."tenant" = excluded."tenant"`,
         [SCOPE, tenant, store, boundAt],
       );
       return (await get()) ?? { tenant, store, boundAt, forgottenAt: null };

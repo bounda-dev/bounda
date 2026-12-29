@@ -117,9 +117,10 @@ describe("a rebuild before the backfill sealed the events a column marked later 
     };
     expect((await here.rebuild({ marks: sealed, storage })).done).toBe(true);
     expect(walked).toBe(true);
-    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
     await walking.app.stop();
-    await expectForgets(here, await here.deploy({ marks: sealed }));
+    const next = await here.deploy({ marks: sealed });
+    await expectForgets(here, next);
+    expect(next.rebuilt()).toBe(1);
   });
 
   it("does not go on after with what it projected before", async () => {
@@ -197,9 +198,11 @@ describe("an event the previous code writes before its mark, beside the code tha
     await former.register("bo", "nobody");
     await former.refer("bo", "ana");
     await next.app.runUntilIdle({ maxPasses: 1 });
-    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    // Served, without what is of someone who holds no key yet.
+    expect((await next.people()).bo).toEqual([null, null]);
     await former.app.stop();
     await next.work();
+    expect(next.rebuilt()).toBe(2);
     await next.app.forget("ana");
     await next.work();
     expect((await next.people()).bo).toEqual(["bo Example", null]);
@@ -233,11 +236,16 @@ describe("an event the previous code writes before its mark, beside the code tha
     await here.rebuild({ marks: sealed });
     const next = await here.deploy({ marks: sealed });
     await next.work();
+    const rebuilt = next.rebuilt();
     await former.register("ana", "nobody");
     await former.register("bo", "nobody");
     await former.refer("bo", "ana");
-    await next.app.runUntilIdle({ maxPasses: 1 });
-    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    await former.app.stop();
+    await next.work();
+    expect(next.rebuilt()).toBe(rebuilt + 1);
+    await next.app.forget("ana");
+    await next.work();
+    expect((await next.people()).bo).toEqual(["bo Example", null]);
   });
 
   it("refuses the read model on neither when the deploy marks the event alone", async () => {
@@ -263,9 +271,10 @@ describe("an event the previous code writes before its mark, beside the code tha
     expect((await next.app.rebuildReadModel("people", { maxEvents: 1 })).done).toBe(false);
     await former.refer("bo", "ana");
     expect((await next.app.rebuildReadModel("people")).done).toBe(true);
-    expect(here.row(referrerMark)).toBeGreaterThan(SOURCED);
+    const rebuilt = next.rebuilt();
     await former.app.stop();
     await expectForgets(here, next);
+    expect(next.rebuilt()).toBe(rebuilt + 1);
   });
 });
 
@@ -301,12 +310,12 @@ describe("the backfill a column marked later waits for", () => {
   it("is due at once for an event it rests short of", async () => {
     const here = world();
     const former = await here.deploy({ marks: nothing });
-    const next = await here.deploy({ marks: sealed });
-    await next.work();
+    const before = await here.deploy({ marks: sealed, columns: unmarked });
+    await before.work();
     await former.register("ana", "nobody");
     await former.app.stop();
-    await next.app.rebuildReadModel("people");
-    await next.app.stop();
+    await before.app.stop();
+    await here.rebuild({ marks: sealed });
     // Nothing else is due on an instance that starts later, as a Durable Object does for a read.
     const again = await here.deploy({ marks: sealed });
     await expect(again.people()).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });

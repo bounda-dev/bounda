@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ConfigurationError, type Logger } from "@bounda-dev/core";
-import type {
-  FileEncryption,
-  FileEncryptionState,
-  FileKey,
-  FileKeyAccess,
+import {
+  type FileEncryption,
+  type FileEncryptionState,
+  type FileKey,
+  type FileKeyAccess,
+  runtimeText,
 } from "@bounda-dev/core/adapter";
 import { SQLITE_BUSY_TIMEOUT_MS } from "@bounda-dev/core/adapter/sqlite";
 import { type Client, createClient } from "@libsql/client";
@@ -222,8 +223,10 @@ export const prepareFile: PrepareFileFunction = async ({ path, keys, logger, ten
       throw error;
     }
   }
-  throw new ConfigurationError(
-    `The database file ${path} opens under none of its tenant's keys: it is another tenant's, or its keys were destroyed`,
+  throw runtimeText(
+    new ConfigurationError(
+      `The database file ${path} opens under none of its tenant's keys: it is another tenant's, or its keys were destroyed`,
+    ),
   );
 };
 

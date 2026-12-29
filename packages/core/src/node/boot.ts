@@ -11,6 +11,7 @@ import type { Logger } from "../contracts/logger.ts";
 import { type BoundaApp, createApp } from "../kernel/app.ts";
 import { withErrorText } from "../kernel/shared/error-text.ts";
 import { guardedLogger } from "../kernel/shared/guarded-logger.ts";
+import { runtimeText } from "../kernel/shared/runtime-text.ts";
 import { tenantIdOf } from "../kernel/tenant.ts";
 import type { Witness } from "../kernel/witness.ts";
 import { checkGeneratedRegistry } from "../modules/generated.ts";
@@ -91,7 +92,9 @@ export interface BootArgs<R extends Registry = AppRegistry> {
    * The tenant the app serves, which a configuration that is a function of the tenant is called
    * with and the app's keys belong to. Defaults to `BOUNDA_TENANT` once `.env` is loaded; without
    * either the app serves `DEFAULT_TENANT`, as it does when this names it. An empty name fails
-   * with `ConfigurationError`.
+   * with `ConfigurationError`, and so does any name when the configuration module exports no
+   * function of the tenant, since every tenant would share its database: set `BOUNDA_TENANT` for an
+   * app that serves one. A `config` given here is taken as this tenant's.
    */
   readonly tenant?: string;
 }
@@ -262,13 +265,20 @@ export const loadProject: LoadProjectFunction = async <R extends Registry = AppR
   };
 };
 
+const ONE_CONFIGURATION = [
+  "gives every tenant one configuration, and so one database: export a function of the tenant,",
+  "as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })).",
+  "If the app serves a single tenant, name none and set BOUNDA_TENANT",
+].join(" ");
+
 /**
  * Boots a Bounda app in Node: loads `.env`, imports the configuration and the generated registry,
  * creates the app, for the tenant `tenant` or `BOUNDA_TENANT` names, with `process.env` as the
  * environment implementations' `create` receives, and stops it on `SIGINT` or `SIGTERM`; stopping
  * the app removes those listeners again. Throws
  * `ConfigurationError` when a module is missing or lacks its export, for a registry an older
- * `bounda generate` wrote, or for a `BOUNDA_ERROR_TEXT` other than `"omit"` or `"include"`.
+ * `bounda generate` wrote, for a `BOUNDA_ERROR_TEXT` other than `"omit"` or `"include"`, or for a
+ * `tenant` when the configuration module exports no function of the tenant.
  */
 export const boot: BootFunction = async <R extends Registry = AppRegistry>({
   root = process.cwd(),
@@ -304,6 +314,15 @@ export const boot: BootFunction = async <R extends Registry = AppRegistry>({
     logger,
     ...(tenant === undefined ? {} : { tenant }),
   });
+
+  // Named by whoever calls, for each request maybe: the first name to come would get the database.
+  if (tenant !== undefined && config === undefined && typeof project.projectConfig !== "function") {
+    throw runtimeText(
+      new ConfigurationError(
+        `Tenant ${tenant} was named, and ${importConfig === undefined ? configPath : "bounda.config.ts"} ${ONE_CONFIGURATION}`,
+      ),
+    );
+  }
 
   const app = await createApp<R>({
     registry: project.registry,

@@ -10,6 +10,7 @@ import {
   type Category,
   type Copy,
   deployment,
+  dyingOnceSealed,
   files,
   type Held,
   onceAllRead,
@@ -21,48 +22,6 @@ import {
 
 // What a deploy asks, forgets and redacts of values that are not where the code marks their field:
 // the walk did not bring them there yet, or their move waits.
-
-// A database whose process dies right after the walk sealed the first values it moved.
-const dyingOnceSealed = (adapter: Adapter): Adapter => {
-  let sealed = false;
-  const unlessDead = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (sealed) throw new Error("the process died");
-    return work();
-  };
-  return {
-    ...adapter,
-    createStorage: async (...args) => {
-      const opened = await adapter.createStorage(...args);
-      const { checkpointStore } = opened;
-      return {
-        ...opened,
-        transact: (work) =>
-          unlessDead(async () => {
-            let sealing = false;
-            const done = await opened.transact((transaction) =>
-              work({
-                ...transaction,
-                eventStore: {
-                  ...transaction.eventStore,
-                  reseal: (events) => {
-                    sealing ||= events.length > 0;
-                    return transaction.eventStore.reseal(events);
-                  },
-                },
-              }),
-            );
-            sealed ||= sealing;
-            return done;
-          }),
-        checkpointStore: {
-          ...checkpointStore,
-          set: (...given) => unlessDead(() => checkpointStore.set(...given)),
-          compareAndSet: (...given) => unlessDead(() => checkpointStore.compareAndSet(...given)),
-        },
-      };
-    },
-  };
-};
 
 // A forget ledger that stops taking marks once it took some of a declaration.
 const stoppingLedger = (store: Adapter): Adapter => ({

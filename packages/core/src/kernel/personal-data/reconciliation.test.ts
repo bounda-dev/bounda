@@ -2170,6 +2170,7 @@ describe("dueKeysOf", () => {
         held || (await stores.personalKeys.list(person)).some(covers);
       const placing: ValuePlacing = {
         reaches,
+        renamed: async ({ origins }) => origins,
         now: async () => {},
         bring: async () => {},
         unwrap: async () => {},

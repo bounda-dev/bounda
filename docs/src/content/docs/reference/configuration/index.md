@@ -115,6 +115,8 @@ export default defineConfig(({ tenant }) => ({
 
 - `boot()`, and so every host on it, and the CLI call it with the tenant they serve: the one
   `BOUNDA_TENANT`, `--tenant` or the host names, `default` without any.
+- Each tenant needs a database of its own: [one that serves another tenant is
+  refused](/personal-data/keys/#a-database-serves-one-tenant).
 - `configForTenant({ config, tenant })` does the same for code of your own.
 - To keep one tenant's data in another country, return the
   [`location`](/personal-data/transfers/#declaring-it) of its stores from the same function. To put it

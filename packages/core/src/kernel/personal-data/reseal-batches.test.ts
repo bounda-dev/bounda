@@ -18,6 +18,7 @@ import { withUpcasting } from "../aggregate/upcasting.ts";
 import { letterCommandOf, scheduledCommandOf } from "../command/stored-commands.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processAggregateType } from "../process/lifecycle.ts";
+import { settledTypes } from "../read-model/settled-scrubs.ts";
 import {
   createTestSealer,
   keysOver,
@@ -2926,10 +2927,38 @@ describe("sealing where the database a copy was taken from had the values", () =
     ).toMatchObject({ resealed: 1 });
   });
 
+  it("says that a table filled before may show someone forgotten when a forgetting kept what it sealed", async () => {
+    const { storage, reseal, append } = await setup(false);
+    const { fingerprint } = await storage.personalKeys.add("c-1", "default", await newStoredKey());
+    const since = "2026-01-05T00:00:00.000Z";
+    await storage.personalKeys.retain("c-1", fingerprint, { since, lastActiveAt: since });
+    await append(
+      event("customer", "c-1", 1, "CustomerRegistered", { email: "ada" }),
+      forgotten("c-1", 1, {
+        whole: true,
+        categories: [],
+        retained: ["default"],
+        expired: [],
+        keys: [fingerprint],
+      }),
+    );
+    await reseal.events(await all(storage), true, NO_STORED_MARKS);
+    const { sealed, clear } = await settledTypes(storage.checkpointStore, {
+      byName: {},
+    } as unknown as AggregatesRuntime);
+    expect([...sealed]).toEqual([]);
+    expect(clear.kept).toEqual(clear.marks);
+  });
+
   it("writes down nothing sealed for good when it sealed none so", async () => {
     const { storage, reseal, append } = await setup(false);
     await append(event("customer", "c-1", 1, "CustomerRegistered", { email: "ada" }));
     await reseal.events(await all(storage), true, NO_STORED_MARKS);
-    expect(await storage.checkpointStore.list()).toEqual([]);
+    const { sealed, clear } = await settledTypes(storage.checkpointStore, {
+      byName: {},
+    } as unknown as AggregatesRuntime);
+    expect([...sealed]).toEqual([]);
+    expect(clear.through("customer.CustomerRegistered")).toBe(1);
+    expect(clear.kept).toEqual(new Map());
   });
 });

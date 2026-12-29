@@ -16,6 +16,7 @@ import {
 } from "../../modules/bounda-events.ts";
 import type { ForgetOptions } from "../../modules/personal-data.ts";
 import { scheduledCommandId } from "../command/pipeline.ts";
+import { noteForgotten } from "../read-model/clear-seals.ts";
 import { addressed } from "../recipients/addressing.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { forgottenFrom } from "../recipients/forgotten.ts";
@@ -303,6 +304,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     person: personId,
     identity: { id: intention.eventId, timestamp: intention.forgottenAt },
   });
+  await noteForgotten(transaction.checkpointStore, event.position);
   // Only a recipient that received data, or may have, is counted.
   if (before.some(({ status }) => status !== "declared")) {
     const counted = forgottenFrom({ before, after: await listed() });

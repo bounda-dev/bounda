@@ -5,7 +5,7 @@ import {
   type Registry,
   withErrorText,
 } from "@bounda-dev/core";
-import type { Config, ErrorText } from "@bounda-dev/core/config";
+import type { ErrorText, ProjectConfig, TenantConfigArgs } from "@bounda-dev/core/config";
 import { boot, type ImportModuleFunction } from "@bounda-dev/core/node";
 import { type Bounda, createBounda } from "../create-bounda.ts";
 import type { CreateHostArgs, CreateHostFunction } from "./args.ts";
@@ -23,10 +23,15 @@ const needsWorkers = (error: unknown): boolean =>
 // The host's default applies under the configuration's own `errorText`; `boot()` then applies
 // `BOUNDA_ERROR_TEXT` over both.
 const withFallback = (module: Readonly<Record<string, unknown>>, fallback: ErrorText) => {
-  const config = module.default as Config | undefined;
-  return config === undefined
-    ? module
-    : { ...module, default: withErrorText({ config, fallback }) };
+  const config = module.default as ProjectConfig | undefined;
+  if (config === undefined) return module;
+  return {
+    ...module,
+    default:
+      typeof config === "function"
+        ? (args: TenantConfigArgs) => withErrorText({ config: config(args), fallback })
+        : withErrorText({ config, fallback }),
+  };
 };
 
 const explainWorkers =
@@ -49,7 +54,8 @@ const explainWorkers =
  * project; under the `workerd` condition, the one of `@bounda-dev/react-router/cloudflare`. Not
  * meant to be called by hand: call either `createBounda` instead. Throws `ConfigurationError` for
  * a registry an older `bounda generate` wrote. In Node the boot rejects with `ConfigurationError`
- * when the configuration needs the Workers runtime, as `cloudflare()` does; otherwise it throws as
+ * when the configuration needs the Workers runtime, as `cloudflare()` does, or when requests name a
+ * tenant and it is not a function of the tenant; otherwise it throws as
  * `createBounda` does.
  */
 export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>({

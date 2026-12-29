@@ -72,6 +72,8 @@ export interface CreateClientArgs {
     name: string,
     options?: { readonly actor?: string },
   ) => Promise<RebuildReadModelResult>;
+  // Whether the backfill sealed every event up to a position; when not, it goes on at once.
+  readonly sealedUpTo: (position: number) => Promise<boolean>;
   readonly storage: AppStorage;
   readonly written: Pick<Storage, "subscriberFailures">;
   readonly failureUnderCurrentName: CreateSubscriberFailuresArgs["underCurrentName"];
@@ -121,6 +123,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   status,
   events,
   rebuild,
+  sealedUpTo,
   storage,
   written,
   failureUnderCurrentName,
@@ -236,8 +239,8 @@ export const createClient: CreateClientFunction = <R extends Registry>({
           operation: "forget",
           actor,
           run: () =>
-            recordedChange(recordChange("forget"), (report) =>
-              forgetPersonalData({
+            recordedChange(recordChange("forget"), async (report) => {
+              const forgotten = await forgetPersonalData({
                 storage,
                 intentions,
                 ids,
@@ -251,8 +254,12 @@ export const createClient: CreateClientFunction = <R extends Registry>({
                 options,
                 actor,
                 report,
-              }),
-            ),
+              });
+              // What an instance on older marks wrote of them in the clear is not to wait for the
+              // rest of the walk.
+              await sealedUpTo(forgotten.position).catch(() => false);
+              return forgotten;
+            }),
         }),
       // Those the app's start checked `runtime.personalData.laws` against, at least one.
       getLaws: async () =>

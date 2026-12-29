@@ -790,7 +790,7 @@ describe("implementations built by create", () => {
     await expect(
       createApp({ registry: lifecycleRegistry, config: { storage }, tenant: "globex" }),
     ).rejects.toThrow(
-      "This database belongs to tenant acme, and the app serves globex: give it its own database",
+      "This database belongs to tenant acme, and the app serves globex: give globex its own database, as a bounda.config.ts that is a function of the tenant does, or name acme as the app's tenant, in BOUNDA_TENANT or --tenant",
     );
     const shared = memory();
     const keys = shared.ephemeralKeys;

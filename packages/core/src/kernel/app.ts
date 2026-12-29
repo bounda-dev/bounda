@@ -74,6 +74,7 @@ import { createThaw } from "./app/thaw.ts";
 import { createUnprojected } from "./app/unprojected.ts";
 import { watchedApp } from "./app/witnessed.ts";
 import { createStoredCommands } from "./command/stored-commands.ts";
+import { bindUnkeyed, checkOwner } from "./database-owner.ts";
 import type { DeadLetters } from "./dead-letters/dead-letters.ts";
 import { createRestrictedRetries } from "./dead-letters/restricted.ts";
 import {
@@ -176,7 +177,6 @@ import {
 import { openReadModelSealing, settleReadModels } from "./read-model/sealing.ts";
 import { createServing, scrubbedReadModels, servingDigest } from "./read-model/serving.ts";
 import { createSettledScrubs } from "./read-model/settled-scrubs.ts";
-import { marksDigest } from "./read-model/sourced-columns.ts";
 import {
   createStrandedReadModels,
   dropStrandedReadModels,
@@ -899,8 +899,8 @@ export type CreateAppArgs<R extends Registry> = {
    * The name of the store this app serves, which every store keeps the tenant's data under and
    * every port implementation's `create` receives as `tenant`. `createBoundaObject` passes the
    * Durable Object's name; leave it out for an app with one store, which then serves
-   * `DEFAULT_TENANT`, the same tenant as one that names it. An empty name fails the start with
-   * `ConfigurationError`.
+   * `DEFAULT_TENANT`, the same tenant as one that names it. The storage belongs to the first tenant
+   * named: an app of another fails to start on it with `ConfigurationError`, as with an empty name.
    */
   readonly tenant?: string | undefined;
   /**
@@ -1121,6 +1121,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     withForgetLedgerInForce({ config: resolved, declared, fallback });
     const raw = await adapter.createStorage();
     opened.unshift(() => raw.close());
+    // Before anything is written: the database of another tenant is left as it is.
+    checkOwner(await raw.tenancy.get(), tenantId);
     // Before anything is read or written: every stream, snapshot and catalogue entry is kept under
     // the identity of its aggregate's or process's lineage, and the marks and the walk key each
     // event's lineage by the identity recorded.
@@ -1326,6 +1328,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // Closed last, after the storage, as `stop` closes them.
     if (hierarchy !== null) opened.push(hierarchy.close);
+    // An app that names no tenant leaves its database to the first one named, so a project that
+    // starts with one tenant can take in more.
+    else if (tenant !== undefined || typeof project?.config === "function") {
+      await bindUnkeyed({
+        tenancy: adapted.tenancy,
+        tenant: tenantId,
+        at: clock.now(),
+      });
+    }
     tenantKeysOpened = hierarchy?.tenantKeys ?? null;
     if (hierarchy !== null) pendingDeclarations = recordedPendingRecipients(hierarchy.tenantKeys);
     const pendingWriters = createPendingWriters({
@@ -1594,7 +1605,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         readModels: Object.values(readModels.byName),
         adapterOf: readModelAdapter,
         sealing,
-        marks: walked,
         logger,
       }),
     );
@@ -1724,7 +1734,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         logger,
         wrapping,
         stored,
-        walk: { marks: walked, sealedUpTo },
+        walk: { sealedUpTo },
         ...options,
       });
     // The backfill is built further down; nothing is rebuilt before the app is assembled.
@@ -1933,7 +1943,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       ownDatabase,
       following,
       aggregates,
-      marks: marksDigest(walked),
       storage,
       sealing,
       loader,
@@ -2058,7 +2067,6 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             readModels: restoredModels,
             adapterOf: readModelAdapter,
             sealing,
-            marks: walked,
             logger,
           });
         };
@@ -2250,6 +2258,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       status,
       events,
       rebuild,
+      sealedUpTo,
       storage,
       written,
       failureUnderCurrentName: failureNames,

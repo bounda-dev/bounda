@@ -208,3 +208,51 @@ export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written
   const now = known.at(-1) as AcceptedFieldPlace;
   return before.length === 0 ? now : { ...now, before };
 };
+
+// The field from when it was marked itself, without the places of the names the code dropped then,
+// which may have been another value's.
+export const sinceMarked = (field: AcceptedField): AcceptedField => {
+  const places = placesOf(field);
+  const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+  const { renamed, ...first } = places[at] ?? {};
+  if (renamed === undefined) return field;
+  const [now, ...before] = [
+    { ...(first as AcceptedFieldPlace), acceptedAt: renamed },
+    ...places.slice(at + 1),
+  ].reverse();
+  return {
+    ...(now as AcceptedFieldPlace),
+    ...(before.length === 0 ? {} : { before: before.reverse() }),
+  };
+};
+
+// The field from when it was marked itself, in the category it was marked in then alone: not where
+// what the names it took over held waits.
+const markedAnew = (field: AcceptedField): AcceptedField => {
+  const { before: [first, ...rest] = [], ...now } = sinceMarked(field);
+  const alone = <Place extends AcceptedFieldPlace>(place: Place): Place => ({
+    ...place,
+    categories: place.categories.slice(-1),
+  });
+  return first === undefined ? alone(now) : { ...now, before: [alone(first), ...rest] };
+};
+
+export interface SealedUnderItsNameFunction {
+  (field: AcceptedField): AcceptedField;
+}
+
+// The same for one an older shape holds under the field's own name.
+export const sealedUnderItsName: SealedUnderItsNameFunction = (field) =>
+  placesOf(field).some(({ renamed }) => renamed !== undefined) ? markedAnew(field) : field;
+
+// The same for a value sealed in an older shape by the names it went by. The database never marked the
+// first of them for one held there in the clear: it was sealed where the next one it marked is, from
+// when it did.
+export const sealedThrough: RenamedThroughFunction = (names, written) => {
+  const first = names.findIndex((name) => name !== undefined);
+  const [next, ...rest] = names.slice(Math.max(first, 0));
+  return renamedThrough(
+    first > 0 && next !== undefined ? [markedAnew(next), ...rest] : names,
+    written,
+  );
+};

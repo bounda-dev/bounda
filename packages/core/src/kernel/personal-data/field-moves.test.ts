@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
-import { broughtIn, inPlace, movedTo, renamedThrough } from "./field-moves.ts";
+import {
+  broughtIn,
+  inPlace,
+  movedTo,
+  renamedThrough,
+  sealedThrough,
+  sealedUnderItsName,
+} from "./field-moves.ts";
 
 const day = (at: number): string => new Date(Date.UTC(2026, 2, 1 + at)).toISOString();
 
@@ -17,8 +24,12 @@ const field = (...places: readonly Place[]): AcceptedField => {
   return all.length === 1 ? last : { ...last, before: all.slice(0, -1) };
 };
 
-const placesOf = (names: readonly (AcceptedField | undefined)[], written = day(0)) => {
-  const through = renamedThrough(names, written);
+const placesOf = (
+  names: readonly (AcceptedField | undefined)[],
+  written = day(0),
+  tell = renamedThrough,
+) => {
+  const through = tell(names, written);
   return (
     through &&
     [...(through.before ?? []), through].map(
@@ -27,6 +38,48 @@ const placesOf = (names: readonly (AcceptedField | undefined)[], written = day(0
     )
   );
 };
+
+describe("where a value sealed under another name was", () => {
+  const taken = field(["contact", 0], ["invoices", 2, "renamed"]);
+
+  it("is where the first name the code marked is, for one held in the clear under those before", () => {
+    const next = field(["offers", 1], ["books", 2]);
+    expect(placesOf([undefined, undefined, next], day(0), sealedThrough)).toEqual([
+      "offers@1",
+      "books@2",
+    ]);
+  });
+
+  it("is where every name it had was, for one the code marked from the first", () => {
+    expect(placesOf([field(["news", 0]), taken], day(0), sealedThrough)).toEqual([
+      "news@0",
+      "invoices@2",
+    ]);
+  });
+
+  it("is not where the places that name took over are, which were of another", () => {
+    expect(placesOf([undefined, taken], day(0), sealedThrough)).toEqual(["invoices@2"]);
+  });
+
+  it("follows that name through every move since, in their order", () => {
+    const moved = field(["offers", 0], ["contact", 2, "renamed"], ["books", 4], ["invoices", 6]);
+    expect(placesOf([undefined, moved], day(0), sealedThrough)).toEqual([
+      "contact@2",
+      "books@4",
+      "invoices@6",
+    ]);
+  });
+
+  it("is where its own name was, whatever waited there, unless it took over another's places", () => {
+    const waiting = { ...field(["contact", 0]), categories: ["contact", "offers"] };
+    expect(sealedUnderItsName(waiting)).toBe(waiting);
+    expect(sealedUnderItsName({ ...waiting, renamed: day(1) }).categories).toEqual(["offers"]);
+  });
+
+  it("is told by nothing where none was marked", () => {
+    expect(placesOf([undefined], day(0), sealedThrough)).toBe(null);
+  });
+});
 
 describe("where a value stored under another name was", () => {
   it("is where that name was until the field took it over, whatever else the field was renamed from", () => {

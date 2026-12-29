@@ -385,6 +385,9 @@ describe("the backfill's walk", () => {
     expect(settled).toEqual({
       "read-models:last-settled": mark,
       "read-models:sealed-for-good:customer.CustomerRegistered": mark,
+      "read-models:sealed-clear:customer.CustomerRegistered": expect.any(Number),
+      "read-models:sealed-clear-at:customer.CustomerRegistered": 4,
+      "read-models:sealed-clear-through:customer.CustomerRegistered": 4,
     });
     expect(await backfill.sweep(START)).toBe(2);
     expect(await backfill.sweep(START)).toBe(0);

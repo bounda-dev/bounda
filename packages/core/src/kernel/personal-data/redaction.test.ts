@@ -375,7 +375,7 @@ describe("redactWithin, of an event that names nobody yet", () => {
       eventId: "v-1",
     });
     expect(event?.person).toBe("c-1");
-    expect(JSON.stringify(event?.payload)).not.toContain("Ana");
+    expect(event?.payload).toMatchObject({ f: { $personal: { redacted: true } } });
   });
 
   it("keeps to apply one named in the current shape of a type this code marks nothing of", async () => {

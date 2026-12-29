@@ -204,8 +204,12 @@ const database = ({
         const own = aggregateType === BOUNDA_AGGREGATE && aggregateId === "p-1" ? events : [];
         return { events: own, version: own.length };
       },
+      readAll: async ({ afterPosition = 0 }: { readonly afterPosition?: number }) =>
+        stored.filter((event) => event.position > afterPosition),
       lastPosition: async () => position,
     },
+    scheduler: { scan: async () => [] },
+    deadLetterStore: { scan: async () => [] },
     acceptedDeclaration: { get: async () => accepted ?? null },
     personalKeys: {
       list: async (asked: string) => (asked === "p-1" ? keys : []),
@@ -944,6 +948,56 @@ describe("pruning intentions nothing applies, with no app running", () => {
       };
       const args = { keys: [key("f-2")], stored: [stored], accepted };
       expect(await pruneIntention({ categories: ["contact"] }, args, rules)).toEqual(expected);
+    }
+  });
+
+  it("keeps a forgetting's intention that reached a value the database holds in the clear, though its field was renamed since", async () => {
+    const stored = {
+      aggregateType: "customer",
+      aggregateId: "p-1",
+      type: "CustomerRegistered",
+      position: 1,
+      timestamp: at(30),
+      person: "p-1",
+      payload: { mail: "ana@example.com" },
+      metadata: { schemaVersion: 1 },
+    } as unknown as StoredEvent;
+    const field = "event:customer.CustomerRegistered:email";
+    const { customer } = RULES.aggregates.byName;
+    const rules = {
+      ...RULES,
+      categories: { ...RULES.categories, fields: new Map([[field, { category: "contact" }]]) },
+      aggregates: {
+        ...RULES.aggregates,
+        byName: {
+          customer: {
+            ...customer,
+            identity: "customer",
+            eventsByType: {
+              CustomerRegistered: {
+                personal: { person: null, fields: ["email"], categories: { email: "contact" } },
+                schemaVersion: 2,
+                upcasts: [({ mail }: { readonly mail: string }) => ({ email: mail })],
+              },
+            },
+          },
+        },
+      },
+    } as unknown as ReconciliationRules;
+    const accepted: AcceptedDeclaration = {
+      categories: {},
+      fields: { [field]: { categories: ["contact"], acceptedAt: at(2) } },
+    };
+    for (const [was, expected] of [
+      ["mail", KEPT],
+      ["phone", REMOVED],
+    ] as const) {
+      const origins = [
+        { category: "contact", field: `event:customer.CustomerRegistered:${was}`, from: [null] },
+      ];
+      const intention = { categories: ["contact"], origins };
+      const args = { stored: [stored], position: 1, accepted };
+      expect(await pruneIntention(intention, args, rules)).toEqual(expected);
     }
   });
 
