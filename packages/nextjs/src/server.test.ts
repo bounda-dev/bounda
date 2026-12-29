@@ -1,14 +1,21 @@
-import { type BoundaClient, ValidationError } from "@bounda-dev/core";
+import {
+  type BoundaClient,
+  CreationOrderError,
+  IdempotencyKeyConflictError,
+  ValidationError,
+} from "@bounda-dev/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ActorFunction, createBounda } from "./server.ts";
 import { type registry, rejections } from "./test-support/registry.ts";
 
 const next = vi.hoisted(() => ({
   connection: async (): Promise<void> => undefined,
+  headers: new Headers(),
   // React's `cache` keeps a value only while it renders a page, which a test is not.
   rendering: false,
 }));
 vi.mock("next/server.js", () => ({ connection: () => next.connection() }));
+vi.mock("next/headers.js", () => ({ headers: async () => next.headers }));
 vi.mock("react", () => ({
   cache: <Value>(make: () => Value) => {
     let kept: Value | undefined;
@@ -29,8 +36,14 @@ const actorOf = async (counterId: string): Promise<string | undefined> => {
   return events.find((event) => event.aggregateId === counterId)?.metadata.actor;
 };
 
+const writtenTo = async (counterId: string): Promise<number> => {
+  const events = await createBounda<typeof registry>().events.read();
+  return events.filter((event) => event.aggregateId === counterId).length;
+};
+
 beforeEach(() => {
   next.connection = async () => undefined;
+  next.headers = new Headers();
   next.rendering = false;
   rejections.length = 0;
 });
@@ -106,5 +119,38 @@ describe("createBounda", () => {
     await expect(bounda(actor).getLag()).rejects.toBe(outside);
     await expect(bounda(actor).as("partner").getLag()).rejects.toBe(outside);
     expect(actor).not.toHaveBeenCalled();
+  });
+
+  it("runs a command once for the requests that send one Idempotency-Key, whoever as names", async () => {
+    next.headers = new Headers({ "Idempotency-Key": "req-1" });
+    const client = bounda(() => "user-1");
+    const first = await client.commands.increment({ counterId: "f" });
+    expect(await client.commands.increment({ counterId: "f" })).toEqual(first);
+    await expect(client.commands.increment({ counterId: "g" })).rejects.toThrow(
+      IdempotencyKeyConflictError,
+    );
+
+    next.headers = new Headers({ "Idempotency-Key": "req-2" });
+    const partner = client.as("partner");
+    await partner.commands.increment({ counterId: "h" });
+    await partner.commands.increment({ counterId: "h" });
+    expect(await writtenTo("f")).toBe(1);
+    expect(await writtenTo("h")).toBe(1);
+    expect(await actorOf("h")).toBe("partner");
+  });
+
+  it("takes the key a call passes over the header's, and none from a request without it", async () => {
+    next.headers = new Headers({ "Idempotency-Key": "req-3" });
+    await bounda().commands.increment({ counterId: "i" });
+    // Under the header's key, another counter would be a conflict.
+    await bounda().commands.increment({ counterId: "j" }, { idempotencyKey: "mine" });
+    expect(await writtenTo("j")).toBe(1);
+
+    next.headers = new Headers();
+    await bounda().commands.increment({ counterId: "k" });
+    // It runs again, and a counter begins once.
+    await expect(bounda().commands.increment({ counterId: "k" })).rejects.toThrow(
+      CreationOrderError,
+    );
   });
 });

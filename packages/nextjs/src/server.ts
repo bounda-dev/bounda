@@ -1,10 +1,14 @@
 import "server-only";
 import type { AppRegistry, BoundaClient, Registry } from "@bounda-dev/core";
-import { actAs } from "@bounda-dev/core/host";
+import { actAs, IDEMPOTENCY_KEY_HEADER, keyedClient } from "@bounda-dev/core/host";
+import { headers } from "next/headers.js";
 import { connection } from "next/server.js";
 import { cache } from "react";
 import { refuseRequest, runningApp } from "./host.ts";
 import { lazyClient } from "./lazy-client.ts";
+
+export type { Failure, FailureFunction } from "./failure.ts";
+export { failure } from "./failure.ts";
 
 /**
  * Names who makes a request: the id of the signed-in user, or of the service calling, read from
@@ -38,6 +42,11 @@ export interface CreateBoundaFunction {
  * asking `actor`. A command resolves once the read models reflect it, so the page a `redirect`
  * lands on does too.
  *
+ * Every command takes an idempotency key from the request's `Idempotency-Key` header and its own
+ * name, on the client `as` returns too, unless the call passes an `idempotencyKey`, as each must
+ * when a request dispatches one command twice. A browser sends no such header with a form: there
+ * the Server Action passes the option.
+ *
  * It needs `withBounda` in `next.config.ts`. Outside a request, as in a script, use `boot()` from
  * `@bounda-dev/core/node`: a call rejects there.
  *
@@ -56,11 +65,13 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   return lazyClient<R>({
     clientFor: async (target, named) => {
       await connection();
+      const key = (await headers()).get(IDEMPOTENCY_KEY_HEADER);
       const app = (await runningApp()) as unknown as BoundaClient<R> & { readonly tenant: string };
-      if (named !== undefined) return app.as(named);
+      const client = key === null ? app : keyedClient<R>(app, key);
+      if (named !== undefined) return client.as(named);
       const request = requestOf();
       request.client ??= actAs<R>({
-        client: app,
+        client,
         actor,
         refuse: (reason) => refuseRequest(reason, { tenant: app.tenant, target }),
       });
