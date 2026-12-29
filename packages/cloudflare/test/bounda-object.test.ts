@@ -734,6 +734,8 @@ describe("a Bounda Durable Object", () => {
     const { rotated, rotatedAlarm } = await runInDurableObject(
       stub as unknown as DurableObjectStub,
       async (object, state) => {
+        // Held, or an alarm due at once may run before it is read.
+        holdAlarm(state.storage);
         const outcome = await (object as InstanceType<typeof WrappedStore>).rotateTenantKey();
         return { rotated: outcome, rotatedAlarm: await state.storage.getAlarm() };
       },
