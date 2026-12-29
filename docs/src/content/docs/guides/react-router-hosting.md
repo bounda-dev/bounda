@@ -126,6 +126,10 @@ export default defineConfig(({ tenant }) => ({
 returns a non-empty string. So the tenant can come from the URL, or from what an earlier middleware put
 in the context, such as the signed-in user.
 
+With one configuration for every tenant, every request that names one fails with a
+`ConfigurationError`: they would all share a database. An app that serves a single tenant leaves
+`tenant` out and names it in `BOUNDA_TENANT`.
+
 ### One app per tenant on Node
 
 The host boots a tenant's app on its first request, with `boot({ tenant })`, and keeps it for the next
@@ -298,13 +302,13 @@ import { createBounda } from "@bounda-dev/react-router";
 import { registry } from "../.bounda/registry.ts";
 
 export const { bounda, boundaMiddleware, dispose, handleError } = createBounda({
-  boot: () => boot({ registry, importConfig: () => import("../bounda.config.ts") }),
+  boot: (args) => boot({ ...args, registry, importConfig: () => import("../bounda.config.ts") }),
 });
 ```
 
 | Option | Default | What it is |
 |---|---|---|
-| `boot` | `boot()` | How to create the app. With a `tenant`, it is called with `{ tenant }`, once per tenant's app |
+| `boot` | `boot()` | How to create the app. With a `tenant`, it is called with `{ tenant }`, once per tenant's app: pass it to `boot()`, since a request is refused when the app serves another tenant |
 | `consistency`, `tenantApps` | As the plugin's | The [plugin's options](#options) |
 | `key` | `"bounda.app"` | Where the running app is kept on `globalThis`, one app per key |
 | `registry` | | Whose `bounda.audit.ts` receives the [host log](/personal-data/host-log/). The plugin passes the project's |

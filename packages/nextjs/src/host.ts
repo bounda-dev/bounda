@@ -1,5 +1,6 @@
 import {
   type BoundaApp,
+  ConfigurationError,
   type HostRejectionReason,
   hostLogOf,
   type Registry,
@@ -146,6 +147,18 @@ export const tenantHolder: TenantHolderFunction = (tenantApps) => {
 export const startsWithServer = async (): Promise<boolean> => {
   const { default: config } = await import("@bounda-dev/nextjs/config");
   return typeof config !== "function" || namedTenant() !== undefined;
+};
+
+/**
+ * Rejects with `ConfigurationError` when `bounda.config.ts` is not a function of the tenant: every
+ * tenant a request names would get the same configuration, and so the same database.
+ */
+export const checkTenantConfig = async (): Promise<void> => {
+  const { default: config } = await import("@bounda-dev/nextjs/config");
+  if (typeof config === "function") return;
+  throw new ConfigurationError(
+    "createBounda names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
+  );
 };
 
 /**

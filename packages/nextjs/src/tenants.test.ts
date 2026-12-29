@@ -1,5 +1,6 @@
 import type { BoundaClient } from "@bounda-dev/core";
 import { createHostedApps } from "@bounda-dev/core/host";
+import { memory } from "@bounda-dev/core/memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runningApp } from "./host.ts";
 import { type CreateBoundaOptions, createBounda } from "./server.ts";
@@ -200,6 +201,28 @@ describe("createBounda with a tenant", () => {
     as("globex");
     expect(await countersOf(client)).toEqual([]);
     expect(boots.tenants).toEqual(["acme", "globex"]);
+  });
+
+  it("refuses every call when bounda.config.ts is one configuration for every tenant", async () => {
+    vi.doMock("@bounda-dev/nextjs/config", () => ({
+      default: { storage: memory() },
+      tenants: undefined,
+    }));
+    vi.resetModules();
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      const { createBounda: evaluated } = await import("./server.ts");
+      for (const name of ["acme", "default"]) {
+        const client = evaluated<typeof registry>({ tenant: () => name });
+        await expect(client.events.read()).rejects.toThrow(
+          "createBounda names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: postgresql({ url, schema: tenant }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
+        );
+      }
+      expect(await evaluated<typeof registry>().events.read()).toEqual([]);
+    } finally {
+      vi.doUnmock("@bounda-dev/nextjs/config");
+      vi.resetModules();
+    }
   });
 
   it("refuses at once a bound that is none", () => {

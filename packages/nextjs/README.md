@@ -115,6 +115,9 @@ export const bounda = createBounda({
 });
 ```
 
+- **One configuration for every tenant is refused**: each call rejects with a `ConfigurationError`,
+  since they would all share a database. An app of a single tenant leaves `tenant` out and names it in
+  `BOUNDA_TENANT`.
 - **Read the tenant from the session**, or check there that the user belongs to it. A header, the
   host or a part of the address is the caller's to write: taken as it comes, anyone reads any
   tenant's data, or creates databases by asking for them.

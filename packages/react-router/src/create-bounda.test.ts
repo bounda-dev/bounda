@@ -29,6 +29,7 @@ const fakeApp = (name: string): FakeApp => {
   const calls: string[] = [];
   const app = {
     name,
+    tenant: name,
     commands: {
       placeOrder: async () => {
         calls.push("placeOrder");
@@ -667,6 +668,30 @@ describe("createBounda with a tenant per request", () => {
     expect(globex.context.get(bounda)).toBe(apps.get("globex")?.app);
   });
 
+  it("refuses the app of another tenant, which a boot that drops the tenant gives, and stops it", async () => {
+    const calls: string[][] = [];
+    const { boundaMiddleware } = createBounda({
+      consistency: "eventual",
+      key: uniqueKey(),
+      boot: async () => {
+        const app = fakeApp("default");
+        calls.push(app.calls);
+        return app.app;
+      },
+    });
+    const middleware = boundaMiddleware({ tenant: tenantOfHeader });
+    for (const tenant of ["acme", "globex"]) {
+      await expect(middleware(requestFor(tenant).args, async () => undefined)).rejects.toThrow(
+        new ConfigurationError(
+          `The request is for tenant ${tenant}, and boot gave the app of tenant default: pass the tenant it receives on, as in boot: (args) => boot({ ...args, registry })`,
+        ),
+      );
+    }
+    expect(calls).toEqual([["stop"], ["stop"]]);
+    await middleware(requestFor("default").args, async () => undefined);
+    expect(calls.at(-1)).toEqual(["start"]);
+  });
+
   it("stops every tenant's app on dispose, and on a declaration again under the same key", async () => {
     const key = uniqueKey();
     const apps: FakeApp[] = [];
@@ -719,7 +744,11 @@ describe("createBounda with a tenant per request", () => {
         key,
         boot: async (args) => {
           const app = fakeApp(`${key}/${args?.tenant}`);
-          return { ...app.app, stop: async () => void stopped.push(`${key}/${args?.tenant}`) };
+          return {
+            ...app.app,
+            tenant: args?.tenant ?? "none",
+            stop: async () => void stopped.push(`${key}/${args?.tenant}`),
+          };
         },
       });
     const [first, second] = [uniqueKey(), uniqueKey()];
@@ -1003,7 +1032,7 @@ describe("createBounda's host log", () => {
     const { boundaMiddleware, dispose } = createBounda({
       consistency: "eventual",
       key: uniqueKey(),
-      boot: async () => strictApp(),
+      boot: async (args) => ({ ...strictApp(), tenant: args?.tenant ?? "none" }) as BoundaApp,
       registry,
     });
     const middleware = boundaMiddleware({
@@ -1257,6 +1286,7 @@ describe("createBounda given a witness", () => {
       return createApp({
         registry: empty,
         config: { storage: memory(), runtime: { telemetry: { errorText: "include" } } },
+        ...(args?.tenant === undefined ? {} : { tenant: args.tenant }),
         ...(args?.witness === undefined ? {} : { witness: args.witness }),
       });
     };
@@ -1325,7 +1355,7 @@ describe("createBounda given a witness", () => {
     const calls: unknown[] = [];
     const boot = async (args?: { readonly tenant?: string }) => {
       calls.push(args);
-      return createApp({ registry: empty, config: { storage: memory() } });
+      return createApp({ registry: empty, config: { storage: memory() }, ...args });
     };
     const single = createBounda({ key: uniqueKey(), boot, logger: silentLogger });
     const tenants = createBounda({ key: uniqueKey(), boot, logger: silentLogger });

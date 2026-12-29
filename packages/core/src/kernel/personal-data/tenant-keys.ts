@@ -15,6 +15,7 @@ import {
   TenantForgottenError,
   TenantFrozenError,
 } from "../../contracts/errors.ts";
+import { checkOwner } from "../database-owner.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import { fromBase64, generateWrappableTenantKey, tenantFingerprintOf, toBase64 } from "./crypto.ts";
 import { newFileKey, unwrapFileKey, wrapFileKey } from "./file-key-crypto.ts";
@@ -318,13 +319,7 @@ const recordFor = async (
 }> => {
   const { tenant, store, tenancy, master, clock, holdsTenantWrapped } = args;
   let binding = await tenancy.get();
-  if (binding !== null && binding.tenant !== tenant) {
-    throw runtimeText(
-      new ConfigurationError(
-        `This database belongs to tenant ${binding.tenant}, and the app serves ${tenant}: give it its own database`,
-      ),
-    );
-  }
+  checkOwner(binding, tenant);
   for (let attempt = 0; attempt < PUT_ATTEMPTS; attempt += 1) {
     const record = await store.get(tenant);
     // A database in memory opened anew lost the one before: it takes over the tenant's record.
@@ -350,6 +345,19 @@ const recordFor = async (
             `The tenant key store holds the key of tenant ${tenant} for another database: give each database its own tenant, or point runtime.personalData.tenantKeys at this one's store`,
           ),
         );
+      }
+      if (
+        binding.store !== record.store &&
+        args.claims === true &&
+        !(await holdsTenantWrapped(masterKids(master)))
+      ) {
+        // The record's own, bound while the project had no keys: the record takes its id.
+        const { revision, ...held } = record;
+        const adopting = { ...held, store: binding.store };
+        if (await store.put(tenant, adopting, revision)) {
+          return { record: adopting, binding, fresh: null };
+        }
+        continue;
       }
       if (binding.store !== record.store) {
         throw runtimeText(

@@ -26,7 +26,7 @@ const logged: unknown[][] = [];
 vi.mock("@bounda-dev/core/node", () => ({
   boot: vi.fn(async (args: BootArgs) => {
     booted.push(args);
-    return app;
+    return args.tenant === undefined ? app : { ...app, tenant: args.tenant };
   }),
   createConsoleLogger: () => ({
     debug: () => undefined,
@@ -263,9 +263,44 @@ describe("createHost in Node", () => {
   it("boots an app for the tenant its middleware names, with that tenant", async () => {
     host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
     const tenant = ({ request }: { readonly request: Request }) => new URL(request.url).hostname;
-    expect(await served(host, { tenant })).toBe(app);
-    expect(await served(host, { tenant })).toBe(app);
+    const first = await served(host, { tenant });
+    expect(first).toMatchObject({ tenant: "localhost" });
+    expect(await served(host, { tenant })).toBe(first);
     expect(booted.map(({ tenant }) => tenant)).toEqual(["localhost"]);
+  });
+
+  it("refuses one configuration for every tenant a request names, and none that a request without one uses", async () => {
+    const single = { storage: { kind: "bounda-adapter", name: "sqlite", options: {} } };
+    for (const errorText of ["include", undefined] as const) {
+      host = createHost({
+        registry,
+        importConfig: async () => ({ default: single }),
+        consistency: "eventual",
+        ...(errorText === undefined ? {} : { errorText }),
+      });
+      await served(host, { tenant: () => "acme" });
+      await expect(booted.at(-1)?.importConfig?.()).rejects.toThrow(
+        new ConfigurationError(
+          "boundaMiddleware names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
+        ),
+      );
+      await served(host);
+      expect(await booted.at(-1)?.importConfig?.()).toMatchObject({ default: single });
+      await host.dispose();
+    }
+    const perTenant = () => single;
+    host = createHost({
+      registry,
+      importConfig: async () => ({ default: perTenant }),
+      consistency: "eventual",
+    });
+    await served(host, { tenant: () => "acme" });
+    expect(await booted.at(-1)?.importConfig?.()).toEqual({ default: perTenant });
+    await host.dispose();
+    // `boot()` says what is missing.
+    host = createHost({ registry, importConfig: async () => ({}), consistency: "eventual" });
+    await served(host, { tenant: () => "acme" });
+    expect(await booted.at(-1)?.importConfig?.()).toEqual({});
   });
 
   it("records the requests it refuses in the project's bounda.audit.ts", async () => {

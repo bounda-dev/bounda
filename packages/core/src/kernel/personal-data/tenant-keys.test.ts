@@ -122,7 +122,7 @@ describe("openTenantKeys", () => {
     await open(at);
     await expect(open(at, { tenant: "globex" })).rejects.toThrow(
       new ConfigurationError(
-        "This database belongs to tenant acme, and the app serves globex: give it its own database",
+        "This database belongs to tenant acme, and the app serves globex: give globex its own database, as a bounda.config.ts that is a function of the tenant does, or name acme as the app's tenant, in BOUNDA_TENANT or --tenant",
       ),
     );
     await expect(open({ ...at, tenancy: createMemoryTenancyStore() })).rejects.toThrow(
@@ -152,6 +152,30 @@ describe("openTenantKeys", () => {
     const forgetting = { at: "2026-01-02T00:00:00.000Z", eventId: "e-1" };
     await keys.forget(forgetting);
     expect((await open({ ...at, tenancy: bound })).forgotten()).toEqual(forgetting);
+  });
+
+  it("takes the id of its own database bound before it had keys, unless that holds keys of another", async () => {
+    const at = world();
+    const record = await open(at);
+    const { kid } = await record.current();
+    const unkeyed = createMemoryTenancyStore();
+    await unkeyed.bind({ tenant: "acme", store: "unkeyed", boundAt: "2026-01-01T00:00:00.000Z" });
+    await expect(
+      open({ ...at, tenancy: unkeyed }, { claims: true, holdsTenantWrapped: async () => true }),
+    ).rejects.toThrow("for another database than this one");
+    let refused = 0;
+    const contended: TenantKeyStore = {
+      ...at.store,
+      put: async (...args) => {
+        refused += 1;
+        return refused > 1 && at.store.put(...args);
+      },
+    };
+    const own = await open({ ...at, store: contended, tenancy: unkeyed }, { claims: true });
+    expect(own.store).toBe("unkeyed");
+    expect((await own.current()).kid).toBe(kid);
+    expect(refused).toBe(2);
+    expect((await open({ ...at, tenancy: unkeyed })).store).toBe("unkeyed");
   });
 
   it("lets a database in memory opened anew take over the record, never a forgotten one", async () => {

@@ -34,6 +34,17 @@ const withFallback = (module: Readonly<Record<string, unknown>>, fallback: Error
   };
 };
 
+// Every tenant would get the same configuration, and so the same database.
+const forTenants =
+  (importConfig: ImportModuleFunction): ImportModuleFunction =>
+  async () => {
+    const module = await importConfig();
+    if (module.default === undefined || typeof module.default === "function") return module;
+    throw new ConfigurationError(
+      "boundaMiddleware names a tenant for each request, and bounda.config.ts gives them all one configuration: export a function of the tenant, as in defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) })), or leave tenant out and name the one the app serves in BOUNDA_TENANT",
+    );
+  };
+
 const explainWorkers =
   (importConfig: ImportModuleFunction, errorText: ErrorText | undefined): ImportModuleFunction =>
   async () => {
@@ -54,7 +65,8 @@ const explainWorkers =
  * project; under the `workerd` condition, the one of `@bounda-dev/react-router/cloudflare`. Not
  * meant to be called by hand: call either `createBounda` instead. Throws `ConfigurationError` for
  * a registry an older `bounda generate` wrote. In Node the boot rejects with `ConfigurationError`
- * when the configuration needs the Workers runtime, as `cloudflare()` does; otherwise it throws as
+ * when the configuration needs the Workers runtime, as `cloudflare()` does, or when requests name a
+ * tenant and it is not a function of the tenant; otherwise it throws as
  * `createBounda` does.
  */
 export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>({
@@ -71,7 +83,10 @@ export const createHost: CreateHostFunction = <R extends Registry = AppRegistry>
       boot<R>({
         ...(root === undefined ? {} : { root }),
         registry,
-        importConfig: explainWorkers(importConfig, errorText),
+        importConfig: explainWorkers(
+          args?.tenant === undefined ? importConfig : forTenants(importConfig),
+          errorText,
+        ),
         ...(args?.tenant === undefined ? {} : { tenant: args.tenant }),
       }),
     consistency,

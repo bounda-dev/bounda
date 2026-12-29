@@ -52,7 +52,13 @@ import {
   type Storage,
 } from "@bounda-dev/core/adapter";
 import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
-import { boot, createConsoleLogger, loadPrivacyLaws, loadProject } from "@bounda-dev/core/node";
+import {
+  boot,
+  createConsoleLogger,
+  type LoadedProject,
+  loadPrivacyLaws,
+  loadProject,
+} from "@bounda-dev/core/node";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { formatLetter, formatRetried } from "./dead-letter-output.ts";
 import { formatPersonalDataChanges } from "./declaration-output.ts";
@@ -326,6 +332,31 @@ interface ListDeadLettersOptions extends ActingOptions {
 
 type App = Awaited<ReturnType<typeof boot>>;
 
+// Whether an app of the tenant `--tenant` names may start. With one configuration for every tenant,
+// the start would give the database of an app that names none to whatever name the command line
+// has, and that app would not start again: only an app, or `BOUNDA_TENANT`, names it first.
+const mayServe = async (
+  { config: { storage, runtime }, projectConfig }: LoadedProject,
+  named: string | undefined,
+): Promise<boolean> => {
+  if (
+    named === undefined ||
+    named === process.env.BOUNDA_TENANT?.trim() ||
+    typeof projectConfig === "function" ||
+    runtime?.personalData?.keyWrapper !== undefined ||
+    !isAdapter(storage) ||
+    storage.ephemeralKeys !== undefined
+  ) {
+    return true;
+  }
+  const opened = await storage.createStorage();
+  try {
+    return (await opened.tenancy.get()) !== null;
+  } finally {
+    await opened.close();
+  }
+};
+
 const withApp = async <T>(
   options: ProjectOptions,
   cwd: string,
@@ -339,6 +370,18 @@ const withApp = async <T>(
   const errorText = resolveErrorText(errorTextArgs(options, project.config));
   let app: App | undefined;
   try {
+    let { tenant } = project;
+    if (!(await mayServe(project, options.tenant))) {
+      if (tenant !== DEFAULT_TENANT || process.env.BOUNDA_TENANT?.trim()) {
+        line(
+          stderr,
+          `error: No app has served tenant ${tenant} from this database: bounda.config.ts is not a function of the tenant, so name the tenant its app serves, the one BOUNDA_TENANT gives it or else ${DEFAULT_TENANT}`,
+        );
+        return EXIT_FAILURE;
+      }
+      // The tenant of an app that names none, served without giving it the database.
+      tenant = undefined;
+    }
     app = await boot({
       root: rootOf(options, cwd),
       // The whole project, so forgetting a tenant reaches every tenant key store it can name.
@@ -349,7 +392,7 @@ const withApp = async <T>(
       loadEnv: false,
       signals: false,
       logger,
-      ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
+      ...(tenant === undefined ? {} : { tenant }),
     });
     return await work(app, errorText);
   } catch (error) {

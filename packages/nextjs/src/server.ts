@@ -11,7 +11,14 @@ import {
 import { headers } from "next/headers.js";
 import { connection } from "next/server.js";
 import { cache } from "react";
-import { errorTextOf, type HeldApp, refuseRequest, runningApp, tenantHolder } from "./host.ts";
+import {
+  checkTenantConfig,
+  errorTextOf,
+  type HeldApp,
+  refuseRequest,
+  runningApp,
+  tenantHolder,
+} from "./host.ts";
 import { lazyClient } from "./lazy-client.ts";
 import { settleAfterResponse } from "./settle-after.ts";
 import { withoutText } from "./without-text.ts";
@@ -55,7 +62,8 @@ export interface CreateBoundaOptions {
   readonly actor?: ActorFunction | undefined;
   /**
    * Which tenant each request reaches, for a project whose `bounda.config.ts` is a function of the
-   * tenant. An app is booted for each on its first request. Left out, one app serves every request.
+   * tenant: with any other, every call rejects. An app is booted for each on its first request.
+   * Left out, one app serves every request.
    */
   readonly tenant?: TenantFunction | undefined;
   /**
@@ -124,8 +132,11 @@ export const createBounda: CreateBoundaFunction = <R extends Registry = AppRegis
   tenantApps,
 }: CreateBoundaOptions = {}): BoundaClient<R> => {
   const holdTenant = tenantHolder(tenantApps);
-  const holdApp = async (name: string | undefined): Promise<HeldApp> =>
-    name === undefined ? { app: await runningApp(), release: () => {} } : holdTenant(name);
+  const holdApp = async (name: string | undefined): Promise<HeldApp> => {
+    if (name === undefined) return { app: await runningApp(), release: () => {} };
+    await checkTenantConfig();
+    return holdTenant(name);
+  };
   // React keeps one per page rendered; elsewhere every call gets its own. Not the client: a
   // tenant's app may stop between two calls of a page.
   const requestOf = cache((): RequestNames => ({}));

@@ -4,8 +4,9 @@ import { copyFile, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { ConfigurationError, type Logger } from "@bounda-dev/core";
+import { ConfigurationError, createApp, type Logger } from "@bounda-dev/core";
 import type { FileKey, FileKeyAccess } from "@bounda-dev/core/adapter";
+import { type Config, masterKey } from "@bounda-dev/core/config";
 import { createTestApp, expectForgotten } from "@bounda-dev/core/testing";
 import { createClient } from "@libsql/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,6 +23,7 @@ import {
   dayAhead,
   nameOf,
   registerCustomer,
+  TEST_ENV,
   type TestAppPaths,
   testRegistry,
 } from "./test-app.ts";
@@ -166,10 +168,10 @@ interface StoredFile {
 }
 
 // The keys the tenant key store holds for the files of the default tenant.
-const filesOf = async (keys: string): Promise<readonly StoredFile[]> => {
+const filesOf = async (keys: string, tenant = "default"): Promise<readonly StoredFile[]> => {
   const store = await sqlite({ path: keys }).createTenantKeyStore();
   try {
-    const record = await store.get("default");
+    const record = await store.get(tenant);
     return record?.files ?? record?.forgotten?.files ?? [];
   } finally {
     await store.close?.();
@@ -215,6 +217,33 @@ describe("a libSQL file in an app with a key wrapper and a tenant key store", ()
     const again = await bootTestApp(paths);
     expect(await nameOf(again, "c-1")).toBe("name of c-1");
     await again.stop();
+  });
+
+  it("takes keys once the project has them, though it was bound to its tenant without any", async () => {
+    const paths = fresh();
+    const start = async (config: Config): Promise<void> => {
+      const app = await createApp({
+        registry: { aggregates: {}, readModels: {} },
+        config,
+        tenant: "acme",
+        env: TEST_ENV,
+      });
+      await app.stop();
+    };
+    await start({ storage: sqlite({ path: paths.store }) });
+    expect(await readsInTheClear(paths.store)).toBe(true);
+    const keyed = () => ({
+      storage: sqlite({ path: paths.store }),
+      runtime: {
+        personalData: {
+          keyWrapper: masterKey({ from: "BOUNDA_MASTER_KEY" }),
+          tenantKeys: sqlite({ path: paths.keys }),
+        },
+      },
+    });
+    await start(keyed());
+    await start(keyed());
+    expect(await filesOf(paths.keys, "acme")).toHaveLength(1);
   });
 
   it("stays in the clear with encrypt: false", async () => {

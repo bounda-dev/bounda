@@ -1,0 +1,81 @@
+import { resolve } from "node:path";
+import { silentLogger } from "@bounda-dev/core";
+import { boot } from "@bounda-dev/core/node";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXIT_FAILURE, EXIT_OK, runCli } from "./run.ts";
+
+const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
+const CONFIG = "one-store.config.ts";
+const REGISTRY = ".bounda/empty-registry.ts";
+
+const cli = async (...argv: readonly string[]) => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runCli({
+    argv: [...argv, "--config", CONFIG, "--registry", REGISTRY],
+    cwd: fixture,
+    stdout: { write: (text) => out.push(text) },
+    stderr: { write: (text) => err.push(text) },
+  });
+  return { code, stdout: out.join(""), stderr: err.join("") };
+};
+
+const started = async (tenant?: string): Promise<string> => {
+  const app = await boot({
+    root: fixture,
+    configPath: CONFIG,
+    registryPath: REGISTRY,
+    signals: false,
+    logger: silentLogger,
+    ...(tenant === undefined ? {} : { tenant }),
+  });
+  await app.stop();
+  return app.tenant;
+};
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("a tenant named to the CLI over one configuration for every tenant", () => {
+  it("takes no database from the app that serves it naming none", async () => {
+    vi.stubEnv("ONE_STORE", "unnamed");
+    await started();
+    for (const argv of [
+      ["status", "--tenant", "acme"],
+      ["freeze-tenant", "acme"],
+    ]) {
+      const refused = await cli(...argv);
+      expect(refused.code).toBe(EXIT_FAILURE);
+      expect(refused.stderr).toContain(
+        "error: No app has served tenant acme from this database: bounda.config.ts is not a function of the tenant, so name the tenant its app serves, the one BOUNDA_TENANT gives it or else default",
+      );
+    }
+    expect((await cli("status", "--tenant", "default")).code).toBe(EXIT_OK);
+    expect(await started()).toBe("default");
+    // Nobody's still: the first tenant an app names has it.
+    expect(await started("acme")).toBe("acme");
+  });
+
+  it("is served once an app has, and never another", async () => {
+    vi.stubEnv("ONE_STORE", "named");
+    await started("acme");
+    expect((await cli("status", "--tenant", "acme")).code).toBe(EXIT_OK);
+    for (const tenant of ["globex", "default"]) {
+      const refused = await cli("status", "--tenant", tenant);
+      expect(refused.code).toBe(EXIT_FAILURE);
+      expect(refused.stderr).toContain(
+        `This database belongs to tenant acme, and the app serves ${tenant}`,
+      );
+    }
+  });
+
+  it("is the app's own when BOUNDA_TENANT names it, though no app has started", async () => {
+    vi.stubEnv("ONE_STORE", "environment");
+    vi.stubEnv("BOUNDA_TENANT", " acme ");
+    const refused = await cli("status", "--tenant", "default");
+    expect(refused.stderr).toContain("No app has served tenant default from this database");
+    expect((await cli("status", "--tenant", "acme")).code).toBe(EXIT_OK);
+    await expect(started("globex")).rejects.toThrow("This database belongs to tenant acme");
+  });
+});
