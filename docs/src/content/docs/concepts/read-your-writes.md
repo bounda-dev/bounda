@@ -43,6 +43,8 @@ your own writes](/guides/deployment/#reading-your-own-writes) has how they wait 
   `"read-your-writes"`: on Node it wraps the app in `readYourWrites`, and on Cloudflare the setting
   goes to `connect`
   ([Reading what you just wrote](/guides/react-router/#reading-what-you-just-wrote)).
+- **Next.js.** Every command waits, with no setting: a Server Action is followed by a page
+  ([Server Actions dispatch](/guides/nextjs/#server-actions-dispatch)).
 
 ## Why not the other ways
 

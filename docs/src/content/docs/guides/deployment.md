@@ -46,7 +46,8 @@ store](/personal-data/keys/#the-tenant-key-store), apart from its database. `boo
 or `BOUNDA_TENANT` names it, `default` without either. To serve several tenants from one
 deployment, each with its own database, export the configuration as a function of the tenant and
 boot an app for each: one process per tenant, or several apps in one, each with its own
-`boot({ tenant })`, which the [React Router](/guides/react-router-hosting/#tenants) integration does for you.
+`boot({ tenant })`, which the [React Router](/guides/react-router-hosting/#tenants) and the
+[Next.js](/guides/nextjs-hosting/#tenants) integrations do for you.
 On Cloudflare every tenant is its own Durable Object. Give every database its own tenant name: a second database that claims a tenant whose key
 belongs to another is refused at the start. Run `bounda migrate --tenant <name>` once per tenant's
 database. When a tenant's service ends, [freeze it](/personal-data/freezing-a-tenant/) with
@@ -98,6 +99,9 @@ const { idle } = await app.runUntilIdle({ maxPasses: 20 });
 const next = idle ? await app.nextDueAt() : new Date();
 // arm a timer, an alarm or a cron trigger for `next`, if there is one
 ```
+
+[Next.js on Vercel](/guides/nextjs-hosting/#on-vercel) and [Cloudflare](/adapters/cloudflare/#how-it-runs)
+have it built in.
 
 ## More than one instance
 
@@ -170,7 +174,8 @@ processes and scheduled commands to the background.
 The hosts Bounda brings take this as a setting rather than a call, `consistency`, which is
 `"read-your-writes"` by default: `connect` and `createWorker` on
 [Cloudflare](/adapters/cloudflare/#how-it-runs), and the
-[React Router](/guides/react-router/#reading-what-you-just-wrote) integration.
+[React Router](/guides/react-router/#reading-what-you-just-wrote) integration. With
+[Next.js](/guides/nextjs/#server-actions-dispatch) a command always waits.
 
 ## Tuning
 

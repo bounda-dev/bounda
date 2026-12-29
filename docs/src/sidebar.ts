@@ -82,6 +82,11 @@ export const SECTIONS: readonly DocsSection[] = [
             label: "With React Router",
             details: [{ slug: "guides/react-router-hosting" }],
           },
+          {
+            slug: "guides/nextjs",
+            label: "With Next.js",
+            details: [{ slug: "guides/nextjs-hosting" }],
+          },
         ],
       },
       {

@@ -203,7 +203,7 @@ What wins over this key:
 - `bounda --error-text`, which turns it on for one command.
 
 `createTestApp` and the [dev server](/guides/react-router/) of `@bounda-dev/react-router` default to
-`"include"`. See [error
+`"include"`, and `next dev` shows what a request throws whole, whatever it says. See [error
 text](/reference/observability/#error-text).
 
 ## Per aggregate

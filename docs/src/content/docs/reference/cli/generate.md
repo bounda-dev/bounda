@@ -53,7 +53,9 @@ With everything under `src/`, it is `--app-dir src`. `.bounda/`, `bounda.persona
 
 The generator reads and cleans only `domain/` and `read/`, whatever is beside them, so it never enters
 `node_modules`. The `bounda()` plugin of [`@bounda-dev/react-router`](/guides/react-router/) runs it on
-`app/` alone: with that package, keep `domain/` and `read/` there.
+`app/` alone: with that package, keep `domain/` and `read/` there. `withBounda`, of
+[`@bounda-dev/nextjs`](/guides/nextjs/), runs it with `--app-dir .`, or `--app-dir src` when the project has
+its routes in `src/app`.
 
 ## What it writes
 

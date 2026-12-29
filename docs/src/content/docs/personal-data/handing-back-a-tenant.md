@@ -124,4 +124,5 @@ one knowing why. Freezing is the operator's step, and the status shows it.
 A Durable Object hands its tenant back over RPC: `connect(stub).exportTenant(tenant)` streams the
 parts, one JSON per line, read only as they are, and `tenantExportResponse` from
 `@bounda-dev/react-router` answers a route with the file (see [React
-Router](/guides/react-router/)). Guard any route that serves it: it holds every person's data.
+Router](/guides/react-router/#handing-a-tenant-back)), as the one of `@bounda-dev/nextjs` does on Node (see
+[Next.js](/guides/nextjs/#handing-a-tenant-back)). Guard any route that serves it: it holds every person's data.

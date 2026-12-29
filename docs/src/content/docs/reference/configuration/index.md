@@ -157,5 +157,6 @@ Who makes a request, which tenant it is for and whether it waits for its own wri
 | Your own server | What you call: [`as(id)`, `readYourWrites`, `boot({ tenant })`](/guides/serving-requests/#what-a-host-does) |
 | Cloudflare | `createBoundaObject` takes `passesPerAlarm`, `createWorker` takes `tenantOf` and `consistency`, and `connect` takes `consistency` ([the Cloudflare adapter](/adapters/cloudflare/#how-it-runs)) |
 | React Router | Its Vite plugin takes `consistency`, `debounceMs` and `tenantApps` ([options](/guides/react-router-hosting/#options)), and its middleware the [`actor`](/guides/react-router/#who-makes-a-request) and the `tenant`, on [Node](/guides/react-router-hosting/#tenants) and on [Cloudflare](/guides/react-router-hosting/#on-cloudflare) |
+| Next.js | `createBounda` takes the [`actor`](/guides/nextjs/#who-makes-a-request), the [`tenant`](/guides/nextjs-hosting/#tenants) and `tenantApps` |
 
 In a test, `createTestApp` takes its own `ports` and `config` (see [testing](/guides/testing/)).

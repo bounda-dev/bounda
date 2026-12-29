@@ -200,59 +200,28 @@ live](/personal-data/keys/) says what each one protects.
 
 ## In Next.js
 
-Bounda has no package for Next.js and needs none: the app is an object your server code calls. This was
-run on Next.js 16.5 with the App Router, in `next dev` and in `next build` with `next start`.
+Next.js has [its own package](/guides/nextjs/), which starts the app and generates the types for you. A
+new project comes with it, and with `bounda.config.ts` and `.env`:
 
 ```bash
-npm install @bounda-dev/core @bounda-dev/postgresql
-npm install -D @bounda-dev/cli
+npm create bounda@latest shop -- --framework nextjs --database postgresql
 ```
 
-Bounda's files live in `app/`, beside your routes. A folder without a `page` or a `route` file is not a
-route, so Next.js serves none of them. The types come from `bounda generate`, which goes before every
-build, in `package.json`:
+To add it to an app you have, [set it up](/guides/nextjs/#set-it-up) first, with `@bounda-dev/postgresql`
+in place of `@bounda-dev/sqlite`, and the `bounda.config.ts` and `.env` above.
 
-```json
-"build": "bounda generate && next build"
-```
+Then the files of the first two sections go in, **without the `app/` of their paths**: `domain/` and
+`read/` sit beside `app/`, which in Next.js holds the routes alone.
 
-With your routes in `src/app`, it is `bounda generate --app-dir src/app`, Bounda's files go there, and
-`src/lib/bounda.ts` imports from one level further up.
-
-Run `npx bounda generate` once now, for the types. One module starts the app, the first time a
-request needs it:
+One module exports the client, and says who makes each request:
 
 ```ts
 // lib/bounda.ts
-import { type BoundaApp, readYourWrites } from "@bounda-dev/core";
-import { boot } from "@bounda-dev/core/node";
-import { connection } from "next/server";
-import { registry } from "../.bounda/registry";
+import { createBounda } from "@bounda-dev/nextjs/server";
+import { requireStaff } from "./session";
 
-const start = async () => {
-  const app = await boot({
-    registry,
-    importConfig: () => import("../bounda.config"),
-    signals: false, // Next.js finishes its requests before it exits, and they need the app
-  });
-  app.start();
-  return readYourWrites(app);
-};
-
-// Next.js can load this module more than once in a process, so the app is kept where all see it.
-const shared = globalThis as typeof globalThis & { bounda?: Promise<BoundaApp> | undefined };
-
-export const bounda = async () => {
-  await connection(); // waits for a request, so nothing starts while Next.js prerenders
-  shared.bounda ??= start().catch((error) => {
-    shared.bounda = undefined; // the next request tries again
-    throw error;
-  });
-  return shared.bounda;
-};
+export const bounda = createBounda({ actor: requireStaff });
 ```
-
-Server Actions run the commands. Anyone can call one, so each asks who is there first:
 
 ```ts
 // lib/session.ts
@@ -260,50 +229,71 @@ Server Actions run the commands. Anyone can call one, so each asks who is there 
 export const requireStaff = async () => "staff-7";
 ```
 
+Server Actions run the commands. Anyone can call one, so each checks who is there first:
+
 ```ts
 // app/customers/actions.ts
 "use server";
 
+import { type Failure, failure } from "@bounda-dev/nextjs/server";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
-import { bounda } from "../../lib/bounda";
-import { requireStaff } from "../../lib/session";
+import { bounda } from "@/lib/bounda";
+import { requireStaff } from "@/lib/session";
 
-export const register = async (form: FormData) => {
-  const app = (await bounda()).as(await requireStaff());
+export const register = async (_state: Failure | null, form: FormData): Promise<Failure> => {
+  await requireStaff();
   const customerId = crypto.randomUUID();
-  await app.commands.registerCustomer({
-    customerId,
-    email: String(form.get("email")),
-    plan: "free",
-  });
+  try {
+    await bounda.commands.registerCustomer({
+      customerId,
+      email: String(form.get("email")),
+      plan: "free",
+    });
+  } catch (error) {
+    return failure(error);
+  }
   redirect(`/customers/${customerId}`);
 };
 
 export const changePlan = async (customerId: string, plan: "free" | "team" | "business") => {
-  const app = (await bounda()).as(await requireStaff());
-  await app.commands.changePlan({ customerId, plan });
+  await requireStaff();
+  await bounda.commands.changePlan({ customerId, plan });
   refresh();
 };
 
 export const forget = async (customerId: string) => {
-  const app = (await bounda()).as(await requireStaff());
-  await app.forget(customerId);
+  await requireStaff();
+  await bounda.forget(customerId);
   refresh();
 };
 ```
 
 ```tsx
-// app/customers/page.tsx
+// app/customers/register-form.tsx
+"use client";
+
+import { useActionState } from "react";
 import { register } from "./actions";
 
-export default function Customers() {
+export function RegisterForm() {
+  const [refused, action] = useActionState(register, null);
   return (
-    <form action={register}>
+    <form action={action}>
       <input name="email" type="email" aria-label="Email" required />
       <button type="submit">Register</button>
+      {refused && <p>{refused.errors.email?.[0] ?? refused.message}</p>}
     </form>
   );
+}
+```
+
+```tsx
+// app/customers/page.tsx
+import { RegisterForm } from "./register-form";
+
+export default function Customers() {
+  return <RegisterForm />;
 }
 ```
 
@@ -313,8 +303,8 @@ as that day began, in UTC:
 ```tsx
 // app/customers/[customerId]/page.tsx
 import { Suspense } from "react";
-import { bounda } from "../../../lib/bounda";
-import { requireStaff } from "../../../lib/session";
+import { bounda } from "@/lib/bounda";
+import { requireStaff } from "@/lib/session";
 import { changePlan, forget } from "../actions";
 
 type Props = PageProps<"/customers/[customerId]">;
@@ -322,11 +312,11 @@ type Props = PageProps<"/customers/[customerId]">;
 const History = async ({ params, searchParams }: Props) => {
   const { customerId } = await params;
   const { at } = await searchParams;
-  const app = (await bounda()).as(await requireStaff());
-  const history = await app.queries.customerHistory({ customerId });
+  await requireStaff();
+  const history = await bounda.queries.customerHistory({ customerId });
   const then =
     typeof at === "string"
-      ? await app.queries.customerAsOf({ customerId, at: new Date(at) })
+      ? await bounda.queries.customerAsOf({ customerId, at: new Date(at) })
       : undefined;
   return (
     <>
@@ -361,17 +351,8 @@ export default function CustomerPage(props: Props) {
 Register a customer, move them to `team`, then delete their data. Both rows are still there, with their
 dates, their plans and who made each change, and the email of both reads `forgotten`.
 
-Four things to know before you deploy it:
-
-- **It needs a process that stays up**, such as `next start` in a container. On serverless functions,
-  leave out `app.start()` and [run the background work from a
-  timer](/guides/serving-requests/#where-the-background-work-runs).
-- **Next.js ends the process** once its requests are done. Background work it cuts short runs again at the
-  next start, as [after a crash](/concepts/delivery-guarantees/).
-- **Next.js logs the message and stack of what your code throws**, and a message can quote personal
-  data. Catch it and log [`errorFields`](/guides/serving-requests/#a-whole-host) instead.
-- **In development**, run `npx bounda generate --watch` beside `next dev`, and restart `next dev` after
-  you change a file under `app/domain` or `app/read`: the running app keeps the ones it started with.
+[Hosting it](/guides/nextjs-hosting/) says how it runs in production, on a server of your own or [on
+Vercel](/guides/nextjs-hosting/#on-vercel).
 
 ## In React Router
 

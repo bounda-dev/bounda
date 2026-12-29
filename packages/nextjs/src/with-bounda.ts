@@ -77,7 +77,7 @@ const forVercel = (root: string, { env, headers }: NextConfig): NextConfig => {
   }
   if (!triggered) {
     process.stderr.write(
-      `[bounda] warning: nothing wakes Bounda on Vercel, so scheduled commands, deadlines and retries wait for the next visit: write app/api/bounda/route.ts and trigger it from vercel.json, as "On Vercel" in the README of @bounda-dev/nextjs says\n`,
+      `[bounda] warning: nothing wakes Bounda on Vercel, so scheduled commands, deadlines and retries wait for the next visit: write app/api/bounda/route.ts and trigger it from vercel.json, as https://docs.bounda.dev/guides/nextjs-hosting/#on-vercel says\n`,
     );
   }
   return {

@@ -7,9 +7,9 @@ Bounda has no routes, no middleware and no opinion on your framework: it is an a
 calls. Whatever receives the request, a plain Node server, the handlers of a web framework or a
 queue's consumer, boots the app once and then calls `app.commands` and `app.queries`.
 
-That code in front of the app is its **host**. Bounda brings two, for
-[Cloudflare](/adapters/cloudflare/) and for [React Router](/guides/react-router/); with anything else
-you write it, and this page is all it takes.
+That code in front of the app is its **host**. Bounda brings three, for
+[Cloudflare](/adapters/cloudflare/), for [React Router](/guides/react-router/) and for
+[Next.js](/guides/nextjs/); with anything else you write it, and this page is all it takes.
 
 ## A whole host
 
@@ -106,7 +106,8 @@ Only the first is needed to start.
 `app.start()` runs policies, processes, projections and delayed commands in the same process as the
 server. To keep them apart, give the server the role `web` and run another process as `worker`
 ([roles](/guides/deployment/#roles)). Where no process stays up between requests, as in a serverless
-function, call `runUntilIdle({ maxPasses })` from a timer instead, as the same section shows.
+function, call `runUntilIdle({ maxPasses })` from a timer instead, as the same section shows. [With
+Next.js on Vercel](/guides/nextjs-hosting/#on-vercel), Bounda does it for you.
 
 ## While you develop
 
