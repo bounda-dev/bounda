@@ -734,6 +734,47 @@ const dyingOnceCommitted = (adapter: Adapter): Adapter => {
   };
 };
 
+// When a process dies, as it commits its `nth` transaction, and whether it got there.
+interface Death {
+  readonly nth: number;
+  met: boolean;
+}
+
+// A storage whose process dies then: that transaction and every one after it fail.
+const dyingAt = (adapter: Adapter, death: Death): Adapter => {
+  const { encryptedFile } = adapter;
+  let begun = 0;
+  const over = (opened: Adapter): Adapter => ({
+    ...opened,
+    createStorage: async (...args) => {
+      const storage = await opened.createStorage(...args);
+      return {
+        ...storage,
+        transact: (work) =>
+          storage.transact(async (transaction) => {
+            begun += 1;
+            const dies = begun >= death.nth;
+            const done = await work(transaction);
+            if (!dies) return done;
+            death.met = true;
+            throw new Error("the process stopped");
+          }),
+      };
+    },
+  });
+  return {
+    ...over(adapter),
+    ...(encryptedFile === undefined
+      ? {}
+      : {
+          encryptedFile: {
+            ...encryptedFile,
+            open: async (args) => over(await encryptedFile.open(args)),
+          },
+        }),
+  };
+};
+
 const billOf = (person: string) => ({
   newsletter: `${person}.newsletter@example.com`,
   taxId: `${person}-TAX-2026-0001`,
@@ -3608,6 +3649,49 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           values: [newsletter],
         });
         expect(await newsletterOf(restored, "bob")).toBe(billOf("bob").newsletter);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "waits for no move of what a retention destroyed before its field moved, wherever a start that applies its forgettings again dies",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, category: Parameters<typeof billedIn>[0]) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            registry: billedIn(category),
+          });
+        const first = await open(target.storage, "marketing");
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await first.app.runUntilIdle();
+        await target.backUp();
+        // The retention destroys the newsletter address, and ana asks for the rest later.
+        clock.advance(731 * 24 * 60 * 60_000);
+        await first.app.runUntilIdle();
+        clock.advance(60_000);
+        await first.app.forget("ana");
+        await first.app.stop();
+        clock.advance(60_000);
+        // Nobody's data is left in what keeps the newsletter for longer, so it moves unasked.
+        const moved = await open(target.storage, "trial");
+        await moved.app.runUntilIdle();
+        expect(await moved.app.personalDataChanges()).toEqual([]);
+        await moved.app.stop();
+
+        for (let death: Death = { nth: 0, met: true }; death.met; ) {
+          death = { nth: death.nth + 1, met: false };
+          const copy = await target.restore();
+          const dying = await open(dyingAt(copy, death), "trial").catch(() => null);
+          await dying?.app.runUntilIdle().catch(() => undefined);
+          await dying?.app.stop().catch(() => undefined);
+          clock.advance(BACKFILL_LEASE_MS);
+          const restored = await open(copy, "trial");
+          await restored.app.runUntilIdle();
+          expect(await restored.app.personalDataChanges()).toEqual([]);
+          expect(await forgettings(restored.app, "ana")).toHaveLength(2);
+          await restored.app.stop();
+        }
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

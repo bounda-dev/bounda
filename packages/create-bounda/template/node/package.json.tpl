@@ -21,6 +21,7 @@
     "@bounda-dev/cli": "{{boundaVersion}}",
     "@types/node": "{{typesNodeVersion}}",
     "typescript": "{{typescriptVersion}}",
+    "vite": "{{viteVersion}}",
     "vitest": "{{vitestVersion}}"
   }
 }
