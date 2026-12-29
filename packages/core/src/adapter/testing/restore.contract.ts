@@ -3993,6 +3993,42 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    it(
+      "destroys what a move had ended before the copy noted when its person was active, wherever a start dies",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, category: Parameters<typeof billedIn>[0]) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            registry: billedIn(category),
+          });
+        const { newsletter } = billOf("ana");
+        const first = await open(target.storage, "marketing");
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await target.backUp();
+        await first.app.stop();
+        clock.advance(60_000);
+        await (await open(target.storage, "trial")).app.stop();
+        clock.advance(731 * DAY_MS);
+
+        for (let death: Death = { nth: 0, met: true }; death.met; ) {
+          death = { nth: death.nth + 1, met: false };
+          const copy = await target.restore();
+          const dying = await open(dyingAt(copy, death), "invoices").catch(() => null);
+          await dying?.app.runUntilIdle().catch(() => undefined);
+          await dying?.app.stop().catch(() => undefined);
+          clock.advance(BACKFILL_LEASE_MS);
+          const restored = await open(copy, "invoices");
+          await restored.app.runUntilIdle();
+          const { events } = await restored.app.exportPersonalData("ana");
+          expect(JSON.stringify(events)).not.toContain(newsletter);
+          expect(events[0]?.data).toMatchObject({ taxId: billOf("ana").taxId });
+          await restored.app.stop();
+        }
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     it.skipIf(!hot)(
       "takes again under a running app what was accepted after the copy was taken",
       async () => {
