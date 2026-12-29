@@ -55,14 +55,9 @@ the instance whose worker sealed them at once, on any other that runs the worker
 pass, and on one that runs none from its next read. A read runs a slice of the rebuild, as many
 events as the worker's, and the worker rebuilds it a few batches a pass; a rebuild under way that
 started before the values were sealed starts again from a fresh table, so a read model is served
-again once the backfill has sealed the last such value and the rebuild after it is done. Sealing
-alone asks for no other rebuild: it changes how an event is stored, never what it reads as. A snapshot
+again once the backfill has sealed the last such value and the rebuild after it is done. A snapshot
 folded from fields in the clear is dropped with the batch that seals its stream, since it names
 nobody a `forget` would remove it for, and the next command folds the stream again.
-
-A column of a read model marked later is another matter: the walk goes through events, not tables. The
-read model is [rebuilt](/personal-data/read-models/#a-column-marked-later) once the walk has caught up,
-and refused until then.
 
 What it cannot seal stays as it was, and the worker says so: a value in the clear in an event whose
 `person` field is empty, `personal data written before its marks names no person and stays in the
@@ -144,6 +139,31 @@ sealed once the walk catches up, and each batch it seals is a [`bounda.backfill`
 span](/reference/observability/). When retention is configured, a person an event names only once
 it is resealed has that event recorded as their last activity, so the [retention](/personal-data/retention/) forgets
 them in their time.
+
+## What a read model copied before
+
+A projection that copies one person's value into another person's row, as the name of whoever referred
+them, copies with it whom the value is of. While the event's field was not marked, the event did not say
+it, and a forgetting would miss the copy. So once the walk has sealed such values, the worker
+[rebuilds](/guides/rebuilding/) the read models that hold copies of them, by itself:
+
+- **The read model goes on serving until the rebuild is done**, as it was.
+- **If someone is forgotten before it is done**, once events it copied from are sealed, its queries and
+  exports are refused with [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring) until it is,
+  since it may show them. The rebuild then starts at once.
+- **A forgetting that comes before the walk sealed the person's events** reaches the copy with them: they
+  are sealed for good, as above, and the read model is rebuilt.
+- **It rebuilds nothing** when the events only gave their values to the rows of the person they are of.
+- **In a rolling deploy**, it waits until the last instance of the previous code has stopped, about a
+  minute after. What that code writes meanwhile is served by both, except for a person who had no key yet:
+  the new code reads their values as `null` until the rebuild.
+
+Events that an earlier version of Bounda sealed did not leave word of it: if you marked an event's field
+later with one, run `bounda rebuild` once for each read model that copies from it.
+
+A column of a read model marked later is another matter: the read model is
+[rebuilt](/personal-data/read-models/#a-column-marked-later) once the walk has caught up, and refused
+until then.
 
 ## Renamed event types
 
