@@ -61,7 +61,7 @@ import { parseForgetList, parseSince, readForgotten, type Since } from "./forgot
 import { AUDIT_FILE, PERSONAL_DATA_FILE, SOURCE_DIRECTORIES } from "./generate/discover.ts";
 import { generateProject } from "./generate/generate.ts";
 import { ConventionError } from "./generate/problems.ts";
-import { watchFromFirstRun } from "./generate/watch.ts";
+import { type FollowFunction, watchFromFirstRun } from "./generate/watch.ts";
 import { formatInventory, formatInventoryMarkdown } from "./inventory-output.ts";
 import {
   formatApplied,
@@ -135,6 +135,7 @@ const runGenerate = async (
   cwd: string,
   stdout: Output,
   stderr: Output,
+  follow: FollowFunction = () => undefined,
 ): Promise<number> => {
   const root = resolve(cwd, options.root ?? ".");
   try {
@@ -144,6 +145,7 @@ const runGenerate = async (
       inferState: options.infer,
       ...(options.tsconfig === undefined ? {} : { tsconfigPath: resolve(root, options.tsconfig) }),
     });
+    follow(report.stateModules);
     line(stderr, formatWarnings(report));
     line(stdout, formatReport({ report, root }));
     return EXIT_OK;
@@ -2007,12 +2009,12 @@ export const runCli: RunCliFunction = async ({ argv, cwd, stdout, stderr, signal
           root: resolve(cwd, options.root ?? "."),
           appDir: options.appDir,
           signal: signal ?? stopped.signal,
-          firstRun: async () => {
-            exitCode = await runGenerate(options, cwd, stdout, stderr);
+          firstRun: async (follow) => {
+            exitCode = await runGenerate(options, cwd, stdout, stderr, follow);
             return exitCode !== EXIT_FAILURE;
           },
-          onChange: async () => {
-            exitCode = await runGenerate(options, cwd, stdout, stderr);
+          onChange: async (follow) => {
+            exitCode = await runGenerate(options, cwd, stdout, stderr, follow);
           },
           onUnconfirmed: () =>
             line(

@@ -61,6 +61,25 @@ describe("watch", { timeout: 3 * DISK_MS }, () => {
     expect(errors).toEqual([]);
   });
 
+  it("follows the modules outside domain/ and read/ that shape a state, through types too", async () => {
+    const root = await project();
+    await mkdir(join(root, "lib"));
+    await writeFile(join(root, "lib/money.ts"), 'export type { Cents } from "./cents.ts";\n');
+    await writeFile(join(root, "lib/cents.ts"), "export type Cents = number;\n");
+    await writeFile(
+      join(root, "domain/order/order-paid.ts"),
+      `import type { Cents } from "../../lib/money.ts";\n${EVENT}`,
+    );
+    const { reports, controller, watching } = begin(root);
+    // The first run, and the one once the watch of lib/ listens.
+    await vi.waitFor(() => expect(reports.length).toBeGreaterThanOrEqual(2), onDisk);
+    const before = reports.length;
+    await writeFile(join(root, "lib/cents.ts"), "export type Cents = bigint;\n");
+    await vi.waitFor(() => expect(reports.length).toBeGreaterThan(before), onDisk);
+    controller.abort();
+    await expect(watching).resolves.toBeUndefined();
+  });
+
   it("goes on after a broken convention, in the first run and in a later one", async () => {
     const root = await project();
     const misnamed = join(root, "domain/order/Order_Paid.ts");

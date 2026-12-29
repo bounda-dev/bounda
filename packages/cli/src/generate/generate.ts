@@ -4,7 +4,7 @@ import { discoverProject, SOURCE_DIRECTORIES } from "./discover.ts";
 import { emitProject, GENERATED_DIRECTORY } from "./emit/index.ts";
 import type { GeneratedFile } from "./emit/paths.ts";
 import type { StateTypeSource } from "./emit/types.ts";
-import { fingerprintStates, readStateSources } from "./fingerprint.ts";
+import { fingerprintStates, readStateModules, readStateSources } from "./fingerprint.ts";
 import type { GenerateWarning, ProjectModel } from "./model.ts";
 import { inferStates } from "./state/infer.ts";
 import { removeOrphans, writeGeneratedFile, writeGeneratedFiles } from "./write.ts";
@@ -45,6 +45,11 @@ export interface GenerateFunction {
 export interface GeneratedProject extends GenerateReport {
   readonly model: ProjectModel;
   readonly files: readonly GeneratedFile[];
+  /**
+   * The absolute paths of the modules that shape a state, those outside `domain/` and `read/`
+   * included: a change to one may change what is generated.
+   */
+  readonly stateModules: readonly string[];
 }
 
 export interface GenerateProjectFunction {
@@ -59,6 +64,7 @@ export const generateProject: GenerateProjectFunction = async ({
 }) => {
   const { warnings, ...model } = await discoverProject({ root, appDir });
   const sources = await readStateSources(model);
+  const stateModules = await readStateModules(model);
   const typesPath = join(root, GENERATED_DIRECTORY, "types.ts");
   const registryPath = join(root, GENERATED_DIRECTORY, "registry.ts");
   const before = (path: string): Promise<string | null> => readFile(path, "utf8").catch(() => null);
@@ -115,6 +121,7 @@ export const generateProject: GenerateProjectFunction = async ({
   return {
     model,
     files,
+    stateModules,
     written,
     unchanged: files
       .map((file) => file.path)

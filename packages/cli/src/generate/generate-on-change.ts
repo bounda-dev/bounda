@@ -1,6 +1,6 @@
-import { type GenerateArgs, type GenerateReport, generate } from "./generate.ts";
+import { type GenerateArgs, type GenerateReport, generateProject } from "./generate.ts";
 import { ConventionError } from "./problems.ts";
-import { watchFromFirstRun } from "./watch.ts";
+import { type FollowFunction, watchFromFirstRun } from "./watch.ts";
 
 export interface WatchArgs extends GenerateArgs {
   /**
@@ -29,8 +29,8 @@ export interface WatchFunction {
 
 /**
  * Runs the generator, and again after each burst of changes to `domain/`, `read/`,
- * `bounda.personal-data.ts` or `bounda.audit.ts`, until `signal` aborts: for a host whose
- * development server regenerates by itself. No change is lost between the first run and the watch.
+ * `bounda.personal-data.ts`, `bounda.audit.ts` or a module outside them that shapes a state, until
+ * `signal` aborts: for a host whose development server regenerates by itself. No change is lost between the first run and the watch.
  * Resolves when it ends; rejects when the first run fails with anything but a `ConventionError`,
  * and when the file system stops the watch, as it does when the application directory is missing.
  */
@@ -41,15 +41,19 @@ export const watch: WatchFunction = async ({
   signal,
   ...project
 }) => {
-  const run = async (): Promise<void> => onReport(await generate(project));
+  const run = async (follow: FollowFunction): Promise<void> => {
+    const report = await generateProject(project);
+    follow(report.stateModules);
+    onReport(report);
+  };
   await watchFromFirstRun({
     root: project.root,
     ...(project.appDir === undefined ? {} : { appDir: project.appDir }),
     ...(onUnconfirmed === undefined ? {} : { onUnconfirmed }),
     signal,
-    firstRun: async () => {
+    firstRun: async (follow) => {
       try {
-        await run();
+        await run(follow);
       } catch (error) {
         if (!(error instanceof ConventionError)) throw error;
         onError(error);

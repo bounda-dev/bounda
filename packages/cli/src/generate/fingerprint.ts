@@ -21,11 +21,14 @@ const COMMENTS = /\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm;
 // Static imports and re-exports with a specifier, `import type` left out, and dynamic imports.
 const STATIC_IMPORT = /^\s*import\s+(?!type\s)(?:[^"'`;]*?\sfrom\s*)?["']([^"'\n]+)["']/gm;
 const EXPORT_FROM = /^\s*export\s+(?!type\s)[^"'`;]*?\sfrom\s*["']([^"'\n]+)["']/gm;
+const TYPE_IMPORT = /^\s*(?:import|export)\s+type\s[^"'`;]*?\sfrom\s*["']([^"'\n]+)["']/gm;
 const DYNAMIC_IMPORT = /\bimport\(\s*["']([^"'\n]+)["']\s*\)/g;
 
-const specifiersOf = (text: string): readonly string[] => {
+const SHAPING_IMPORTS = [STATIC_IMPORT, EXPORT_FROM, DYNAMIC_IMPORT];
+
+const specifiersOf = (text: string, imports: readonly RegExp[]): readonly string[] => {
   const stripped = text.replace(COMMENTS, "");
-  return [STATIC_IMPORT, EXPORT_FROM, DYNAMIC_IMPORT].flatMap((pattern) =>
+  return imports.flatMap((pattern) =>
     [...stripped.matchAll(pattern)].map((match) => match[1] ?? ""),
   );
 };
@@ -70,14 +73,17 @@ const rootsOf = (aggregate: AggregateModel): readonly string[] => [
  * since they are made from these same modules and what they import is types alone. A
  * specifier that is not relative, a package or a path alias, is not followed.
  */
-const walk = async (root: string, roots: readonly string[]): Promise<readonly StateSource[]> => {
+const walk = async (
+  roots: readonly string[],
+  imports: readonly RegExp[],
+): Promise<ReadonlyMap<string, string>> => {
   const texts = new Map<string, string>();
   const pending = [...roots];
   for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
     if (texts.has(path)) continue;
     const text = (await readFile(path, "utf8")).replaceAll("\r\n", "\n");
     texts.set(path, text);
-    for (const specifier of specifiersOf(text)) {
+    for (const specifier of specifiersOf(text, imports)) {
       if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
       const resolved = await resolveRelative(path, specifier);
       if (resolved === null || isInGenerated(resolved) || resolved.includes("node_modules")) {
@@ -86,13 +92,16 @@ const walk = async (root: string, roots: readonly string[]): Promise<readonly St
       pending.push(resolved);
     }
   }
-  return [...texts]
+  return texts;
+};
+
+const sourcesOf = async (root: string, roots: readonly string[]): Promise<readonly StateSource[]> =>
+  [...(await walk(roots, SHAPING_IMPORTS))]
     .map(([path, text]) => ({
       relativePath: relative(root, path).split("\\").join("/"),
       text,
     }))
     .sort((left, right) => compareNames(left.relativePath, right.relativePath));
-};
 
 export interface ReadStateSourcesFunction {
   (model: ProjectModel): Promise<StateSources>;
@@ -106,10 +115,23 @@ export const readStateSources: ReadStateSourcesFunction = async (model) =>
   Object.fromEntries(
     await Promise.all(
       model.aggregates.map(
-        async (aggregate) => [aggregate.name, await walk(model.root, rootsOf(aggregate))] as const,
+        async (aggregate) =>
+          [aggregate.name, await sourcesOf(model.root, rootsOf(aggregate))] as const,
       ),
     ),
   );
+
+export interface ReadStateModulesFunction {
+  (model: ProjectModel): Promise<readonly string[]>;
+}
+
+/**
+ * The absolute paths of what `readStateSources` reads, and of the modules those import types from,
+ * which an inferred state may spell out: a change to any of them may change what is generated.
+ */
+export const readStateModules: ReadStateModulesFunction = async (model) => [
+  ...(await walk(model.aggregates.flatMap(rootsOf), [...SHAPING_IMPORTS, TYPE_IMPORT])).keys(),
+];
 
 export interface FingerprintStatesArgs {
   readonly sources: StateSources;

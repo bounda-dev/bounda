@@ -39,8 +39,8 @@ It loads no app, so it runs on Cloudflare as anywhere.
 
 ## Where it looks
 
-In `domain/` and `read/` of the application directory, and nowhere else in it: it lists, watches and
-cleans those two alone. With `--app-dir .` they are at the project root, beside `node_modules` and
+In `domain/` and `read/` of the application directory: it takes no module from anywhere else in it,
+and removes nothing there. With `--app-dir .` they are at the project root, beside `node_modules` and
 whatever else is there. That suits a web framework that takes `app/` for its routes:
 
 ```
@@ -107,11 +107,12 @@ starts: it watches each from the moment it is created.
   bounda.audit.ts for changes`, on standard error.
 - A run that breaks a convention prints its problems, and watching goes on. A first run that fails
   outright, such as on a file where `.bounda/` should be, ends it.
-- A module of yours outside `domain/` and `read/` that an event or a `state.ts` imports starts no
-  regeneration. If a change to it changes the state, run `bounda generate` or save a module inside.
-- To know it is listening, it writes a file named `.bounda-watch-<uuid>` into `domain/`, `read/`, the
-  directory that holds them and the project root, until it sees the change come back from each, and then removes it.
-  The file system can start listening a moment after it is asked to, and miss what changes before.
+- It also regenerates when a module outside `domain/` and `read/` changes, if an event or a `state.ts`
+  imports it through a relative path, directly or not, since it may change the state. It does not see
+  one imported through a package or a path alias: run `bounda generate` after changing its types.
+- To know it is listening, it writes a file named `.bounda-watch-<uuid>` into each directory it
+  watches, until it sees the change come back from there, and then removes it. The file system can start
+  listening a moment after it is asked to, and miss what changes before.
 - When it has not seen the file after 20 tries, a second, it prints a warning that watching may miss
   changes, removes the file and goes on.
 
