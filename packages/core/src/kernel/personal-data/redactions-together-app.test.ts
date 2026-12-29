@@ -3,7 +3,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import { memory } from "../../memory/index.ts";
 import type { PersonalDataRedactedPayload } from "../../modules/bounda-events.ts";
-import { checkedString } from "../test-support.ts";
+import { checkedString, createRecordingLogger } from "../test-support.ts";
 import { type deployment, type Held, ordersOf, type Shape, setup } from "./moves.test-support.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
 
@@ -210,6 +210,15 @@ describe("several redactions of one event, restored under code that gives it ano
     expect([...(await redactedIn(before))].sort()).toEqual([...redactions].sort());
   });
 
+  it("counts each of those that commit in one, and finds the restore once", async () => {
+    const { before, deploy, logged } = await unreadableOnceGone([["address"], ["email"]]);
+    const back = await deploy(before, bothChecked);
+    expect(
+      logged.filter(({ message }) => message.startsWith("committed again forgettings")),
+    ).toMatchObject([{ fields: { forgotten: 2, intentions: 0 } }]);
+    expect((await back.app.status()).restoresFound).toBe(1);
+  });
+
   it("counts none as blocked where one seals all another named, and commits each", async () => {
     const { before, deploy, redactions } = await unreadableOnceGone([["first"], ["last"]], parts);
     const back = await deploy(before, {
@@ -387,13 +396,20 @@ describe("several redactions of one event, restored under code that gives it ano
     if (address === undefined || email === undefined) throw new Error("no redactions");
     const outcomes = async (app: Deployed["app"], asked: readonly ForgetLedgerEntry[]) =>
       (await app.applyAgain(asked)).map(({ outcome }) => outcome);
-    const back = await deploy(before, checkedRename, memory());
+    const byHand = memory();
+    const back = await deploy(before, bothChecked, byHand);
     expect(await outcomes(back.app, [address, email, email])).toEqual([
       "applied",
       "applied",
       "held",
     ]);
     expect(await outcomes(back.app, [email, address])).toEqual(["held", "held"]);
+    // Recorded as applied, each once.
+    expect(
+      (await entriesIn(byHand)).filter(({ appliedAgain }) => appliedAgain !== undefined),
+    ).toMatchObject(
+      [address, email].map(({ eventId }) => ({ appliedAgain: { eventId, committed: true } })),
+    );
     await back.pass(1);
     expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
   });
@@ -441,6 +457,29 @@ describe("several redactions of one event, restored under code that gives it ano
       { road: null, inbox: null },
       { road: null, inbox: null },
     ]);
+  });
+
+  it("serves a client that asks for what the stored shape cannot give up alone, though one waits", async () => {
+    const { before, deploy } = await waitingForNewer();
+    const back = await deploy(before, checkedRename);
+    expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 2, blocked: 0 });
+    expect(await redact(before, back, { 0: ["street"] })).not.toBeNull();
+    expect((await read(back))[0]).toEqual({ street: null, mail: "the email" });
+  });
+
+  it("leaves it so for one a former ledger holds that this code cannot read whole", async () => {
+    const { before, deploy, entries } = await unreadableOnceGone([["email"], ["address"]]);
+    const [email, address] = entries;
+    if (address === undefined || email === undefined) throw new Error("no redactions");
+    const [former, ledger] = [memory(), memory()];
+    await (await former.createForgetLedger({ tenant: DEFAULT_TENANT })).append([
+      { ...email, sinceThen: true } as ForgetLedgerEntry,
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await (await ledger.createForgetLedger({ tenant: DEFAULT_TENANT })).append([address]);
+    const back = await deploy(before, checkedRename, ledger, [former]);
+    expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 2, blocked: 0 });
+    expect((await ordersIn(before))[0]?.metadata.schemaVersion).toBe(1);
   });
 
   it("leaves it so for one a former ledger holds, read through before", async () => {
@@ -516,7 +555,8 @@ const unreadableOnceGone = async (
   disclosed = false,
 ) => {
   const ledger = memory();
-  const { adapter, copy, deploy, stopped } = setup(ledger);
+  const { logger, entries: logged } = createRecordingLogger();
+  const { adapter, copy, deploy, stopped } = setup(ledger, logger);
   const first = await deploy(adapter, then);
   await first.order();
   await first.pass(0.01);
@@ -552,7 +592,7 @@ const unreadableOnceGone = async (
   }
   await first.app.stop();
   stopped(1);
-  return { before, other, deploy, redactions, entries: await entriesIn(ledger) };
+  return { before, other, deploy, redactions, logged, entries: await entriesIn(ledger) };
 };
 
 // A copy from before a redaction of the first of two orders, whose ledger, or `other`, holds one of
