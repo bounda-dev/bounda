@@ -194,7 +194,8 @@ no [restore](/personal-data/restores/) for it.
   retention the database had accepted then and all the activity this database holds now. Someone
   who came back here, or whose processing was restricted, keeps their data. A restored
   database that holds someone as forgotten, or never saw them active, lacks what they did after its
-  backup: what the entry names of them goes. Who became due only since is left to this database's own
+  backup: what the entry names of them goes, once its commit is known and unless a command was
+  scheduled for them here since. Who became due only since is left to this database's own
   [retention](/personal-data/retention/).
 - **A forgetting a policy or a process asked for** is not committed while a
   [restriction](/personal-data/restricting/#a-forget-of-your-code) covers what it would forget, nor
