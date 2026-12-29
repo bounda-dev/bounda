@@ -46,7 +46,7 @@ export const install = async (): Promise<string> => {
   );
   const { major, minor } = await nextVersion(app);
   // The file the README has an older Next.js add; from 16.5 `withBounda` brings it.
-  if (major < 16 || (major === 16 && minor < 5)) {
+  if (major === 16 && minor < 5) {
     await writeFile(
       join(app, "instrumentation.ts"),
       'export { register } from "@bounda-dev/nextjs/instrumentation";\n',
@@ -116,9 +116,7 @@ export const build = async (
   app: string,
   { bundler, database }: { readonly bundler: string; readonly database: string },
 ): Promise<void> => {
-  // Before 16 webpack is the default, and has no flag.
-  const flags = bundler === "--webpack" && (await nextVersion(app)).major < 16 ? [] : [bundler];
-  await run(process.execPath, [next(app), "build", ...flags], {
+  await run(process.execPath, [next(app), "build", bundler], {
     cwd: app,
     env: environment(database),
   });
