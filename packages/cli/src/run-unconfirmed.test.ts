@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
+import { watch } from "./generate/generate-on-change.ts";
 import { EXIT_OK, runCli } from "./run.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -65,4 +66,24 @@ it("warns when the file system reports no change, and still generates and watche
   await stat(join(root, ".bounda/registry.ts"));
   controller.abort();
   expect(await running).toBe(EXIT_OK);
+});
+
+it("tells the host that calls watch, and still generates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bounda-cli-"));
+  temporary.push(root);
+  await mkdir(join(root, "domain"));
+  const controller = new AbortController();
+  const called: string[] = [];
+  const watching = watch({
+    root,
+    appDir: ".",
+    inferState: false,
+    onReport: () => called.push("report"),
+    onError: () => called.push("error"),
+    onUnconfirmed: () => called.push("unconfirmed"),
+    signal: controller.signal,
+  });
+  await vi.waitFor(() => expect(called).toEqual(["unconfirmed", "report"]), { timeout: 5_000 });
+  controller.abort();
+  await expect(watching).resolves.toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { createApp, type PersonalDataExport, silentLogger } from "@bounda-dev/core";
@@ -123,6 +123,46 @@ describe("bounda generate", () => {
     expect(await stat(join(root, "src/domain/order/+types/order-paid.ts"))).toBeTruthy();
   });
 
+  it("generates and watches domain/ and read/ at the project root with --app-dir ., and touches nothing beside them", async () => {
+    const root = await project();
+    await rename(join(root, "app/domain"), join(root, "domain"));
+    await rm(join(root, "app"), { recursive: true });
+    const beside = ["node_modules/pkg/+types/a.ts", "app/orders/+types/page.ts"].map((file) =>
+      join(root, file),
+    );
+    for (const file of beside) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, "export {};\n");
+    }
+    const controller = new AbortController();
+    const stdout = capture();
+    const stderr = capture();
+    const running = runCli({
+      argv: ["generate", "--app-dir", ".", "--watch"],
+      cwd: root,
+      stdout,
+      stderr,
+      signal: controller.signal,
+    });
+    await vi.waitFor(
+      () =>
+        expect(stderr.text()).toContain(
+          "watching domain/, read/, bounda.personal-data.ts and bounda.audit.ts for changes",
+        ),
+      { timeout: 10_000 },
+    );
+    expect(stdout.text()).toContain("  written  domain/order/+types/order-placed.ts");
+    expect(await readFile(join(root, ".bounda/registry.ts"), "utf8")).toContain(
+      '"../domain/order/order-placed.ts"',
+    );
+    await mkdir(join(root, "read/orders"), { recursive: true });
+    await writeFile(join(root, "read/orders/view.ts"), "export const view = {};\n");
+    await vi.waitFor(() => stat(join(root, "read/orders/+types/view.ts")), { timeout: 10_000 });
+    controller.abort();
+    expect(await running).toBe(EXIT_OK);
+    for (const file of beside) expect(await stat(file)).toBeTruthy();
+  }, 30_000);
+
   it("exits 1 and lists every problem when the layout breaks a convention", async () => {
     const root = await project();
     await mkdir(join(root, "app/domain/order/infrastructure/helpers"), { recursive: true });
@@ -199,7 +239,7 @@ describe("bounda generate", () => {
       "--root <dir>",
       "project root (default: current directory)",
       "--app-dir <dir>",
-      "application directory under the root",
+      "directory under the root that holds domain/ and read/",
       '(default: "app")',
       "--tsconfig <file>",
       "tsconfig used to infer state (default: <root>/tsconfig.json)",

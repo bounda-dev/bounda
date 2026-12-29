@@ -10,6 +10,7 @@ Reads the project layout and writes `.bounda/registry.ts`, `.bounda/register.d.t
 bounda generate
 bounda generate --watch
 bounda generate --root ./apps/shop --app-dir src --no-infer
+bounda generate --app-dir .
 ```
 
 ```
@@ -23,7 +24,7 @@ A file it removes has a line of its own too, as `  removed  <path>`.
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `--root <dir>` | current directory | The project root: where `.bounda/` goes and `tsconfig.json` is looked for |
-| `--app-dir <dir>` | `app` | The application directory under the root, with `domain/` and `read/` |
+| `--app-dir <dir>` | `app` | The directory under the root that holds `domain/` and `read/`; `.` when they are at [the root itself](#at-the-project-root) |
 | `--tsconfig <file>` | `<root>/tsconfig.json` | The TypeScript project used to infer state |
 | `--no-infer` | | Do not start TypeScript; aggregates without `initialState` get `UnknownState` |
 | `--watch` | | [Regenerate](#watch-mode) after each burst of changes |
@@ -35,6 +36,24 @@ A file it removes has a line of its own too, as `  removed  <path>`.
 | `2` | Something else failed, such as a file where `.bounda/` should be |
 
 It loads no app, so it runs on Cloudflare as anywhere.
+
+## At the project root
+
+A web framework may take `app/` for its routes. With `--app-dir .`, `domain/` and `read/` sit beside it,
+at the project root:
+
+```
+app/        the framework's routes
+domain/     aggregates
+read/       read models
+```
+
+With everything under `src/`, it is `--app-dir src`. `.bounda/`, `bounda.personal-data.ts` and
+`bounda.audit.ts` stay at the project root in every case.
+
+The generator reads and cleans only `domain/` and `read/`, whatever is beside them, so it never enters
+`node_modules`. The `bounda()` plugin of [`@bounda-dev/react-router`](/guides/react-router/) runs it on
+`app/` alone: with that package, keep `domain/` and `read/` there.
 
 ## What it writes
 
@@ -84,14 +103,19 @@ or declare initialState in state.ts
 
 `--watch` regenerates 100 ms after the last change to the application directory,
 `bounda.personal-data.ts` or `bounda.audit.ts`. It ignores `+types` and `.bounda`. `Ctrl-C` ends it.
+With `--app-dir .` it watches `domain/` and `read/` instead of everything at the root, each from the
+moment it is created. A module beside them that shapes a state, such as one in `lib/` that an event
+imports, starts no regeneration there. Run `bounda generate` after changing it: until then the registry
+keeps the state's old fingerprint, and [snapshots](/concepts/long-streams/#what-a-snapshot-is-valid-for)
+taken before the change are still used.
 
 - It makes its first run only once it is listening, so a module saved during that run is regenerated
   right after. It then prints `watching app/, bounda.personal-data.ts and bounda.audit.ts for
   changes`, on standard error.
 - A run that breaks a convention prints its problems, and watching goes on. A first run that fails
   outright, such as on a file where `.bounda/` should be, ends it.
-- To know it is listening, it writes a file named `.bounda-watch-<uuid>` into the application
-  directory and the project root, until it sees the change come back from each, and then removes it.
+- To know it is listening, it writes a file named `.bounda-watch-<uuid>` into each directory
+  it watches, until it sees the change come back from each, and then removes it.
   The file system can start listening a moment after it is asked to, and miss what changes before.
 - When it has not seen the file after 20 tries, a second, it prints a warning that watching may miss
   changes, removes the file and goes on.

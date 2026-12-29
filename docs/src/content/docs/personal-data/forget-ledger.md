@@ -271,8 +271,11 @@ read as a forgetting, it would forget the person as a whole.
 - An intention names the keys it covers, of those the person held when it was written, and is
   committed only while they still hold one. A key it does not name was given to them after, as when
   they come back and register again, and is kept.
-- That settles the order between several intentions of one person, which never changes the result:
-  the first to commit destroys the key, and the others find it gone.
+- A person forgotten more than once is forgotten again in the order they asked, though the commit of
+  an earlier one reached the ledger after a later one. The order counts: a field may have moved
+  between the two to a category the law keeps, and the later forgetting would keep what the earlier
+  one destroyed. Neither waits for the other: an earlier one that newer code has to apply, or that is
+  in a [former ledger](/personal-data/moving-the-ledger/) that cannot be read, is applied after.
 - The check and the forgetting are one transaction, so instances starting together forget a person
   once.
 
@@ -281,6 +284,9 @@ read as a forgetting, it would forget the person as a whole.
 - The ledger hands its entries out in the order it took them. A SQL or Durable Object ledger numbers
   each write as it commits, behind every one before. So an entry that lands long after its time, as
   one whose call was given up for the `timeout`, is read all the same.
+- Before it commits a forgetting the database lacks, it reads that person's entries, in the
+  [former ledgers](/personal-data/moving-the-ledger/) it is still reading too, for those asked for
+  earlier.
 - The database keeps a cursor: where the last write it read landed in the ledger. A restore takes
   the cursor back with the copy, which is why the read then returns what the copy lacks.
 - No clock decides what a read reaches. Every write lands past the highest landing the database has

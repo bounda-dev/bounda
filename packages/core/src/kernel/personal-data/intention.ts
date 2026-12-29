@@ -2,7 +2,6 @@ import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type {
   ForgetLedger,
   ForgetLedgerEntry,
-  ForgetLedgerPosition,
   LedgerDisclosure,
   LedgerOutcome,
   LedgerReached,
@@ -35,6 +34,7 @@ import type { ForgetScope } from "./forget.ts";
 import type { BoundedForgetLedger } from "./forget-ledger.ts";
 import { originsUnder } from "./key-origins.ts";
 import { categoriesOfEntry } from "./named-categories.ts";
+import { entriesOfPerson } from "./person-entries.ts";
 import type { ValuePlacing } from "./placing.ts";
 
 // A disclosure as the ledger keeps it, with its transfer as it was first recorded, and whose data.
@@ -87,9 +87,6 @@ export interface ChangeBeforeLift extends ForgetLedgerEntry {
     }
   >;
 }
-
-// How many entries `asked` reads of the ledger at once.
-export const ASKED_PAGE = 1_000;
 
 export interface IntendArgs {
   readonly personId: string;
@@ -219,29 +216,18 @@ const readPerson = async (
   personId: string,
   asked: Map<string, Reading>,
 ): Promise<ForgetLedgerEntryAheadError | null> => {
-  for (let after: ForgetLedgerPosition | undefined; ; ) {
-    const page = await store.read({
-      ...(after === undefined ? {} : { after }),
-      personId,
-      limit: ASKED_PAGE,
-    });
-    for (const read of page) {
-      after = { forgottenAt: read.forgottenAt, eventId: read.eventId };
-      // A copy carried of one, or the record of one applied by hand, stands for it.
-      const entry = appliedEntryOf(read);
-      if (entry.personId !== personId) continue;
-      const ahead = ledgerEntryAheadOf(read);
-      if (ahead !== null) {
-        return new ForgetLedgerEntryAheadError({ eventId: read.eventId, ...ahead });
-      }
-      if (!commitsBeforeLift(entry)) continue;
-      const known = asked.get(entry.eventId);
-      if (known === undefined || holdsOver(read, known.read)) {
-        asked.set(entry.eventId, { change: entry, read });
-      }
+  for (const read of await entriesOfPerson(store, personId)) {
+    const ahead = ledgerEntryAheadOf(read);
+    if (ahead !== null) return new ForgetLedgerEntryAheadError({ eventId: read.eventId, ...ahead });
+    // A copy carried of one, or the record of one applied by hand, stands for it.
+    const entry = appliedEntryOf(read);
+    if (!commitsBeforeLift(entry)) continue;
+    const known = asked.get(entry.eventId);
+    if (known === undefined || holdsOver(read, known.read)) {
+      asked.set(entry.eventId, { change: entry, read });
     }
-    if (page.length < ASKED_PAGE) return null;
   }
+  return null;
 };
 
 export interface AskedInFunction {
