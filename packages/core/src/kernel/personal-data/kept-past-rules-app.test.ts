@@ -240,4 +240,37 @@ describe("what a copy took elsewhere for a forgetting, on SQLite (node:sqlite)",
     await again.pass(0.01);
     expect(await ordersOf(before)).toEqual([["gone"], ["census, kept"]]);
   });
+
+  it.each([
+    ["the ledger down as it first started", true],
+    ["both on one ledger", false],
+  ])("keeps what only it has past a move back the other database made, %s", async (_, late) => {
+    const ledger = memory();
+    const { adapter, copy, deploy } = setup(ledger);
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.pass(0.01);
+    const before = copy();
+    const live = await next(first, () => deploy(adapter, address("archive")));
+    await live.pass(20);
+    const forgets = async () => {
+      await live.app.forget("c-1");
+      await live.pass(0.01);
+    };
+    if (late) await forgets();
+    const used = await deploy(before, address("archive"), late ? unread(ledger) : ledger);
+    await used.pass(0.01);
+    await used.order();
+    await used.app.forget("c-1");
+    await used.pass(0.01);
+    await used.app.stop();
+    if (!late) await forgets();
+    const back = await next(live, () => deploy(adapter, address("contact")));
+    await back.app.acceptPersonalDataChanges();
+    await back.pass(0.01);
+    expect(await ordersOf(adapter)).toEqual([["gone"]]);
+    const again = await deploy(before, address("archive"));
+    await again.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["gone"], ["archive, kept"]]);
+  });
 });

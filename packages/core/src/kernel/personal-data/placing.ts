@@ -117,8 +117,23 @@ export interface ValuePlacing {
   readonly renamed: RenamedOriginsFunction;
 }
 
-// Where what a forgetting kept was before, in what this database holds.
-export interface KeptOrigin extends KeyOrigin {
+// Where the database that wrote a forgetting had what this one holds under a key.
+export interface HeldOrigin extends KeyOrigin {
+  // For a key this database took the value to for a forgetting in between, which may seal others the
+  // other database had elsewhere, or never.
+  readonly since?:
+    | {
+        readonly category: string;
+        // When it was kept.
+        readonly kept: string;
+        // Whether the other database had it anywhere else since the key both had it under.
+        readonly passed: boolean;
+      }
+    | undefined;
+}
+
+// The same of what the forgetting kept.
+export interface KeptOrigin extends HeldOrigin {
   // Whether not all of it had gone there, as far as the forgetting tells: it names the key it was
   // under too, which then still sealed something, or was not asked for that one's category.
   readonly some: boolean;
@@ -133,7 +148,7 @@ export interface AppliedAgain {
   // What moves had ended under those keys before it was asked for.
   readonly endedMoves?: readonly EndedMove[] | undefined;
   // Where what those keys sealed was before, of what it ends here too.
-  readonly origins?: readonly KeyOrigin[] | undefined;
+  readonly origins?: readonly HeldOrigin[] | undefined;
   // The same of what it kept.
   readonly keptFrom?: readonly KeptOrigin[] | undefined;
   // The categories of what it kept that is in the clear here, for which the person holds no key.
@@ -183,7 +198,7 @@ export interface ReachesFunction {
     asked: string,
     covers: (key: HeldPersonalKey) => boolean,
     endedMoves?: readonly EndedMove[],
-    origins?: readonly KeyOrigin[],
+    origins?: readonly HeldOrigin[],
     keptFrom?: readonly KeptOrigin[],
   ): Promise<boolean>;
 }
@@ -303,7 +318,7 @@ interface PlacedInArgs {
   // Whether the forgetting keeps what it reaches of the category.
   readonly keeps?: (category: string) => boolean;
   readonly endedThere?: EndedElsewhere | undefined;
-  readonly origins?: readonly KeyOrigin[] | undefined;
+  readonly origins?: readonly HeldOrigin[] | undefined;
   readonly keptFrom?: readonly KeptOrigin[] | undefined;
 }
 
@@ -405,7 +420,7 @@ const placedIn = async (
       isSealed(value) &&
       (!marks.fields.includes(name) || categoryOf(value) !== fieldCategory(marks, name)),
   );
-  if (theirs.length === 0 && !elsewhere && !marks.fields.some(moved)) return null;
+  if (theirs.length + keptFrom.length === 0 && !elsewhere && !marks.fields.some(moved)) return null;
   const at = asked !== undefined && timestamp <= asked ? asked : undefined;
   const historyOf = (names: readonly string[] | null): AcceptedField | null =>
     names && sealedThrough(names.map(acceptedOfField), timestamp);
@@ -466,18 +481,34 @@ const placedIn = async (
     }
     return undefined;
   };
+  // Whether it is one the other database had too: this one took it to the category, where nothing its
+  // field was marked in then put it, or whence it went and came back.
+  const isTheirs = (history: AcceptedField, { category, since }: HeldOrigin): boolean => {
+    if (since === undefined) return true;
+    const cameBack = placesOf(history).some(
+      (place) =>
+        place.acceptedAt > timestamp &&
+        place.acceptedAt <= since.kept &&
+        !place.categories.includes(since.category) &&
+        walkedPast(place, position, schemaVersion),
+    );
+    const wasThere = markedIn(fieldPlace(history, timestamp)) === since.category;
+    return wasThere ? cameBack : since.category === category || since.passed;
+  };
   // Where the database had taken the value, under a key the forgetting names, when it was asked for.
-  const takenTo = <Origin extends KeyOrigin>(
+  const takenTo = <Origin extends HeldOrigin>(
     told: readonly Origin[],
+    history: AcceptedField,
     value: SealedValue,
     names: readonly string[],
   ): readonly Origin[] =>
     at === undefined
       ? []
       : told.filter(
-          ({ field, from }) =>
-            from.includes(value.$personal.key) &&
-            names.some((name) => `${owner}:${name}` === field),
+          (origin) =>
+            origin.from.includes(value.$personal.key) &&
+            names.some((name) => `${owner}:${name}` === origin.field) &&
+            isTheirs(history, origin),
         );
   const fields = await fieldsOfValues({ record, person, open });
   const tells = ({ names }: FieldOfValue): boolean =>
@@ -543,14 +574,19 @@ const placedIn = async (
       const joined = fields.some((other) => other.field === field && other.stored !== stored);
       const [taken] = joined
         ? []
-        : takenTo(theirs, value, [...through, field]).map(({ category }) => category);
+        : takenTo(theirs, history, value, [...through, field]).map(({ category }) => category);
       const gone = taken ?? endedIn(value, history);
       const belongs = belongsIn(field, value, history);
-      const kept = joined
-        ? []
-        : takenTo(keptFrom, value, [...through, field])
-            .filter(({ some }) => !some || (isLeftAmong(history) && !mayBeLeft(stored, field)))
-            .map(({ category }) => category);
+      // Without a key to tell which it gives, one that may be there counts as there.
+      const kept =
+        joined && open !== null
+          ? []
+          : takenTo(keptFrom, history, value, [...through, field])
+              .filter(
+                ({ some }) =>
+                  open === null || !some || (isLeftAmong(history) && !mayBeLeft(stored, field)),
+              )
+              .map(({ category }) => category);
       const into = gone ?? (kept.includes(belongs) ? belongs : (kept[0] ?? belongs));
       const own = gone === undefined && into === fieldCategory(marks, field);
       byStored.set(stored, [
@@ -635,7 +671,7 @@ export const createReaches: CreateReachesFunction =
   ({ batchSize, retentionDue, wrapping, ...declared }) =>
   async (stores, person, asked, covers, endedMoves, origins = [], keptFrom = []) => {
     const declaration = await stores.acceptedDeclaration.get();
-    if (origins.length === 0 && !hasMoved(declaration)) return false;
+    if (origins.length + keptFrom.length === 0 && !hasMoved(declaration)) return false;
     const listed = await stores.personalKeys.list(person);
     const held = new Map(listed.map((key) => [key.key.fingerprint, key]));
     const open =
@@ -690,7 +726,7 @@ export const createReaches: CreateReachesFunction =
       }
       after = events[batchSize - 1]?.position ?? null;
     }
-    if (!holdsCommandFields(declaration, origins)) return false;
+    if (!holdsCommandFields(declaration, [...origins, ...keptFrom])) return false;
     for (const entry of await stores.scheduler.listByPerson({ person })) {
       if (await reached(scheduledRecord(declared, entry))) return true;
     }
@@ -709,6 +745,7 @@ interface PlacedSoFar {
 }
 
 interface PlacedPage<Position> extends PlacedSoFar {
+  // The keys its events are still sealed under.
   readonly sealing: readonly string[];
   // Where the next one starts, `null` past the last.
   readonly next: Position | null;
@@ -765,7 +802,7 @@ interface Again {
   // Whether it reached the value when it was asked for, had it been in the category.
   readonly reached: CoversValueFunction;
   readonly endedMoves: readonly EndedMove[] | undefined;
-  readonly origins: readonly KeyOrigin[] | undefined;
+  readonly origins: readonly HeldOrigin[] | undefined;
   readonly keptFrom: readonly KeptOrigin[] | undefined;
   readonly endedAlone: boolean;
   readonly requested: boolean;
@@ -1032,7 +1069,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
                   : {
                       from,
                       acceptedAt: null,
-                      into: { field: idOf(value), record: record.id },
+                      into: { field: idOf(value), record: record.id, some: true },
                       fromLedger: true,
                     },
               );
@@ -1049,7 +1086,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
                 discarded: true,
               }
             : followed;
-        if (apart && !taken) keys.noteInstead(chosen.key.fingerprint);
+        if (followed !== null && apart) keys.noteInstead(chosen.key.fingerprint);
         const sealedIn = categoriesSealedIn(value.value);
         sealed[stored] = await sealCopy({
           key: chosen.key,
@@ -1300,7 +1337,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         fingerprints,
         endedMoves,
         origins = [],
-        keptFrom,
+        keptFrom = [],
         clearKept = [],
         endedAlone = false,
         requested,
@@ -1331,7 +1368,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         }
         return made;
       };
-      if (origins.length === 0 && !hasMoved(await transaction.acceptedDeclaration.get())) {
+      if (
+        origins.length + keptFrom.length === 0 &&
+        !hasMoved(await transaction.acceptedDeclaration.get())
+      ) {
         return { keys, own: [], ended: [], kept: await keptOf(), committed: () => undefined };
       }
       const held = await transaction.personalKeys.list(personId);
@@ -1368,7 +1408,9 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         discarded ||= page.discarded;
         after = page.next;
       }
-      if (holdsCommandFields(await transaction.acceptedDeclaration.get(), origins)) {
+      if (
+        holdsCommandFields(await transaction.acceptedDeclaration.get(), [...origins, ...keptFrom])
+      ) {
         const stores = await placeStores(transaction, personId, again);
         keys.push(...stores.named);
         discarded ||= stores.discarded;

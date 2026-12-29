@@ -248,6 +248,10 @@ export interface SealedBefore {
     readonly field: string;
     readonly formerly?: readonly string[];
     readonly record: string;
+    /**
+     * Whether others of the field may stay under the key it leaves.
+     */
+    readonly some?: boolean;
   };
   /**
    * For one written in the clear that a copy restored holds, whose field the ledger tells was
@@ -542,6 +546,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     readonly formerly?: readonly string[];
     readonly record: string;
     readonly from: readonly (string | null)[];
+    readonly some?: boolean;
     readonly silent: boolean;
   }[] = [];
 
@@ -792,7 +797,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
         noted.set(key, mergedOrigins([...originsOf(key), { category, field, from: others }]));
       }
       for (const value of values) {
-        const { key, field, from } = value;
+        const { key, field, from, some = false } = value;
+        if (some) continue;
         for (const one of from.flatMap((from) => (from === null ? [] : namesOf(from)))) {
           if (!known.has(one)) continue;
           const stays = originsOf(one).filter(
