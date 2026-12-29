@@ -91,6 +91,13 @@ const IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([TYPES_DIRECTORY, "node
 const IGNORED_SUFFIXES: readonly string[] = [".test.ts", ".test-d.ts", ".d.ts"];
 const DOMAIN = "domain";
 const READ = "read";
+
+/**
+ * What the generator reads of the application directory, which may be the project root, with
+ * `node_modules` in it: it lists, watches and cleans these and nothing beside them.
+ */
+export const SOURCE_DIRECTORIES: readonly string[] = [DOMAIN, READ];
+
 const STATE = "state";
 const VIEW = "view";
 const INDEX = "index";

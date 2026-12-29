@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   isGeneratedPath,
@@ -67,7 +67,7 @@ describe("removeOrphans", () => {
     await writeFile(join(app, "read/orders/queries/get.ts"), "");
 
     const removed = await removeOrphans({
-      appDirectory: app,
+      directories: [join(app, "domain"), join(app, "read")],
       keep: new Set([join(app, "domain/order/+types/order-placed.ts")]),
     });
     expect(removed).toEqual([
@@ -97,7 +97,12 @@ describe("removeOrphans", () => {
     await writeFile(join(app, "read/summary/view.ts"), "");
     await writeFile(join(app, "read/summary/queries/+types/gone.ts"), "");
 
-    expect(await removeOrphans({ appDirectory: app, keep: new Set() })).toEqual([
+    expect(
+      await removeOrphans({
+        directories: [join(app, "domain"), join(app, "read")],
+        keep: new Set(),
+      }),
+    ).toEqual([
       join(app, "read/old-summary/+types/view.ts"),
       join(app, "read/old-summary/projections/order/+types/order-placed.ts"),
       join(app, "read/summary/queries/+types/gone.ts"),
@@ -110,9 +115,32 @@ describe("removeOrphans", () => {
     expect(await exists(app)).toBe(true);
   });
 
+  it("looks in the directories it is given alone, and removes one it empties", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bounda-orphans-"));
+    temporary.push(root);
+    const generated = ["domain", "read/orders", "node_modules/pkg", "app"].map((directory) =>
+      join(root, directory, "+types/gone.ts"),
+    );
+    for (const file of generated) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, "");
+    }
+    await writeFile(join(root, "read/notes.md"), "");
+    expect(
+      await removeOrphans({
+        directories: [join(root, "domain"), join(root, "read")],
+        keep: new Set(),
+      }),
+    ).toEqual(generated.slice(0, 2));
+    expect(await exists(join(root, "domain"))).toBe(false);
+    expect(await exists(join(root, "read"))).toBe(true);
+    expect(await exists(join(root, "read/orders"))).toBe(false);
+    expect(await Promise.all(generated.slice(2).map(exists))).toEqual([true, true]);
+  });
+
   it("returns nothing for a directory that does not exist", async () => {
     expect(
-      await removeOrphans({ appDirectory: join(tmpdir(), "nowhere-bounda"), keep: new Set() }),
+      await removeOrphans({ directories: [join(tmpdir(), "nowhere-bounda")], keep: new Set() }),
     ).toEqual([]);
   });
 });
