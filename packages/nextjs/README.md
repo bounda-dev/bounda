@@ -178,7 +178,10 @@ export const GET = async () => {
 - A failure halfway, as when the person is forgotten meanwhile, breaks the download off. What was
   saved is not a whole file, and `readTenantExport` refuses a tenant's.
 - The last argument adds to the response, as another file name in `headers`. A person's also takes
-  `includeWithheld` and `laws`, which a project under two laws or more has to name.
+  `laws`, which a project under two laws or more has to name.
+- What may quote someone else reads `null` in a person's file.
+  [`includeWithheld`](https://docs.bounda.dev/personal-data/exporting/#someone-elses-data) opens it:
+  for a route where you review an export, never for the person's own download.
 
 ## Show what went wrong
 
