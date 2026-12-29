@@ -6,11 +6,11 @@ description: The commands of the CLI, one line each, with a link to what each ta
 `@bounda-dev/cli` installs the `bounda` command:
 
 ```bash
-pnpm add -D @bounda-dev/cli typescript
+pnpm add -D @bounda-dev/cli
 ```
 
-TypeScript 7 or newer is an optional peer. The generator needs it only to infer the state of
-aggregates without `initialState`.
+It brings a TypeScript 7.0 of its own, which only infers the state of aggregates without
+`initialState`. Your project keeps the version it has, 5.9 or newer.
 
 Run every command from the project root, with the app's environment. `bounda <command> --help`
 prints its flags and `bounda --version` the version installed.

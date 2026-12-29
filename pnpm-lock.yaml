@@ -297,6 +297,9 @@ catalogs:
     typescript:
       specifier: 7.0.2
       version: 7.0.2
+    typescript-5:
+      specifier: npm:typescript@5.9.3
+      version: 5.9.3
     uuid:
       specifier: 14.0.3
       version: 14.0.3
@@ -547,6 +550,9 @@ importers:
       commander:
         specifier: 'catalog:'
         version: 15.1.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
     devDependencies:
       '@bounda-dev/cloudflare':
         specifier: workspace:*
@@ -566,9 +572,9 @@ importers:
       tsdown:
         specifier: 'catalog:'
         version: 0.23.12(@arethetypeswrong/core@0.18.5)(publint@0.3.25)(typescript@7.0.2)
-      typescript:
+      typescript-5:
         specifier: 'catalog:'
-        version: 7.0.2
+        version: typescript@5.9.3
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
@@ -5709,6 +5715,11 @@ packages:
 
   typescript@5.6.1-rc:
     resolution: {integrity: sha512-E3b2+1zEFu84jB0YQi9BORDjz9+jGbwwy1Zi3G0LUNw7a7cePUrHMRNy8aPh53nXpkFGVHSxIZo5vKTfYaFiBQ==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
     hasBin: true
 
@@ -11468,6 +11479,8 @@ snapshots:
       semver: 7.8.6
 
   typescript@5.6.1-rc: {}
+
+  typescript@5.9.3: {}
 
   typescript@6.0.3: {}
 

@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { createdStateTypeName, type StateTypeSource, stateTypeName } from "../emit/types.ts";
 import type { EventModel, ProjectModel } from "../model.ts";
+import { asProjectReadsIt } from "./project-config.ts";
 
 export interface StateWarning {
   readonly aggregate: string;
@@ -425,15 +426,23 @@ interface TypesInMemory {
   content: string;
 }
 
+// The configs TypeScript reads that are not on disk, by absolute path.
+type ConfigsInMemory = Map<string, string>;
+
 // The checkers of the project, or why there are none.
 const openTypes = async (
   api: Checkers["api"],
   tsconfigPath: string,
   typesPath: string,
+  configs: ConfigsInMemory,
 ): Promise<Checkers | string> => {
-  await api.parseConfigFile(tsconfigPath);
-  const snapshot = await api.updateSnapshot({ openProjects: [tsconfigPath] });
-  const project = snapshot.getProject(tsconfigPath) ?? snapshot.getProjects()[0];
+  const { path: configPath, files } = await asProjectReadsIt({
+    tsconfigPath,
+    parse: async (path) => (await api.parseConfigFile(path)).options,
+  });
+  for (const [path, content] of files) configs.set(path, content);
+  const snapshot = await api.updateSnapshot({ openProjects: [configPath] });
+  const project = snapshot.getProject(configPath) ?? snapshot.getProjects()[0];
   if (project === undefined) return `no TypeScript project could be opened from ${tsconfigPath}`;
   const typesFile = await project.program.getSourceFile(typesPath);
   if (typesFile === undefined) {
@@ -517,16 +526,26 @@ const openProject = async (
     ts = await import("typescript/unstable/ast");
     factory = await import("typescript/unstable/ast/factory");
   } catch {
-    return "TypeScript 7 is not installed; the generator needs it to infer a state no state.ts declares";
+    return 'the TypeScript 7.0 that @bounda-dev/cli depends on is not the one it finds, as when the project overrides the version of "typescript" for every package; let @bounda-dev/cli keep its own';
   }
+  const configs: ConfigsInMemory = new Map();
   const api = new typescript.API({
     cwd: root,
-    fs: { readFile: (fileName) => (resolve(fileName) === typesPath ? types.content : undefined) },
+    fs: {
+      readFile: (fileName) => {
+        const path = resolve(fileName);
+        return path === typesPath ? types.content : configs.get(path);
+      },
+      fileExists: (fileName) => configs.has(resolve(fileName)) || undefined,
+    },
   });
   let compiler: CompilerProcess | undefined;
   try {
     compiler = await watchProcess(api);
-    const checkers = await Promise.race([compiler.ended, openTypes(api, tsconfigPath, typesPath)]);
+    const checkers = await Promise.race([
+      compiler.ended,
+      openTypes(api, tsconfigPath, typesPath, configs),
+    ]);
     if (typeof checkers !== "string") return { checkers, typescript, ts, factory, compiler };
     await compiler.close();
     return checkers;
