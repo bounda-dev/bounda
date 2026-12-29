@@ -25,23 +25,25 @@ const evaluate = (options: EvaluationOptions = {}) => {
   const { complete = true, environment = "e1", generation } = options;
   const compiled = "compiled" in options ? options.compiled : disk;
   const takeOver = vi.fn();
+  const becomes = vi.fn();
   const reload = createReload({
     version: compiled === undefined ? undefined : { files: [["module.ts", compiled]], complete },
     environment,
     generation,
     isOnDisk: async ({ files }) => files[0]?.[1] === disk,
-    takeOver,
+    takeOver: (replaces) => (replaces ? takeOver : becomes)(),
   });
-  return { use: () => reload(async () => "app"), reload, takeOver };
+  return { use: () => reload(async () => "app"), reload, takeOver, becomes };
 };
 
 describe("createReload", () => {
   it("keeps the running app while nothing it was booted from changes", async () => {
     const generation = vi.fn(async () => true);
     for (let route = 0; route < 3; route += 1) {
-      const { use, takeOver } = evaluate({ generation });
+      const { use, takeOver, becomes } = evaluate({ generation });
       expect(await use()).toBe("app");
       expect(takeOver).not.toHaveBeenCalled();
+      expect(becomes).toHaveBeenCalledTimes(route === 0 ? 1 : 0);
     }
     expect(generation).toHaveBeenCalledExactlyOnceWith(["module.ts"]);
   });

@@ -1,6 +1,7 @@
 import type { BoundaClient } from "@bounda-dev/core";
 import { createHostedApps } from "@bounda-dev/core/host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runningApp } from "./host.ts";
 import { type CreateBoundaOptions, createBounda } from "./server.ts";
 import { boots } from "./test-support/config.ts";
 import { type registry, rejections } from "./test-support/registry.ts";
@@ -148,6 +149,36 @@ describe("createBounda with a tenant", () => {
     await vi.waitFor(() => expect(boots.stopped).toEqual(["globex"]));
     for await (const _part of parts) expect(boots.stopped).toEqual(["globex"]);
     await vi.waitFor(() => expect(boots.stopped).toEqual(["globex", "acme"]));
+  });
+
+  it.each([
+    [" acme ", "acme"],
+    [undefined, "default"],
+  ])(
+    "with BOUNDA_TENANT %s, serves %s from the app the server starts, which is never idle",
+    async (named, name) => {
+      vi.stubEnv("BOUNDA_TENANT", named);
+      as(name);
+      const client = bounda({ tenantApps: { idleMs: 0 } });
+      const started = await runningApp();
+      await client.commands.increment({ counterId: "a" });
+      expect(await started.events.read()).toHaveLength(1);
+      as("globex");
+      await client.getLag();
+      as(name);
+      expect(await countersOf(client)).toEqual(["a"]);
+      expect(boots.tenants).toEqual([name, "globex"]);
+    },
+  );
+
+  it("never serves a tenant from the app of another, though BOUNDA_TENANT changed under it", async () => {
+    vi.stubEnv("BOUNDA_TENANT", "acme");
+    const client = bounda();
+    await client.commands.increment({ counterId: "a" });
+    vi.stubEnv("BOUNDA_TENANT", "globex");
+    as("globex");
+    expect(await countersOf(client)).toEqual([]);
+    expect(boots.tenants).toEqual(["acme", "globex"]);
   });
 
   it("refuses at once a bound that is none", () => {

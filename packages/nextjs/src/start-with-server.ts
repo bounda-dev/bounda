@@ -4,7 +4,13 @@ import { runningApp, startsWithServer } from "./host.ts";
 
 export const startWithServer = async (): Promise<void> => {
   try {
-    if (await startsWithServer()) await runningApp();
+    if (await startsWithServer()) {
+      await runningApp();
+      return;
+    }
+    createConsoleLogger().info(
+      "no app starts with the server: bounda.config.ts is a function of the tenant, so each starts on its first request. BOUNDA_TENANT names one to start",
+    );
   } catch (error) {
     // The configuration may be what failed, so its `errorText` is not known here.
     const errorText = resolveErrorText({

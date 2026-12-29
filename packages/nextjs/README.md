@@ -124,7 +124,8 @@ export const bounda = createBounda({
   for `bounda.as(…)` too. If it throws, or gives no name, the request is refused and the
   [host log](https://docs.bounda.dev/personal-data/host-log/) records it.
 - A tenant's app starts on its first request, not with the server, so what it had pending when the
-  server stopped waits for that. With `BOUNDA_TENANT` set, the server starts that tenant's.
+  server stopped waits for that. With `BOUNDA_TENANT` set, the server starts that tenant's
+  and keeps it.
 - At most 100 tenants' apps run at once, and one without a request for 15 minutes stops at the next
   request of any tenant. Its next request starts it again; until then nothing runs for it, a
   scheduled command included. `tenantApps: { max, idleMs }` changes both.

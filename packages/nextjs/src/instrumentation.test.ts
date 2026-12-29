@@ -42,10 +42,10 @@ describe("register", () => {
       await register();
     }
     expect(boots.count).toBe(0);
-    expect(lines).toEqual([]);
+    expect(lines).toEqual(Array(2).fill(expect.stringContaining("no app starts with the server")));
   });
 
-  it("starts the app of a configuration that is no function, whatever tenant it serves", async () => {
+  it("starts the app of a configuration that is no function", async () => {
     vi.doMock("@bounda-dev/nextjs/config", () => ({
       default: { storage: memory() },
       boots: {},

@@ -14,16 +14,16 @@ export interface CreateReloadArgs {
   readonly generation: GenerationFunction | undefined;
   readonly isOnDisk: IsOnDiskFunction;
   /**
-   * Stops the running apps, so that the next one boots from this evaluation.
+   * Has every app boot from this evaluation from now on, those an outdated one asks for included,
+   * and, when it `replaces` another, stops the ones that run.
    */
-  readonly takeOver: () => void;
+  readonly takeOver: (replaces: boolean) => void;
 }
 
 export interface CreateReloadFunction {
   /**
    * Called once per evaluation of the project's modules. What it returns gives the app to use,
-   * from `running`, which boots it from this evaluation when it does not run, and rejects only
-   * when it cannot.
+   * from `running`, which boots it when it does not run, and rejects only when it cannot.
    */
   (args: CreateReloadArgs): <App>(running: () => Promise<App>) => Promise<App>;
 }
@@ -105,7 +105,7 @@ export const createReload: CreateReloadFunction = ({
     }
     const replaces = evaluations.serving !== undefined;
     evaluations.serving = { evaluation, version: own, uses: 0 };
-    if (replaces) takeOver();
+    takeOver(replaces);
   };
   return async (running) => {
     if (!isServed()) {
