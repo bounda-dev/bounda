@@ -1542,7 +1542,8 @@ export interface UpcastPlan extends ResealPlan<unknown> {
   readonly schemaVersion: number;
   // With `clear` as `"left"`, a value made of none the event held sealed stays in the clear. The
   // fields of `keeping` that the current schema does not declare, which it is written without, stay
-  // sealed there where they are made of one the event held sealed: a redaction is to end them.
+  // there where they are made of one the event held sealed, or, left in the clear, where the event
+  // names nobody yet: a redaction is to end them.
   opened(
     open: OpenSealedFunction,
     clear?: "left",
@@ -1786,6 +1787,8 @@ const upcastPlanOf = (
         };
       });
       const unmade = given.filter(({ field, from }) => from.length === 0 && beside.includes(field));
+      // Of an event that names nobody yet, any value may be the person's: left for the redaction.
+      const kept = clear === "left" && event.person === null;
       const sealing =
         clear === "left"
           ? given.filter(({ from }) => from.length > 0)
@@ -1811,11 +1814,14 @@ const upcastPlanOf = (
         }),
         seal: async (keyOf) => {
           if (!isRecord(current)) return withHolder(event, current);
-          const written = prunedIn(
-            runtime.schema,
-            await sealFields(current, sealing, places, person, keyOf),
+          const written = await sealFields(
+            prunedIn(runtime.schema, current),
+            sealing,
+            places,
+            person,
+            keyOf,
           );
-          for (const { field } of unmade) delete written[field];
+          if (!kept) for (const { field } of unmade) delete written[field];
           if (gone.length === 0) return withHolder(event, written);
           const disposable = await createDisposableKey();
           for (const field of gone) {

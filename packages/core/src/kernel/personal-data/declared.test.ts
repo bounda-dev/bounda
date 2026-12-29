@@ -36,6 +36,7 @@ describe("prunedIn", () => {
     for (const schema of [
       contact,
       contact.optional(),
+      contact.exactOptional(),
       contact.nullable(),
       contact.default({ phone: "" }),
       contact.prefault({ phone: "" }),

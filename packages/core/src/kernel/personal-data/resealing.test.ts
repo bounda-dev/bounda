@@ -2141,8 +2141,8 @@ describe("planUpcastReseal", () => {
               schema: z.object({
                 customerId: z.string(),
                 email: z.string().nullable(),
-                contact: z.object({ phone: z.string() }).optional(),
                 ...Object.fromEntries(marks.fields.map((field) => [field, z.string().nullable()])),
+                contact: z.object({ phone: z.string() }).optional(),
               }),
               schemaVersion: 2,
               upcasts: [upcast],
@@ -2276,6 +2276,20 @@ describe("planUpcastReseal", () => {
     expect(redactedAgain(rewritten.email)).toBe(true);
     expect(redactedAgain(rewritten.name)).toBe(false);
     expect(isSealed(rewritten.name)).toBe(true);
+  });
+
+  it("seals a marked object without what it holds that the current schema does not declare", async () => {
+    const { key, rewritten } = await rewrittenBy(
+      (payload) => ({ ...payload, email: payload.mail }),
+      async (sealed) => ({
+        customerId: "c-1",
+        mail: await sealed("ana@example.com"),
+        contact: { phone: "600", address: "Gran Via 1" },
+      }),
+      { person: "customerId", fields: ["email", "contact"], categories: {} },
+    );
+    const contact = rewritten.contact as SealedValue;
+    expect(await unseal({ key, sealed: contact, ...inEvent("contact") })).toEqual({ phone: "600" });
   });
 
   it("writes nothing under a key the current schema does not declare, sealed or in the clear, carried or made by the upcasts", async () => {

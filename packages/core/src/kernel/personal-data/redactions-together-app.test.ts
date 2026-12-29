@@ -250,6 +250,24 @@ describe("several redactions of one event, restored under code that gives it ano
     },
   );
 
+  it.each([[[["email"], ["address"]]], [[["address"], ["email"]]]])(
+    "commits each of %j where no schema declares what one of them named any more",
+    async (asked) => {
+      const { before, deploy, redactions } = await unreadableOnceGone(asked);
+      const back = await deploy(before, {
+        fields: { mail: "invoices" },
+        upcast: ({ address, email }: Held) => ({
+          street: checkedString(address).trim(),
+          mail: checkedString(email).trim(),
+        }),
+      });
+      expect((await redactionsIn(before)).map(({ id }) => id)).toEqual(redactions);
+      await back.pass(0.01);
+      expect(await read(back)).toMatchObject([{ mail: null }]);
+      expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+    },
+  );
+
   it("seals what one named that the shape of now leaves unmarked, though another writes the event in it first", async () => {
     const { before, deploy } = await unreadableOnceGone([["email"], ["last"]], parts);
     const back = await deploy(before, {
@@ -358,6 +376,27 @@ describe("several redactions of one event, restored under code that gives it ano
     await back.pass(1);
     expect(await ordersOf(before)).toEqual([["gone", "gone", "invoices"]]);
     expect((await back.app.status()).forgetLedger).toMatchObject({ waiting: 0, blocked: 0 });
+  });
+
+  it("commits one of a field no schema declares any more, which the copy holds in the clear from before the code marked it", async () => {
+    const { adapter, copy, deploy, stopped } = setup();
+    const first = await deploy(adapter, { fields: { address: null, email: null } });
+    await first.order();
+    await first.app.stop();
+    const before = copy();
+    const marked = await deploy(adapter, named);
+    await marked.pass(1);
+    const id = await redact(adapter, marked, { 0: ["address"] });
+    await marked.app.stop();
+    stopped(1);
+    const back = await deploy(before, {
+      fields: { mail: "invoices" },
+      upcast: ({ email: mail, ...rest }: Held) => ({ ...rest, mail }) as never,
+    });
+    await back.pass(1);
+    expect(await redactedIn(before)).toEqual([id]);
+    expect(JSON.stringify(await ordersIn(before))).not.toContain("the address");
+    expect(await read(back)).toMatchObject([{ mail: "the email" }]);
   });
 
   it("seals what each named where the stored shape gives up either of two alone and never both", async () => {

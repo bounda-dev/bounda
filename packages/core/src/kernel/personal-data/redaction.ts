@@ -239,6 +239,9 @@ export interface RedactWithinArgs {
   // By the id of each event another of them may write in its current shape first, the fields of that
   // shape this one seals. It commits as having sealed those another sealed too.
   readonly beside?: ReadonlyMap<string, readonly ReachedField[]> | undefined;
+  // By the id of each such event, the fields of that shape any of them seals: the first to write it
+  // so leaves there, for the others, those no schema declares.
+  readonly keeping?: ReadonlyMap<string, readonly string[]> | undefined;
   // By which a move of a value waits; none does without, as in a store no app runs on.
   readonly categories?: PersonalCategories | undefined;
   // By which a value past its days where it was ends with them rather than moving; none does without.
@@ -1731,10 +1734,12 @@ const rewritingIn = (
     identity,
     categories,
     strict,
+    keeping,
     ...declared
   }: Pick<
     RedactWithinArgs,
     | "strict"
+    | "keeping"
     | "rewrites"
     | "heldBack"
     | "among"
@@ -1755,7 +1760,9 @@ const rewritingIn = (
   payload: async (plan, event, redacting) => {
     // One in the clear is the walk's to seal, by every forgetting of the ledger still to be applied
     // again: under a key in force by then, none of those would reach it.
-    const opened = await plan.opened(keys.open, strict ? undefined : "left", redacting);
+    const opened = await plan.opened(keys.open, strict ? undefined : "left", [
+      ...new Set([...redacting, ...(keeping?.get(event.id) ?? [])]),
+    ]);
     const chosen = await chosenFor(
       opened.sealing,
       sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),

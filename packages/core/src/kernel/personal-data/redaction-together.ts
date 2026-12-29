@@ -23,7 +23,10 @@ export interface IntendedRedaction {
 }
 
 export interface RedactTogetherArgs
-  extends Omit<RedactWithinArgs, "targets" | "identity" | "context" | "among" | "beside"> {
+  extends Omit<
+    RedactWithinArgs,
+    "targets" | "identity" | "context" | "among" | "beside" | "keeping"
+  > {
   readonly intended: readonly IntendedRedaction[];
 }
 
@@ -57,6 +60,10 @@ export const redactTogether: RedactTogetherFunction = async ({ intended, ...args
   const { judged, heldBack } = await judgedOf(args, intended, among);
   const [first] = judged;
   const outcomes = new Map<IntendedRedaction, RedactOutcome>();
+  const keeping = new Map<string, string[]>();
+  for (const [id, fields] of judged.flatMap(({ beside }) => [...beside])) {
+    keeping.set(id, [...(keeping.get(id) ?? []), ...fields.map(({ field }) => field)]);
+  }
   const apply = async (
     { redaction, targets, beside }: Judged,
     asStored: ReadonlySet<string>,
@@ -68,6 +75,7 @@ export const redactTogether: RedactTogetherFunction = async ({ intended, ...args
       heldBack: asStored,
       among,
       beside,
+      keeping,
     });
     outcomes.set(redaction, outcome);
     return outcome === null || !("waiting" in outcome);

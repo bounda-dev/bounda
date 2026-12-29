@@ -31,6 +31,7 @@ export const declaredIn: DeclaredInFunction = (schema, value, keeping = []) =>
 // Those whose value is that of the schema they wrap.
 const wrappedIn = (schema: z.ZodType): z.ZodType | null =>
   schema instanceof z.ZodOptional ||
+  schema instanceof z.ZodExactOptional ||
   schema instanceof z.ZodNullable ||
   schema instanceof z.ZodDefault ||
   schema instanceof z.ZodPrefault ||
@@ -61,7 +62,7 @@ export interface PrunedInFunction {
 }
 
 // The payload about to be written without what the objects and lists it holds in the clear have
-// that its schema does not declare either. What a union, a record or a transform holds is left.
+// that its schema does not declare either. What any other type holds, as a union or a record, is left.
 export const prunedIn: PrunedInFunction = (schema, payload) =>
   Object.fromEntries(
     Object.entries(payload).map(([field, value]) => [

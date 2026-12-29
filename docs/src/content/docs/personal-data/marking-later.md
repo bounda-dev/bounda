@@ -77,7 +77,8 @@ dropped is gone from the store. So is what they leave under a key the current sc
 declare, personal or not, sealed or in the clear, as an event written today never holds it:
 `({ ...payload, street: payload.address })` leaves `address` behind, which no mark says is
 personal, so a `forget` would end `street` and leave its value there. The same goes for the keys of
-an object or a list the schema declares, but not for those inside a `z.union` or a `z.record`.
+a `z.object` the schema declares, alone or in a `z.array`, but not for those inside any other type,
+as a `z.union` or a `z.record`.
 Declare in the schema whatever you still need. A process's lifecycle event whose [state](/personal-data/marking/#in-a-processs-state) is
 stored in an older version is rewritten the same way: the state in its current shape, the event at
 the state's schema version. So is a scheduled command or a dead letter of a command that marks
