@@ -149,6 +149,34 @@ describe("createHost in Node", () => {
     expect(await booted[0]?.importConfig?.()).toEqual({});
   });
 
+  it("defaults the errorText of each tenant's configuration, when it is a function of the tenant", async () => {
+    const tenants = async () => ["acme"];
+    host = createHost({
+      registry,
+      importConfig: async () => ({
+        default: ({ tenant }: { readonly tenant: string }) => ({
+          storage: { kind: "bounda-adapter", name: tenant, options: {} },
+          ...(tenant === "globex" ? { runtime: { telemetry: { errorText: "omit" } } } : {}),
+        }),
+        tenants,
+      }),
+      consistency: "eventual",
+      errorText: "include",
+    });
+    await served(host, { tenant: () => "acme" });
+    const module = await booted[0]?.importConfig?.();
+    const configOf = module?.default as (args: { readonly tenant: string }) => unknown;
+    expect(module?.tenants).toBe(tenants);
+    expect(configOf({ tenant: "acme" })).toEqual({
+      storage: { kind: "bounda-adapter", name: "acme", options: {} },
+      runtime: { telemetry: { errorText: "include" } },
+    });
+    expect(configOf({ tenant: "globex" })).toEqual({
+      storage: { kind: "bounda-adapter", name: "globex", options: {} },
+      runtime: { telemetry: { errorText: "omit" } },
+    });
+  });
+
   it("refuses at once a registry an older bounda generate wrote, booting nothing", () => {
     expect(() =>
       createHost({
