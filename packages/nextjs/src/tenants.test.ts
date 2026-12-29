@@ -1,4 +1,4 @@
-import { type BoundaClient, errorFields } from "@bounda-dev/core";
+import type { BoundaClient } from "@bounda-dev/core";
 import { createHostedApps } from "@bounda-dev/core/host";
 import { memory } from "@bounda-dev/core/memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -212,6 +212,7 @@ describe("createBounda with a tenant", () => {
     vi.stubEnv("NODE_ENV", "production");
     try {
       const { createBounda: evaluated } = await import("./server.ts");
+      const { errorFields } = await import("@bounda-dev/core");
       for (const name of ["acme", "default"]) {
         const client = evaluated<typeof registry>({ tenant: () => name });
         const error = await client.events.read().catch((thrown: unknown) => thrown);
