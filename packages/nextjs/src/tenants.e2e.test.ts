@@ -2,38 +2,16 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { build, cleanUp, install, ON_BUN, type Served, serve } from "./test-support/next-app.ts";
+import {
+  build,
+  cleanUp,
+  installForTenants,
+  ON_BUN,
+  type Served,
+  serve,
+} from "./test-support/next-app.ts";
 
 const HANDLER = "domain/order/commands/place-order.ts";
-
-const installForTenants = async (): Promise<string> => {
-  const app = await install();
-  await writeFile(
-    join(app, "bounda.config.ts"),
-    `import { defineConfig } from "@bounda-dev/core/config";
-import { sqlite } from "@bounda-dev/sqlite";
-
-export default defineConfig(({ tenant }) => ({
-  storage: sqlite({ path: \`\${process.env.BOUNDA_DB}-\${tenant}.db\` }),
-}));
-`,
-  );
-  await writeFile(
-    join(app, "lib/bounda.ts"),
-    `import { createBounda } from "@bounda-dev/nextjs/server";
-import { cookies } from "next/headers";
-
-const read = async (name: string) => (await cookies()).get(name)?.value;
-
-export const bounda = createBounda({
-  actor: () => read("user"),
-  tenant: async () => (await read("tenant")) ?? "",
-  tenantApps: { max: 2 },
-});
-`,
-  );
-  return app;
-};
 
 interface Placed {
   readonly orderId: string;
