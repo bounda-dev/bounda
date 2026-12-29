@@ -42,24 +42,27 @@ export interface AskedBeforeFunction {
 
 const askedAt = (entry: ForgetLedgerEntry): number => Date.parse(appliedEntryOf(entry).forgottenAt);
 
-// Where the database stood tells which was asked first whatever the clocks of the instances asked;
-// an entry standing for another says where it stood as that one was made.
-const isBefore = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): boolean => {
+// Whether the database had gone further, or been restored since, when `a` was asked than when `b`
+// was; an entry standing for another says where it stood as that one was made.
+const stoodPast = (a: ForgetLedgerEntry, b: ForgetLedgerEntry): boolean => {
   const [one, other] = [a, b].map(({ appliedAgain, reached }) =>
     appliedAgain === undefined ? reached : undefined,
   );
-  const stood =
-    one === undefined || other === undefined
-      ? 0
-      : one.generation - other.generation || one.position - other.position;
-  return stood === 0 ? askedAt(a) < askedAt(b) : stood < 0;
+  if (one === undefined || other === undefined) return false;
+  return (one.generation - other.generation || one.position - other.position) > 0;
 };
 
-// Of a person's entries, the forgettings the ledger read committed that were asked for before the
-// one given, earliest first. An intention lands as it is asked, so none lands out of turn.
+// Of a person's entries, the forgettings and redactions the ledger read committed that were asked
+// for before the one given, earliest first. An intention lands as it is asked, so none lands out of
+// turn. One is left where it landed when the database stood further by then: the clocks of the
+// instances asked run apart.
 export const askedBefore: AskedBeforeFunction = (entries, entry) =>
   entries
     .filter(
-      (one) => forgets(one) && appliedEntryOf(one).committed !== false && isBefore(one, entry),
+      (one) =>
+        (forgets(one) || one.redaction !== undefined) &&
+        appliedEntryOf(one).committed !== false &&
+        askedAt(one) < askedAt(entry) &&
+        !stoodPast(one, entry),
     )
-    .sort((a, b) => Number(isBefore(b, a)) - Number(isBefore(a, b)));
+    .sort((a, b) => askedAt(a) - askedAt(b));

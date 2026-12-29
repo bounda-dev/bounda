@@ -109,7 +109,7 @@ describe("the forgettings of a person a reconciliation commits again", () => {
     expect(reconciliation.undone()).toBe(3);
   });
 
-  it("commit those of every store the ledger was kept in before first, the store kept earliest ahead, with no ledger in force too", async () => {
+  it("commit in the turn they landed in, whichever store the ledger was kept in took them, with no ledger in force too", async () => {
     const stores = () =>
       Promise.all([
         ledgerOf([entry("last", 10)], 4e15),
@@ -124,6 +124,18 @@ describe("the forgettings of a person a reconciliation commits again", () => {
     const alone = await setUp({ ledger: null, formers: await stores(), keys });
     expect(await alone.reconciliation.reconcile(NOW)).toBe(3);
     expect(await alone.committed()).toEqual(keys);
+  });
+
+  it("commit in that turn though the ledger moved to another store and back", async () => {
+    const back = await ledgerOf([entry("first", 30)], 2e15);
+    await back.append([entry("last", 10)], { landedAfter: 4e15 });
+    const { reconciliation, committed } = await setUp({
+      ledger: back,
+      formers: [await ledgerOf([entry("middle", 20)], 3e15)],
+      keys: ["first", "middle", "last"],
+    });
+    expect(await reconciliation.reconcile(NOW)).toBe(3);
+    expect(await committed()).toEqual(["first", "middle", "last"]);
   });
 
   it("commit though a store the ledger was kept in before cannot be read, and the reconciliation fails", async () => {

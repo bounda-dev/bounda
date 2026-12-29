@@ -47,7 +47,7 @@ describe("the entries of a person in a ledger", () => {
     expect(others.map(forgets)).toEqual([false, false, false]);
   });
 
-  it("that forget are given up to one of them by when each was asked for, a copy carried by the time of what it stands for", () => {
+  it("that forget or redact are given up to one of them by when each was asked for, a copy carried by the time of what it stands for", () => {
     const [first, second, third, same] = [
       entry("e-1", 1),
       entry("e-2", 2),
@@ -56,34 +56,31 @@ describe("the entries of a person in a ledger", () => {
     ];
     const carried = entryAgain(first, { eventId: "again", forgottenAt: at(9) });
     expect(askedBefore([...others, second, third, same, carried], third)).toEqual([
+      others[1],
       carried,
       second,
     ]);
     expect(askedBefore([first, second], carried)).toEqual([]);
   });
 
-  it("that forget are ordered by where the database stood when each was asked, over clocks that run apart, and only those the ledger read committed count", () => {
+  it("are left where they landed when never read committed, or when the database stood further by then, whatever the clocks say", () => {
     const stood = (eventId: string, minute: number, generation: number, position: number) => ({
       ...entry(eventId, minute),
       reached: { generation, position },
     });
-    const [first, second, third] = [
-      stood("e-1", 9, 1, 5),
-      stood("e-2", 1, 1, 6),
-      stood("e-3", 5, 2, 1),
-    ];
-    expect(askedBefore([third, second, first], third)).toEqual([first, second]);
-    expect(askedBefore([third, second], first)).toEqual([]);
-    // Where nothing tells them apart, by time.
-    const same = stood("e-4", 8, 1, 5);
-    expect(askedBefore([same], first)).toEqual([same]);
-    expect(askedBefore([entry("e-5", 2)], first)).toHaveLength(1);
+    const given = stood("e-1", 9, 1, 5);
+    const behind = [stood("e-2", 1, 1, 4), stood("e-3", 2, 0, 9), stood("e-4", 3, 1, 5)];
+    const past = [stood("e-5", 1, 1, 6), stood("e-6", 1, 2, 1)];
+    // Asked later by the clock, wherever it stood.
+    const later = stood("e-7", 10, 0, 1);
+    expect(askedBefore([...past, ...behind, later], given)).toEqual(behind);
+    expect(askedBefore([entry("e-8", 2)], given)).toHaveLength(1);
     // One standing for another stood there as it was made.
     const carried = {
-      ...entryAgain(second, { eventId: "again", forgottenAt: at(20) }),
+      ...entryAgain(entry("e-9", 1), { eventId: "again", forgottenAt: at(20) }),
       reached: { generation: 9, position: 9 },
     };
-    expect(askedBefore([carried], first)).toEqual([carried]);
-    expect(askedBefore([{ ...entry("e-6", 0), committed: false }], first)).toEqual([]);
+    expect(askedBefore([carried], given)).toEqual([carried]);
+    expect(askedBefore([{ ...entry("e-10", 0), committed: false }], given)).toEqual([]);
   });
 });
