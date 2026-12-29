@@ -189,15 +189,26 @@ describe("planCommandRewrite", () => {
     ).toMatchObject({ leaving: new Set() });
   });
 
-  it("leaves in the clear an unmarked field that goes by a name every object has", () => {
-    expect(
+  it("leaves in the clear an unmarked field that goes by a name every object has, and leaves it out where no schema declares it", () => {
+    const schema = z.object({
+      customerId: z.string(),
+      constructor: z.string(),
+      email: z.string(),
+    } as Record<string, z.ZodString>);
+    const declaring = { ...renaming, command: { ...renaming.command, schema } } as CommandOf;
+    const planOf = (of: CommandOf) =>
       planCommandRewrite({
-        of: renaming,
+        of,
         stored,
         payload: { customerId: "c-1", constructor: "Ferrari", mail: "ada@example.com" },
         opened: opened({ customerId: "c-1", constructor: "Ferrari", mail: "ada@example.com" }),
-      }),
-    ).toMatchObject({
+      });
+    expect(planOf(renaming)).toMatchObject({ sealing: [{ field: "email" }] });
+    expect(Object.keys((planOf(renaming) as { current: object }).current)).toEqual([
+      "customerId",
+      "email",
+    ]);
+    expect(planOf(declaring)).toMatchObject({
       renamed: {},
       sealing: [{ field: "email" }],
       current: { constructor: "Ferrari", email: "ada@example.com" },
@@ -251,6 +262,7 @@ describe("planCommandRewrite", () => {
   });
 
   it("writes a payload whose upcasts join the values of several persons in a field no schema declares", () => {
+    const theirs = testSealedValue("c-2", "2");
     const joining = commandOf([
       ({ mail, backup, ...rest }: { mail: unknown; backup: unknown }) => ({
         ...rest,
@@ -262,7 +274,7 @@ describe("planCommandRewrite", () => {
       planCommandRewrite({
         of: joining,
         stored,
-        payload: { customerId: "c-1", mail: ADA, backup: testSealedValue("c-2", "2") },
+        payload: { customerId: "c-1", mail: ADA, backup: theirs },
         opened: opened(
           { customerId: "c-1", mail: "ada@example.com", backup: "bob@example.com" },
           {
@@ -271,7 +283,10 @@ describe("planCommandRewrite", () => {
           },
         ),
       }),
-    ).toMatchObject({ current: { customerId: "c-1", email: "ada@example.com" } });
+    ).toMatchObject({
+      current: { customerId: "c-1", email: "ada@example.com" },
+      leaving: new Set([ADA.$personal.key, theirs.$personal.key]),
+    });
   });
 
   it("leaves as stored a payload a field of whose current shape the values of several persons feed", () => {

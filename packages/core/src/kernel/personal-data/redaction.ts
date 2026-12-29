@@ -63,6 +63,7 @@ import {
   sealedKeys,
 } from "./commands.ts";
 import { categoryOf, createDisposableKey, isSealed, type PersonalKey, seal } from "./crypto.ts";
+import { declaredIn } from "./declared.ts";
 import type { EndedTold } from "./ended-told.ts";
 import {
   type ErrorText,
@@ -663,15 +664,20 @@ const reachOlder = async ({
     const why = "its upcasts cannot read what it holds";
     return { blocked: runtimeText(refusal(target, why)), ahead: null, held: anyValue };
   }
-  const current = shapes.at(-1);
+  // What the event holds once written in its current shape, which leaves out what no schema declares,
+  // where something writes it so.
+  const current = needsUpcastRewrite({ event, aggregates })
+    ? declaredIn(moduleOf(aggregates, event)?.schema ?? null, shapes.at(-1))
+    : shapes.at(-1);
   const last = shapes.length - 1;
   const unmarked = unmarkedCategory(event);
+  const writtenIn = (field: string): boolean => isRecord(current) && current[field] !== undefined;
   // With every field asked in the current shape, those; named in an earlier shape, a name the
   // current one holds may be another field's since.
   const naming =
     upTo < last
       ? mappedOnto(older, read, shapes, upTo, target.fields)
-      : isRecord(current) && target.fields.every((field) => current[field] !== undefined)
+      : target.fields.every(writtenIn)
         ? target.fields
         : null;
   // Not while code before it runs, which may read only the stored shape, nor while a value it holds
@@ -692,7 +698,7 @@ const reachOlder = async ({
         ? why
         : `${why}, and the event stays in the shape it is stored in while what it holds in "${moving.from}" waits for its move to "${moving.into}" to be accepted: accept it${beside === undefined ? "" : `, or redact "${beside}" too`}`,
     );
-  if (rewrite !== null && naming !== null)
+  if (rewrite && naming?.every(writtenIn))
     return rewrite(asNamed(marks, naming, unmarked), new Set());
   const marked = new Set(values.filter(markedNowOrThen(aggregates, event, marks)));
   // A field of the current shape is personal whatever stored field its value comes from; a stored
@@ -700,16 +706,11 @@ const reachOlder = async ({
   // that only selects where the value goes.
   const categoryOf = (field: string, derived: string | null, selectors: readonly string[]) =>
     markedCategory(marks, field) ??
-    ((isRecord(current) && current[field] !== undefined) || selectors.includes(field)
-      ? null
-      : derived);
+    (writtenIn(field) || selectors.includes(field) ? null : derived);
   // Nor is such a field, held in the clear, taken for what it feeds: written in the current shape,
   // it stays readable there.
   const candidates = values.filter(
-    (field) =>
-      sealed.has(field) ||
-      marked.has(field) ||
-      !(isRecord(current) && current[field] !== undefined),
+    (field) => sealed.has(field) || marked.has(field) || !writtenIn(field),
   );
   // A wait ends once no code before it runs, and this redaction writes the event in its current
   // shape. A target `naming` cannot map seals there every field its fields give, those other fields
@@ -717,9 +718,10 @@ const reachOlder = async ({
   // writes so, nor one whose fields it cannot tell that of.
   const waits = async (why: string): Promise<ReachedTarget | Unapplied> => {
     const held = heldValues(event, holder, (field) => candidates.includes(field));
-    // With `rewrite`, `naming` is `null` here: the two together returned above.
     if (rewrite !== null) {
       const fed = fedFrom(older, read, shapes, upTo, target.fields);
+      // Written so, the event holds nothing of it: the walk ends it.
+      if (fed !== null && !fed.fields.some(writtenIn)) return { blocked: null, ahead: null, held };
       if (fed !== null) {
         const fields = fed.fields.map((field) => ({
           field,
@@ -817,7 +819,7 @@ const reachOlder = async ({
       payload: read,
       at,
       nulled: new Set(fields.map(({ field }) => field)),
-    }).find((field) => !target.fields.includes(field));
+    }).find((field) => !target.fields.includes(field) && (at < last || writtenIn(field)));
     if (other !== undefined) {
       const why = `redacting "${asked}" would also change "${other}"`;
       if (strict) throw refused(why, other);

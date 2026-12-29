@@ -1,4 +1,3 @@
-import type { z } from "zod";
 import type { StorageTransaction } from "../../adapter/adapter.ts";
 import { codePointOrder } from "../../adapter/sql/order.ts";
 import type {
@@ -37,6 +36,7 @@ import {
   type PersonalKey,
   seal,
 } from "./crypto.ts";
+import { declaredIn } from "./declared.ts";
 import { endedUnder, mergedEnded } from "./ended-moves.ts";
 import { type EndedTold, endedDigest } from "./ended-told.ts";
 import {
@@ -60,7 +60,6 @@ import {
   olderShapeThrough,
   type RedactedFeeds,
   redactedFeeds,
-  undeclaredIn,
 } from "./older-shapes.ts";
 import { type PastItsDaysArgs, pastItsDays, withinItsDays } from "./past-its-days.ts";
 import { eventPlaces } from "./places.ts";
@@ -1561,18 +1560,6 @@ export const holding: HoldingFunction = (held, { $personal: { key, iv } }) =>
     const value = held[field];
     return isSealed(value) && value.$personal.key === key && value.$personal.iv === iv;
   });
-
-// What the upcasts made of a payload without what its schema does not declare, as an event written
-// today holds it: an upcast that copies a field to its new name leaves the old one, which no mark
-// says is personal, so a forgetting would leave its value readable there.
-export const declaredIn = (schema: z.ZodType | null, current: unknown): unknown => {
-  if (!isRecord(current)) return current;
-  const undeclared = undeclaredIn(schema, current);
-  if (undeclared.length === 0) return current;
-  return Object.fromEntries(
-    Object.entries(current).filter(([field]) => !undeclared.includes(field)),
-  );
-};
 
 interface OpenedPayload {
   readonly fields: Readonly<Record<string, unknown>>;

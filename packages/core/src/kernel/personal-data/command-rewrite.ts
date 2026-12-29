@@ -5,12 +5,12 @@ import { isRecord } from "../shared/merge-fields.ts";
 import { commandAsHeld } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
+import { declaredIn } from "./declared.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
 import { copiedFrom } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
 import {
   type ChosenKey,
-  declaredIn,
   type FieldToSeal,
   holding,
   type OpenSealedFunction,
@@ -181,7 +181,13 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     },
     renamed: Object.fromEntries(Object.entries(kept).filter(([field, { from }]) => field !== from)),
     places: commandPlaces(stored),
-    leaving: new Set(sealing.flatMap(({ from }) => from).filter((key) => !beside.has(key))),
+    // Those of what it held and no longer does, moved or left out, too: nothing there is theirs.
+    leaving: new Set(
+      Object.keys(args.payload as object)
+        .flatMap(sealedAs)
+        .map(({ $personal }) => $personal.key)
+        .filter((key) => !beside.has(key)),
+    ),
   };
 };
 
