@@ -1351,6 +1351,43 @@ describe("a Bounda Durable Object", () => {
     expect((await store.getLag()).maxLag).toBe(0);
   });
 
+  it("goes on in its alarm with the rebuild a read was refused for", async () => {
+    const stub = env.SLICED_STORE.get(env.SLICED_STORE.newUniqueId());
+    const store = connect<typeof slicedRegistry>(stub);
+    for (let order = 0; order < 12; order += 1) {
+      await store.commands.placeOrder({ orderId: `o-${order}`, total: 5, customer: "ada" });
+    }
+    await runInDurableObject(stub, async (instance, state) => {
+      holdAlarm(state.storage);
+      await backfilled(instance);
+      await instance.alarm();
+      expect(await state.storage.getAlarm()).toBeNull();
+      // As opening a table from before its rows said whom they were copied from does.
+      state.storage.sql.exec(
+        `INSERT INTO bounda_checkpoints ("subscriber", "position") VALUES ('read-model:unsourced:customers', 1)`,
+      );
+      expect(await instance.query("getCustomer", { customer: "ada" })).toMatchObject({
+        ok: false,
+        refusal: { code: "READ_MODEL_RESTORING" },
+      });
+      expect(await state.storage.getAlarm()).not.toBeNull();
+      for (let alarms = 0; alarms < 50 && (await state.storage.getAlarm()) !== null; alarms += 1) {
+        await instance.alarm();
+      }
+      expect(
+        state.storage.sql
+          .exec(
+            `SELECT "position" FROM bounda_checkpoints WHERE "subscriber" = 'read-model:unsourced:customers'`,
+          )
+          .toArray(),
+      ).toEqual([{ position: 0 }]);
+      expect(await instance.query("getCustomer", { customer: "ada" })).toMatchObject({
+        ok: true,
+        value: { lastOrderId: "o-11" },
+      });
+    });
+  });
+
   it("keeps each object's store to itself", async () => {
     const first = open(env.STORE.get(env.STORE.idFromName("tenant-a"))).store;
     const second = open(env.STORE.get(env.STORE.idFromName("tenant-b"))).store;

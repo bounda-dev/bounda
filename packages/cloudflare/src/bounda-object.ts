@@ -32,6 +32,7 @@ import {
   privacyLawsOf,
   type QueryOptions,
   type ReadEventsArgs,
+  ReadModelRestoringError,
   type RebuildReadModelResult,
   RebuildSupersededError,
   type RedactOptions,
@@ -487,6 +488,17 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       await this.ctx.storage.setAlarm(Date.now() + (at - now));
     }
 
+    // A read refused until its read model is rebuilt has the alarm go on with the rebuild, instead
+    // of waiting for enough reads to do it.
+    async #read<T>(run: () => Promise<T>): Promise<T> {
+      try {
+        return await run();
+      } catch (error) {
+        if (error instanceof ReadModelRestoringError) await this.#rearm(false, false);
+        throw error;
+      }
+    }
+
     async #continueRebuilds(): Promise<boolean> {
       const app = this.#ready();
       let failed = false;
@@ -555,7 +567,7 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
           await this.#refused("unknown-query", `queries.${name}`, actor);
           throw new NotFoundError(`Unknown query "${name}"`);
         }
-        return run(payload, options);
+        return this.#read(() => run(payload, options));
       });
     }
 
@@ -649,7 +661,10 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       actor?: string,
       ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<PersonalDataExportUnder>> {
-      return settle(async () => (await this.#as(actor)).exportPersonalData(personId, ...options));
+      return settle(async () => {
+        const client = await this.#as(actor);
+        return this.#read(() => client.exportPersonalData(personId, ...options));
+      });
     }
 
     streamPersonalData(
@@ -658,7 +673,11 @@ export const createBoundaObject: CreateBoundaObjectFunction = <R extends Registr
       ...options: PersonalDataExportAsk
     ): Promise<RpcOutcome<ReadableStream<Uint8Array>>> {
       return settle(async () =>
-        partLines(await (await this.#as(actor)).streamPersonalData(personId, ...options)),
+        partLines(
+          await this.#read(async () =>
+            (await this.#as(actor)).streamPersonalData(personId, ...options),
+          ),
+        ),
       );
     }
 

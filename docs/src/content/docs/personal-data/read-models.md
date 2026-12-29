@@ -362,10 +362,14 @@ forgetting would miss the copy. The first start on a database those versions wro
 restored from a backup, finds such tables and has them rebuilt:
 
 - **It rebuilds every read model with a sealed column or one in the clear**, by itself, once. The
-  worker does it, and so do the reads of it.
+  worker does it, and so do the reads of it. One that projects no event of your app is left as it is,
+  since a rebuild would not bring its rows back.
+- **[Stop every instance of the previous version first](/guides/releasing/)**, as for any upgrade: a row
+  one of them writes after the rebuild does not say it either.
 - **Until it is done, a query or export of it is refused** with
   [`READ_MODEL_RESTORING`](/reference/errors/#read_model_restoring). A small read model is back within
-  a read or two; a large one takes as long as projecting its events, so choose when to upgrade.
+  a read or two; a large one takes as long as projecting its events, so choose when to upgrade. A
+  [frozen tenant](/personal-data/freezing-a-tenant/) waits until it is unfrozen.
 - **A database that 0.9.0 itself upgraded** no longer tells its old rows apart, nor does a backup of
   it. [Rebuild](/guides/rebuilding/) its read models by hand, unless you did after that upgrade.
 

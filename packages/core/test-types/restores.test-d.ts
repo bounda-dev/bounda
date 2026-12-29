@@ -41,7 +41,10 @@ describe("what a read refuses after a restore", () => {
     expectTypeOf<ReadModelRestoringError>().toExtend<BoundaError>();
     expectTypeOf<ReadModelRestoringError["readModel"]>().toEqualTypeOf<string>();
     expectTypeOf<ConstructorParameters<typeof ReadModelRestoringError>>().toEqualTypeOf<
-      [readModel: string, reason?: "restored" | "redacted" | "sealed" | "replaced" | undefined]
+      [
+        readModel: string,
+        reason?: "restored" | "redacted" | "sealed" | "unsourced" | "replaced" | undefined,
+      ]
     >();
   });
 

@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
-import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
+import {
+  ReadModelRestoringError,
+  RebuildSupersededError,
+  TenantFrozenError,
+} from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { ReadModelRuntime } from "./build-read-models.ts";
@@ -91,7 +95,7 @@ const NO_AGGREGATES = { byName: {} } as unknown as AggregatesRuntime;
 
 type Rebuild = (
   name: string,
-  options: { readonly maxEvents: number },
+  options: { readonly maxEvents: number; readonly needed: () => Promise<boolean> },
 ) => Promise<RebuildReadModelResult>;
 
 interface GateArgs {
@@ -308,7 +312,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         const next = results.shift();
         return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
@@ -349,6 +353,66 @@ describe("createSettledScrubs", () => {
     await settled.vouch(["names"], marks);
   });
 
+  it("spares a rebuild whose read model another instance rebuilt once it was judged", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5, [unsourcedMark("names")]: 1 });
+    const asked: boolean[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.NameSet"])],
+      rebuild: async (_name, { needed }) => {
+        asked.push(await needed());
+        await stream.set(unsourcedMark("names"), 0);
+        asked.push(await needed());
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["names"]);
+    expect(asked).toEqual([true, false]);
+  });
+
+  it("refuses a read as one of a read model being rebuilt while the frozen tenant holds the rebuild", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5, [unsourcedMark("names")]: 1 });
+    const { settled } = gate({
+      stream,
+      readModels: [readModel("names", stream, ["customer.NameSet"])],
+      rebuild: async () => {
+        throw new TenantFrozenError("default", START.toISOString());
+      },
+    });
+    await expect(settled.pass(["names"])).rejects.toBeInstanceOf(ReadModelRestoringError);
+    await settled.step();
+  });
+
+  it("goes on with the next on a step when one's rebuild fails, and says whether another is left", async () => {
+    const stream = await checkpoints();
+    const names = ["broken", "first", "second"];
+    for (const name of names) {
+      await set(stream, { [`projection:${name}`]: 5, [unsourcedMark(name)]: 1 });
+    }
+    const rebuilt: string[] = [];
+    const { settled } = gate({
+      stream,
+      readModels: names.map((name) => readModel(name, stream, ["customer.NameSet"])),
+      rebuild: async (name) => {
+        if (name === "broken") throw new Error("its projection fails");
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    expect(settled.due()).toBe(false);
+    await expect(settled.step()).rejects.toThrow("its projection fails");
+    expect(rebuilt).toEqual(["first"]);
+    expect(settled.due()).toBe(true);
+    await expect(settled.step()).rejects.toThrow("its projection fails");
+    expect(rebuilt).toEqual(["first", "second"]);
+    expect(settled.due()).toBe(false);
+    await expect(settled.step()).rejects.toThrow("its projection fails");
+    expect(settled.due()).toBe(false);
+  });
+
   it("rebuilds a slice on each step of the worker, and passes the last settling once none is left behind", async () => {
     const { stream, lengths } = await leftBehind();
     const results: (() => RebuildReadModelResult)[] = [
@@ -363,7 +427,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         const next = results.shift();
         return next === undefined ? done([lengths], rebuilt, stream)(name, options) : next();
       },
@@ -391,7 +455,7 @@ describe("createSettledScrubs", () => {
       stream,
       readModels: [lengths],
       rebuild: async (name, options) => {
-        calls.push(options);
+        calls.push({ maxEvents: options.maxEvents });
         await held;
         return done([lengths], rebuilt, stream)(name, options);
       },

@@ -30,7 +30,9 @@ const marked: Fields = ({ f }) => ({
 });
 
 // Everyone's row holds the name of Ana, who referred them.
-const registryOf = (fields: Fields, projected = true): Registry =>
+type Projected = "names" | "forgettings" | "nothing";
+
+const registryOf = (fields: Fields, projected: Projected): Registry =>
   stamped({
     aggregates: {
       customer: {
@@ -65,28 +67,31 @@ const registryOf = (fields: Fields, projected = true): Registry =>
     readModels: {
       people: {
         view: { fields },
-        projections: projected
-          ? {
-              customer: {
-                customerNamed: {
-                  project: async ({
-                    event,
-                    table,
-                  }: {
-                    event: { aggregateId: string; payload: { name: string | null } };
-                    table: Table<Row>;
-                  }) => {
-                    const ana = await table.findOne({ customerId: "ana" });
-                    await table.upsert({
-                      customerId: event.aggregateId,
-                      name: event.payload.name,
-                      ...("referrer" in fieldsOf(fields) ? { referrer: ana?.name ?? null } : {}),
-                    } as Row);
+        projections:
+          projected === "names"
+            ? {
+                customer: {
+                  customerNamed: {
+                    project: async ({
+                      event,
+                      table,
+                    }: {
+                      event: { aggregateId: string; payload: { name: string | null } };
+                      table: Table<Row>;
+                    }) => {
+                      const ana = await table.findOne({ customerId: "ana" });
+                      await table.upsert({
+                        customerId: event.aggregateId,
+                        name: event.payload.name,
+                        ...("referrer" in fieldsOf(fields) ? { referrer: ana?.name ?? null } : {}),
+                      } as Row);
+                    },
                   },
                 },
-              },
-            }
-          : {},
+              }
+            : projected === "nothing"
+              ? {}
+              : { bounda: { personalDataForgotten: { project: async () => undefined } } },
         queries: {
           people: {
             handler: ({ table }: { table: Table<Row> }) =>
@@ -115,12 +120,12 @@ const world = () => {
   const logged: string[] = [];
   const start = async ({
     fields = marked,
-    projected = true,
+    projected = "names",
     batchSize = 100,
     storage = adapter,
   }: {
     readonly fields?: Fields;
-    readonly projected?: boolean;
+    readonly projected?: Projected;
     readonly batchSize?: number;
     readonly storage?: Adapter;
   } = {}): Promise<BoundaApp> => {
@@ -227,16 +232,36 @@ describe("a table whose rows do not say whom they were copied from", () => {
     expect(rebuilt()).toBe(1);
   });
 
-  it("keeps its rows when it has no projection to fill it again", async () => {
-    const { db, start, people, dropSources, rebuilt } = world();
-    const former = await start({ projected: false });
+  it.each(["nothing", "forgettings"] as const)(
+    "keeps the rows the app writes itself when it projects %s",
+    async (projected) => {
+      const { db, start, people, dropSources, rebuilt } = world();
+      const former = await start({ projected });
+      await former.runUntilIdle();
+      await former.stop();
+      dropSources();
+      db.exec("INSERT INTO bounda_rm_people (customer_id) VALUES ('bob')");
+      const app = await start({ projected });
+      await app.runUntilIdle();
+      expect(await people(app)).toMatchObject([{ customerId: "bob" }]);
+      expect(rebuilt()).toBe(0);
+    },
+  );
+
+  it("refuses its reads while the tenant is frozen, and serves once it is not", async () => {
+    const { start, name, people, dropSources } = world();
+    const former = await start();
+    await name(former, "ana", "bob");
+    await former.freezeTenant("default");
     await former.stop();
     dropSources();
-    db.exec("INSERT INTO bounda_rm_people (customer_id) VALUES ('bob')");
-    const app = await start({ projected: false });
-    await app.runUntilIdle();
-    expect(await people(app)).toMatchObject([{ customerId: "bob" }]);
-    expect(rebuilt()).toBe(0);
+    const app = await start();
+    await expect(people(app)).rejects.toMatchObject({ code: "READ_MODEL_RESTORING" });
+    await expect(app.exportPersonalData("bob")).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+    });
+    await app.unfreezeTenant("default");
+    expect(await people(app)).toEqual([ana, row("bob")]);
   });
 
   it("is filled from the start as any other when its projection had not begun", async () => {

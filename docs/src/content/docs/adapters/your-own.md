@@ -149,8 +149,11 @@ to a table that already had the second, it sets the checkpoint `unsourcedMark(na
 `@bounda-dev/core/adapter`, to 1 in the same transaction. The runtime then rebuilds the read model
 before it serves it, and removes the checkpoint.
 
-`restoreContract` covers it. Over SQL, `lacksSources` in `@bounda-dev/core/adapter/sql` tells such a
-table from its columns.
+A shadow that a paused rebuild left without one of the fields is another's too:
+`Adapter.rebuildReadModel` starts from a fresh one.
+
+`restoreContract` and `readModelRebuildContract` cover them. Over SQL, `lacksSources` and
+`holdsColumns` in `@bounda-dev/core/adapter/sql` tell each from the table's columns.
 
 ## Dropping a read model
 

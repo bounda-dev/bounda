@@ -199,6 +199,7 @@ export {
   dropShadowTableStatements,
   emptyReadModelStatements,
   evolveTableStatements,
+  holdsColumns,
   lacksSources,
   rebuildTablesFor,
   shadowTableStatements,

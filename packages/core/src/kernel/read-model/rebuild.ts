@@ -403,6 +403,9 @@ interface RebuildReadModelWithOptions extends Omit<RebuildReadModelArgs, "env" |
   // Go on only with a shadow this code left that projected something: any other rebuild under way
   // is dropped instead, as the worker does with one a redaction waits for.
   readonly resumeOnly?: boolean;
+  // Asked once a rebuild that resumes none has fenced off every other: `false` ends it, done, with
+  // the table in place as it is.
+  readonly needed?: () => Promise<boolean>;
 }
 
 // The kinds of event the catalogue held when the app started.
@@ -470,6 +473,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     actor,
     storage: given,
     resumeOnly = false,
+    needed,
   } = args;
   if (actor !== undefined) checkActor(actor);
   const registry = validateRegistry(givenRegistry);
@@ -545,19 +549,11 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const sealing = { ...sealingSource, keys: rememberingReplaced(sealingSource.keys) };
     // The whole shadow is indexed under the database's key in force when it starts, which the
     // table's epoch mark says once it takes the live one's place, and carries the reseal's mark the
-    // stream held then; a rebuild paused under another key or mark, or by code that kept other
-    // columns beside the personal ones, starts again from a fresh shadow.
+    // stream held then; a rebuild paused under another key or mark starts again from a fresh shadow.
     const indexer = sealing.indexer === null ? null : await sealing.indexer.pinned();
     const progress = `${progressPrefix(name)}${
       personal
-        ? digest(
-            JSON.stringify([
-              fingerprintReadModel(entry),
-              indexer?.epoch ?? null,
-              resealed,
-              Object.keys(layout.stored),
-            ]),
-          )
+        ? digest(JSON.stringify([fingerprintReadModel(entry), indexer?.epoch ?? null, resealed]))
         : fingerprintReadModel(entry)
     }`;
     const rebuild = await adapterForReadModel({ name, config }).rebuildReadModel<
@@ -589,6 +585,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
     try {
+      if (!rebuild.resumed && (await needed?.()) === false) {
+        await rebuild.abort();
+        return { events, position, done: true };
+      }
       // A reseal that drew its mark since the read above found this rebuild not yet open, so nothing
       // fences it off: it starts again under the mark, and the key, in force.
       if (personal && (await storage.checkpointStore.get(RESEAL_MARK)) !== resealed) {
