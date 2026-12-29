@@ -366,6 +366,11 @@ export interface ResealKeys {
    * restored copy.
    */
   noteMoves(unwritten?: ReadonlySet<string>): Promise<void>;
+  /**
+   * Has the note of where the value last chosen for was name `fingerprint` instead, as the caller
+   * seals it under that one.
+   */
+  noteInstead(fingerprint: string): void;
 }
 
 export interface CreateResealKeysArgs {
@@ -531,7 +536,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
   // Those that left the keys they were sealed under, by the key they went to, `null` for one ended.
   const rekeyed: {
     readonly person: string;
-    readonly key: string | null;
+    key: string | null;
     readonly category: string;
     readonly field: string;
     readonly formerly?: readonly string[];
@@ -779,9 +784,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
           const earlier = keys.flatMap((each) =>
             (known.get(each) ?? []).filter(isOf(value)).flatMap((origin) => origin.from),
           );
-          // One a reseal replaced by the key itself took it nowhere, nor did a new name; and where a
-          // move the ledger told took it from is for the database that accepted that move to tell.
-          return silent || keys.includes(key) ? earlier : [...keys, ...earlier];
+          // One a reseal replaced by the key itself took it nowhere, nor did a new name.
+          return keys.includes(key) ? earlier : [...keys, ...earlier];
         });
         const others = before.filter((one) => one !== key);
         if (others.length === 0) continue;
@@ -810,6 +814,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     await noteOrigins(unwritten);
   };
 
+  let last: (typeof rekeyed)[number] | undefined;
   const noting = (
     person: string,
     category: string,
@@ -818,17 +823,19 @@ export const createResealKeys: CreateResealKeysFunction = ({
   ): ChosenKey => {
     const { fingerprint } = chosen.key;
     const silent = fromLedger === true;
+    last = undefined;
     // One a move this database accepted ended was in the key it ends with; the one that accepted any
     // other may have taken it on.
     if (into !== undefined && (!chosen.discarded || silent)) {
-      rekeyed.push({
+      last = {
         ...into,
         person,
         key: chosen.discarded ? null : fingerprint,
         category: chosen.key.category ?? category,
         from: from.length === 0 ? [null] : from,
         silent,
-      });
+      };
+      rekeyed.push(last);
     }
     return chosen;
   };
@@ -1027,6 +1034,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
   return {
     open: openSealedWith(keys),
     noteMoves,
+    noteInstead: (fingerprint) => {
+      if (last !== undefined) last.key = fingerprint;
+    },
     event: async (person, category, position, before, was) => {
       const chosen = await eventKey(person, category, position, before, was);
       return before === undefined ? chosen : noting(person, category, chosen, before);

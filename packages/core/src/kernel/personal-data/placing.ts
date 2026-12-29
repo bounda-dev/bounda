@@ -119,8 +119,8 @@ export interface ValuePlacing {
 
 // Where what a forgetting kept was before, in what this database holds.
 export interface KeptOrigin extends KeyOrigin {
-  // Whether the forgetting names the key it was under too, which then still sealed something: not all
-  // of it had gone there.
+  // Whether not all of it had gone there, as far as the forgetting tells: it names the key it was
+  // under too, which then still sealed something, or was not asked for that one's category.
   readonly some: boolean;
 }
 
@@ -160,6 +160,8 @@ export interface PlacedAsOf {
   readonly ended: readonly string[];
   // The ones made for what it kept that is in the clear here, kept already, which stay.
   readonly kept: readonly string[];
+  // Those some event of the person is still sealed under, left out where no field had moved.
+  readonly sealing?: ReadonlySet<string>;
   committed(): void;
 }
 
@@ -513,11 +515,11 @@ const placedIn = async (
         !walkedPast({ ...place, skipped }, position, schemaVersion),
     );
   // Whether a walk that left events of its shape whole around it may have left this one so: only for
-  // another value it holds, whose field waited somewhere since. Nothing in the ledger tells which.
-  const mayBeLeft = (stored: string): boolean =>
+  // another field it holds, which waited somewhere since. Nothing in the ledger tells which.
+  const mayBeLeft = (stored: string, field: string): boolean =>
     fields.some(
       (other) =>
-        other.stored !== stored &&
+        (other.stored !== stored || other.field !== field) &&
         isSealed(held[other.stored]) &&
         placesOf(acceptedOfField(other.field) ?? { categories: [], acceptedAt: "" }).some(
           ({ acceptedAt, categories: there }) => acceptedAt > timestamp && there.length > 1,
@@ -547,7 +549,7 @@ const placedIn = async (
       const kept = joined
         ? []
         : takenTo(keptFrom, value, [...through, field])
-            .filter(({ some }) => !some || (isLeftAmong(history) && !mayBeLeft(stored)))
+            .filter(({ some }) => !some || (isLeftAmong(history) && !mayBeLeft(stored, field)))
             .map(({ category }) => category);
       const into = gone ?? (kept.includes(belongs) ? belongs : (kept[0] ?? belongs));
       const own = gone === undefined && into === fieldCategory(marks, field);
@@ -707,6 +709,7 @@ interface PlacedSoFar {
 }
 
 interface PlacedPage<Position> extends PlacedSoFar {
+  readonly sealing: readonly string[];
   // Where the next one starts, `null` past the last.
   readonly next: Position | null;
 }
@@ -1024,7 +1027,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
             : await keyFor(
                 keys,
                 into,
-                own ? await before({ field, category: into, from }) : { from, acceptedAt: null },
+                own
+                  ? await before({ field, category: into, from })
+                  : {
+                      from,
+                      acceptedAt: null,
+                      into: { field: idOf(value), record: record.id },
+                      fromLedger: true,
+                    },
               );
         const apart =
           then !== undefined && (followed === null || followed.key.fingerprint === given);
@@ -1039,6 +1049,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
                 discarded: true,
               }
             : followed;
+        if (apart && !taken) keys.noteInstead(chosen.key.fingerprint);
         const sealedIn = categoriesSealedIn(value.value);
         sealed[stored] = await sealCopy({
           key: chosen.key,
@@ -1120,12 +1131,12 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   const placeEvents = async (
     transaction: StorageTransaction,
     person: string,
-    after: number,
+    from: number,
     by: AskedNow | Again,
   ): Promise<PlacedPage<number>> => {
     const placing = await placingIn(transaction, person, by);
     const events = await transaction.eventStore.readByPerson(
-      keepingUnread({ person, afterPosition: after, limit: batchSize }),
+      keepingUnread({ person, afterPosition: from, limit: batchSize }),
     );
     const resealed: ResealedEvent[] = [];
     const streams = new Map<string, Pick<StoredEvent, "aggregateType" | "aggregateId">>();
@@ -1148,7 +1159,14 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       if ((declared.aggregates.byName[aggregateType]?.snapshot ?? null) === null) continue;
       await transaction.snapshotStore.remove({ aggregateType, aggregateId });
     }
-    return { ...(await placing.finish()), next: events[batchSize - 1]?.position ?? null };
+    const after = new Map(resealed.map(({ position, payload }) => [position, payload]));
+    return {
+      ...(await placing.finish()),
+      sealing: events.flatMap(({ position, payload }) =>
+        sealedUnder(after.get(position) ?? payload),
+      ),
+      next: events[batchSize - 1]?.position ?? null,
+    };
   };
 
   // The commands scheduled that hold a value of the person, and the dead letters of those.
@@ -1342,8 +1360,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps: kept,
         kept: keptNow,
       };
+      const sealing = new Set<string>();
       for (let after: number | null = 0; after !== null; ) {
         const page = await placeEvents(transaction, personId, after, again);
+        for (const key of page.sealing) sealing.add(key);
         keys.push(...page.named);
         discarded ||= page.discarded;
         after = page.next;
@@ -1358,6 +1378,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         own: [...again.own.values()].map(({ fingerprint }) => fingerprint),
         ended: [...again.ended.values()].map(({ fingerprint }) => fingerprint),
         kept: await keptOf(),
+        sealing,
         committed: () => (discarded ? sealedForGood() : undefined),
       };
     },

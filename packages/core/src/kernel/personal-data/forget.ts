@@ -78,6 +78,11 @@ export interface ForgetWithinArgs {
    * Keys made, kept already, for what it kept that the database holds in the clear: they stay.
    */
   readonly kept?: readonly string[] | undefined;
+  /**
+   * Those something is still sealed under, once what it reached is where it was then; any where left
+   * out.
+   */
+  readonly sealing?: ReadonlySet<string> | undefined;
 }
 
 export interface Forgotten {
@@ -220,13 +225,17 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       intention.outcome === undefined &&
       keeping.endOf(category, Date.parse(lastActiveAt)) <= Date.parse(intention.forgottenAt);
     const { outcome, origins = [] } = checked ? intention : {};
-    // It kept what a move had taken elsewhere by the rules of there, and by those of then.
-    const heldIn = [
-      category,
-      ...origins.flatMap(({ category: there, from }) =>
-        from.includes(fingerprint) ? [there] : [],
-      ),
-    ].filter((there) => outcome?.retained.includes(there));
+    // It kept what a move had taken elsewhere by the rules of there, and by those of then. One that
+    // seals nothing here goes: what its database ended of it later would find nothing of it.
+    const heldIn =
+      args.sealing?.has(fingerprint) === false
+        ? []
+        : [
+            category,
+            ...origins.flatMap(({ category: there, from }) =>
+              from.includes(fingerprint) ? [there] : [],
+            ),
+          ].filter((there) => outcome?.retained.includes(there));
     const ends = [until, ...heldIn.map((there) => keeping.endOf(there, Date.parse(lastActiveAt)))];
     return Math.max(...ends) > now.getTime() && !over
       ? { since: now.toISOString(), lastActiveAt }

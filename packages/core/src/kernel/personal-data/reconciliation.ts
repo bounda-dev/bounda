@@ -320,27 +320,35 @@ export const namedKeysOf: NamedKeysOfFunction = ({ scope, ends }, held, fingerpr
     ({ key }) => fingerprints === undefined || fingerprints.includes(key.fingerprint),
   );
 
-// The entry as this database holds what it names: beside each key it names of what an earlier
-// forgetting kept, the one this database made of its own, as an entry in between had it take that
-// where its field had moved. It took it from a key that went then, so nothing else ties the two.
+// The entry as this database holds what it names: beside the keys each value was under, the one this
+// database took it to for an entry in between, which keeps it here and no entry names.
 const asHeldHere = (
   entry: ForgetAgainEntry,
   held: readonly HeldPersonalKey[],
 ): ForgetAgainEntry => {
-  const { fingerprints, origins = [] } = entry;
-  if (fingerprints === undefined) return entry;
-  const here = new Set<string | null>(held.map(({ key }) => key.fingerprint));
-  const gone = new Set(
-    origins.flatMap(({ category, from }) =>
-      from.some((key) => key === null || here.has(key)) ? [] : [category],
-    ),
-  );
-  const own = held.flatMap(({ category, key: { fingerprint }, retainedSince }) =>
-    retainedSince !== null && gone.has(category) && !fingerprints.includes(fingerprint)
-      ? [fingerprint]
-      : [],
-  );
-  return own.length === 0 ? entry : { ...entry, fingerprints: [...fingerprints, ...own] };
+  const { origins } = entry;
+  if (origins === undefined) return entry;
+  const here = held.filter(({ retainedSince }) => retainedSince !== null);
+  return {
+    ...entry,
+    origins: origins.map((origin) => ({
+      ...origin,
+      from: [
+        ...new Set([
+          ...origin.from,
+          ...here.flatMap(({ key, origins: taken = [] }) =>
+            taken.some(
+              ({ field, from }) =>
+                field === origin.field &&
+                from.some((one) => one !== null && origin.from.includes(one)),
+            )
+              ? [key.fingerprint]
+              : [],
+          ),
+        ]),
+      ],
+    })),
+  };
 };
 
 export interface DueKeysOfArgs {
@@ -707,10 +715,12 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
     const declared = categories.of(category) !== undefined;
     if (keeps(category)) {
       if (!declared || entry.outcome === undefined) continue;
-      for (const { key } of held) {
-        const { fingerprint } = key;
+      for (const key of held) {
+        const { fingerprint } = key.key;
         if (!from.includes(fingerprint)) continue;
-        const some = fingerprints.includes(fingerprint);
+        const some =
+          fingerprints.includes(fingerprint) ||
+          (scope.kind === "categories" && !scope.categories.includes(key.category));
         keptFrom.push({ category, field, from: [fingerprint], some });
       }
       continue;
@@ -1042,7 +1052,6 @@ export const forgetAgain: ForgetAgainFunction = async ({
         });
     let placed: PlacedAsOf | undefined;
     let standIns: readonly string[] = [];
-    let named = fingerprints;
     const outcome = await transactRetrying({
       storage,
       concurrencyRetries,
@@ -1055,9 +1064,6 @@ export const forgetAgain: ForgetAgainFunction = async ({
         let scope = scopeOf(covered);
         if (complete) {
           const here = asHeldHere(entry, await transaction.personalKeys.list(personId));
-          named = here.fingerprints;
-          const within: ForgetScope =
-            asScope.kind === "keys" ? { ...asScope, fingerprints: named ?? [] } : asScope;
           const then = await keepingAgain(transaction, categories, entry);
           const elsewhere = await endsElsewhere({
             stores: transaction,
@@ -1073,7 +1079,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,
-            fingerprints: named,
+            fingerprints,
             endedMoves,
             origins: elsewhere.origins,
             keptFrom: elsewhere.keptFrom,
@@ -1086,8 +1092,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
               (endedMoves !== undefined || elsewhere.origins.length > 0) &&
               ((await tellsMore(transaction, entry)) ||
                 (await dueWithoutEnded(transaction)) === null),
-            covers: (key) => coveredAgain(within, [key]).length > 0,
-            reached: (key) => coveredAgain(within, [key], then.ends(reason)).length > 0,
+            covers: (key) => coveredAgain(asScope, [key]).length > 0,
+            reached: (key) => coveredAgain(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
               asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
@@ -1096,7 +1102,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             const held = await transaction.personalKeys.list(personId);
             scope = scopeOf([
               ...covered,
-              ...coveredAgain(within, held).filter(({ key }) => keys.includes(key.fingerprint)),
+              ...coveredAgain(asScope, held).filter(({ key }) => keys.includes(key.fingerprint)),
             ]);
           }
         }
@@ -1106,11 +1112,11 @@ export const forgetAgain: ForgetAgainFunction = async ({
           clock,
           personId,
           intention:
-            named === undefined || placed === undefined
+            fingerprints === undefined || placed === undefined
               ? intention
               : {
                   ...intention,
-                  fingerprints: [...new Set([...named, ...placed.keys, ...standIns])],
+                  fingerprints: [...new Set([...fingerprints, ...placed.keys, ...standIns])],
                 },
           context: startedBy(correlationId, by),
           categories,
@@ -1121,6 +1127,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           own: placed?.own,
           ended: placed?.ended,
           kept: placed?.kept,
+          sealing: placed?.sealing,
         });
       },
     });
