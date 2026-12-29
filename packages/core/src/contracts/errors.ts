@@ -701,6 +701,8 @@ const RESTORING_MESSAGES = {
     `Read model "${readModel}" is rebuilt for a redaction whose scrub settled while this code was not serving it, and serves once the rebuild is done`,
   sealed: (readModel: string) =>
     `Read model "${readModel}" is rebuilt for personal data the backfill sealed for good, and serves once the rebuild is done`,
+  unsourced: (readModel: string) =>
+    `Read model "${readModel}" holds rows written before Bounda 0.9.0, which do not say whom they were copied from, and serves once it is rebuilt`,
   replaced: (readModel: string) =>
     `Read model "${readModel}" had its table replaced while it was read, by a rebuild or a restore, and serves the next read`,
 };
@@ -713,8 +715,10 @@ const RESTORING_MESSAGES = {
  * hold what the redaction took away until the rebuild is done; with `"sealed"`, of one rebuilt
  * since the personal data backfill sealed for good what a person forgotten before the field was
  * marked had in an event it projects, which it may hold in the clear until then; with
- * `"replaced"`, of one whose table another took the place of while it was read, a rebuild's or a
- * restored copy's, so the read may have read one gone since. Nothing read from it is handed out.
+ * `"unsourced"`, of one rebuilt since its rows, of a backup or a database from before 0.9.0, do not
+ * say whom they were copied from, and may show someone forgotten; with `"replaced"`, of one whose
+ * table another took the place of while it was read, a rebuild's or a restored copy's, so the read
+ * may have read one gone since. Nothing read from it is handed out.
  * Transient: the same query succeeds once the read model has caught up or been rebuilt.
  */
 export class ReadModelRestoringError extends BoundaError {
@@ -722,7 +726,7 @@ export class ReadModelRestoringError extends BoundaError {
 
   constructor(
     readModel: string,
-    reason: "restored" | "redacted" | "sealed" | "replaced" = "restored",
+    reason: "restored" | "redacted" | "sealed" | "unsourced" | "replaced" = "restored",
   ) {
     super("READ_MODEL_RESTORING", RESTORING_MESSAGES[reason](readModel));
     this.readModel = readModel;

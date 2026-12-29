@@ -7,6 +7,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import {
   RebuildSupersededError,
   TenantForgottenError,
@@ -1175,6 +1176,7 @@ describe("rebuildReadModel", () => {
     ];
     for (const mark of marks) await storage.checkpointStore.set(mark, 1);
     await storage.checkpointStore.set(tableMark("orderSummary"), 1);
+    await storage.checkpointStore.set(unsourcedMark("orderSummary"), 1);
     let release = (): void => undefined;
     const holding = new Promise<void>((started) => {
       void storage.transact({
@@ -1216,7 +1218,9 @@ describe("rebuildReadModel", () => {
     expect(await storage.table.findMany()).toEqual([]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(0);
     const left = (await storage.checkpointStore.list()).map(({ subscriber }) => subscriber);
-    for (const mark of marks) expect(left).not.toContain(mark);
+    for (const mark of [...marks, unsourcedMark("orderSummary")]) {
+      expect(left).not.toContain(mark);
+    }
     // The table emptied takes the place of the one before, and keeps its mark as it fills.
     const table = await storage.checkpointStore.get(tableMark("orderSummary"));
     expect(table).not.toBe(0);

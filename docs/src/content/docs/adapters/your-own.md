@@ -141,6 +141,17 @@ A migration over SQL records the categories that the writes already in a store n
 `StoredDeadLetter.instanceId` is the instance a process's letter failed in. The store keeps it and reads it back
 as given.
 
+## Rows that do not say whom they were copied from
+
+A read model keeps `<field>__from` beside each `<field>__key` since 0.9.0, for [whom a value was copied
+from](/personal-data/read-models/#rows-from-before-090). When `Adapter.createReadModel` adds the first
+to a table that already had the second, it sets the checkpoint `unsourcedMark(name)`, from
+`@bounda-dev/core/adapter`, to 1 in the same transaction. The runtime then rebuilds the read model
+before it serves it, and removes the checkpoint.
+
+`restoreContract` covers it. Over SQL, `lacksSources` in `@bounda-dev/core/adapter/sql` tells such a
+table from its columns.
+
 ## Dropping a read model
 
 `Adapter.dropReadModel` removes the table of a read model the app
@@ -172,6 +183,7 @@ type's marks meanwhile cannot leave the failure sealed for someone else.
 
 ## Coming from an adapter before 0.6.0
 
-Everything from [event types](#event-types) down is new in 0.6.0. An adapter written for an earlier Bounda
+Everything from [event types](#event-types) down is new in 0.6.0, but for the rows that do not say whom
+they were copied from. An adapter written for an earlier Bounda
 does not type-check against it until it has these methods and fields, and does not pass the contracts until it
 keeps what they hold.

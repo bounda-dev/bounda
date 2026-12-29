@@ -4,6 +4,7 @@ import {
   type ReadModelRebuild,
   type ReadModelStorage,
   rebuildFencing,
+  unsourcedMark,
 } from "@bounda-dev/core/adapter";
 import {
   columnsOf,
@@ -19,6 +20,7 @@ import {
   type ExistingColumn,
   emptyReadModelStatements,
   evolveTableStatements,
+  lacksSources,
   postgresqlDialect,
   quoteIdentifier,
   rebuildTablesFor,
@@ -171,6 +173,13 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
           tx,
           statements.map((sql) => ({ sql, params: [] })),
         );
+        if (lacksSources({ columns, existing })) {
+          await createSqlCheckpointStore({
+            dialect: postgresqlDialect,
+            db: tx,
+            table: checkpoints,
+          }).set(unsourcedMark(name), 1);
+        }
         if (existing.length > 0 && statements.length > 0) {
           logger.info("read model table evolved", {
             readModel: name,

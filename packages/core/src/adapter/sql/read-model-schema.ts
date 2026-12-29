@@ -1,7 +1,7 @@
 import { ConfigurationError } from "../../contracts/errors.ts";
 import { digest } from "../../kernel/read-model/fingerprint.ts";
 import type { FieldsRecord, FieldType } from "../../modules/view.ts";
-import { FROM_FIELD_SUFFIX, SEVERAL_SOURCES } from "../storage/sealed-fields.ts";
+import { FROM_FIELD_SUFFIX, keyFieldOf, SEVERAL_SOURCES } from "../storage/sealed-fields.ts";
 import type { SqlDialect } from "./dialect.ts";
 import {
   assertIdentifier,
@@ -262,6 +262,23 @@ export const evolveTableStatements: EvolveTableStatementsFunction = ({
         ? indexesOf(table, column, columns).map(({ create }) => create)
         : []),
     ];
+  });
+};
+
+export interface LacksSourcesFunction {
+  (args: Pick<EvolveTableStatementsArgs, "columns" | "existing">): boolean;
+}
+
+/**
+ * Whether the rows of an existing table hold personal values and do not say whom else each was
+ * copied from: what evolving it has to tell with `unsourcedMark`.
+ */
+export const lacksSources: LacksSourcesFunction = ({ columns, existing }) => {
+  const held = new Set(existing.map(({ name }) => name));
+  return columns.some(({ field, name }) => {
+    if (!isFromField(field) || held.has(name)) return false;
+    const key = keyFieldOf(field.slice(0, -FROM_FIELD_SUFFIX.length));
+    return columns.some((column) => column.field === key && held.has(column.name));
   });
 };
 

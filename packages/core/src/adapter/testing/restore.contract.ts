@@ -30,6 +30,7 @@ import {
 } from "../../kernel/personal-data/tenant-key-source.ts";
 import { DEFAULT_TENANT } from "../../kernel/personal-data/tenant-keys.ts";
 import { UNWRAPPED_KEY_TTL_MS } from "../../kernel/personal-data/wrapped-keys.ts";
+import { projectionSubscriberName } from "../../kernel/projection/runner.ts";
 import {
   GENERATION_INTERVAL_MS,
   RESTORE_COUNT_MARK,
@@ -41,7 +42,7 @@ import type { PersonalDataForgottenEvent } from "../../modules/bounda-events.ts"
 import type { CommandPayloadArgs, EventPayloadArgs, PayloadArgs } from "../../modules/payload.ts";
 import type { ProcessingRestriction, RestrictionGround } from "../../modules/personal-data.ts";
 import type { Registry } from "../../modules/registry.ts";
-import type { FieldsArgs } from "../../modules/view.ts";
+import { type FieldsArgs, fieldBuilder } from "../../modules/view.ts";
 import {
   expectForgotten,
   expectTenantForgotten,
@@ -58,6 +59,7 @@ import {
   type LedgerRestriction,
 } from "../storage/forget-ledger.ts";
 import type { InspectedStore } from "../storage/inspection.ts";
+import { FROM_FIELD_SUFFIX, storedFields } from "../storage/sealed-fields.ts";
 import type { Table } from "../storage/table.ts";
 
 /**
@@ -340,6 +342,91 @@ const clear = stamped({
     },
   },
 } as unknown as Registry);
+
+interface GuestRow {
+  readonly customerId: string;
+  readonly email: string | null;
+  readonly anasEmail: string | null;
+}
+
+// The customers, with Ana's email copied into the row of everyone else.
+const guests = stamped({
+  ...registry,
+  readModels: {
+    guests: {
+      view: {
+        fields: ({ f }: FieldsArgs) => ({
+          customerId: f.string().primaryKey().person(),
+          email: f.string().optional().personal({ clear: true }),
+          anasEmail: f.string().optional().personal({ clear: true }),
+        }),
+      },
+      projections: {
+        customer: {
+          customerRegistered: {
+            project: async ({
+              event,
+              table,
+            }: {
+              event: StoredEvent<"CustomerRegistered", { email: string | null }>;
+              table: Table<GuestRow>;
+            }) => {
+              const ana = await table.findOne({ customerId: "ana" });
+              await table.upsert({
+                customerId: event.aggregateId,
+                email: event.payload.email,
+                anasEmail: ana?.email ?? null,
+              });
+            },
+          },
+        },
+        bounda: clear.readModels.contacts?.projections.bounda,
+      },
+      queries: {
+        guestOf: {
+          payload: ({ z }: PayloadArgs) => z.object({ customerId: z.string() }),
+          repository: ({ table, customerId }: { table: Table<GuestRow>; customerId: string }) =>
+            table.findOne({ customerId }),
+          handler: ({ repositoryData }: { repositoryData: GuestRow | null }) => repositoryData,
+        },
+      },
+    },
+  },
+} as unknown as Registry);
+
+// Leaves the table of the guests as 0.8.0 wrote it, its rows saying nothing of whom they were
+// copied from.
+const asBeforeSources = async (storage: Adapter): Promise<void> => {
+  const name = "guests";
+  const stored = storedFields({
+    readModel: name,
+    fields: guests.readModels.guests?.view.fields({ f: fieldBuilder }) ?? {},
+  });
+  const without = <Value>(record: Readonly<Record<string, Value>>): Record<string, Value> =>
+    Object.fromEntries(
+      Object.entries(record).filter(([field]) => !field.endsWith(FROM_FIELD_SUFFIX)),
+    );
+  const logger = silentLogger;
+  const now = await storage.createReadModel<Record<string, unknown>>({
+    name,
+    fields: stored,
+    logger,
+  });
+  const rows = await now.table.findMany({});
+  await now.close();
+  await storage.dropReadModel({
+    name,
+    subscriber: projectionSubscriberName(name),
+    decide: async () => true,
+  });
+  const before = await storage.createReadModel<Record<string, unknown>>({
+    name,
+    fields: without(stored),
+    logger,
+  });
+  for (const row of rows) await before.table.upsert(without(row));
+  await before.close();
+};
 
 // The customers of an app that declares no personal data, with the read models given.
 const named = (readModels: object): Registry =>
@@ -4449,6 +4536,105 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
         await first.app.unfreezeTenant(DEFAULT_TENANT);
         await first.app.runUntilIdle();
         await expectOnlyOfTheCopy(first, []);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    // Ana and Bob registered, and copied by code from before rows said whom they were copied from.
+    const copiedBeforeSources = async (role: RuntimeRole = "all") => {
+      const target = await create();
+      const clock = createFixedClock(START);
+      const open = (storage: Adapter, as: RuntimeRole = role): Promise<Started> =>
+        start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: guests, role: as });
+      const former = await open(target.storage, "all");
+      await register(former, "ana");
+      await register(former, "bob");
+      await asBeforeSources(openedAs(former.app.config.storage));
+      await target.backUp();
+      await former.app.stop();
+      return { target, open };
+    };
+    const guestOf = async ({ queries }: Started, customerId: string): Promise<GuestRow | null> => {
+      const asked = queries as unknown as {
+        readonly guestOf: (payload: { customerId: string }) => Promise<GuestRow | null>;
+      };
+      const row = await asked.guestOf({ customerId });
+      return row === null ? null : { ...row, anasEmail: row.anasEmail ?? null };
+    };
+    const bobWith = (anasEmail: string | null) => ({
+      customerId: "bob",
+      email: valuesOf("bob").email,
+      anasEmail,
+    });
+    const expectNoCopyOfAna = async (started: Started): Promise<void> => {
+      expect(await guestOf(started, "bob")).toEqual(bobWith(null));
+      expect(await guestOf(started, "ana")).toBeNull();
+      expect(JSON.stringify(await started.app.exportPersonalData("bob"))).not.toContain(
+        valuesOf("ana").email,
+      );
+      await expectForgotten(openedAs(started.app.config.storage), "ana", {
+        values: [valuesOf("ana").email],
+      });
+    };
+
+    it.each(["all", "web"] as const)(
+      "shows nothing copied from whom was forgotten since a copy whose rows do not say whom they were copied from, from the first read (%s)",
+      async (role) => {
+        const { target, open } = await copiedBeforeSources(role);
+        const first = await open(target.storage);
+        await first.app.forget("ana");
+        await first.app.stop();
+        // A start that stops before anything is read leaves it to the next.
+        const stopped = await open(await target.restore());
+        await stopped.app.stop();
+        await expectNoCopyOfAna(await open(openedAs(stopped.app.config.storage)));
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "leaves in the database no value copied from whom was forgotten since such a copy, though nothing reads it",
+      async () => {
+        const { target, open } = await copiedBeforeSources();
+        const first = await open(target.storage);
+        await first.app.forget("ana");
+        await first.app.stop();
+        const restored = await open(await target.restore());
+        await restored.app.runUntilIdle();
+        await expectForgotten(openedAs(restored.app.config.storage), "ana", {
+          values: [valuesOf("ana").email],
+        });
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it(
+      "answers whole from such a copy when nobody was forgotten since, and forgets from it later",
+      async () => {
+        const { target, open } = await copiedBeforeSources();
+        const restored = await open(await target.restore());
+        expect(await guestOf(restored, "bob")).toEqual(bobWith(valuesOf("ana").email));
+        await restored.app.forget("ana");
+        await restored.app.runUntilIdle();
+        await expectNoCopyOfAna(restored);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.skipIf(!hot)(
+      "shows nothing copied from whom was forgotten since such a copy, restored under the app",
+      async () => {
+        const { target, open } = await copiedBeforeSources();
+        const first = await open(target.storage);
+        await first.app.forget("ana");
+        await first.app.runUntilIdle();
+        await expectNoCopyOfAna(first);
+        await target.restore(openedAs(first.app.config.storage));
+        // Refused until a pass finds the restore, or answered without her: never with her email.
+        const met = await guestOf(first, "bob").catch(() => null);
+        expect(JSON.stringify(met)).not.toContain(valuesOf("ana").email);
+        await first.app.runUntilIdle();
+        await expectNoCopyOfAna(first);
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

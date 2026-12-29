@@ -8,6 +8,7 @@ import {
   createTableStatements,
   dropShadowTableStatements,
   evolveTableStatements,
+  lacksSources,
   rebuildTablesFor,
   shadowTableStatements,
   swapTableStatements,
@@ -350,6 +351,35 @@ describe("evolveTableStatements with keys and indexes", () => {
         column("code", { unique: true }),
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("lacksSources", () => {
+  const columns = columnsOf({
+    readModel: "people",
+    fields: storedFields({
+      readModel: "people",
+      fields: {
+        personId: f.string().primaryKey().person(),
+        fullName: f.string().personal(),
+        homeAddress: f.string().optional().personal({ clear: true }),
+      },
+    }),
+    dialect: sqliteDialect,
+  });
+  const missing = (...names: readonly string[]) =>
+    lacksSources({ columns, existing: columns.filter(({ name }) => !names.includes(name)) });
+
+  it("tells a table with a personal column whose rows do not say whom they were copied from", () => {
+    expect(missing("full_name__from", "home_address__from")).toBe(true);
+    expect(missing("home_address__from")).toBe(true);
+  });
+
+  it("tells none that says it, nor one that kept no personal value there or does not exist yet", () => {
+    expect(missing()).toBe(false);
+    expect(missing("home_address", "home_address__key", "home_address__from")).toBe(false);
+    expect(missing("home_address__key", "home_address__from")).toBe(false);
+    expect(lacksSources({ columns, existing: [] })).toBe(false);
   });
 });
 

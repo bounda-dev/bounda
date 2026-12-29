@@ -1,4 +1,5 @@
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { qualifiedUnderCurrentName } from "../aggregate/lineage.ts";
@@ -147,9 +148,10 @@ export interface TableMarks extends ReadonlyMap<string, number> {}
 // What this code does about the scrubs settled while it did not serve its read models, as when an
 // instance of it comes back after its row lapsed, and about the values the backfill sealed for
 // good, which wait for no code: it rebuilds each read model left holding what was made unreadable
-// before it serves it. A read model found past them all is judged again once the stream settles
-// more, or its table is found filled otherwise, as when its database went back to a copy that no
-// watch for a restore tells.
+// before it serves it, and each whose rows do not say whom they were copied from, as those of a copy
+// from before 0.9.0, which no forgetting of that person reaches. A read model found past them all is
+// judged again once the stream settles more, or its table is found filled otherwise, as when its
+// database went back to a copy that no watch for a restore tells.
 export interface SettledScrubs {
   // Before the read models named are read: rejects, serving nothing, with
   // `ReadModelRestoringError` while one left behind is not rebuilt after a slice of its rebuild,
@@ -196,8 +198,13 @@ export interface CreateSettledScrubsFunction {
   (args: CreateSettledScrubsArgs): SettledScrubs;
 }
 
+interface Filled extends FilledFrom {
+  // As `unsourcedMark` says.
+  readonly unsourced: boolean;
+}
+
 // When a read model's table started to fill, `null` while the projection has yet to start it.
-type Table = FilledFrom | null;
+type Table = Filled | null;
 
 interface Passed {
   // The mark of the last settling when the read model was last found past them all.
@@ -209,7 +216,7 @@ interface Passed {
 
 interface Behind {
   readonly name: string;
-  readonly reason: "restored" | "redacted" | "sealed";
+  readonly reason: "restored" | "redacted" | "sealed" | "unsourced";
 }
 
 interface Found {
@@ -229,13 +236,22 @@ const tableOf = (rows: readonly Checkpoint[], name: string): Table => {
   const at = (row: string): number =>
     rows.find(({ subscriber }) => subscriber === row)?.position ?? 0;
   if (at(projectionSubscriberName(name)) === 0) return null;
-  return { position: at(redactedFromMark(name)), sealed: sealsUnder(rows, sealedFromPrefix(name)) };
+  return {
+    position: at(redactedFromMark(name)),
+    sealed: sealsUnder(rows, sealedFromPrefix(name)),
+    unsourced: at(unsourcedMark(name)) !== 0,
+  };
 };
+
+// The rows of a read model without projections are the app's own to write: no rebuild fills them.
+const projectsAny = ({ projectionsByEvent }: Pick<ReadModelRuntime, "projectionsByEvent">) =>
+  Object.values(projectionsByEvent).some((projections) => projections.length > 0);
 
 const sameTable = (left: Table, right: Table): boolean =>
   left === null || right === null
     ? left === right
     : left.position === right.position &&
+      left.unsourced === right.unsourced &&
       left.sealed.size === right.sealed.size &&
       [...left.sealed].every(([type, mark]) => right.sealed.get(type) === mark);
 
@@ -331,7 +347,10 @@ export const createSettledScrubs: CreateSettledScrubsFunction = ({
         }
         continue;
       }
-      const reason = leftBehind({ readModel, settled, from, aggregates });
+      const reason =
+        from.unsourced && projectsAny(readModel)
+          ? "unsourced"
+          : leftBehind({ readModel, settled, from, aggregates });
       if (reason !== null) return { behind: { name, reason }, filling };
     }
     return { behind: null, filling };

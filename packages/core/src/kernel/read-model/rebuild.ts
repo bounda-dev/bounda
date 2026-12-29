@@ -3,6 +3,7 @@ import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { checkConfigNames } from "../../config/names.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import type { Config } from "../../config/types.ts";
@@ -267,6 +268,7 @@ export const resetReadModel: ResetReadModelFunction = async ({ readModel, adapte
       await checkpointStore.remove(resealedMark(name));
       await checkpointStore.remove(redactedFromMark(name));
       await checkpointStore.remove(streamMarkOf(subscriber));
+      await checkpointStore.remove(unsourcedMark(name));
       await checkpointStore.set(tableMark(name), freshMark());
       await checkpointStore.set(subscriber, 0);
     },
@@ -543,11 +545,19 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     const sealing = { ...sealingSource, keys: rememberingReplaced(sealingSource.keys) };
     // The whole shadow is indexed under the database's key in force when it starts, which the
     // table's epoch mark says once it takes the live one's place, and carries the reseal's mark the
-    // stream held then; a rebuild paused under another key or mark starts again from a fresh shadow.
+    // stream held then; a rebuild paused under another key or mark, or by code that kept other
+    // columns beside the personal ones, starts again from a fresh shadow.
     const indexer = sealing.indexer === null ? null : await sealing.indexer.pinned();
     const progress = `${progressPrefix(name)}${
       personal
-        ? digest(JSON.stringify([fingerprintReadModel(entry), indexer?.epoch ?? null, resealed]))
+        ? digest(
+            JSON.stringify([
+              fingerprintReadModel(entry),
+              indexer?.epoch ?? null,
+              resealed,
+              Object.keys(layout.stored),
+            ]),
+          )
         : fingerprintReadModel(entry)
     }`;
     const rebuild = await adapterForReadModel({ name, config }).rebuildReadModel<
@@ -675,7 +685,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
               (await eventStore.readReadable({ afterPosition: position - 1, limit: 1 }))
                 .events[0] as StoredEvent
             ).id;
-      const held = sealsUnder(await rebuild.checkpointStore.list(), sealedFromPrefix(name));
+      const rows = await rebuild.checkpointStore.list();
+      const held = sealsUnder(rows, sealedFromPrefix(name));
+      const unsourced = unsourcedMark(name);
       // The table it puts in place is as this layout and key would settle it.
       await rebuild.commit({
         subscriber,
@@ -684,6 +696,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           [redactedFromMark(name)]: from.position,
           ...sealRows(sealedFromPrefix(name), from.sealed, held),
           [tableMark(name)]: freshMark(),
+          ...(rows.some(({ subscriber: row }) => row === unsourced) ? { [unsourced]: 0 } : {}),
           ...(at === undefined ? {} : { [streamMarkOf(subscriber)]: eventMark(at) }),
           [settledMark(name)]: layoutDigest({ layout, epoch: indexer?.epoch ?? null }),
           ...(indexer === null ? {} : { [epochMark(name)]: indexer.number }),

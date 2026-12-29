@@ -311,3 +311,5 @@ export type {
   UnrecordedForgetting,
   VersionedTenantKeyRecord,
 } from "./storage/tenant-key-store.ts";
+export type { UnsourcedMarkFunction } from "./unsourced-rows.ts";
+export { unsourcedMark } from "./unsourced-rows.ts";

@@ -2,6 +2,7 @@ import type { ReadModelTransaction } from "../../adapter/adapter.ts";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson, SealedValue } from "../../adapter/storage/personal-key-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import type { ErrorText } from "../../config/types.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
@@ -477,6 +478,7 @@ export const createProjectionSubscriber: CreateProjectionSubscriberFunction = ({
         if (filledFrom !== null) {
           const { checkpointStore } = transaction;
           await takeTable({ readModel, transaction, position: 0 });
+          await checkpointStore.remove(unsourcedMark(readModel.name));
           await checkpointStore.set(redactedFromMark(readModel.name), filledFrom.position);
           await setSeals(checkpointStore, sealedFromPrefix(readModel.name), filledFrom.sealed);
         }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { createFixedClock } from "../../contracts/clock.ts";
 import { ReadModelRestoringError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
@@ -320,6 +321,32 @@ describe("createSettledScrubs", () => {
     await settled.pass(["lengths"]);
     expect(calls).toEqual([{ maxEvents: 10 }, { maxEvents: 10 }, { maxEvents: 10 }]);
     expect(rebuilt).toEqual(["lengths"]);
+  });
+
+  it("finds after a read, and on a step, a table gone back to one whose rows do not say whom they were copied from", async () => {
+    const stream = await checkpoints();
+    await set(stream, { "projection:names": 5 });
+    const names = readModel("names", stream, ["customer.NameSet"]);
+    const { settled, rebuilt } = gate({
+      stream,
+      readModels: [names],
+      rebuild: async (name) => {
+        rebuilt.push(name);
+        await stream.set(unsourcedMark(name), 0);
+        return { events: 0, position: 5, done: true };
+      },
+    });
+    await settled.pass(["names"]);
+    const marks = await settled.marks(["names"]);
+    await settled.vouch(["names"], marks);
+    await stream.set(unsourcedMark("names"), 1);
+    await expect(settled.vouch(["names"], marks)).rejects.toMatchObject({
+      code: "READ_MODEL_RESTORING",
+      message: expect.stringContaining("before Bounda 0.9.0"),
+    });
+    await settled.step();
+    expect(rebuilt).toEqual(["names"]);
+    await settled.vouch(["names"], marks);
   });
 
   it("rebuilds a slice on each step of the worker, and passes the last settling once none is left behind", async () => {
