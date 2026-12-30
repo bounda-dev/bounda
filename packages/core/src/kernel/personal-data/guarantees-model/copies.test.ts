@@ -112,36 +112,21 @@ const historyOf = (length: number): fc.Arbitrary<History> =>
         { do: "restore", nth, changes: by },
         ...after,
       ]);
-    return fc
-      .record({
-        first: fc
-          .array(category, { minLength: 1, maxLength: 2 })
-          .map((drawn) => Object.fromEntries(drawn.map((each, at) => ["ab"[at], each]))),
-        reminding: some(4, category).map((drawn) => drawn ?? null),
-        noting: some(3, category).map((drawn) => drawn ?? null),
-        steps: fc
-          .array(round, { minLength: 1, maxLength: length })
-          .map((drawn) => [
-            { do: "order" as const, who: "c-1" as const },
-            { do: "order" as const, who: "c-2" as const },
-            ...drawn.flat(),
-          ]),
-      })
-      .map(avoiding);
+    return fc.record({
+      first: fc
+        .array(category, { minLength: 1, maxLength: 2 })
+        .map((drawn) => Object.fromEntries(drawn.map((each, at) => ["ab"[at], each]))),
+      reminding: some(4, category).map((drawn) => drawn ?? null),
+      noting: some(3, category).map((drawn) => drawn ?? null),
+      steps: fc
+        .array(round, { minLength: 1, maxLength: length })
+        .map((drawn) => [
+          { do: "order" as const, who: "c-1" as const },
+          { do: "order" as const, who: "c-2" as const },
+          ...drawn.flat(),
+        ]),
+    });
   });
-
-// A command scheduled for someone forgotten since the copy, who has ordered nothing after, is left
-// out: a copy that holds nothing of them does not know they were, and that is not fixed.
-const avoiding = (history: History): History => {
-  const { undone } = undoneBy(history.steps);
-  const gone = new Set<string>();
-  const steps = history.steps.filter((step, at) => {
-    if (step.do === "forget" && undone.has(at)) gone.add(step.who);
-    if (step.do === "order" && !undone.has(at)) gone.delete(step.who);
-    return step.do !== "remind" || undone.has(at) || !gone.has(step.who);
-  });
-  return { ...history, steps };
-};
 
 const changesOf = (steps: readonly CopyStep[]): readonly Change[] =>
   steps.flatMap((step) => ("changes" in step ? step.changes : []));
@@ -205,6 +190,20 @@ const CAUSES: readonly Cause[] = [
       return changesOf(since).some(({ as }) => as !== undefined)
         ? changing(history, ({ as: _, ...change }) => change)
         : null;
+    },
+  },
+  // A copy that holds nothing of someone forgotten since does not know they were.
+  {
+    name: "scheduling nothing for someone forgotten",
+    without: (history) => {
+      const { undone } = undoneBy(history.steps);
+      const forgotten = new Set<string>();
+      const steps = history.steps.filter((step, at) => {
+        if (step.do === "forget" && undone.has(at)) forgotten.add(step.who);
+        if (step.do === "order" && !undone.has(at)) forgotten.delete(step.who);
+        return step.do !== "remind" || undone.has(at) || !forgotten.has(step.who);
+      });
+      return steps.length === history.steps.length ? null : { ...history, steps };
     },
   },
 ];

@@ -100,7 +100,8 @@ its background jobs start over from the copy. `bounda restore` needs no `bounda 
 
 **Start the copy on the code its database was running, and deploy anything newer once it caught
 up.** [`bounda status`](/reference/cli/operations/#bounda-status) says so in the line `personal data
-backfill`: it ends in `caught up`.
+backfill`: it ends in `caught up`. Give the copy's worker a few minutes before you look: just after
+the start, the line may still say what the backup held.
 
 A copy takes some time to move its values to the [category](/personal-data/changing-the-declaration/)
 its database had moved them to. If newer code marks one of those fields in yet another category
