@@ -148,6 +148,31 @@ const changed = (code: Code, change: Change): Code => {
 };
 
 /**
+ * The history without what gives a field a name that another had, `null` where nothing does.
+ */
+export const givingNoNameTwice = (history: History): History | null => {
+  let code: Code = { ...history, fields: history.first, upcasts: [] };
+  const had = new Set(Object.keys(history.first));
+  let given = false;
+  const steps = history.steps.map((step) => {
+    if (!("changes" in step)) return step;
+    const changes = step.changes.map((change) => {
+      const { reshape, ...rest } = change;
+      const next = changed(code, change);
+      const added = Object.keys(next.fields).filter((name) => !(name in code.fields));
+      const again = reshape?.kind === "exchange" || added.some((name) => had.has(name));
+      const left = again ? rest : change;
+      given ||= again;
+      code = again ? changed(code, rest) : next;
+      for (const name of added) had.add(name);
+      return left;
+    });
+    return { ...step, changes };
+  });
+  return given ? { ...history, steps } : null;
+};
+
+/**
  * The copy each restore puts back, by the places of both in the history, and the steps undone.
  */
 export const undoneBy = (steps: readonly CopyStep[]) => {

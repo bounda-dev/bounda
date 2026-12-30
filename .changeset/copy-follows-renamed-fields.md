@@ -1,0 +1,8 @@
+---
+"@bounda-dev/core": patch
+---
+
+**A restored backup holds what your database did of a field you renamed or split since.** You move `address` from `contact`, kept 30 days, to `invoices`, kept six years by law, and later rename it to `street`, or take a second field out of it. A backup from before all that, restored once those 30 days were over, destroyed the address your database still held. It could also bring back the half of a split field you had forgotten, or move a value to a category kept for less without asking you. Now the copy follows each value through its names: it holds what the database held, and asks about the same changes.
+
+- **Check by hand** what a restored copy holds of two fields that an upcast joined, or whose names it swapped, since the backup. Those are not followed yet.
+- **Without any restore**, a field renamed more than once no longer asks you to accept a change from where an earlier name of it was.

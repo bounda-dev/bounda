@@ -1,4 +1,5 @@
 import type {
+  AcceptedDeclaration,
   AcceptedField,
   AcceptedFieldPlace,
 } from "../../adapter/storage/accepted-declaration-store.ts";
@@ -172,7 +173,13 @@ const furtherIn = (
 };
 
 export interface RenamedThroughFunction {
-  (names: readonly (AcceptedField | undefined)[], written: string): AcceptedField | null;
+  (
+    names: readonly (AcceptedField | undefined)[],
+    written: string,
+    // In a copy, where a field marked beside those the code had tells when it took a value over:
+    // whether the database took the two apart from when it was `marked` until it `left` there.
+    beside?: (marked: string, left: string) => boolean,
+  ): AcceptedField | null;
 }
 
 // Where a value stored in an older shape was: in the places of the name it was stored under until
@@ -180,23 +187,38 @@ export interface RenamedThroughFunction {
 // first. `null` where nothing tells when a name took it over, or it did before the one it took it
 // from was there, as one that was another value's by then, or that one was somewhere else by when
 // the value was `written`, as one the code had again.
-export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written) => {
+export const renamedThrough: RenamedThroughFunction = ([first, ...rest], written, beside) => {
   if (first === undefined) return null;
   let known = placesOf(first);
   let there =
     known.findLast(({ renamed }) => renamed !== undefined)?.renamed ?? known[0]?.acceptedAt;
   for (const next of rest) {
+    // In a copy, a name nothing moved under is one the ledger was never told of.
+    if (next === undefined && beside !== undefined) continue;
     const places = next === undefined ? [] : placesOf(next);
-    const at = places.findLastIndex(({ renamed }) => renamed !== undefined);
+    const named = places.findLastIndex(({ renamed }) => renamed !== undefined);
+    // In a copy, one its database marked beside those it had took the value over as it was marked.
+    const at = beside === undefined ? named : Math.max(named, 0);
     const taken = places[at];
-    const from = taken?.renamed;
+    const from = taken?.renamed ?? taken?.acceptedAt;
     if (taken === undefined || from === undefined || there === undefined || from <= there) {
       return null;
     }
     const back = known.some(({ acceptedAt }) => acceptedAt > from && acceptedAt <= written);
     if (back) return null;
     // It was where the name before it was, not where any the code dropped with that one might be.
-    const { renamed: _, ...place } = taken;
+    const { renamed: _, ...marked } = taken;
+    // Nothing tells of the walk of the first place of a field: one it left since took all along but
+    // what a later one still found in an older shape.
+    const brought =
+      named < 0 &&
+      places[1] !== undefined &&
+      marked.walked === undefined &&
+      beside?.(from, places[1].acceptedAt) === true;
+    const skipped = places.findLast((each) => each.skipped !== undefined)?.skipped;
+    const place = brought
+      ? { ...marked, walked: Number.MAX_SAFE_INTEGER, ...(skipped && { skipped }) }
+      : marked;
     known = [
       ...known.filter(({ acceptedAt }) => acceptedAt < from).map((each) => furtherIn(places, each)),
       { ...place, acceptedAt: from },
@@ -248,11 +270,22 @@ export const sealedUnderItsName: SealedUnderItsNameFunction = (field) =>
 // The same for a value sealed in an older shape by the names it went by. The database never marked the
 // first of them for one held there in the clear: it was sealed where the next one it marked is, from
 // when it did.
-export const sealedThrough: RenamedThroughFunction = (names, written) => {
+export const sealedThrough: RenamedThroughFunction = (names, written, beside) => {
   const first = names.findIndex((name) => name !== undefined);
   const [next, ...rest] = names.slice(Math.max(first, 0));
   return renamedThrough(
     first > 0 && next !== undefined ? [markedAnew(next), ...rest] : names,
     written,
+    beside,
   );
 };
+
+export interface IsCopyFunction {
+  (declaration: AcceptedDeclaration | null): boolean;
+}
+
+// Whether the ledger told where some field is, as it does a copy its walks have yet to bring there.
+export const isCopy: IsCopyFunction = (declaration) =>
+  Object.values(declaration?.fields ?? {}).some((field) =>
+    placesOf(field).some(({ fromLedger }) => fromLedger === true),
+  );

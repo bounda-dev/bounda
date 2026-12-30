@@ -79,6 +79,10 @@ export interface ForgetWithinArgs {
    */
   readonly kept?: readonly string[] | undefined;
   /**
+   * The categories of what it reached that is sealed under another's key, for the walk to end.
+   */
+  readonly parted?: readonly string[] | undefined;
+  /**
    * Those something is still sealed under, once what it reached is where it was then; any where left
    * out.
    */
@@ -165,7 +169,7 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
     await transaction.personalKeys.list(personId),
     keeping.ends(intention.reason),
   );
-  const { own = [], ended = [], kept = [] } = args;
+  const { own = [], ended = [], kept = [], parted = [] } = args;
   const asked = covered.filter(
     ({ key }) =>
       !own.includes(key.fingerprint) &&
@@ -281,14 +285,16 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
       ? categories.all.map(({ name }) => name)
       : scope.kind === "categories"
         ? scope.categories
-        : [...gone];
+        : [...new Set([...gone, ...parted])];
   const payload: PersonalDataForgottenPayload = {
     personId,
     reason: intention.reason,
     whole: scope.kind === "whole" && inForceKeys.length === 0,
     categories: named.filter(
       (category) =>
-        gone.has(category) || (!retainedAfter.has(category) && !inForceAfter.has(category)),
+        gone.has(category) ||
+        parted.includes(category) ||
+        (!retainedAfter.has(category) && !inForceAfter.has(category)),
     ) as StoredCategoryName[],
     retained: (scope.kind === "keys"
       ? []

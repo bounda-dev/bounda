@@ -149,6 +149,45 @@ describe("where a value stored under another name was", () => {
     expect(placesOf([field(["contact", 0]), field(["books", 0], ["invoices", 2])])).toBe(null);
   });
 
+  describe("in a copy, by a field its database marked beside the one the value was in", () => {
+    const former = field(["contact", 0]);
+    const beside = field(["books", 2], ["invoices", 4]);
+    const asked =
+      (took: boolean): typeof renamedThrough =>
+      (names, written) =>
+        renamedThrough(names, written, () => took);
+
+    it("is where that field is from when it was marked, and tells nothing in any other database", () => {
+      expect(placesOf([former, beside], day(1), asked(true))).toEqual([
+        "contact@0",
+        "books@2",
+        "invoices@4",
+      ]);
+      expect(placesOf([former, beside], day(1))).toBe(null);
+    });
+
+    it("passes over a name nothing is known of, as the ledger is told of none that moved nothing", () => {
+      expect(placesOf([former, undefined, beside], day(1), asked(true))).toEqual([
+        "contact@0",
+        "books@2",
+        "invoices@4",
+      ]);
+    });
+
+    it("was walked to that field's first place once its database took the two apart there", () => {
+      const skipped = { first: 2, last: 5, version: 1 };
+      const walkedTo = (took: boolean, next: AcceptedField) =>
+        asked(took)([former, next], day(1))?.before?.at(-1);
+      expect(walkedTo(true, beside)).toEqual({
+        categories: ["books"],
+        acceptedAt: day(2),
+        walked: Number.MAX_SAFE_INTEGER,
+      });
+      expect(walkedTo(true, { ...beside, skipped })).toMatchObject({ skipped });
+      expect(walkedTo(false, beside)).toEqual({ categories: ["books"], acceptedAt: day(2) });
+    });
+  });
+
   it("is told by nothing for a name taken before the one it was taken from was there", () => {
     const taken = field(["news", 0], ["invoices", 2, "renamed"]);
     expect(placesOf([field(["contact", 1]), taken])).toEqual(["contact@1", "invoices@2"]);
