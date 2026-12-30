@@ -70,7 +70,6 @@ import {
   type ClearWasFunction,
   createResealKeys,
   type FieldToSeal,
-  needsUpcastRewrite,
   type OpenedReseal,
   type OpenSealedFunction,
   planEventReseal,
@@ -149,7 +148,7 @@ export interface ClearPlaces {
 }
 
 // What holds a value in the clear: when and where it was written, and whether it is in the shape it
-// was written in for sure, as nothing tells of one in the current shape that was in another before.
+// was written in for sure, as nothing tells whether one in a later shape was in another before.
 interface ClearHeld {
   readonly written: string;
   readonly position: number;
@@ -501,12 +500,10 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return of === undefined ? null : commandOwner(of);
   };
 
-  const commandHeld = ({ type, timestamp, schemaVersion }: StoredCommand): ClearHeld => ({
+  const commandHeld = ({ timestamp, schemaVersion }: StoredCommand): ClearHeld => ({
     written: timestamp,
     position: STORED_AT,
-    asWritten:
-      schemaVersion === 1 ||
-      schemaVersion < (aggregates.commandLineage.get(type)?.command.schemaVersion ?? 0),
+    asWritten: schemaVersion === 1,
   });
 
   // Whether a move the rewrite of a stored command would make waits, or is of a field the database
@@ -698,8 +695,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           clearIn: clearInOf(clear, () => eventOwner({ aggregates, processes }, event), {
             written: event.timestamp,
             position: event.position,
-            asWritten:
-              event.metadata.schemaVersion === 1 || needsUpcastRewrite({ event, aggregates }),
+            asWritten: event.metadata.schemaVersion === 1,
           }),
         });
       if (plan === "unsealable") nameless.push(event);

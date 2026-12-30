@@ -10,7 +10,7 @@ interface Deploy {
   readonly shape: Shape;
   readonly does?: (deployed: Deployed) => Promise<unknown>;
   // Whether it is replaced before its worker does anything.
-  readonly replaced?: boolean;
+  readonly replaced?: boolean | undefined;
 }
 
 interface Case {
@@ -19,6 +19,8 @@ interface Case {
   readonly since: readonly Deploy[];
   // What the copy starts first with, each in turn.
   readonly before?: readonly Shape[];
+  // Whether each of those is replaced before its worker does anything.
+  readonly beforeReplaced?: boolean;
   // The one both run once the copy is restored, the last since when it is left out.
   readonly restored?: Shape;
   readonly ends: readonly (readonly string[])[];
@@ -222,6 +224,62 @@ const CASES: readonly Case[] = [
     copied: [["gone", "in the clear", "invoices, kept"]],
     asks: ["invoices->offers"],
   },
+  {
+    name: "a field marked once the copy brought two others renamed one after the other",
+    first: { name: null, address: null, city: null },
+    since: [
+      {
+        shape: { fields: { name: "invoices", address: "invoices", city: null } },
+        does: ({ forget }) => forget("c-1", "invoices"),
+      },
+      {
+        shape: { fields: { fullName: "invoices", address: "invoices", city: null }, upcast: named },
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", street: "offers", city: null },
+          upcast: [named, renamed],
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", street: "offers", city: "books" },
+          upcast: [named, renamed],
+        },
+      },
+    ],
+    before: [
+      { fields: { name: null, address: null, city: null } },
+      {
+        fields: { fullName: "invoices", street: "offers", city: null },
+        upcast: [named, renamed],
+      },
+    ],
+    ends: [["invoices, kept", "books", "invoices, kept"]],
+    copied: [["books", "invoices, kept", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a renamed field in an event a redaction wrote again before another upcast came",
+    first: { name: null, address: null },
+    since: [
+      {
+        shape: { fields: { name: "contact", address: "invoices" } },
+        does: async ({ forget, redact }) => {
+          await forget("c-1", "invoices");
+          await redact("name");
+        },
+      },
+      { shape: { fields: { name: "contact", street: "offers" }, upcast: renamed } },
+      {
+        shape: { fields: { name: "contact", street: "offers" }, upcast: [renamed, (was) => was] },
+      },
+    ],
+    before: [{ fields: { name: "contact", street: "offers" }, upcast: renamed }],
+    beforeReplaced: true,
+    ends: [["gone", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
@@ -246,7 +304,7 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
       await deployed.app.stop();
     };
     for (const each of since) await run(adapter, each);
-    for (const shape of before) await run(backup, { shape });
+    for (const shape of before) await run(backup, { shape, replaced: tried.beforeReplaced });
     // The copy first: what the database accepts, it tells the ledger both have.
     for (const [database, holds, waits] of [
       [backup, copied ?? ends, copyAsks ?? asks],
