@@ -55,6 +55,7 @@ import {
   copiedFrom,
   fedBy,
   fedFrom,
+  namesInTheClear,
   namesThrough,
   type OlderShape,
   olderShapeThrough,
@@ -260,8 +261,10 @@ export interface SealedBefore {
   readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
   /**
-   * Beside it, whether the database had some field in a category at a time.
+   * `clearWas`, for one of a field that took over another's values too, and whether the database had
+   * some field in a category at a time.
    */
+  readonly wentBy?: (asked: string) => readonly string[];
   readonly wasMarked?: (category: string, asked: string) => boolean;
   /**
    * Beside it, where the database took them from then on, but for where the field is now, with what
@@ -963,9 +966,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
 
   // Where a value held in the clear was at a time, nowhere where nothing tells.
   const clearPlacesOf =
-    (before: SealedBefore | undefined, was: ClearWasFunction | undefined) =>
+    (went: SealedBefore["wentBy"], was: ClearWasFunction | undefined) =>
     (asked: string): readonly string[] =>
-      (was === undefined ? (before?.clearWas?.(asked) ?? []) : [was(asked)]).filter(
+      (was === undefined ? (went?.(asked) ?? []) : [was(asked)]).filter(
         (there) => there !== undefined,
       );
 
@@ -977,7 +980,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     was: ClearWasFunction | undefined,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<readonly { readonly by: Forgetting; readonly there: string }[]> => {
-    const at = clearPlacesOf(before, was);
+    const at = clearPlacesOf(before?.clearWas, was);
     return (await forgettingsOf(person))
       .filter(written)
       .flatMap((by) =>
@@ -993,7 +996,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     was: ClearWasFunction | undefined,
     category: string,
   ): ((by: Forgetting) => boolean) => {
-    const at = clearPlacesOf(before, was);
+    if (was === undefined && before?.wentBy === undefined) return () => false;
+    const at = clearPlacesOf(before?.wentBy, was);
     return (by) => {
       const all = at(by.timestamp);
       return all.length === 0
@@ -1823,13 +1827,6 @@ const upcastPlanOf = (
         all === null || pending.length === 0
           ? new Map<string, readonly string[]>()
           : fedFrom({ shape: older, payload, fields: [...all.from.keys()] });
-      const namesOf = (field: string, held: Readonly<Record<string, unknown>>) => {
-        const fields = Object.keys(held).filter((name) => holdsValue(held[name]));
-        const feeds = fedFrom({ shape: older, payload: held, fields }).get(field) ?? [];
-        return copiedFrom(isRecord(current) ? current[field] : undefined, feeds, held).map((one) =>
-          namesThrough({ shape: older, payload: held, stored: one, field }),
-        );
-      };
       const clearHeld = (): ReturnType<typeof clearGiving> => {
         heldClear ??= clearGiving({
           shape: older,
@@ -1868,7 +1865,7 @@ const upcastPlanOf = (
           heldAs: made,
           ...(made.length === 0 && isRecord(stored)
             ? {
-                namedAs: () => namesOf(field, stored),
+                namedAs: () => namesInTheClear({ shape: older, held: stored, current, field }),
                 leftInClear: () =>
                   [...clearHeld().left.values()].flat().some((value) => value.field === field),
               }

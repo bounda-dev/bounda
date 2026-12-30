@@ -17,6 +17,8 @@ interface Case {
 
 const renamed = ({ address, ...rest }: Held): Held => ({ ...rest, street: address });
 
+const split = ({ address, ...rest }: Held): Held => ({ ...rest, address, city: address });
+
 const CASES: readonly Case[] = [
   {
     name: "the one its field is marked in later",
@@ -88,6 +90,25 @@ const CASES: readonly Case[] = [
     ends: [["gone", "offers"]],
   },
   {
+    name: "one that a field split since takes, from where it was marked already",
+    asked: { address: "contact" },
+    forgets: ["archive"],
+    objection: true,
+    since: [{ fields: { address: "contact", city: "archive" }, upcast: split }],
+    ends: [["contact", "archive"]],
+  },
+  {
+    name: "one that a field split since takes, from where it was marked since",
+    asked: { address: null },
+    forgets: ["archive"],
+    objection: true,
+    since: [
+      { fields: { address: "contact" } },
+      { fields: { address: "contact", city: "archive" }, upcast: split },
+    ],
+    ends: [["contact", "archive"]],
+  },
+  {
     name: "one its field came to later, from where it was marked since the forgetting",
     asked: { address: null },
     forgets: ["archive"],
@@ -136,12 +157,47 @@ describe("a category forgotten before its fields were marked, on SQLite (node:sq
     await run(adapter, { fields: asked }, ({ app }) =>
       app.forget("c-1", {
         categories: forgets as never,
-        ...(objection ? { reason: "objection" as const } : {}),
+        ...(objection ? { objection: true } : {}),
       }),
     );
     for (const shape of since) await run(adapter, shape);
     expect(await ordersOf(adapter)).toEqual(ends);
     expect(await run(backup, since.at(-1) as Shape)).toEqual(asks);
     expect(await ordersOf(backup)).toEqual(ends);
+  });
+
+  it("keeps in a copy what a field split since takes of a command that waits", async () => {
+    const { adapter, copy, deploy } = setup();
+    const first = { address: null };
+    const parted = { address: "contact", city: "archive" } as const;
+    const reminding = async (
+      database: typeof adapter,
+      shape: Pick<Shape, "fields" | "upcast">,
+      does?: (deployed: Awaited<ReturnType<typeof deploy>>) => Promise<unknown>,
+    ) => {
+      const deployed = await deploy(database, { ...shape, remindingOf: shape });
+      await deployed.pass(0.01);
+      await does?.(deployed);
+      await deployed.pass(0.01);
+      const { scheduledCommands } = await deployed.app.exportPersonalData("c-1");
+      await deployed.app.stop();
+      return scheduledCommands.map(({ data }) => data);
+    };
+    await reminding(adapter, { fields: first }, async ({ app, order }) => {
+      await order();
+      const { remindOf } = app.commands as unknown as Readonly<
+        Record<string, (payload: object, options: object) => Promise<unknown>>
+      >;
+      await remindOf?.({ customerId: "c-1", address: "the address" }, { delay: "900d" });
+    });
+    const backup = copy("backup");
+    await reminding(adapter, { fields: { address: "contact" } }, ({ app }) =>
+      app.forget("c-1", { categories: ["archive"] as never, objection: true }),
+    );
+    for (const database of [adapter, backup]) {
+      expect(await reminding(database, { fields: parted, upcast: split })).toEqual([
+        { address: "the address", city: "the address" },
+      ]);
+    }
   });
 });

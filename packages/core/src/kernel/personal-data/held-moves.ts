@@ -345,6 +345,26 @@ const clearWasIn = (
   };
 };
 
+// Whether a value of the field went by a name the code marked in an earlier deploy than the field.
+const isTakenOver = (
+  declaration: AcceptedDeclaration | null,
+  id: string | undefined,
+  names: ReturnType<NonNullable<ClearNames["namedAs"]>> = [],
+): boolean => {
+  const firstOf = (one: string): string | undefined => {
+    const field = acceptedFieldOf(declaration, one);
+    return field && placesOf(field)[0]?.acceptedAt;
+  };
+  const first = id === undefined ? undefined : firstOf(id);
+  const owner = id?.slice(0, id.lastIndexOf(":"));
+  return names
+    .flatMap((each) => each ?? [])
+    .some((name) => {
+      const before = firstOf(`${owner}:${name}`);
+      return first !== undefined && before !== undefined && before < first;
+    });
+};
+
 // What each value to seal again was sealed under, nothing for one written in the clear, with
 // when the database accepted its field where the code marks it, `null` while it is accepted
 // elsewhere, as by newer code running beside, and what of that category: by the id the fields of
@@ -371,28 +391,32 @@ export const sealedBeforeIn: SealedBeforeInFunction =
     const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
     if (from.length === 0) {
       const accepted = into === undefined ? undefined : acceptedFieldOf(declaration, into);
-      const moved =
+      const clear =
         of !== null &&
         accepted !== undefined &&
-        (accepted.before !== undefined || accepted.categories.length > 1) &&
-        placesOf(accepted).some(({ fromLedger }) => fromLedger === true);
-      const clear = moved
-        ? clearWasIn(declaration, of, field, { namedAs, leftInClear }, record)
-        : undefined;
+        placesOf(accepted).some(({ fromLedger }) => fromLedger === true)
+          ? clearWasIn(declaration, of, field, { namedAs, leftInClear }, record)
+          : undefined;
+      const hasMoved = accepted?.before !== undefined || (accepted?.categories.length ?? 0) > 1;
       return {
         ...taken,
-        ...(clear === undefined
+        ...(clear === undefined || !(hasMoved || isTakenOver(declaration, into, namedAs?.()))
           ? {}
           : {
-              ...clear,
-              clearNow: () =>
-                clear.clearNow().filter((there) => accepted?.categories.includes(there)),
+              wentBy: clear.clearWas,
               wasMarked: (there: string, asked: string) =>
                 Object.values(declaration?.fields ?? {}).some((one) =>
                   placesOf(one)
                     .findLast(({ acceptedAt }) => acceptedAt <= asked)
                     ?.categories.includes(there),
                 ),
+            }),
+        ...(clear === undefined || !hasMoved
+          ? {}
+          : {
+              ...clear,
+              clearNow: () =>
+                clear.clearNow().filter((there) => accepted?.categories.includes(there)),
               waits: (there: string) =>
                 accepted?.unanswered === true || accepted?.categories.includes(there) === true,
             }),

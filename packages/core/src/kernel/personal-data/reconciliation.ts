@@ -1,4 +1,5 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
+import type { AcceptedField } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { EndedMove } from "../../adapter/storage/ended-moves.ts";
 import type {
   ForgetLedger,
@@ -46,6 +47,7 @@ import { walkedStores, walkedThrough } from "./backfill.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { isNamedSince } from "./copied-fields.ts";
 import { mergedEnded, untoldEnded, untoldEntryId } from "./ended-moves.ts";
+import { markedIn, placesOf } from "./field-moves.ts";
 import {
   type ForgetScope,
   type Forgotten,
@@ -658,6 +660,19 @@ interface EndsElsewhereFunction {
   ): Promise<EndsElsewhere>;
 }
 
+// Whether the first category the code marked the field in is one of those, and it did so after then.
+const isFirstMarkedIn = (
+  field: AcceptedField,
+  among: readonly string[],
+  asked: string,
+): boolean => {
+  const [first] = placesOf(field);
+  const there = first === undefined ? undefined : markedIn(first);
+  return (
+    first !== undefined && there !== undefined && first.acceptedAt > asked && among.includes(there)
+  );
+};
+
 // What the retention ended goes only where this database's own would end it: another on the same
 // ledger may have made the entry knowing nothing of what the person did here. What it holds in the
 // clear is for its own retention, once sealed.
@@ -684,10 +699,13 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
   const beforeMarks =
     requested &&
     entry.outcome !== undefined &&
-    scope.kind !== "keys" &&
     entry.fingerprints?.length === 0 &&
     !foundKept &&
-    Object.keys(declaration?.fields ?? {}).length > 0;
+    Object.values(declaration?.fields ?? {}).some(
+      (field) =>
+        scope.kind === "whole" ||
+        (scope.kind === "categories" && isFirstMarkedIn(field, scope.categories, forgottenAt)),
+    );
   const named =
     requested && args.renamed !== undefined && (await isUnwalked(stores, personId, args))
       ? await args.renamed({

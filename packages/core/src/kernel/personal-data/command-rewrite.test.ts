@@ -4,7 +4,7 @@ import type { SealedValue } from "../../adapter/storage/personal-key-store.ts";
 import { testSealedValue } from "../../adapter/testing/fixtures.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
-import { planCommandRewrite, rewriteCommand } from "./command-rewrite.ts";
+import { type CommandRewrite, planCommandRewrite, rewriteCommand } from "./command-rewrite.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { createDisposableKey, isSealed, seal, unseal } from "./crypto.ts";
 import type { Envelopes } from "./event-store.ts";
@@ -52,26 +52,36 @@ const renaming = commandOf([({ mail, ...rest }: { mail: unknown }) => ({ ...rest
 
 describe("planCommandRewrite", () => {
   it("brings the payload to its current shape, sealing what the marks name there for the person it names, and keeps an envelope passed along as it is", () => {
-    expect(
-      planCommandRewrite({
-        of: renaming,
-        stored,
-        payload: { customerId: "c-1", name: ADA, mail: "ada@example.com" },
-        opened: opened(
-          { customerId: "c-1", name: "Ada", mail: "ada@example.com" },
-          { name: { person: "c-1", category: "default" } },
-        ),
-      }),
-    ).toEqual({
+    const plan = planCommandRewrite({
+      of: renaming,
+      stored,
+      payload: { customerId: "c-1", name: ADA, mail: "ada@example.com" },
+      opened: opened(
+        { customerId: "c-1", name: "Ada", mail: "ada@example.com" },
+        { name: { person: "c-1", category: "default" } },
+      ),
+    }) as CommandRewrite;
+    expect(plan).toEqual({
       person: "c-1",
       persons: ["c-1"],
       schemaVersion: 2,
       renamed: {},
       places: expect.any(Function),
       leaving: expect.any(Set),
-      sealing: [{ field: "email", person: "c-1", category: "contact", from: [], sealedIn: [] }],
+      sealing: [
+        {
+          field: "email",
+          person: "c-1",
+          category: "contact",
+          from: [],
+          sealedIn: [],
+          namedAs: expect.any(Function),
+        },
+      ],
       current: { customerId: "c-1", name: ADA, email: "ada@example.com" },
     });
+    // What it went by, which the ledger may tell of though the command knows it no more.
+    expect(plan.sealing[0]?.namedAs?.()).toEqual([["mail", "email"]]);
   });
 
   it("seals a value made from one sealed for someone else for them, a sealed value never changing person", () => {
