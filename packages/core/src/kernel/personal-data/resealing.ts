@@ -255,7 +255,7 @@ export interface SealedBefore {
   };
   /**
    * For one written in the clear that a copy restored holds, whose field the ledger tells was
-   * elsewhere: where the database had each value it is made of at a time, or by now.
+   * elsewhere: where the database had each value it is made of at a time, or has it waiting now.
    */
   readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
@@ -1028,7 +1028,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
       if (source === null || !isKeptSource(source)) continue;
       return { key: await keptAs(person, category, source), discarded: false };
     }
-    if (stays !== null) return stays;
+    // Kept where it waits itself, that is the one of those it is in which keeps the most.
+    if (stays !== null && !(keptThere && waits?.(category))) return stays;
     return waiting && !keptThere ? kept(person, category) : null;
   };
 

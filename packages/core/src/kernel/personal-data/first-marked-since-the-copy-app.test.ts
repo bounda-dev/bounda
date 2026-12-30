@@ -44,6 +44,11 @@ const named = ({ name, ...rest }: Held): Held => ({ ...rest, fullName: name });
 const trimmed = ({ address }: Held): Held => ({ street: (address as string).trim() });
 const besideOneInTheClear = ({ address }: Held): Held => ({ street: address, city: address });
 
+const joined = ({ name, address, ...rest }: Held): Held => ({
+  ...rest,
+  fullName: `${name} ${address}`,
+});
+
 const CASES: readonly Case[] = [
   {
     name: "a field that waits, made of what gives one that is not personal too",
@@ -416,6 +421,56 @@ const CASES: readonly Case[] = [
     ends: [["archive", "invoices"]],
     asks: ["invoices->offers"],
   },
+  {
+    name: "one value made of two that wait, in the one of their categories kept longer, archive first",
+    first: { name: null, address: null },
+    since: [
+      { shape: { fields: { name: "archive", address: "receipts" } } },
+      { shape: { fields: { fullName: "offers" }, upcast: joined } },
+    ],
+    ends: [["archive", "receipts"]],
+    copied: [["archive"]],
+    asks: ["archive->offers", "receipts->offers"],
+  },
+  {
+    name: "one value made of two that wait, in the one of their categories kept longer, receipts first",
+    first: { name: null, address: null },
+    since: [
+      { shape: { fields: { name: "receipts", address: "archive" } } },
+      { shape: { fields: { fullName: "offers" }, upcast: joined } },
+    ],
+    ends: [["receipts", "archive"]],
+    copied: [["archive"]],
+    asks: ["archive->offers", "receipts->offers"],
+  },
+  {
+    name: "the same, kept by law of someone forgotten, whichever comes first, archive first",
+    first: { name: null, address: null },
+    since: [
+      {
+        shape: { fields: { name: "archive", address: "receipts" } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { fullName: "offers" }, upcast: joined } },
+    ],
+    ends: [["archive, kept", "receipts, kept"]],
+    copied: [["archive, kept"]],
+    asks: ["archive->offers", "receipts->offers"],
+  },
+  {
+    name: "the same, kept by law of someone forgotten, whichever comes first, receipts first",
+    first: { name: null, address: null },
+    since: [
+      {
+        shape: { fields: { name: "receipts", address: "archive" } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { fullName: "offers" }, upcast: joined } },
+    ],
+    ends: [["receipts, kept", "archive, kept"]],
+    copied: [["archive, kept"]],
+    asks: ["archive->offers", "receipts->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
@@ -490,6 +545,27 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
       if (database === first) await running.forget("c-1", ...only);
       await running.pass(0.01);
       if (database !== adapter) expect(await ordersOf(database)).toEqual([[ends]]);
+      await running.app.stop();
+    }
+  });
+
+  it("keeps where the law kept it a value whose move the copy never asked about", async () => {
+    const { adapter, copy, deploy } = setup();
+    const ordering = await deploy(adapter, { fields: { address: null } });
+    await ordering.order();
+    await ordering.pass(0.01);
+    await ordering.app.stop();
+    const marking = await deploy(adapter, { fields: { address: "invoices" } });
+    await marking.app.stop();
+    const backup = copy("backup");
+    const forgetting = await deploy(adapter, { fields: { address: "invoices" } });
+    await forgetting.pass(0.01);
+    await forgetting.forget("c-1");
+    await forgetting.app.stop();
+    for (const database of [adapter, backup]) {
+      const running = await deploy(database, { fields: { address: "offers" } });
+      await running.pass(0.01);
+      expect(await ordersOf(database)).toEqual([["invoices, kept"]]);
       await running.app.stop();
     }
   });

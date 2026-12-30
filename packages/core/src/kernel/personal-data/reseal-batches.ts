@@ -406,21 +406,6 @@ const goesIn = (value: FieldToSeal, waiting: string | undefined): readonly GoesI
     ? [{ category: waiting ?? value.category, giving: value }]
     : [...new Set(value.sealedIn)].map((category) => ({ category }));
 
-// In a copy restored, the values it holds in the clear, by their field, that the database it was
-// taken from had sealed by now where their move waits, with where.
-const waitingInTheClear = async (
-  sealing: readonly FieldToSeal[],
-  before: (sealing: FieldToSeal) => Promise<SealedBefore>,
-): Promise<ReadonlyMap<string, string>> => {
-  const waiting = new Map<string, string>();
-  for (const value of sealing) {
-    const { clearNow, waits } = await before(value);
-    const there = clearNow?.().find((category) => category !== value.category && waits?.(category));
-    if (there !== undefined) waiting.set(value.field, there);
-  }
-  return waiting;
-};
-
 // Leaves where it is a value sealed elsewhere, as one whose key is gone, and tells `met`.
 const leavingElsewhere =
   (open: OpenSealedFunction, met: (error: SealedElsewhereError) => void): OpenSealedFunction =>
@@ -572,6 +557,36 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     );
   };
 
+  // The categories, from the one that keeps the most: fewer keep as much as that one.
+  const fromTheLongest = async (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    marked: PersonalCategories,
+    among: readonly string[],
+  ): Promise<readonly string[]> => {
+    const declaration = await transaction.acceptedDeclaration.get();
+    const keeping = (from: string): number =>
+      among.filter((into) => keepsAsMuch({ declaration, categories: marked, from, into })).length;
+    return among.toSorted((a, b) => keeping(a) - keeping(b));
+  };
+
+  // In a copy restored, the values it holds in the clear, by their field, that the database it was
+  // taken from had sealed by now where their move waits, with where: the category that keeps the
+  // most, for one made of several.
+  const waitingInTheClear = async (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    sealing: readonly FieldToSeal[],
+    before: (sealing: FieldToSeal) => Promise<SealedBefore>,
+  ): Promise<ReadonlyMap<string, string>> => {
+    const waiting = new Map<string, string>();
+    if (categories === null) return waiting;
+    for (const value of sealing) {
+      const all = (await before(value)).clearNow?.() ?? [];
+      const [there] = await fromTheLongest(transaction, categories, [...new Set(all)]);
+      if (there !== undefined && there !== value.category) waiting.set(value.field, there);
+    }
+    return waiting;
+  };
+
   // What an event that stays in an older shape holds in the clear, sealed where it is: of the
   // categories a value may go in, in the one kept the most of those no forgetting has reached.
   // `null` for none.
@@ -586,17 +601,19 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     readonly kept: boolean;
   } | null> => {
     if (categories === null || clear === undefined || clear.giving.size === 0) return null;
-    const declaration = await transaction.acceptedDeclaration.get();
-    // Fewer keep as much as the one that keeps the most.
-    const keeping = ({ category: from }: GoesIn, all: readonly GoesIn[]): number =>
-      all.filter(({ category: into }) => keepsAsMuch({ declaration, categories, from, into }))
-        .length;
     const sealing = new Map<string, SealedIn>();
     let discarded = false;
     let kept = false;
     for (const [name, giving] of clear.giving) {
       const all = giving.flatMap((value) => goesIn(value, waiting.get(value.field)));
-      const [first, ...rest] = all.toSorted((a, b) => keeping(a, all) - keeping(b, all));
+      const longest = await fromTheLongest(
+        transaction,
+        categories,
+        all.map(({ category }) => category),
+      );
+      const [first, ...rest] = all.toSorted(
+        (a, b) => longest.indexOf(a.category) - longest.indexOf(b.category),
+      );
       let goes = first as GoesIn;
       let chosen = await choose(goes);
       for (const next of rest) {
@@ -787,7 +804,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const waiting =
           plan.schemaVersion === undefined || opened === null || "unread" in opened
             ? new Map<string, string>()
-            : await waitingInTheClear(opened.sealing, before);
+            : await waitingInTheClear(transaction, opened.sealing, before);
         if (holds) await hold(true);
         else if (holding.held() || waiting.size > 0) await hold(false);
         if (opened !== null && "unread" in opened) {

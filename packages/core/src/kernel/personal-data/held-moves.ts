@@ -376,14 +376,20 @@ export const sealedBeforeIn: SealedBeforeInFunction =
         accepted !== undefined &&
         (accepted.before !== undefined || accepted.categories.length > 1) &&
         placesOf(accepted).some(({ fromLedger }) => fromLedger === true);
+      const clear = moved
+        ? clearWasIn(declaration, of, field, { namedAs, leftInClear }, record)
+        : undefined;
       return {
         ...taken,
-        ...(moved
-          ? {
-              ...clearWasIn(declaration, of, field, { namedAs, leftInClear }, record),
-              waits: (there: string) => accepted.categories.includes(there),
-            }
-          : {}),
+        ...(clear === undefined
+          ? {}
+          : {
+              ...clear,
+              clearNow: () =>
+                clear.clearNow().filter((there) => accepted?.categories.includes(there)),
+              waits: (there: string) =>
+                accepted?.unanswered === true || accepted?.categories.includes(there) === true,
+            }),
         from,
         acceptedAt: null,
         ...(told ? { fromLedger: true } : {}),
