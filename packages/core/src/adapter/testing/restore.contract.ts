@@ -757,6 +757,48 @@ const billedIn = (category: "trial" | "invoices" | "marketing"): Registry => {
   } as unknown as Registry;
 };
 
+// The same with the newsletter address under another name since, or under that one too.
+const billedAs = (
+  addresses: Readonly<Record<string, "trial" | "invoices" | "marketing">>,
+): Registry => {
+  const base = billedIn("marketing");
+  const { customer } = base.aggregates;
+  return {
+    ...base,
+    aggregates: {
+      customer: {
+        ...customer,
+        events: {
+          customerBilled: {
+            ...customer?.events.customerBilled,
+            payload: ({ z, personal }: EventPayloadArgs) =>
+              z.object({
+                ...Object.fromEntries(
+                  Object.entries(addresses).map(([name, category]) => [
+                    name,
+                    personal(z.string(), { category }),
+                  ]),
+                ),
+                taxId: personal(z.string(), { category: "invoices" }),
+                name: personal(z.string()),
+              }),
+          },
+        },
+        upcasts: {
+          customerBilled: {
+            upcasts: [
+              ({ newsletter, ...rest }: Readonly<Record<string, string | null>>) => ({
+                ...rest,
+                ...Object.fromEntries(Object.keys(addresses).map((name) => [name, newsletter])),
+              }),
+            ],
+          },
+        },
+      },
+    },
+  } as unknown as Registry;
+};
+
 // The same with the newsletter address alone marked, or nothing, as before it was known to be
 // personal.
 const newsletterAlone = (marked: boolean): Registry => {
@@ -4024,6 +4066,75 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
           values: [newsletter],
         });
         expect(await newsletterOf(restored, "bob")).toBe(billOf("bob").newsletter);
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
+    it.each([
+      {
+        what: "a value whose field moved, was renamed and moved to what keeps it less",
+        from: "trial",
+        deploys: [
+          billedIn("invoices"),
+          billedAs({ mailing: "invoices" }),
+          billedAs({ mailing: "marketing" }),
+        ],
+        forgets: null,
+        holds: { mailing: billOf("ana").newsletter },
+        waits: 1,
+      },
+      {
+        what: "the half the law keeps of a value whose field was split, and not the one forgotten",
+        from: "marketing",
+        deploys: [billedAs({ newsletter: "marketing", mailing: "invoices" })],
+        forgets: "marketing",
+        holds: { newsletter: null, mailing: billOf("ana").newsletter },
+        waits: 0,
+      },
+    ] as const)(
+      "holds $what since the copy, wherever a start dies",
+      async ({ from, deploys, forgets, holds, waits }) => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const open = (storage: Adapter, chosen: Registry) =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, { registry: chosen });
+        const seen = async ({ app }: Started) => ({
+          data: (await app.exportPersonalData("ana")).events[0]?.data,
+          waits: (await app.personalDataChanges()).length,
+        });
+        const last = deploys[deploys.length - 1] as Registry;
+        let live = await open(target.storage, billedIn(from));
+        await live.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await live.app.runUntilIdle();
+        await target.backUp();
+        for (const deployed of deploys) {
+          await live.app.stop();
+          clock.advance(60_000);
+          live = await open(target.storage, deployed);
+          await live.app.runUntilIdle();
+        }
+        if (forgets !== null) await live.app.forget("ana", { categories: [forgets] as never });
+        await live.app.runUntilIdle();
+        const { taxId, name } = billOf("ana");
+        const expected = { data: { ...holds, taxId, name }, waits };
+        expect(await seen(live)).toEqual(expected);
+        await live.app.stop();
+        // Past the days of where the copy has the first.
+        clock.advance(8 * DAY_MS);
+
+        for (let death: Death = { nth: 0, met: true }; death.met; ) {
+          death = { nth: death.nth + 1, met: false };
+          const copy = await target.restore();
+          clock.advance(60_000);
+          const dying = await open(dyingAt(copy, death), last).catch(() => null);
+          await dying?.app.runUntilIdle().catch(() => undefined);
+          await dying?.app.stop().catch(() => undefined);
+          clock.advance(BACKFILL_LEASE_MS);
+          const restored = await open(copy, last);
+          await restored.app.runUntilIdle();
+          expect(await seen(restored)).toEqual(expected);
+          await restored.app.stop();
+        }
       },
       RESTORE_CASE_TIMEOUT_MS,
     );

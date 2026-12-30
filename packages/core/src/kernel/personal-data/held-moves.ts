@@ -16,12 +16,14 @@ import {
   walkedPast,
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { besideIn } from "./copied-fields.ts";
 import { categoryOf, isSealed } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { STORED_AT } from "./field-categories.ts";
 import {
+  isCopy,
   markedIn,
   placesOf,
   renamedThrough,
@@ -198,14 +200,20 @@ const wasIn = (
   owner: string,
   { names, written }: NonNullable<FieldToSeal["split"]>,
 ): SealedBefore["was"] => {
-  const through = sealedThrough(
-    names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`)),
-    written,
-  );
+  const known = names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`));
+  const last = known.at(-1);
+  if (last === undefined) return undefined;
+  const apart = besideIn(declaration, owner);
+  const through = sealedThrough(known, written, apart);
   if (through === null) return undefined;
+  // One its database had yet to take from the value it is made of was where that was.
+  const marked =
+    apart && sealedThrough(known, written) === null ? placesOf(last)[0]?.acceptedAt : undefined;
   const all = placesOf(through);
   const shared = all.some(({ renamed }) => renamed !== undefined && written < renamed);
   return (from, asked) => {
+    if (marked !== undefined && marked <= asked && apart?.(marked, asked) !== true)
+      return undefined;
     const places = all.filter(({ acceptedAt }) => acceptedAt <= asked);
     const first = shared
       ? places.findIndex(({ categories }) => categories.includes(from))
@@ -300,7 +308,10 @@ const clearWasIn = (
       const ids = (names ?? []).map((name) => `${owner}:${name}`);
       const accepted = ids.map((id) => acceptedFieldOf(declaration, id));
       const first = accepted.findIndex((one) => one !== undefined);
-      const through = first < 0 ? null : renamedThrough(accepted.slice(first), written);
+      const through =
+        first < 0
+          ? null
+          : renamedThrough(accepted.slice(first), written, besideIn(declaration, owner));
       if (through === null) return [];
       return first > 0 && !tookOverAnother(declaration, owner, ids, through)
         ? [pastWaiting(through, written)]
@@ -402,7 +413,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
-      ...(was === undefined ? {} : { was }),
+      ...(was === undefined ? {} : { was, ...(isCopy(declaration) ? { inCopy: true } : {}) }),
     };
   };
 

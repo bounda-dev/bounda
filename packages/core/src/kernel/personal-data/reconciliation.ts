@@ -44,6 +44,7 @@ import { appliedEntryOf, entryAgain } from "./applied-record.ts";
 import { type AppliedTally, appliedTally } from "./applied-tally.ts";
 import { walkedStores, walkedThrough } from "./backfill.ts";
 import type { PersonalCategories } from "./categories.ts";
+import { isNamedSince } from "./copied-fields.ts";
 import { mergedEnded, untoldEnded, untoldEntryId } from "./ended-moves.ts";
 import {
   type ForgetScope,
@@ -326,7 +327,11 @@ interface EntryHeldHere extends ForgetAgainEntry {
 
 // The entry as this database holds what it names: beside the keys each value was under, the one this
 // database took it to for an entry in between, which keeps it here and no entry names.
-const asHeldHere = (entry: ForgetAgainEntry, held: readonly HeldPersonalKey[]): EntryHeldHere => {
+const asHeldHere = (
+  entry: ForgetAgainEntry,
+  held: readonly HeldPersonalKey[],
+  isNow: (former: string, field: string) => boolean,
+): EntryHeldHere => {
   const { origins } = entry;
   if (origins === undefined) return entry;
   const taken = origins.flatMap(({ category, field, from }) =>
@@ -336,12 +341,12 @@ const asHeldHere = (entry: ForgetAgainEntry, held: readonly HeldPersonalKey[]): 
       if (kept === null || from.includes(fingerprint)) return [];
       return (key.origins ?? []).flatMap((one) => {
         const shares = one.from.some((earlier) => earlier !== null && from.includes(earlier));
-        if (one.field !== field || !shares) return [];
+        if (!shares || (one.field !== field && !isNow(field, one.field))) return [];
         const through =
           key.category === category ||
           from.some((other) => other !== null && !one.from.includes(other));
         const since = { category: key.category, kept, through };
-        return [{ category, field, from: [fingerprint], since }];
+        return [{ category, field: one.field, from: [fingerprint], since }];
       });
     }),
   );
@@ -774,7 +779,11 @@ export const dueKeysOf: DueKeysOfFunction =
   ({ entry: written, categories, retentionDue, clock, batchSize, reaches, renamed, marks }) =>
   async (stores) => {
     const held = await stores.personalKeys.list(written.personId);
-    const entry = asHeldHere(written, held);
+    const entry = asHeldHere(
+      written,
+      held,
+      isNamedSince(await stores.acceptedDeclaration.get(), categories),
+    );
     const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
     const keeping = await keepingAgain(stores, categories, asked === undefined ? {} : entry);
@@ -1070,7 +1079,11 @@ export const forgetAgain: ForgetAgainFunction = async ({
         if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
-          const here = asHeldHere(entry, await transaction.personalKeys.list(personId));
+          const here = asHeldHere(
+            entry,
+            await transaction.personalKeys.list(personId),
+            isNamedSince(await transaction.acceptedDeclaration.get(), categories),
+          );
           const then = await keepingAgain(transaction, categories, entry);
           const elsewhere = await endsElsewhere({
             stores: transaction,
@@ -1102,7 +1115,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
             covers: (key) => coveredAgain(asScope, [key]).length > 0,
             reached: (key) => coveredAgain(asScope, [key], then.ends(reason)).length > 0,
             kept: (category) =>
-              asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
+              !byKeys && asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
           const { keys = [] } = placed ?? {};
           if (byKeys && keys.length > 0) {
@@ -1134,6 +1147,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           own: placed?.own,
           ended: placed?.ended,
           kept: placed?.kept,
+          parted: placed?.parted,
           sealing: placed?.sealing,
         });
       },

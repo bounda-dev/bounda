@@ -909,6 +909,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
       await placing?.bring(new Set(events.flatMap(({ person }) => person ?? [])), {
         after: position,
         through: end,
+        rewrites: (each) => rewrite && !heldBack.has(each),
       });
       ({ events, unreadable } = await read());
     }

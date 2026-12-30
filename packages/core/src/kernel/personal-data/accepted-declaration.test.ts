@@ -1949,6 +1949,97 @@ describe("a field moved to another category", () => {
     });
   });
 
+  // What the last of the deploys asks to take its fields from, each of those before accepted and
+  // walked.
+  const askedFrom = async (
+    ...deploys: readonly Readonly<Record<string, string>>[]
+  ): Promise<readonly string[]> => {
+    const { storage, ledger } = await opened(["orders", "audits", "books"]);
+    const kept = (retention: RetentionInput) => ({ basis: "contract", retention, ...said });
+    const acceptances = deploys.map((fields, nth) =>
+      at(
+        buildPersonalCategories({
+          module: {
+            laws: ["gdpr"],
+            automatedDecisions: {},
+            categories: { orders: kept("1y"), audits: kept("2y"), books: kept("30d") },
+          } as unknown as PersonalDataModule,
+          retention: null,
+          fields: new Map(
+            Object.entries(fields).map(([name, category]) => [
+              `event:customer.ordered:${name}`,
+              { name: `customer.ordered.${name}`, category },
+            ]),
+          ),
+        }),
+        { storage, ledger },
+        days(nth),
+      ),
+    );
+    const last = acceptances.pop();
+    for (const acceptance of acceptances) {
+      await acceptance.settle();
+      await storage.transact(async ({ acceptedDeclaration }) => {
+        const accepted = await acceptedDeclaration.get();
+        if (accepted === null) return;
+        const walked = Object.entries(accepted.fields ?? {}).map(([id, { behind, ...field }]) => [
+          id,
+          behind === undefined ? field : { ...field, walked: 1 },
+        ]);
+        await acceptedDeclaration.put({ ...accepted, fields: Object.fromEntries(walked) });
+      });
+    }
+    await last?.settle();
+    return ((await last?.changes()) ?? []).map(({ moved }) => moved?.from ?? "").sort();
+  };
+
+  it("comes from where the last name it had is, and not from where one before that was", async () => {
+    expect(
+      await askedFrom({ a: "orders" }, { b: "orders" }, { b: "audits" }, { c: "books" }),
+    ).toEqual(["audits"]);
+  });
+
+  it("comes from where any name dropped with it was, as nothing tells which it had", async () => {
+    expect(await askedFrom({ a: "orders", b: "audits" }, { c: "books" })).toEqual([
+      "audits",
+      "orders",
+    ]);
+  });
+
+  it("comes from where a name was that one still marked took over, as that may give it its value", async () => {
+    expect(await askedFrom({ a: "orders" }, { b: "orders" }, { b: "audits", c: "books" })).toEqual([
+      "orders",
+    ]);
+  });
+
+  it("was walked under its new name as far as every one it took over was, none with values left behind", async () => {
+    const walkedAs = async (...left: readonly Partial<AcceptedField>[]) => {
+      const { storage, ledger } = await opened(["orders"]);
+      await at(marking("orders"), { storage, ledger }).settle();
+      await storage.transact(async ({ acceptedDeclaration }) => {
+        const accepted = await acceptedDeclaration.get();
+        const fields = left.map((one, nth) => [
+          `event:customer.ordered:was${nth}`,
+          { categories: ["orders"], acceptedAt: START, ...one },
+        ]);
+        await acceptedDeclaration.put({
+          categories: accepted?.categories ?? {},
+          fields: Object.fromEntries(fields),
+        });
+      });
+      await at(marking("orders"), { storage, ledger: null }, days(1)).settle();
+      return (await fieldOf({ storage }))?.walked;
+    };
+    expect(await walkedAs({ walked: 6 })).toBe(6);
+    expect(await walkedAs({ walked: 6 }, { walked: 4 })).toBe(4);
+    expect(await walkedAs({ walked: 6 }, {})).toBeUndefined();
+    const skipped = { first: 2, last: 5, version: 1 };
+    expect(await walkedAs({ walked: 6 }, { walked: 6, skipped })).toBeUndefined();
+    expect(await walkedAs({ walked: 6 }, { walked: 6, behind: { audits: "orders" } })).toBe(
+      undefined,
+    );
+  });
+
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
     const { ledger } = await opened();
     for (const read of [

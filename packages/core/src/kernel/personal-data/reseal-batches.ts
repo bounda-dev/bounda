@@ -392,13 +392,17 @@ const leavingElsewhere =
   (...args) =>
     unlessElsewhere(open(...args), met);
 
+export interface OpenedOrUnreadFunction {
+  <Payload>(
+    plan: ResealPlan<Payload> & { readonly schemaVersion?: number },
+    open: OpenSealedFunction,
+  ): Promise<OpenedReseal<Payload> | { readonly unread: unknown } | null>;
+}
+
 // A plan that writes its event in its current shape fails, but through `open`, on what its upcasts
 // throw on what the event holds, opened: that event is left as stored, the rest of the batch sealed.
 // So is one that holds a value sealed elsewhere, which its current shape would be written without.
-const openedOrUnread = async (
-  plan: ResealPlan<unknown> & { readonly schemaVersion?: number },
-  open: OpenSealedFunction,
-): Promise<OpenedReseal<unknown> | { readonly unread: unknown } | null> => {
+export const openedOrUnread: OpenedOrUnreadFunction = async (plan, open) => {
   if (plan.schemaVersion === undefined) return plan.opened(open);
   const opening = { failed: false };
   try {

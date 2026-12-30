@@ -307,6 +307,11 @@ export interface SealedBefore {
     from: string,
     asked: string,
   ) => { readonly category: string; readonly rule?: AcceptedCategory } | undefined;
+  /**
+   * Set beside it in a copy restored, where that field had it as the database the copy was taken from
+   * did: what a forgetting kept there goes on kept in this field.
+   */
+  readonly inCopy?: true;
 }
 
 /**
@@ -880,6 +885,29 @@ export const createResealKeys: CreateResealKeysFunction = ({
       }
     }
     if (past) return thrownAway(person);
+    if (was !== undefined && before.inCopy === true && !held.some(isKeptSource)) {
+      // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
+      const by = (await forgettingsOf(person)).find((one) => {
+        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
+        return (
+          there !== undefined &&
+          there.category !== opened.category &&
+          // One that found nothing there to keep would have kept it.
+          coverOf(one, there.category) !== null
+        );
+      });
+      if (by !== undefined) {
+        const lastActiveAt = held.reduce(
+          (soonest, one) =>
+            one.lastActiveAt !== null && one.lastActiveAt < soonest ? one.lastActiveAt : soonest,
+          by.timestamp,
+        );
+        return {
+          key: await keptAs(person, category, { retainedSince: by.timestamp, lastActiveAt }),
+          discarded: false,
+        };
+      }
+    }
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []

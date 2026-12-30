@@ -38,6 +38,7 @@ import {
   type Brought,
   broughtIn,
   inPlace,
+  lastNamedAt,
   markedIn,
   movedOn,
   movedTo,
@@ -955,15 +956,52 @@ export const walkedAhead: WalkedAheadFunction = (declaration, moved, instance) =
     : { ...declaration, fields: { ...declaration.fields, ...told } };
 };
 
-// Where the database accepted the values of a field it knows nothing of: in those of the fields of
-// the same event, command or process the code no longer marks, which an upcast may have renamed it
-// from.
+// Whether the code may have named the other after the one, as it took over the place it was in.
+const mayFollow = (other: AcceptedField, one: AcceptedField): boolean =>
+  other !== one &&
+  lastNamedAt(other) > one.acceptedAt &&
+  lastNamedAt(other) > lastNamedAt(one) &&
+  placesOf(other).some(
+    ({ acceptedAt, categories }) =>
+      acceptedAt === one.acceptedAt && sameCategories(categories, one.categories),
+  );
+
+// The last name of each value: those no other was named after since. Where it may have been after
+// any of several, nothing tells which are gone.
+const lastNames = (fields: readonly AcceptedField[]): readonly AcceptedField[] =>
+  fields
+    .toSorted((one, other) => codePointOrder(lastNamedAt(one), lastNamedAt(other)))
+    .reduce<readonly AcceptedField[]>((left, field) => {
+      const before = left.filter((one) => mayFollow(field, one));
+      return before.length === 1 ? left.filter((one) => one !== before[0]) : left;
+    }, fields);
+
+// The fields one the database knows nothing of may have been renamed from: those of the same event,
+// command or process the code no longer marks.
+const takenOver = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+): readonly AcceptedField[] => {
+  const beside = leftBeside(declaration, categories, id);
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  // One the code still has took them over, and may give this one its value: any may tell where.
+  const isTaken = Object.entries(declaration?.fields ?? {}).some(
+    ([other, field]) =>
+      other.startsWith(owner) &&
+      categories.fields.has(other) &&
+      beside.some((one) => mayFollow(field, one)),
+  );
+  return isTaken ? beside : lastNames(beside);
+};
+
+// Where the database accepted the values of such a field: in those of the ones it took over.
 const inheritedOf = (
   declaration: AcceptedDeclaration | null,
   categories: PersonalCategories,
   id: string,
 ): AcceptedField | undefined => {
-  const left = leftBeside(declaration, categories, id);
+  const left = takenOver(declaration, categories, id);
   const [first] = left;
   if (first === undefined) return undefined;
   const { behind: _, ...field } = first;
@@ -974,6 +1012,16 @@ const inheritedOf = (
     ...(Object.keys(behind).length === 0 ? {} : { behind }),
   };
 };
+
+// How far a walk brought the values of every one it took over, none left behind.
+const walkedUnder = (formers: readonly AcceptedField[]): number | undefined =>
+  formers.reduce<number | undefined>(
+    (least, { walked, behind, skipped }) =>
+      least === undefined || walked === undefined || behind !== undefined || skipped !== undefined
+        ? undefined
+        : Math.min(least, walked),
+    formers.length === 0 ? undefined : Number.POSITIVE_INFINITY,
+  );
 
 const sameRule = (one: CategoryRule, other: CategoryRule): boolean =>
   one.survivesRequest === other.survivesRequest &&
@@ -1369,10 +1417,17 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         const holdsAny = anyEvent || (taking && (await scheduler.list({ limit: 1 })).length > 0);
         const sealed = (name: string): boolean =>
           name === DEFAULT_PERSONAL_CATEGORY ? anyEvent : holding.includes(name);
+        // What the ledger was never told of, as a new name moves nothing, by the names it took over.
+        const toldOf: AcceptedDeclaration = {
+          ...accepted,
+          fields: { ...accepted.fields, ...Object.fromEntries(sinceFields) },
+        };
         const placedOf = fields.map(([id, { category: own }]) => {
           const inCopy = acceptedFieldOf(accepted, id);
           const former = inCopy ?? inheritedOf(accepted, categories, id);
-          const told = sinceFields.get(id);
+          const unnamed = taking && inCopy === undefined && former !== undefined;
+          const told =
+            sinceFields.get(id) ?? (unnamed ? inheritedOf(toldOf, categories, id) : undefined);
           const midWalk = wentFurther(inCopy, told);
           const listed = taking || midWalk ? told : undefined;
           // Of a place the copy is in too, the copy knows more: how far its own walk went, unless
@@ -1405,7 +1460,18 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
                 )
               : broughtIn(former, inLedger, last);
           const clear = unsealed && placed !== undefined ? takenInTheClear(placed) : [];
-          return { id, own, inCopy, inLedger, placed, values, brought, unsealed, clear, midWalk };
+          return {
+            id,
+            own,
+            inCopy,
+            inLedger,
+            placed,
+            values,
+            brought,
+            unsealed,
+            clear,
+            midWalk,
+          };
         });
         // A category holds what is on its way there too: what a move that no walk followed yet took,
         // and what waits to go where the code still marks it.
@@ -1466,7 +1532,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               ? field
               : { ...field, brought: Object.fromEntries(apart) };
           const renamed =
-            inCopy === undefined && inLedger === undefined ? { renamed: acceptedAt } : {};
+            inCopy === undefined && !sinceFields.has(id) ? { renamed: acceptedAt } : {};
           if (!sameCategories(placed.categories, next)) {
             // A move that waited and has nothing to wait for in the copy was accepted by nobody.
             const unanswered = inLedger !== undefined && markedIn(placed) === own;
@@ -1481,7 +1547,12 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           } else if (placed !== inCopy && !held.midWalk) {
             // One taken mid-walk whose field stays in that place goes on with its own walk, which
             // takes its values where the database's did, at every start.
-            const { walked } = held.unsealed ? placed : {};
+            // One the code only calls otherwise is where a walk had brought it all the same.
+            const walked = held.unsealed
+              ? placed.walked
+              : inCopy === undefined && inLedger === undefined
+                ? walkedUnder(takenOver(accepted, categories, id))
+                : undefined;
             replacedFields.set(
               id,
               bringing({

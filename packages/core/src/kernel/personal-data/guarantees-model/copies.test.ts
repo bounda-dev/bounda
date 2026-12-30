@@ -5,6 +5,7 @@ import {
   type Change,
   type CopyStep,
   differs,
+  givingNoNameTwice,
   type History,
   type Remedy,
   type Reshape,
@@ -172,14 +173,49 @@ interface Cause {
 }
 
 const CAUSES: readonly Cause[] = [
-  // A copy follows a value by its category, so it loses the one of a field that changed its name as
-  // it moved.
+  // A copy follows a value by its name, so it takes one for another's once a field has the name that
+  // one had.
+  { name: "giving no field the name another had", without: givingNoNameTwice },
+  // An event with a value that waits is left whole, and nothing in the ledger says which of its other
+  // values went on alone.
   {
-    name: "keeping the name of each field",
-    without: (history) =>
-      changesOf(history.steps).some(({ reshape }) => reshape !== undefined)
-        ? changing(history, ({ reshape: _, ...change }) => change)
-        : null,
+    name: "accepting what each new shape asks",
+    without: (history) => {
+      let shaped = false;
+      let added = false;
+      const steps = history.steps.flatMap((step, at): readonly CopyStep[] => {
+        if (!("changes" in step)) return [step];
+        shaped ||= step.changes.some(({ reshape }) => reshape !== undefined);
+        if (!shaped || history.steps[at + 1]?.do === "accept") return [step];
+        added = true;
+        return [step, { do: "accept" }];
+      });
+      return added ? { ...history, steps } : null;
+    },
+  },
+  // Code replaced before its worker did anything leaves in the ledger what it declared, as any other,
+  // and nothing says that no walk of it ran.
+  {
+    name: "letting each deploy work before the next",
+    without: (history) => {
+      const steps = history.steps.flatMap((step): readonly CopyStep[] =>
+        step.do === "deploy"
+          ? step.changes.map((change) => ({ do: "deploy", changes: [change] }))
+          : [step],
+      );
+      return steps.length === history.steps.length ? null : { ...history, steps };
+    },
+  },
+  // It ends what a forgetting kept by the days of the category it was in, though it moved since.
+  {
+    name: "waiting for nothing once somebody was forgotten",
+    without: (history) => {
+      const forgotten = history.steps.findIndex(({ do: what }) => what === "forget");
+      const steps = history.steps.filter(
+        (step, at) => forgotten === -1 || at < forgotten || step.do !== "wait",
+      );
+      return steps.length === history.steps.length ? null : { ...history, steps };
+    },
   },
   // Once somebody was forgotten, a copy judges a move by what the category left keeps now.
   {
@@ -205,6 +241,14 @@ const CAUSES: readonly Cause[] = [
       });
       return steps.length === history.steps.length ? null : { ...history, steps };
     },
+  },
+  // The rare ones left once a copy follows a field by its names: the last tried, as it says little.
+  {
+    name: "keeping the name of each field",
+    without: (history) =>
+      changesOf(history.steps).some(({ reshape }) => reshape !== undefined)
+        ? changing(history, ({ reshape: _, ...change }) => change)
+        : null,
   },
 ];
 
@@ -363,6 +407,12 @@ const shaped = (kind: Reshape["kind"], ...fields: readonly (Category | null)[]):
   reshape: { kind, field: 0, other: 0 },
   ...(fields.length > 0 && { fields }),
 });
+const reshaped = (
+  kind: Reshape["kind"],
+  field: number,
+  other: number,
+  ...fields: readonly (Category | null)[]
+): Change => ({ reshape: { kind, field, other }, ...(fields.length > 0 && { fields }) });
 const to = (...fields: readonly (Category | null)[]): Change => ({ fields });
 
 interface Pinned {
@@ -415,16 +465,6 @@ const PINNED: readonly Pinned[] = [
     history: history({ a: "receipts" }, backUp, to("books"), restore(shaped("rename", "offers"))),
     remedies: ["catching up first"],
   },
-];
-
-describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
-  it.each(PINNED)("$name", async ({ history: pinned, remedies = [] }) => {
-    expect((await differs(pinned, remedies))?.why).toBeUndefined();
-  });
-});
-
-// Not fixed yet: once one is, its test here fails.
-const DEFECTS: readonly Pinned[] = [
   {
     name: "a field renamed, and moved after to where it is kept shorter, which waits",
     history: history(
@@ -469,17 +509,6 @@ const DEFECTS: readonly Pinned[] = [
     ),
   },
   {
-    name: "two fields that exchange their names, the category one of them left forgotten",
-    history: history(
-      { a: "contact", b: "books" },
-      shaped("exchange", "books", "contact"),
-      backUp,
-      accept,
-      forget("books"),
-      restore(),
-    ),
-  },
-  {
     name: "a value the law kept, ended once its field was renamed and moved, and moved again",
     history: history(
       { a: "offers" },
@@ -493,15 +522,358 @@ const DEFECTS: readonly Pinned[] = [
     ),
   },
   {
+    name: "a field renamed and moved by newer code before the copy caught up",
+    history: history({ a: "receipts" }, backUp, to("books"), restore(shaped("rename", "offers"))),
+  },
+  {
+    name: "a field split since the copy, half of it forgotten, and moved by newer code in between",
+    history: history(
+      { a: "archive", b: "contact" },
+      backUp,
+      reshaped("split", 1, 1),
+      restore(to(null, "contact", "archive")),
+      forget("contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since the copy, by newer code that moves a command and one half at once",
+    history: {
+      ...history(
+        { a: "archive", b: "contact" },
+        backUp,
+        reshaped("split", 1, 1),
+        restore({ reminding: "contact" }, to(null, null, "archive")),
+      ),
+      reminding: "archive",
+    },
+  },
+  {
+    name: "a half of a field split since the copy, renamed after",
+    history: {
+      ...history(
+        { a: "census", b: "invoices" },
+        backUp,
+        accept,
+        reshaped("split", 0, 2, "invoices", "census", "census"),
+        restore(),
+        reshaped("rename", 0, 3, null, "books", "invoices"),
+      ),
+      reminding: "census",
+    },
+  },
+  {
+    name: "a field split before the copy, the half the law kept forgotten since",
+    history: history(
+      { a: "archive", b: "archive" },
+      { do: "order", who: "c-2" },
+      accept,
+      { ...reshaped("split", 0, 2, null, "books", "contact"), exempt: "contact" },
+      backUp,
+      { do: "forget", who: "c-2", only: "archive", objection: false },
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "a field split by newer code once its days were over, and both halves moved after",
+    history: history(
+      { a: "books" },
+      backUp,
+      wait(366),
+      restore(reshaped("split", 1, 2, "books", "receipts")),
+      to(null, "invoices", "invoices"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since a copy taken once it was forgotten, under rules changed since",
+    history: history(
+      { b: "census" },
+      forget(),
+      backUp,
+      { ...reshaped("split", 2, 0, null, "archive", "archive"), as: ["census", "offers"] },
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "a field split and moved back to where it was, that category forgotten since",
+    history: history(
+      { b: "census" },
+      backUp,
+      reshaped("split", 1, 0, "census", "archive", "census"),
+      forget("census"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split after another moved to its category, and renamed once restored",
+    history: history(
+      { a: "invoices", b: "invoices" },
+      backUp,
+      to("receipts", null, "receipts"),
+      reshaped("split", 2, 0),
+      restore(),
+      reshaped("rename", 1, 1, null, "books", "books"),
+    ),
+  },
+  {
+    name: "a field split past its days, both halves moved to where they are kept otherwise",
+    history: history(
+      { a: "invoices" },
+      wait(400),
+      backUp,
+      reshaped("split", 1, 1, "offers", "archive", "offers"),
+      restore(),
+      accept,
+    ),
+  },
+  {
+    name: "a field moved, renamed and moved again",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      to("books"),
+      reshaped("rename", 0, 0),
+      to("offers"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved to where it is kept longer, renamed and past its first days",
+    history: history(
+      { a: "contact" },
+      backUp,
+      to("invoices"),
+      reshaped("rename", 0, 0),
+      wait(60),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved, renamed past its first days",
+    history: history(
+      { a: "contact" },
+      backUp,
+      to("invoices", "offers", "offers"),
+      wait(400),
+      reshaped("rename", 2, 1),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved since the copy, renamed by newer code as it is restored",
+    history: history(
+      { a: "archive" },
+      backUp,
+      to("invoices", null, "archive"),
+      accept,
+      restore(reshaped("rename", 0, 1)),
+    ),
+  },
+  {
+    name: "a field moved and renamed in two deploys, the first of them replaced at once",
+    history: history(
+      { a: "contact" },
+      backUp,
+      { do: "deploy", changes: [to("invoices", "offers"), reshaped("rename", 0, 0)] },
+      wait(400),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved by newer code, renamed after, and restored again",
+    history: history(
+      { a: "contact" },
+      backUp,
+      restore(to("archive", "offers", "contact")),
+      { do: "deploy", changes: [to("offers", "offers", "offers"), reshaped("rename", 0, 3)] },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split by newer code, moved after, and restored again",
+    history: history(
+      { a: "contact" },
+      backUp,
+      restore(reshaped("split", 0, 1, "contact", "archive")),
+      to("books", "contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a category forgotten that held nothing, before a field was split and moved to it",
+    history: history(
+      { b: "archive" },
+      backUp,
+      forget("books"),
+      reshaped("split", 2, 2, "books", "books", "books"),
+      to("archive", "archive", "books"),
+      restore(),
+      {},
+    ),
+  },
+  {
+    name: "a field split to where the law keeps it, and both halves moved after",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      reshaped("split", 2, 2, null, "census", "census"),
+      to("books", "receipts", "receipts"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, one half moved and the category of the other forgotten",
+    history: history(
+      { a: "contact" },
+      backUp,
+      reshaped("split", 2, 1, null, "receipts", "contact"),
+      forget("contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved since the copy, split by newer code as it is restored",
+    history: history(
+      { a: "census" },
+      backUp,
+      to("books", "books", "books"),
+      restore(reshaped("split", 0, 0, "offers", "offers", "books")),
+    ),
+  },
+  {
+    name: "a field renamed in a deploy replaced at once, objected to since",
+    history: history(
+      { a: "invoices", b: "invoices" },
+      backUp,
+      { do: "deploy", changes: [reshaped("rename", 1, 1), to("archive", "invoices")] },
+      forget(null, true),
+      restore(to("invoices", "archive", "invoices")),
+    ),
+  },
+  {
+    name: "a field forgotten, and split after it moved",
+    history: history(
+      { a: "books" },
+      backUp,
+      to("contact", "contact", "books"),
+      forget(),
+      reshaped("split", 1, 1, null, "books"),
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "a category forgotten before the field in it was split and moved",
+    history: history(
+      { a: "invoices" },
+      backUp,
+      forget("invoices"),
+      { do: "deploy", changes: [reshaped("split", 2, 3), to("contact", "invoices")] },
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, and the half that moved brought back to the other",
+    history: history(
+      { a: "census" },
+      backUp,
+      reshaped("split", 1, 1, null, "invoices", "census"),
+      to(null, "census", "census"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field renamed since a forgetting of a category it moved to only once restored",
+    history: history(
+      { a: "books", b: "books" },
+      backUp,
+      reshaped("rename", 2, 2),
+      forget("invoices", true),
+      restore(),
+      reshaped("split", 2, 1, null, "invoices", "offers"),
+    ),
+  },
+  {
+    name: "a half of a field split since, brought back to where it was before a forgetting of the category it left",
+    history: history(
+      { a: "archive", b: "archive" },
+      backUp,
+      forget("books"),
+      reshaped("split", 2, 2, "books", "books", "books"),
+      to("archive", "archive", "books"),
+      restore(),
+      to("books", "archive", "archive"),
+    ),
+  },
+  {
+    name: "a field split and moved at once, both by newer code, and split again as it is restored",
+    history: {
+      ...history(
+        { a: "census" },
+        backUp,
+        { do: "deploy", changes: [reshaped("split", 0, 0), to("books", "books", "books")] },
+        order,
+        order,
+        {
+          do: "restore",
+          nth: 0,
+          changes: [
+            to(null, "books", null),
+            { ...reshaped("split", 0, 0, "offers", "offers", "books"), as: ["offers", "contact"] },
+          ],
+        },
+      ),
+      reminding: "census",
+      noting: "books",
+    },
+  },
+  {
+    name: "two fields renamed one after the other, and one of them split as it is restored again",
+    history: history(
+      { a: "offers", b: "books" },
+      to("books", "receipts", "receipts"),
+      backUp,
+      restore(reshaped("rename", 0, 0)),
+      accept,
+      reshaped("rename", 1, 0),
+      {
+        do: "restore",
+        nth: 0,
+        changes: [reshaped("split", 0, 0), to("offers", null, "offers")],
+      },
+    ),
+  },
+];
+
+describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
+  it.each(PINNED)("$name", async ({ history: pinned, remedies = [] }) => {
+    expect((await differs(pinned, remedies))?.why).toBeUndefined();
+  });
+});
+
+// Not fixed yet: once one is, its test here fails.
+const DEFECTS: readonly Pinned[] = [
+  {
+    name: "two fields that exchange their names, the category one of them left forgotten",
+    history: history(
+      { a: "contact", b: "books" },
+      shaped("exchange", "books", "contact"),
+      backUp,
+      accept,
+      forget("books"),
+      restore(),
+    ),
+  },
+  {
     name: "a field that moved with a command waiting to move between the same categories",
     history: {
       ...history({ a: "census" }, to("offers"), backUp, accept, { reminding: "offers" }, restore()),
       reminding: "census",
     },
-  },
-  {
-    name: "a field renamed and moved by newer code before the copy caught up",
-    history: history({ a: "receipts" }, backUp, to("books"), restore(shaped("rename", "offers"))),
   },
   {
     name: "a field that moved, once somebody was forgotten, from a category that keeps longer since",
@@ -525,6 +897,45 @@ const DEFECTS: readonly Pinned[] = [
       }),
       reminding: "contact",
     },
+  },
+  {
+    name: "a field split by code that newer code replaced before it did any work",
+    history: {
+      first: { a: "books", b: "books" },
+      reminding: null,
+      noting: null,
+      steps: [
+        { do: "deploy", changes: [to(null, "invoices", null)] },
+        { do: "order", who: "c-2" },
+        backUp,
+        {
+          do: "deploy",
+          changes: [reshaped("split", 1, 3, null, "books", null), to(null, null, "offers")],
+        },
+        { do: "restore", nth: 1, changes: [] },
+      ],
+    },
+  },
+  {
+    name: "what the law kept of someone forgotten, its field moved since to where it is kept longer",
+    history: history(
+      { b: "receipts" },
+      wait(360),
+      backUp,
+      forget(),
+      to("archive"),
+      wait(8),
+      restore(),
+    ),
+  },
+  {
+    name: "a value left whole with one that waits, which its database had moved alone",
+    history: history(
+      { a: "receipts", b: "receipts" },
+      backUp,
+      reshaped("rename", 2, 3, "archive", "contact", "contact"),
+      restore(),
+    ),
   },
 ];
 
