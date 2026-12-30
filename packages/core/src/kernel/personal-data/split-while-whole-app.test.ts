@@ -37,7 +37,7 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
   const opened = async (
     first: Shape["fields"],
     more: Omit<Shape, "fields"> = {},
-    remindsIn?: "1s" | "900d",
+    remindsIn?: "1s" | "10d" | "900d",
   ) => {
     const adapter = open();
     const deploy = deployment();
@@ -124,18 +124,35 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     const { adapter, deploy } = await opened({ address: "offers" });
     const moved = await deploy({ fields: { address: "contact" } });
     await moved.pass(TICK);
+    // Written since, under the key the move sealed the first in.
+    await moved.order();
     await moved.forget("c-1", "offers");
     await moved.app.stop();
     const live = await deploy(split({ address: "contact", billing: "offers" }));
     await live.forget("c-1", "contact");
     expect(await reads(live)).toMatchObject({ billing: "the address" });
     await live.pass(TICK);
-    expect(await ordersOf(adapter)).toEqual([["gone", "offers"]]);
+    expect(await ordersOf(adapter)).toEqual([
+      ["gone", "offers"],
+      ["gone", "offers"],
+    ]);
   });
 
   it.each([
     ["the first", "contact", { address: "offers" }, { address: null, billing: "the address" }],
+    [
+      "the first, to where the second is,",
+      "contact",
+      { address: "invoices" },
+      { address: null, billing: "the address" },
+    ],
     ["the second", "offers", { billing: "archive" }, { address: "the address", billing: null }],
+    [
+      "the second, to where the first is,",
+      "offers",
+      { billing: "contact" },
+      { address: "the address", billing: null },
+    ],
   ] as const)(
     "stays forgotten in %s once that one moves, in an event and a command that waited",
     async (_which, forgotten, moves, left) => {
@@ -154,6 +171,42 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
       expect(scheduledCommands[0]?.data).toMatchObject(left);
     },
   );
+
+  it("stays forgotten in a command that failed after the forgetting", async () => {
+    const { deploy } = await opened({ address: "contact", email: "books" }, {}, "10d");
+    const fields = { address: "contact", email: "contact", billing: "offers" } as const;
+    const live = await deploy(both(fields));
+    await live.pass(TICK);
+    await live.forget("c-1", "offers");
+    await live.pass(11);
+    for (let retried = 0; retried < 5; retried += 1) await live.pass(1);
+    await live.app.stop();
+    const next = await deploy(both({ ...fields, billing: "archive" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    const { deadLetters } = await next.app.exportPersonalData("c-1");
+    expect(deadLetters[0]?.data).toMatchObject({ address: "the address", billing: null });
+  });
+
+  it("stays forgotten though it went by a name nobody deployed", async () => {
+    const { deploy } = await opened({ address: "contact", email: "books" });
+    const through = (fields: Shape["fields"]): Shape => ({
+      fields,
+      upcast: [
+        (payload) => ({ ...payload, home: payload.address }),
+        ({ home, ...payload }) => ({ ...payload, billing: home }),
+      ],
+    });
+    const fields = { address: "contact", email: "contact", billing: "offers" } as const;
+    const live = await deploy(through(fields));
+    await live.pass(TICK);
+    await live.forget("c-1", "offers");
+    await live.app.stop();
+    const next = await deploy(through({ ...fields, billing: "archive" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ address: "the address", billing: null });
+  });
 
   it.each([
     ["scheduled", "900d", "scheduledCommands"],

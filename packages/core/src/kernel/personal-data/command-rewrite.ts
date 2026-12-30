@@ -154,7 +154,12 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     const marked = marks.fields.includes(field);
     const category = fieldCategory(marks, field);
     const along = passed.get(field);
-    if (along !== undefined && (!marked || categoryOf(along.sealed) === category)) {
+    // One that gives another marked field too may be there for that one alone.
+    const split = along === undefined || !marked ? {} : splitOf(field, [along.from]);
+    if (
+      along !== undefined &&
+      (!marked || (categoryOf(along.sealed) === category && split.split === undefined))
+    ) {
       kept[field] = along;
       continue;
     }

@@ -205,7 +205,7 @@ const wasIn = (
   const apart = besideIn(declaration, owner);
   // Elsewhere, one marked beside the value it is made of goes by its own places from then on, as a
   // forgetting that finds the event whole judges each field by its own.
-  const beside = apart ?? (known.includes(undefined) ? undefined : () => true);
+  const beside = apart ?? (() => true);
   const through = sealedThrough(known, written, beside);
   if (through === null) return undefined;
   // One its database had yet to take from the value it is made of was where that was.
@@ -391,7 +391,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...taken,
       // No move the database accepted tells what a merge ended.
       ...(merged ? {} : { record: record.id }),
-      ...(of === null || split !== undefined
+      ...(of === null || (split !== undefined && stored === undefined)
         ? {}
         : {
             field: `${of}:${field}`,

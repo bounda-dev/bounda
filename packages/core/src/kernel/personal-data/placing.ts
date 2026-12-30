@@ -740,17 +740,20 @@ const placedIn = async (
     moved(field) || into !== categoryOf(value);
   // Whether an earlier forgetting ended what the value gives the field, as it was put with another it
   // gives too: the person holds no key where the field was, nor the one it was taken from. The move of
-  // another before this one was marked tells of none: it left that key by itself.
+  // another before this one was marked tells of none: it left that key by itself, whichever event
+  // sealed under the one it went to is asked about.
   const wasEnded = ({ field: ended, value, into }: PlacedValue): boolean => {
     const marked = firstMarked(declaration, `${owner}:${ended}`);
     const movedBefore = (id: string, category: string): boolean => {
       const other = asked === undefined ? acceptedFieldOf(declaration, id) : undefined;
       return (
         other !== undefined &&
-        placesOf(other).some(
-          ({ categories: places, acceptedAt }) =>
-            places.includes(category) && acceptedAt > timestamp && acceptedAt < marked,
-        )
+        placesOf(other)
+          .slice(1)
+          .some(
+            ({ categories: places, acceptedAt }) =>
+              places.includes(category) && acceptedAt < marked,
+          )
       );
     };
     const key = keyOf?.(value.$personal.key);
@@ -1031,7 +1034,7 @@ export interface CreateValuePlacingArgs extends PlacedValuesArgs {
   // The store as written.
   readonly storage: Pick<
     Storage,
-    "transact" | "acceptedDeclaration" | "personalKeys" | "checkpointStore"
+    "transact" | "acceptedDeclaration" | "personalKeys" | "checkpointStore" | "eventStore"
   >;
   readonly wrapping: PersonalKeyWrapping;
   // The fingerprint of what the backfill walks for.
@@ -1668,7 +1671,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       const placed =
         record &&
         (await placing.put(record, (keys, category, before) =>
-          keys.payload(person, category, letter.firstFailedAt, before),
+          keys.payload(person, category, record.timestamp, before),
         ));
       if (placed === null) continue;
       const sealed = placed.payload as Readonly<Record<string, unknown>>;
@@ -1743,14 +1746,24 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration) && !marksBeside(declaration)) return;
-      await wrapping.over(storage.personalKeys).heldAll(person);
       const checkpoints = await storage.checkpointStore.list();
+      const from = walkedThrough(checkpoints, marks);
+      const storesWalked = walkedStores(checkpoints, marks);
+      // Nothing left in an older shape has no key to open, and a key service out of reach stops no
+      // forgetting.
+      if (
+        !hasMoved(declaration) &&
+        storesWalked &&
+        from >= (await storage.eventStore.lastPosition())
+      )
+        return;
+      await wrapping.over(storage.personalKeys).heldAll(person);
       // What the walk went past is where its field is.
       const by = { covers, reason };
-      await eventsOf(person, walkedThrough(checkpoints, marks), by);
+      await eventsOf(person, from, by);
       if (
         (hasMoved(declaration, COMMAND_FIELDS) || marksBeside(declaration, COMMAND_FIELDS)) &&
-        !walkedStores(checkpoints, marks)
+        !storesWalked
       ) {
         await storesOf(person, by);
       }

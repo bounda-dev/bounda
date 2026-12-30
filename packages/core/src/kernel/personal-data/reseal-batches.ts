@@ -1240,7 +1240,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const written = await rewriteCommand(
         rewrite,
         async (value) =>
-          keys.payload(value.person, value.category, letter.firstFailedAt, await before(value)),
+          keys.payload(
+            value.person,
+            value.category,
+            letterCommandOf(letter).timestamp,
+            await before(value),
+          ),
         keys.open,
       );
       discarded ||= written.discarded;
