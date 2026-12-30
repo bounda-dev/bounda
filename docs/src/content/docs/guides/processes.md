@@ -27,8 +27,8 @@ export const state = ({ z, deadline, instant }: Process.StateArgs) =>
 A field of the state declared with `deadline()` is a deadline, and `at-<field>.ts` is its handler:
 `nextReminder` runs `at-next-reminder.ts`, which receives `Process.DeadlineArgs`. `instant()`
 declares a moment the process only records, and runs nothing. The name `timeout` is kept for
-`config.timeout`, whose handler is `at-timeout.ts`, and the two must come in pairs
-([what boot refuses](/reference/conventions/reactions/#deadline-handler)). How a handler sets, moves and cancels a
+`config.timeout`, whose handler is `at-timeout.ts`. A `deadline()` and its `at-` file must come in
+pairs ([what boot refuses](/reference/conventions/reactions/#deadline-handler)). How a handler sets, moves and cancels a
 deadline, and when each runs, is in [deadlines](/guides/deadlines-and-delays/#deadlines).
 
 ```ts

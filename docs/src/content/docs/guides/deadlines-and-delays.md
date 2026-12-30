@@ -193,8 +193,10 @@ the user registers*. The policy exports `delay`:
 export const delay = asDuration(process.env.WELCOME_EMAIL_DELAY ?? "1m");
 
 export const handler = async ({ event, commands, emailSender, idempotencyKey }: Policy.HandlerArgs) => {
-  await emailSender({ to: event.payload.email, name: event.payload.name, idempotencyKey });
-  await commands.recordWelcomeEmailSent({ userId: event.aggregateId, to: event.payload.email });
+  const { email, name } = event.payload;
+  if (email === null || name === null) return;
+  await emailSender({ to: email, name, idempotencyKey });
+  await commands.recordWelcomeEmailSent({ userId: event.aggregateId, to: email });
 };
 ```
 
