@@ -23,7 +23,6 @@ import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
 import { STORED_AT } from "./field-categories.ts";
 import {
-  isCopy,
   markedIn,
   placesOf,
   renamedThrough,
@@ -413,7 +412,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
-      ...(was === undefined ? {} : { was, ...(isCopy(declaration) ? { inCopy: true } : {}) }),
+      ...(was === undefined ? {} : { was }),
     };
   };
 

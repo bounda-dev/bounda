@@ -22,12 +22,17 @@ export interface HasBesideFunction {
   (declaration: AcceptedDeclaration | null): boolean;
 }
 
-// Whether a copy has some field marked since others of its event, command or process, which an
-// upcast may make of the value of one of those.
-export const hasBeside: HasBesideFunction = (declaration) => {
-  if (!isCopy(declaration)) return false;
+export interface MarksBesideFunction {
+  // Of the fields whose id starts so, any when left out.
+  (declaration: AcceptedDeclaration | null, ids?: string): boolean;
+}
+
+// Whether some field was marked since others of its event, command or process, which an upcast may
+// make of the value of one of those.
+export const marksBeside: MarksBesideFunction = (declaration, ids = "") => {
   const first = new Map<string, string>();
   return Object.keys(declaration?.fields ?? {}).some((id) => {
+    if (!id.startsWith(ids)) return false;
     const owner = id.slice(0, id.lastIndexOf(":"));
     const at = firstMarked(declaration, id);
     const known = first.get(owner) ?? at;
@@ -35,6 +40,10 @@ export const hasBeside: HasBesideFunction = (declaration) => {
     return at !== known;
   });
 };
+
+// The same of a copy alone.
+export const hasBeside: HasBesideFunction = (declaration) =>
+  isCopy(declaration) && marksBeside(declaration);
 
 export interface MarkedSinceFunction {
   (

@@ -34,6 +34,7 @@ import {
   hasBeside,
   itsDatabaseTookApart,
   markedSince,
+  marksBeside,
   tookApart,
 } from "./copied-fields.ts";
 import {
@@ -352,6 +353,8 @@ interface PlacedInArgs {
   readonly gives?: PlacedValue[] | undefined;
   // Whether the forgetting keeps what it reaches of the category.
   readonly keeps?: (category: string) => boolean;
+  // Whether the law keeps the category through a request, as declared now.
+  readonly exempts?: (category: string) => boolean;
   readonly endedThere?: EndedElsewhere | undefined;
   readonly origins?: readonly HeldOrigin[] | undefined;
   readonly keptFrom?: readonly KeptOrigin[] | undefined;
@@ -448,6 +451,7 @@ const placedIn = async (
     open,
     sparing,
     keeps,
+    exempts,
     endedThere,
     keyOf,
     heldIn,
@@ -479,8 +483,7 @@ const placedIn = async (
   const placing = asked !== undefined || whole;
   // One the code marked since may be given what another was, and the forgetting reached one alone.
   const given =
-    placing &&
-    hasBeside(declaration) &&
+    (placing ? hasBeside(declaration) : marksBeside(declaration)) &&
     marks.fields.some((field) => (acceptedOfField(field)?.acceptedAt ?? "") > timestamp);
   if (theirs.length + keptFrom.length === 0 && !elsewhere && !given && !marks.fields.some(moved)) {
     return null;
@@ -624,8 +627,18 @@ const placedIn = async (
             isTheirs(history, origin),
         );
   const fields = await fieldsOfValues({ record, person, open });
-  const tells = ({ names }: FieldOfValue): boolean =>
-    names === undefined || (names !== null && (names.length === 1 || historyOf(names) !== null));
+  // One a forgetting asked for now finds whole gives each field by what the database took of that one.
+  const isSplit = ({ stored, field }: FieldOfValue): boolean =>
+    !whole &&
+    acceptedOfField(field) !== undefined &&
+    fields.filter((one) => one.stored === stored).length > 1;
+  const tells = (value: FieldOfValue): boolean => {
+    const { names } = value;
+    return (
+      names === undefined ||
+      (names !== null && (names.length === 1 || historyOf(names) !== null || isSplit(value)))
+    );
+  };
   // One stored in the clear, under a name the code marked since at most, was sealed there as others
   // of its event waited: what it gives tells, or where it is.
   const sealedSince = (value: FieldOfValue): boolean => {
@@ -680,7 +693,9 @@ const placedIn = async (
     const through = open === null && stored !== field ? [stored, field] : (names ?? [field]);
     for (const history of new Set([
       through.length === 1 || open === null ? accepted : null,
-      through.length === 1 ? null : historyOf(through),
+      through.length === 1
+        ? null
+        : (historyOf(through) ?? (names && isSplit({ stored, field, names }) ? known : null)),
     ])) {
       if (history === null) continue;
       // One of several an upcast makes a value of goes with the others, as they come together.
@@ -728,7 +743,7 @@ const placedIn = async (
   const wasEnded = ({ value, into }: PlacedValue): boolean => {
     const key = keyOf?.(value.$personal.key);
     return (
-      asked !== undefined &&
+      !whole &&
       into !== categoryOf(value) &&
       heldIn?.(into) === false &&
       (key?.origins ?? []).some(
@@ -738,22 +753,61 @@ const placedIn = async (
       )
     );
   };
-  // Whether the database had yet to take apart what the value gives as the forgetting was asked for.
-  const leftWhole = (given: readonly PlacedValue[]): boolean => {
-    if (at === undefined || given.length < 2 || !hasBeside(declaration)) return false;
-    const marked = given
-      .map(({ field }) => firstMarked(declaration, `${owner}:${field}`))
-      .filter((one) => one > timestamp && one <= at);
-    return (
-      marked.length > 0 &&
-      !tookApart({
-        declaration,
-        owner,
-        marks: marked,
-        during: ({ acceptedAt }) => acceptedAt <= at,
-        walked: (place) => walkedPast(place, position, schemaVersion),
-      })
+  // Whether a forgetting put what it gives where another field of it is, for that one to be kept.
+  const wentWithAnother = (own: PlacedValue, given: readonly PlacedValue[]): boolean => {
+    const from = categoryOf(own.value);
+    const taken = keyOf?.(own.value.$personal.key)?.origins ?? [];
+    return given.some(
+      (one) =>
+        one !== own &&
+        one.into === from &&
+        taken.some(({ field, category }) => field === `${owner}:${one.field}` && category === from),
     );
+  };
+  // When the others of what gives several fields were first marked, once it was written.
+  const splitAt = (own: PlacedValue | undefined, given: readonly PlacedValue[]) =>
+    given
+      .filter((one) => one !== own)
+      .map(({ field }) => firstMarked(declaration, `${owner}:${field}`))
+      .filter((marked) => marked > timestamp && (at === undefined || marked <= at));
+  // Whether the database had taken apart by then what gives several fields.
+  const isApart = (marked: readonly string[]): boolean =>
+    at === undefined
+      ? itsDatabaseTookApart({ declaration, owner, marks: marked, written: timestamp })
+      : tookApart({
+          declaration,
+          owner,
+          marks: marked,
+          during: ({ acceptedAt }) => acceptedAt <= at,
+          walked: (place) => walkedPast(place, position, schemaVersion),
+        });
+  // The walk leaves one that gives several fields where it is until it rewrites the event: where the
+  // field it is stored under, or the one that took over its name, was before the others were marked.
+  const leftWhole = (given: readonly PlacedValue[]): PlacedValue | undefined => {
+    const own =
+      given.find(({ field, stored }) => field === stored) ??
+      given.find(({ field }) => tookName(field));
+    if (own === undefined || !leaves(own) || wentWithAnother(own, given)) return undefined;
+    const from = categoryOf(own.value);
+    const marked = splitAt(own, given);
+    if (own.into === from || marked.length === 0 || (at === undefined && isApart(marked))) {
+      return own;
+    }
+    const [split = ""] = marked.toSorted();
+    const asked = new Date(Date.parse(split) - 1).toISOString();
+    if ((placesOf(own.history)[0]?.acceptedAt ?? "") > asked) return undefined;
+    const into = categoryAt({
+      field: own.history,
+      from,
+      written: timestamp,
+      position,
+      schemaVersion,
+      asked,
+      reached: () => false,
+    });
+    return into === undefined || into === from || !categories.of(into)
+      ? undefined
+      : { ...own, into, own: into === fieldCategory(marks, own.field) };
   };
   // Of those the forgetting does not reach, where it is kept the most: the walk then seals each
   // field in its own category, and the forgetting ends the ones it does reach. Where a move waits in
@@ -761,17 +815,26 @@ const placedIn = async (
   // is then kept for what the law says alone, whichever field it gives.
   const placeOf = (given: readonly PlacedValue[]): readonly PlacedValue[] => {
     if (sparing === undefined) return given;
-    // Left whole, it is where the field it is stored under is, or the one that took over its name.
-    const own =
-      whole || leftWhole(given)
-        ? (given.find(({ field, stored }) => field === stored) ??
-          given.find(({ field }) => tookName(field)))
+    const left = given.length > 1 && placing ? leftWhole(given) : undefined;
+    if (whole && given.length > 1) return left === undefined ? [] : [left];
+    // Where the database still had it whole as the forgetting applied again was asked for.
+    const marked = at === undefined || given.length < 2 ? [] : splitAt(undefined, given);
+    const wasIn =
+      marked.length > 0 && !isApart(marked)
+        ? (left?.into ?? categoryOf((given[0] as PlacedValue).value))
         : undefined;
-    if (own !== undefined) return leaves(own) ? [own] : [];
     const spared = given.filter((one) => !sparing(one.value, one.into) && !wasEnded(one));
-    const among = spared.length === 0 ? given : spared;
-    const lawful = given.every(({ into }) => keeps?.(into) === true)
-      ? given.find(({ value, into, own }) => !own && sparing(value, into))
+    // Of what one applied again reached, only what it kept can have been where it says so.
+    const kept = at === undefined ? [] : given.filter(({ into }) => keeps?.(into) === true);
+    const among = [spared, kept, given].find((some) => some.length > 0) ?? given;
+    // Of what that one did not reach, the ledger does not tell whether the law kept it.
+    const isKept = ({ value, into }: PlacedValue): boolean =>
+      keeps?.(into) === true ||
+      (wasIn !== undefined && !sparing(value, into) && exempts?.(into) === true);
+    const waited = ({ own, into, history }: PlacedValue): boolean =>
+      at === undefined ? !own : into !== markedIn(fieldPlace(history, at));
+    const lawful = given.every(isKept)
+      ? given.find((one) => waited(one) && sparing(one.value, one.into))
       : undefined;
     const most =
       lawful ??
@@ -783,6 +846,15 @@ const placedIn = async (
       // Where two keep it apart, one for longer and the other past a request, past it.
       among.find(({ into }) => acceptedOf(declaration, into)?.survivesRequest) ??
       among[0];
+    // One it reached neither there nor where it goes stayed there.
+    if (
+      wasIn !== undefined &&
+      most !== undefined &&
+      !sparing(most.value, most.into) &&
+      !sparing(most.value, wasIn)
+    ) {
+      return left === undefined ? [] : [left];
+    }
     for (const { value, into } of at === undefined ? [] : given) {
       if (into !== most?.into && sparing(value, into) && keeps?.(into) !== true) parted?.add(into);
     }
@@ -1011,9 +1083,10 @@ const coveredNow: CoveredNowFunction = (held, covers) => {
   return (value, category) => {
     const key = keys.get(value.$personal.key);
     if (key === undefined) return false;
-    return (
-      covers({ ...key, category }) || (category !== categoryOf(value) && categories.has(category))
-    );
+    if (category === categoryOf(value)) return covers(key);
+    // It goes there under another key, which one that names the key it is under does not cover.
+    const another = { ...key, category, key: { ...key.key, fingerprint: "" } };
+    return covers(another) || categories.has(category);
   };
 };
 
@@ -1222,6 +1295,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         gives,
         sparing,
         keeps,
+        exempts: (category) => keeping.keeps(category, "requested"),
       });
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       // The key of each that goes on in some field, wherever it is put for all of them.
@@ -1248,21 +1322,24 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       const sealing: FieldToSeal[] = [];
       let thrownAway = false;
       const idOf = ({ field }: PlacedValue): string => `${placed.owner}:${field}`;
-      // Where its database had it, for what a forgetting did there to go on where this copy takes it.
+      // Where the database had it for its own field, for what a forgetting did there to go on where
+      // it goes: that of a copy, or one that put it where another field it gives is.
       const asHad = async ({
         field,
+        stored,
         names,
         into,
         value: { $personal },
-      }: PlacedValue): Promise<Pick<SealedBefore, "was" | "inCopy">> => {
-        if (!bringing || names === undefined) return {};
-        const { was, inCopy } = await before({
+      }: PlacedValue): Promise<Pick<SealedBefore, "was">> => {
+        const several = gives.filter((one) => one.stored === stored).length > 1;
+        if (names === undefined || !(bringing || (again === undefined && several))) return {};
+        const { was } = await before({
           field,
           category: into,
           from: [$personal.key],
           split: { names, written: record.timestamp },
         });
-        return { ...(was && { was }), ...(inCopy && { inCopy }) };
+        return was === undefined ? {} : { was };
       };
       for (const value of placed.values.filter(reached)) {
         const { field, stored, into, own, ended, beside = [] } = value;
@@ -1303,7 +1380,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
                 keys,
                 into,
                 own
-                  ? await before({ field, category: into, from })
+                  ? { ...(await before({ field, category: into, from })), ...(await asHad(value)) }
                   : {
                       from,
                       acceptedAt: null,
@@ -1652,13 +1729,16 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     renamed: createRenamedOrigins({ ...declared, batchSize }),
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
-      if (!hasMoved(declaration)) return;
+      if (!hasMoved(declaration) && !marksBeside(declaration)) return;
       await unwrap(person);
       const checkpoints = await storage.checkpointStore.list();
       // What the walk went past is where its field is.
       const by = { covers, reason };
       await eventsOf(person, walkedThrough(checkpoints, marks), by);
-      if (hasMoved(declaration, COMMAND_FIELDS) && !walkedStores(checkpoints, marks)) {
+      if (
+        (hasMoved(declaration, COMMAND_FIELDS) || marksBeside(declaration, COMMAND_FIELDS)) &&
+        !walkedStores(checkpoints, marks)
+      ) {
         await storesOf(person, by);
       }
     },

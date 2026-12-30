@@ -412,6 +412,41 @@ interface Pinned {
 
 const PINNED: readonly Pinned[] = [
   {
+    name: "a field split while another of its event waits, kept past a forgetting by the category it left",
+    history: history(
+      { a: "receipts", b: "census" },
+      backUp,
+      reshaped("split", 0, 1, "contact", "books", null),
+      accept,
+      forget(),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split while another of its event waits, one half forgotten and the other kept longer",
+    history: history(
+      { a: "receipts", b: "offers" },
+      backUp,
+      reshaped("split", 0, 1, "contact", "books", "census"),
+      forget("contact"),
+      accept,
+      wait(400),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split while another of its event waits, both halves forgotten and kept",
+    history: history(
+      { a: "offers", b: "archive" },
+      backUp,
+      reshaped("split", 0, 0, "invoices", "census", null),
+      to("offers", "receipts", "census"),
+      forget(),
+      wait(201),
+      restore(),
+    ),
+  },
+  {
     name: "a field renamed and moved to where it is kept longer, in one deploy",
     history: history({ a: "contact" }, backUp, shaped("rename", "invoices"), wait(60), restore()),
   },

@@ -79,6 +79,8 @@ import {
   type ResealPlan,
   type SealedBefore,
   type SealedIn,
+  type UpcastPlan,
+  type UpcastRewriteArgs,
 } from "./resealing.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
 import { marksAgree, type StoredMarks, storedMarksOf } from "./stored-marks.ts";
@@ -392,6 +394,26 @@ const leavingElsewhere =
   (...args) =>
     unlessElsewhere(open(...args), met);
 
+// The plan that rewrites an event stored in an older shape, left out for any other and for one its
+// upcasts cannot read, whose fields are those it is stored under.
+const readInOlderShape = (args: UpcastRewriteArgs): UpcastPlan | undefined => {
+  try {
+    const plan = planUpcastReseal(args);
+    return plan === null || plan === "unsealable" || "bare" in plan ? undefined : plan;
+  } catch {
+    return undefined;
+  }
+};
+
+// What gives several fields moves with none of them alone: only once the event is rewritten.
+const splitsOf = async (
+  plan: UpcastPlan,
+  open: OpenSealedFunction,
+): Promise<ReadonlySet<string> | undefined> => {
+  const opened = await openedOrUnread(plan, open);
+  return opened === null || "unread" in opened ? undefined : opened.splits;
+};
+
 export interface OpenedOrUnreadFunction {
   <Payload>(
     plan: ResealPlan<Payload> & { readonly schemaVersion?: number },
@@ -619,6 +641,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const owned: Owned<{
       event: StoredEvent;
       plan: ResealPlan<unknown> & { readonly schemaVersion?: number };
+      // For one sealed as stored, though its shape is an older one: the plan that rewrites it.
+      older?: UpcastPlan | undefined;
     }>[] = [];
     const nameless: StoredEvent[] = [];
     const bare: ResealedEvent[] = [];
@@ -654,7 +678,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           from: fromOf(event),
         });
       } else if (plan !== null) {
-        owned.push({ person: plan.person, item: { event, plan } });
+        const older = rewrite ? undefined : readInOlderShape({ event, aggregates: marked });
+        owned.push({ person: plan.person, item: { event, plan, older } });
         if (plan.unsealable === true) nameless.push(event);
       }
     }
@@ -675,7 +700,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       const resealed = [];
       const unreadOfPerson: UnreadEvent[] = [];
       let held: HeldMoves | null = null;
-      for (const { event, plan } of items) {
+      for (const { event, plan, older } of items) {
         const holding = createHoldingOpen({
           transaction,
           categories,
@@ -698,9 +723,15 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           plan.schemaVersion !== undefined &&
           (await holdsMoveIn(event, { ...holding, open: leaving }, transaction));
         if (stays) await hold(true);
+        const splits = older && (await splitsOf(older, leaving));
         const opened = await openedOrUnread(
           plan,
-          plan.schemaVersion === undefined ? leaving : holding.open,
+          plan.schemaVersion !== undefined
+            ? holding.open
+            : async (sealed, at, into, field) =>
+                into !== undefined && field !== undefined && splits?.has(field)
+                  ? null
+                  : leaving(sealed, at, into, field),
         );
         if (holding.held() && !stays) await hold(false);
         if (opened !== null && "unread" in opened) {
