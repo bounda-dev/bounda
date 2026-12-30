@@ -87,6 +87,11 @@ export interface ForgetWithinArgs {
    * out.
    */
   readonly sealing?: ReadonlySet<string> | undefined;
+  /**
+   * Those of what it kept that a move took elsewhere since, in its days: they stay, though those are
+   * over by now, for the walk to take it there.
+   */
+  readonly movedOn?: ReadonlySet<string> | undefined;
 }
 
 export interface Forgotten {
@@ -241,9 +246,8 @@ export const forgetWithin: ForgetWithinFunction = async (args) => {
             ),
           ].filter((there) => outcome?.retained.includes(there));
     const ends = [until, ...heldIn.map((there) => keeping.endOf(there, Date.parse(lastActiveAt)))];
-    return Math.max(...ends) > now.getTime() && !over
-      ? { since: now.toISOString(), lastActiveAt }
-      : null;
+    const stays = args.movedOn?.has(fingerprint) === true || Math.max(...ends) > now.getTime();
+    return stays && !over ? { since: now.toISOString(), lastActiveAt } : null;
   };
   for (const { category, key, retainedSince } of asked) {
     const from = await keptAs(category, key.fingerprint);

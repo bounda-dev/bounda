@@ -4139,6 +4139,70 @@ export const restoreContract: RestoreContractFunction = ({ create, hot }) => {
       RESTORE_CASE_TIMEOUT_MS,
     );
 
+    it(
+      "keeps what the law kept of someone forgotten, its field moved in time to where it is kept longer, wherever a start dies",
+      async () => {
+        const target = await create();
+        const clock = createFixedClock(START);
+        const receipted = (category: "receipts" | "invoices"): Registry => {
+          const { personalData, ...base } = billedIn(category as "invoices");
+          const { invoices } = personalData?.categories ?? {};
+          return {
+            ...base,
+            personalData: {
+              ...personalData,
+              categories: {
+                ...personalData?.categories,
+                receipts: { ...invoices, retention: "30d" },
+              },
+            },
+          } as unknown as Registry;
+        };
+        const open = (storage: Adapter, category: "receipts" | "invoices") =>
+          start(storage, target.forgetLedger, BEFORE_ROTATION, clock, {
+            registry: receipted(category),
+          });
+        const seen = async ({ app }: Started) => {
+          const [event] = (await app.exportPersonalData("ana")).events;
+          return { data: event?.data, restricted: [...(event?.restricted ?? [])].sort() };
+        };
+        const { newsletter, taxId } = billOf("ana");
+        const expected = {
+          data: { newsletter, taxId, name: null },
+          restricted: ["newsletter", "taxId"],
+        };
+        const first = await open(target.storage, "receipts");
+        await first.commands.billCustomer?.({ customerId: "ana", ...billOf("ana") });
+        await first.app.runUntilIdle();
+        clock.advance(28 * DAY_MS);
+        await target.backUp();
+        await first.app.forget("ana");
+        await first.app.stop();
+        clock.advance(60_000);
+        const moved = await open(target.storage, "invoices");
+        await moved.app.runUntilIdle();
+        clock.advance(3 * DAY_MS);
+        await moved.app.runUntilIdle();
+        expect(await seen(moved)).toEqual(expected);
+        await moved.app.stop();
+
+        for (let death: Death = { nth: 0, met: true }; death.met; ) {
+          death = { nth: death.nth + 1, met: false };
+          const copy = await target.restore();
+          clock.advance(60_000);
+          const dying = await open(dyingAt(copy, death), "invoices").catch(() => null);
+          await dying?.app.runUntilIdle().catch(() => undefined);
+          await dying?.app.stop().catch(() => undefined);
+          clock.advance(BACKFILL_LEASE_MS);
+          const restored = await open(copy, "invoices");
+          await restored.app.runUntilIdle();
+          expect(await seen(restored)).toEqual(expected);
+          await restored.app.stop();
+        }
+      },
+      RESTORE_CASE_TIMEOUT_MS,
+    );
+
     it.each([
       { where: "told of its commit after the later one's", moved: false },
       { where: "kept in the store the ledger moved from", moved: true },
