@@ -261,7 +261,13 @@ export type Defect =
   // a restriction holds that key past what destroyed the rest. The same for one made of an event that
   // holds both in the category, once a field moved there. Its steps are taken, and such a field is
   // let read either.
-  "PD19";
+  | "PD19"
+  // An objection made once the tenant left the GDPR ends nothing that a forgetting before kept, as
+  // the law left gives none.
+  | "OBJECTION-AFTER-LEAVING"
+  // Someone forgotten who had nothing sealed is forgotten again in a copy whose walk is not over, and
+  // in another is not: their retention, of nothing, is counted there or is not.
+  | "NOTHING-HELD";
 
 export interface State {
   readonly declared: Declaration;

@@ -1,0 +1,542 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { Category } from "../moves.test-support.ts";
+import {
+  type Change,
+  type CopyStep,
+  differs,
+  type History,
+  type Remedy,
+  type Reshape,
+  undoneBy,
+} from "./copies.ts";
+import { env, foundBy, limitsOf, report, SEARCHES, SEED, shortest, TIMEOUT_MS } from "./search.ts";
+
+// A copy restored holds what its database does, whatever the declaration changed since and however
+// often one is restored: `copies.ts` says how the two are told apart.
+
+const CATEGORIES = [
+  "invoices",
+  "books",
+  "receipts",
+  "contact",
+  "offers",
+  "archive",
+  "census",
+] as const satisfies readonly Category[];
+
+const some = <Value>(weight: number, arbitrary: fc.Arbitrary<Value>) =>
+  fc.oneof(
+    { weight: 10 - weight, arbitrary: fc.constant(undefined) },
+    { weight, arbitrary: arbitrary as fc.Arbitrary<Value | undefined> },
+  );
+
+// Leaves out what is not declared, as a change says nothing of it.
+const said = <Value extends object>(value: Value): Value =>
+  Object.fromEntries(Object.entries(value).filter(([, each]) => each !== undefined)) as Value;
+
+// Few categories in each history, so that fields meet, leave and come back.
+const historyOf = (length: number): fc.Arbitrary<History> =>
+  fc.uniqueArray(fc.constantFrom(...CATEGORIES), { minLength: 2, maxLength: 4 }).chain((pool) => {
+    const category = fc.constantFrom(...pool);
+    const who = fc.constantFrom("c-1" as const, "c-1" as const, "c-2" as const);
+    const change = fc
+      .record({
+        reshape: some(
+          3,
+          fc.record({
+            kind: fc.constantFrom<Reshape["kind"]>("rename", "rename", "split", "exchange"),
+            field: fc.nat({ max: 2 }),
+            other: fc.nat({ max: 3 }),
+          }),
+        ),
+        fields: some(
+          8,
+          fc.array(
+            fc.oneof(
+              { weight: 7, arbitrary: category as fc.Arbitrary<Category | null> },
+              { weight: 3, arbitrary: fc.constant(null) },
+            ),
+            { minLength: 3, maxLength: 3 },
+          ),
+        ),
+        reminding: some(5, category),
+        noting: some(5, category),
+        as: some(1, fc.tuple(category, fc.constantFrom(...CATEGORIES))),
+        exempt: some(1, category),
+      })
+      .map((drawn) => said(drawn) as Change);
+    const changes = fc.oneof(
+      { weight: 4, arbitrary: fc.tuple(change) as fc.Arbitrary<readonly Change[]> },
+      { weight: 1, arbitrary: fc.tuple(change, change) },
+    );
+    const step: fc.Arbitrary<CopyStep> = fc.oneof(
+      { weight: 3, arbitrary: fc.record({ do: fc.constant("order" as const), who }) },
+      {
+        weight: 1,
+        arbitrary: fc.record({ do: fc.constant("remind" as const), who, soon: fc.boolean() }),
+      },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          do: fc.constant("forget" as const),
+          who,
+          only: fc.oneof({ weight: 2, arbitrary: category }, fc.constant(null)),
+          objection: fc.constantFrom(false, false, true),
+        }),
+      },
+      { weight: 3, arbitrary: fc.constant({ do: "accept" as const }) },
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          do: fc.constant("wait" as const),
+          days: fc.constantFrom(1, 1, 5, 8, 20, 29, 32, 32, 366, 400),
+        }),
+      },
+      { weight: 6, arbitrary: fc.record({ do: fc.constant("deploy" as const), changes }) },
+    );
+    const steps = (minLength: number, maxLength: number) =>
+      fc.array(step, { minLength, maxLength, size: "max" });
+    const round = fc
+      .tuple(
+        steps(0, 2),
+        steps(1, 4),
+        fc.nat({ max: 3 }),
+        fc.oneof({ weight: 2, arbitrary: fc.constant([]) }, { weight: 1, arbitrary: changes }),
+        steps(0, 3),
+      )
+      .map(([before, since, nth, by, after]): readonly CopyStep[] => [
+        ...before,
+        { do: "backUp" },
+        ...since,
+        { do: "restore", nth, changes: by },
+        ...after,
+      ]);
+    return fc.record({
+      first: fc
+        .array(category, { minLength: 1, maxLength: 2 })
+        .map((drawn) => Object.fromEntries(drawn.map((each, at) => ["ab"[at], each]))),
+      reminding: some(4, category).map((drawn) => drawn ?? null),
+      noting: some(3, category).map((drawn) => drawn ?? null),
+      steps: fc
+        .array(round, { minLength: 1, maxLength: length })
+        .map((drawn) => [
+          { do: "order" as const, who: "c-1" as const },
+          { do: "order" as const, who: "c-2" as const },
+          ...drawn.flat(),
+        ]),
+    });
+  });
+
+const changesOf = (steps: readonly CopyStep[]): readonly Change[] =>
+  steps.flatMap((step) => ("changes" in step ? step.changes : []));
+
+const endsRight = async (history: History, remedies: readonly Remedy[] = []): Promise<boolean> =>
+  (await differs(history, remedies)) === null;
+
+const REMEDIES: readonly (readonly Remedy[])[] = [
+  ["accepting at once"],
+  ["catching up first"],
+  ["catching up first", "accepting at once"],
+];
+
+// Whether the remedy is one of what is known: accepting ends what a copy takes for another change
+// that waits between the same categories, of a command or of a process; and starting it first on the
+// code of its database, what newer code makes of a copy that has yet to catch up.
+const isKnown = ({ steps }: History, remedy: Remedy): boolean =>
+  remedy === "accepting at once"
+    ? changesOf(steps).some(
+        ({ reminding, noting }) => reminding !== undefined || noting !== undefined,
+      )
+    : steps.some((step) => step.do === "restore" && step.changes.length > 0);
+
+const remedied = async (history: History): Promise<readonly Remedy[] | null> => {
+  for (const remedies of REMEDIES) {
+    if (!remedies.every((remedy) => isKnown(history, remedy))) continue;
+    if (await endsRight(history, remedies)) return remedies;
+  }
+  return null;
+};
+
+const changing = (history: History, by: (change: Change) => Change): History => ({
+  ...history,
+  steps: history.steps.map((step) =>
+    "changes" in step ? { ...step, changes: step.changes.map(by) } : step,
+  ),
+});
+
+interface Cause {
+  readonly name: string;
+  // The history without it, or `null` where it has none.
+  without(history: History): History | null;
+}
+
+const CAUSES: readonly Cause[] = [
+  // A copy follows a value by its category, so it loses the one of a field that changed its name as
+  // it moved.
+  {
+    name: "keeping the name of each field",
+    without: (history) =>
+      changesOf(history.steps).some(({ reshape }) => reshape !== undefined)
+        ? changing(history, ({ reshape: _, ...change }) => change)
+        : null,
+  },
+  // Once somebody was forgotten, a copy judges a move by what the category left keeps now.
+  {
+    name: "keeping the retention of each category",
+    without: (history) => {
+      const forgotten = history.steps.findIndex(({ do: what }) => what === "forget");
+      const since = forgotten === -1 ? [] : history.steps.slice(forgotten);
+      return changesOf(since).some(({ as }) => as !== undefined)
+        ? changing(history, ({ as: _, ...change }) => change)
+        : null;
+    },
+  },
+  // A copy that holds nothing of someone forgotten since does not know they were.
+  {
+    name: "scheduling nothing for someone forgotten",
+    without: (history) => {
+      const { undone } = undoneBy(history.steps);
+      const forgotten = new Set<string>();
+      const steps = history.steps.filter((step, at) => {
+        if (step.do === "forget" && undone.has(at)) forgotten.add(step.who);
+        if (step.do === "order" && !undone.has(at)) forgotten.delete(step.who);
+        return step.do !== "remind" || undone.has(at) || !forgotten.has(step.who);
+      });
+      return steps.length === history.steps.length ? null : { ...history, steps };
+    },
+  },
+];
+
+// What is known to set a copy apart from its database, and not fixed, by what makes the copy end
+// right; `null` for something new. Once it is fixed, take it from here, and its history below goes
+// to `PINNED`.
+const knownBy = async (history: History): Promise<string | null> => {
+  const tried = [{ names: [] as readonly string[], history }];
+  for (const { name, without } of CAUSES) {
+    for (const { names, history: before } of [...tried]) {
+      const after = without(before);
+      if (after !== null) tried.push({ names: [...names, name], history: after });
+    }
+  }
+  for (const { names, history: one } of tried) {
+    if (names.length > 0 && (await endsRight(one))) return names.join(" and ");
+    const remedies = await remedied(one);
+    if (remedies !== null) return [...names, ...remedies].join(" and ");
+  }
+  return null;
+};
+
+interface Told {
+  // What it is known to end right by, `null` for nothing.
+  readonly known: string | null;
+  readonly why: string;
+}
+
+// What sets the copy apart from its database, `null` for nothing.
+const told = async (history: History): Promise<Told | null> => {
+  try {
+    const difference = await differs(history);
+    if (difference === null) return null;
+    return { known: await knownBy(history), why: difference.why };
+  } catch (error) {
+    const why = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    return { known: null, why };
+  }
+};
+
+const isNew = async (history: History): Promise<boolean> => (await told(history))?.known === null;
+
+// The history with one thing less, each way there is.
+const simpler = (history: History): readonly History[] => {
+  const { first, steps } = history;
+  const fields = Object.keys(first);
+  return [
+    ...(history.reminding === null ? [] : [{ ...history, reminding: null }]),
+    ...(history.noting === null ? [] : [{ ...history, noting: null }]),
+    ...(fields.length === 1 ? [] : fields).map((gone) => ({
+      ...history,
+      first: Object.fromEntries(Object.entries(first).filter(([field]) => field !== gone)),
+    })),
+    ...steps.flatMap((step, at) => {
+      if (!("changes" in step)) return [];
+      const taking = (changes: readonly Change[]): History => ({
+        ...history,
+        steps: steps.with(at, { ...step, changes }),
+      });
+      const fewer = step.changes.length > 1 || step.do === "restore" ? step.changes : [];
+      return [
+        ...fewer.map((_, nth) => taking(step.changes.toSpliced(nth, 1))),
+        ...step.changes.flatMap((change, nth) =>
+          (Object.keys(change) as (keyof Change)[]).map((key) => {
+            const { [key]: _, ...rest } = change;
+            return taking(step.changes.with(nth, rest));
+          }),
+        ),
+      ];
+    }),
+  ];
+};
+
+const simplest = async (history: History): Promise<History> => {
+  const steps = await shortest(history.steps, (left) => isNew({ ...history, steps: left }));
+  let left: History = { ...history, steps };
+  for (let again = true; again; ) {
+    again = false;
+    for (const one of simpler(left)) {
+      if (!(await isNew(one))) continue;
+      left = one;
+      again = true;
+      break;
+    }
+  }
+  return left;
+};
+
+const RUNS = 40;
+const ROUNDS = 2;
+
+describe.runIf(SEARCHES)("random histories", () => {
+  it(
+    "leave in a copy restored what its database holds",
+    async () => {
+      const started = Date.now();
+      let histories = 0;
+      const known = new Map<string, number>();
+      const result = await fc.check(
+        fc.asyncProperty(historyOf(ROUNDS), async (history) => {
+          histories += 1;
+          const found = await told(history);
+          if (found === null) return;
+          if (found.known === null) throw new Error(found.why);
+          known.set(found.known, (known.get(found.known) ?? 0) + 1);
+        }),
+        limitsOf(RUNS),
+      );
+      const found = result.counterexample?.[0];
+      if (found === undefined) {
+        const apart = [...known]
+          .map(([name, times]) => `, but in ${times} known to end right by ${name}`)
+          .join("");
+        report(
+          `A copy held what its database did in ${histories} histories${apart}, in ${Math.round((Date.now() - started) / 1_000)} s, seed \`${SEED}\`.`,
+        );
+        expect(histories).toBeGreaterThan(0);
+        return;
+      }
+      const history = await simplest(found);
+      const why = foundBy({
+        title: "A copy restored unlike its database",
+        steps: history.steps,
+        why: (await told(history))?.why ?? "",
+        replay: history,
+        test: "a history replayed",
+      });
+      report(why);
+      throw new Error(why);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+const history = (first: History["first"], ...steps: readonly (CopyStep | Change)[]): History => ({
+  first,
+  reminding: null,
+  noting: null,
+  steps: [
+    order,
+    ...steps.map((step): CopyStep => ("do" in step ? step : { do: "deploy", changes: [step] })),
+  ],
+});
+const order: CopyStep = { do: "order", who: "c-1" };
+const backUp: CopyStep = { do: "backUp" };
+const accept: CopyStep = { do: "accept" };
+const wait = (days: number): CopyStep => ({ do: "wait", days });
+const forget = (only: Category | null = null, objection = false): CopyStep => ({
+  do: "forget",
+  who: "c-1",
+  only,
+  objection,
+});
+const restore = (...changes: readonly Change[]): CopyStep => ({ do: "restore", nth: 0, changes });
+const shaped = (kind: Reshape["kind"], ...fields: readonly (Category | null)[]): Change => ({
+  reshape: { kind, field: 0, other: 0 },
+  ...(fields.length > 0 && { fields }),
+});
+const to = (...fields: readonly (Category | null)[]): Change => ({ fields });
+
+interface Pinned {
+  readonly name: string;
+  readonly history: History;
+  readonly remedies?: readonly Remedy[];
+}
+
+const PINNED: readonly Pinned[] = [
+  {
+    name: "a field renamed and moved to where it is kept longer, in one deploy",
+    history: history({ a: "contact" }, backUp, shaped("rename", "invoices"), wait(60), restore()),
+  },
+  {
+    name: "a field renamed, and moved to where it is kept longer after",
+    history: history(
+      { a: "contact" },
+      backUp,
+      shaped("rename"),
+      to("invoices"),
+      wait(60),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split before the copy, half of it forgotten since",
+    history: history(
+      { a: "invoices" },
+      shaped("split", null, "contact"),
+      accept,
+      backUp,
+      forget("contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a copy restored after another, of a field that moved between the two",
+    history: history(
+      { a: "contact" },
+      backUp,
+      to("invoices"),
+      restore(),
+      wait(32),
+      to("archive"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field renamed and moved by newer code, once the copy caught up under the code of its database",
+    history: history({ a: "receipts" }, backUp, to("books"), restore(shaped("rename", "offers"))),
+    remedies: ["catching up first"],
+  },
+];
+
+describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
+  it.each(PINNED)("$name", async ({ history: pinned, remedies = [] }) => {
+    expect((await differs(pinned, remedies))?.why).toBeUndefined();
+  });
+});
+
+// Not fixed yet: once one is, its test here fails.
+const DEFECTS: readonly Pinned[] = [
+  {
+    name: "a field renamed, and moved after to where it is kept shorter, which waits",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      to("books"),
+      shaped("rename"),
+      to("offers"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field moved to where it is kept longer, and renamed after",
+    history: history(
+      { a: "contact" },
+      backUp,
+      to("invoices"),
+      shaped("rename"),
+      wait(60),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since the copy, half of it forgotten",
+    history: history(
+      { a: "invoices" },
+      backUp,
+      shaped("split", null, "contact"),
+      accept,
+      forget("contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since the copy, half of it past its days",
+    history: history(
+      { a: "contact" },
+      backUp,
+      shaped("split", null, "invoices"),
+      wait(60),
+      restore(),
+    ),
+  },
+  {
+    name: "two fields that exchange their names, the category one of them left forgotten",
+    history: history(
+      { a: "contact", b: "books" },
+      shaped("exchange", "books", "contact"),
+      backUp,
+      accept,
+      forget("books"),
+      restore(),
+    ),
+  },
+  {
+    name: "a value the law kept, ended once its field was renamed and moved, and moved again",
+    history: history(
+      { a: "offers" },
+      backUp,
+      to("archive"),
+      forget("archive"),
+      shaped("rename", "offers"),
+      accept,
+      to("receipts"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field that moved with a command waiting to move between the same categories",
+    history: {
+      ...history({ a: "census" }, to("offers"), backUp, accept, { reminding: "offers" }, restore()),
+      reminding: "census",
+    },
+  },
+  {
+    name: "a field renamed and moved by newer code before the copy caught up",
+    history: history({ a: "receipts" }, backUp, to("books"), restore(shaped("rename", "offers"))),
+  },
+  {
+    name: "a field that moved, once somebody was forgotten, from a category that keeps longer since",
+    history: history(
+      { a: "offers" },
+      { do: "order", who: "c-2" },
+      backUp,
+      { do: "forget", who: "c-2", only: null, objection: false },
+      to("contact"),
+      { as: ["offers", "invoices"] },
+      restore(),
+    ),
+  },
+  {
+    name: "a command scheduled for someone forgotten since a copy that holds nothing of them",
+    history: {
+      ...history({ a: "contact" }, backUp, wait(400), forget(), restore(), {
+        do: "remind",
+        who: "c-1",
+        soon: true,
+      }),
+      reminding: "contact",
+    },
+  },
+];
+
+describe.runIf(env("REPLAY") === undefined)("a defect known", () => {
+  it.fails.each(DEFECTS)("$name", async ({ history: pinned }) => {
+    expect((await differs(pinned))?.why).toBeUndefined();
+  });
+});
+
+describe.runIf(env("REPLAY") !== undefined)("a history replayed", () => {
+  it("leaves in a copy restored what its database holds", async () => {
+    const found = await told(JSON.parse(env("REPLAY") ?? "") as History);
+    if (found !== null) throw new Error(`${found.known ?? "new"}\n${found.why}`);
+  });
+});

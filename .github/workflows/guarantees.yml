@@ -1,10 +1,11 @@
 name: Personal data guarantees
 
 # The model of what Bounda promises of personal data
-# (packages/core/src/kernel/personal-data/guarantees-model) against random sequences of operations.
-# Every pull request runs the same few; this runs new and longer ones for minutes. A sequence that
-# breaks a promise fails the run, and its summary gives the seed, the shortest sequence that still
-# breaks it and the command that replays it.
+# (packages/core/src/kernel/personal-data/guarantees-model) against random sequences of operations,
+# and copies restored against the database they were taken from, over random histories of changes of
+# the declaration. Every pull request runs the same few; this runs new and longer ones for minutes.
+# One that breaks a promise, other than by a defect known, fails the run, and its summary gives the
+# seed, the shortest that still breaks it and the command that replays it.
 
 on:
   schedule:
@@ -24,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # Of each adapter, one after the other.
+      # Of each adapter, one after the other, and of the copies restored, beside them.
       BOUNDA_GUARANTEES_SECONDS: 270
       BOUNDA_GUARANTEES_RUNS: 1000000
       BOUNDA_GUARANTEES_LENGTH: 60

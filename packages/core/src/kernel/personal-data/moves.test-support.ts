@@ -56,6 +56,8 @@ export interface Shape {
   readonly reminding?: Category | "default" | null;
   // The category of the address a process keeps of each order in its state.
   readonly noting?: Category | null;
+  // How long that process lasts, the default of the runtime when it is left out.
+  readonly notingFor?: `${number}d`;
   // The one an obligation of law keeps through a forgetting the person asks for.
   readonly exempt?: Category;
   // How long the app keeps a person idle, without end when it is left out.
@@ -114,6 +116,7 @@ export const registryOf = ({
   copiedTo,
   reminding,
   noting,
+  notingFor,
   exempt,
 }: Shape): Registry =>
   stamped({
@@ -192,6 +195,7 @@ export const registryOf = ({
                   module: {
                     config: ({ events }: { events: { customer: Record<string, string> } }) => ({
                       startedBy: [events.customer.Ordered],
+                      ...(notingFor === undefined ? {} : { timeout: notingFor }),
                     }),
                     state: (args: EventPayloadArgs) =>
                       args.z.object({ address: markedIn(args, noting).nullable().default(null) }),

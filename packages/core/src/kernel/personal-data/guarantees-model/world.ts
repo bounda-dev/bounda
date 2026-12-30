@@ -26,17 +26,17 @@ export type AdapterName = (typeof ADAPTERS)[number];
 export const START = Date.parse("2026-03-01T00:00:00.000Z");
 
 // Less than what a restriction holds is read again after, which falls due for as long as it holds.
-const MOMENT_MS = HELD_RECHECK_MS / 2;
+export const MOMENT_MS = HELD_RECHECK_MS / 2;
 
 const MAX_ROUNDS = 50;
 
-interface Copy {
+export interface Copy {
   readonly schema: readonly string[];
   readonly rows: ReadonlyMap<string, readonly Record<string, SQLInputValue>[]>;
 }
 
 // What a backup tool copies of the database: every table, and the counter behind the positions.
-const copyOf = (db: DatabaseSync): Copy => {
+export const copyOf = (db: DatabaseSync): Copy => {
   const objects = db
     .prepare(`SELECT "type", "name", "sql" FROM sqlite_master WHERE "sql" IS NOT NULL`)
     .all() as unknown as readonly { type: string; name: string; sql: string }[];
@@ -57,7 +57,7 @@ const copyOf = (db: DatabaseSync): Copy => {
   };
 };
 
-const restoredFrom = ({ schema, rows }: Copy) => {
+export const restoredFrom = ({ schema, rows }: Copy) => {
   const { adapter, db } = createNodeSqliteAdapter();
   for (const sql of schema) db.exec(sql);
   for (const [table, kept] of rows) {

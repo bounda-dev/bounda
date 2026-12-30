@@ -1,8 +1,18 @@
-import { appendFileSync } from "node:fs";
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { silentLogger } from "../../../contracts/logger.ts";
 import { BOTH, type Category, type Declaration, FIRST, GDPR_ALONE } from "./registry.ts";
+import {
+  DEFAULT,
+  env,
+  foundBy,
+  limitsOf,
+  report,
+  SEARCHES,
+  SEED,
+  shortest,
+  TIMEOUT_MS,
+} from "./search.ts";
 import { type Outcome, runSequence } from "./sequence.ts";
 import type { Defect, Person, Step } from "./state.ts";
 import { ADAPTERS, type AdapterName, createWorld } from "./world.ts";
@@ -170,29 +180,12 @@ const KINDS: Readonly<Record<Step["do"], readonly AdapterName[]>> = {
   restore: ["sqlite"],
 };
 
-const ENV = "BOUNDA_GUARANTEES_";
-const env = (name: string): string | undefined => process.env[`${ENV}${name}`];
-
-// Every run draws the same sequences unless told otherwise, so a pull request fails for what it
-// changes; `.github/workflows/guarantees.yml` searches new ones every night. A failure prints the
-// shortest sequence that still fails: `BOUNDA_GUARANTEES_REPLAY='[…]'` runs it alone, with
-// `BOUNDA_GUARANTEES_LOG=1` for what the app logged, `BOUNDA_GUARANTEES_SEED`, `_RUNS`, `_LENGTH`
-// and `_SECONDS`, of each adapter, search elsewhere, and `_REPORT` names a file the result is
-// written to as Markdown. Pin what is found, in `PINNED` once fixed.
-const SEED = Number(env("SEED") ?? 20_261_219);
+// A failure prints the shortest sequence that still fails: `BOUNDA_GUARANTEES_REPLAY='[…]'` runs it
+// alone, with `BOUNDA_GUARANTEES_LOG=1` for what the app logged; `search.ts` says how to search
+// elsewhere. Pin what is found, in `PINNED` once fixed.
 const RUNS: Readonly<Record<AdapterName, number>> = { memory: 60, sqlite: 40 };
 // A third of what is drawn has nothing to do where it falls, as an `accept` with nothing waiting.
 const LENGTH = Number(env("LENGTH") ?? 18);
-const TIMEOUT_MS = 600_000;
-
-const report = (markdown: string): void => {
-  const file = env("REPORT");
-  if (file !== undefined) appendFileSync(file, `${markdown}\n\n`);
-};
-
-// Whether this run draws the sequences every pull request does.
-const DEFAULT = ["SEED", "RUNS", "LENGTH", "SECONDS"].every((name) => env(name) === undefined);
-
 const told = ({ trace, violations }: Outcome): string => [...trace, "", ...violations].join("\n");
 
 interface Ran {
@@ -216,92 +209,57 @@ const ran = async (adapter: AdapterName, steps: readonly Step[]): Promise<Ran> =
   }
 };
 
-// Leaves out every step the sequence breaks a promise without, halves first. fast-check would
-// shrink it within the time of the search, and stop midway.
-const shortest = async (adapter: AdapterName, steps: readonly Step[]) => {
-  let left = steps;
-  let size = Math.ceil(left.length / 2);
-  while (size > 0) {
-    const before = left.length;
-    for (let end = left.length; end > 0; end -= size) {
-      const without = [...left.slice(0, Math.max(end - size, 0)), ...left.slice(end)];
-      if ((await ran(adapter, without)).why !== null) left = without;
-    }
-    if (size > 1) size = Math.ceil(size / 2);
-    else if (left.length === before) size = 0;
-  }
-  return left;
-};
+const brokenBy = (adapter: AdapterName, steps: readonly Step[], why: string) =>
+  foundBy({
+    title: `A promise broken on \`${adapter}\``,
+    steps,
+    why,
+    replay: steps,
+    test: "a sequence replayed",
+  });
 
-const brokenBy = (adapter: AdapterName, steps: readonly Step[], why: string) => {
-  const sequence = JSON.stringify(steps);
-  return [
-    `### A promise broken on \`${adapter}\``,
-    `Seed \`${SEED}\`, shrunk to ${steps.length} steps:`,
-    ["```json", ...steps.map((step) => JSON.stringify(step)), "```"].join("\n"),
-    ["```text", why, "```"].join("\n"),
-    "Replay it, from the repository's root:",
-    [
-      "```sh",
-      `${ENV}REPLAY='${sequence}' pnpm --filter @bounda-dev/core exec vitest run src/kernel/personal-data/guarantees-model -t 'a sequence replayed'`,
-      "```",
-    ].join("\n"),
-  ].join("\n\n");
-};
-
-// Stryker runs the pinned sequences alone: a run of the random ones for every mutant costs more
-// than the mutants they would add.
-describe.skipIf(env("REPLAY") !== undefined || process.env.STRYKER_MUTATOR_WORKER !== undefined)(
-  "random sequences",
-  () => {
-    it.each(ADAPTERS)(
-      "keep what is promised of personal data, on %s",
-      async (adapter) => {
-        const seconds = env("SECONDS");
-        const started = Date.now();
-        let sequences = 0;
-        let taken = 0;
-        const kinds = new Set<Step["do"]>();
-        const result = await fc.check(
-          fc.asyncProperty(stepsOf(LENGTH), async (steps) => {
-            const one = await ran(adapter, steps);
-            sequences += 1;
-            taken += one.taken.length;
-            for (const step of one.taken) kinds.add(step.do);
-            if (one.why !== null) throw new Error(one.why);
-          }),
-          {
-            seed: SEED,
-            endOnFailure: true,
-            numRuns: Number(env("RUNS") ?? RUNS[adapter]),
-            ...(seconds === undefined ? {} : { interruptAfterTimeLimit: Number(seconds) * 1_000 }),
-          },
-        );
-        const found = result.counterexample?.[0];
-        if (found === undefined) {
-          const run = `${sequences} sequences of ${taken} steps in all, in ${Math.round((Date.now() - started) / 1_000)} s, on \`${adapter}\`, seed \`${SEED}\``;
-          if (taken === 0) {
-            const nothing = `### Nothing was searched on \`${adapter}\`\n\nRan ${run}.`;
-            report(nothing);
-            throw new Error(nothing);
-          }
-          report(`Every promise was kept by ${run}.`);
-          const missing = Object.entries(KINDS)
-            .filter(([kind, on]) => on.includes(adapter) && !kinds.has(kind as Step["do"]))
-            .map(([kind]) => kind);
-          // A kind never taken is searched by no pull request, whatever breaks under it.
-          if (DEFAULT) expect(missing).toEqual([]);
-          return;
+describe.runIf(SEARCHES)("random sequences", () => {
+  it.each(ADAPTERS)(
+    "keep what is promised of personal data, on %s",
+    async (adapter) => {
+      const started = Date.now();
+      let sequences = 0;
+      let taken = 0;
+      const kinds = new Set<Step["do"]>();
+      const result = await fc.check(
+        fc.asyncProperty(stepsOf(LENGTH), async (steps) => {
+          const one = await ran(adapter, steps);
+          sequences += 1;
+          taken += one.taken.length;
+          for (const step of one.taken) kinds.add(step.do);
+          if (one.why !== null) throw new Error(one.why);
+        }),
+        limitsOf(RUNS[adapter]),
+      );
+      const found = result.counterexample?.[0];
+      if (found === undefined) {
+        const run = `${sequences} sequences of ${taken} steps in all, in ${Math.round((Date.now() - started) / 1_000)} s, on \`${adapter}\`, seed \`${SEED}\``;
+        if (taken === 0) {
+          const nothing = `### Nothing was searched on \`${adapter}\`\n\nRan ${run}.`;
+          report(nothing);
+          throw new Error(nothing);
         }
-        const steps = await shortest(adapter, found);
-        const why = brokenBy(adapter, steps, (await ran(adapter, steps)).why ?? "");
-        report(why);
-        throw new Error(why);
-      },
-      TIMEOUT_MS,
-    );
-  },
-);
+        report(`Every promise was kept by ${run}.`);
+        const missing = Object.entries(KINDS)
+          .filter(([kind, on]) => on.includes(adapter) && !kinds.has(kind as Step["do"]))
+          .map(([kind]) => kind);
+        // A kind never taken is searched by no pull request, whatever breaks under it.
+        if (DEFAULT) expect(missing).toEqual([]);
+        return;
+      }
+      const steps = await shortest(found, async (left) => (await ran(adapter, left)).why !== null);
+      const why = brokenBy(adapter, steps, (await ran(adapter, steps)).why ?? "");
+      report(why);
+      throw new Error(why);
+    },
+    TIMEOUT_MS,
+  );
+});
 
 interface Pinned {
   readonly name: string;
@@ -1225,6 +1183,18 @@ const DEFECTS: readonly PinnedDefect[] = [
     defect: "PD19",
     name: "a field that gathers what was kept and what was given since keeps the latter",
     steps: [by("invoice"), forget(), wait(400), by("invoice"), wait(1900)],
+  },
+  {
+    defect: "OBJECTION-AFTER-LEAVING",
+    name: "an objection ends what a forgetting kept before the tenant left the GDPR",
+    steps: [by("invoice"), forget(), deploy({ laws: BOTH, left: "gdpr" }), forget(null, true)],
+  },
+  {
+    defect: "NOTHING-HELD",
+    name: "a copy forgets again nobody it holds nothing of",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, idle: "3y" },
+    steps: [by("visit"), { do: "backUp" }, forget(), { do: "restore" }],
   },
 ];
 
