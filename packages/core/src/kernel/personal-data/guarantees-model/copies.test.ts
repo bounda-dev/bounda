@@ -242,6 +242,14 @@ const CAUSES: readonly Cause[] = [
       return steps.length === history.steps.length ? null : { ...history, steps };
     },
   },
+  // The rare ones left once a copy follows a field by its names: the last tried, as it says little.
+  {
+    name: "keeping the name of each field",
+    without: (history) =>
+      changesOf(history.steps).some(({ reshape }) => reshape !== undefined)
+        ? changing(history, ({ reshape: _, ...change }) => change)
+        : null,
+  },
 ];
 
 // What is known to set a copy apart from its database, and not fixed, by what makes the copy end
