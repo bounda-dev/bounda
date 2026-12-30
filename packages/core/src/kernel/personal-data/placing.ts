@@ -18,6 +18,7 @@ import {
   acceptedOf,
   categoryAt,
   categorySince,
+  fieldAcceptedAt,
   fieldPlace,
   keepingUnder,
   keepsAsMuch,
@@ -754,9 +755,20 @@ const placedIn = async (
         );
   const doneBefore = new Map(
     several.map((one) => {
-      const { names, value } = one;
-      const was = names && wasInBy(declaration, owner, { names, written: timestamp });
-      return [one, was ? doneWhereItWas(was, categoryOf(value), earlier) : null];
+      const { field, names, value, into } = one;
+      const id = `${owner}:${field}`;
+      const was = names ? wasInBy(declaration, owner, { names, written: timestamp }) : undefined;
+      const [accepted, rule] = [
+        fieldAcceptedAt(declaration, id, into),
+        acceptedOf(declaration, into),
+      ];
+      // Where nothing tells, as of a copy, it was where its field is since the database had it there.
+      const had = (from: string, at: string): ReturnType<NonNullable<typeof was>> =>
+        was?.(from, at) ??
+        (accepted !== null && accepted < at
+          ? { category: into, ...(rule === undefined ? {} : { rule }) }
+          : undefined);
+      return [one, doneWhereItWas(had, categoryOf(value), earlier)];
     }),
   );
   // For one applied again, by the keys: the person holds none where the field was, nor the one it

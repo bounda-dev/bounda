@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { memory } from "../../memory/index.ts";
-import { cleanups, deployment, type Held, ordersOf, type Shape } from "./moves.test-support.ts";
+import {
+  cleanups,
+  deployment,
+  type Held,
+  ordersOf,
+  type Shape,
+  setup,
+} from "./moves.test-support.ts";
 
 // An upcast gives a field of its own what another held. Until the walk rewrites an event, both read
 // the one value stored, which a retention or a forgetting may reach before.
@@ -242,4 +249,40 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     const [command] = (await live.app.exportPersonalData("c-1"))[held];
     expect(command?.data).toMatchObject({ billing: "the address" });
   });
+});
+
+describe("a field split in three in a restored copy", () => {
+  it.each(["before", "after"] as const)(
+    "outlives a forgetting of the first after one of another, taken %s the split",
+    async (taken) => {
+      const { adapter, copy, deploy } = setup();
+      const before = await deploy(adapter, {
+        fields: { address: "contact", email: "invoices" },
+      });
+      await before.order();
+      await before.pass(TICK);
+      await before.app.stop();
+      const shape: Shape = {
+        fields: { address: "contact", email: "contact", home: "offers", billing: "census" },
+        upcast: (payload) => ({ ...payload, home: payload.address, billing: payload.address }),
+      };
+      let restored = copy();
+      const live = await deploy(adapter, shape);
+      await live.pass(TICK);
+      await live.app.stop();
+      if (taken === "after") restored = copy("after");
+      const back = await deploy(restored, shape);
+      await back.pass(TICK);
+      await back.app.forget("c-1", { categories: ["census" as never], objection: true });
+      await back.forget("c-1", "contact");
+      await back.app.acceptPersonalDataChanges();
+      await back.pass(TICK);
+      const { events } = await back.app.exportPersonalData("c-1");
+      expect(events.find(({ type }) => type === "Ordered")?.data).toMatchObject({
+        address: null,
+        home: "the address",
+        billing: null,
+      });
+    },
+  );
 });
