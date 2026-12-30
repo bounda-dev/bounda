@@ -591,7 +591,11 @@ describe("a forgetting applied again", () => {
     expect(new Set(keys)).toEqual(new Set(own));
     expect(under).toEqual([made, made, audits.fingerprint]);
     const held = await storage.personalKeys.find("c-1", made as string);
-    expect(held).toMatchObject({ category: "audits", retainedSince: day(20) });
+    // Where it came from is noted on that one, and not on the one given since.
+    const origins = [{ category: "audits", field: EVENT, from: [orders.fingerprint] }];
+    expect(held).toMatchObject({ category: "audits", retainedSince: day(20), origins });
+    const since = await storage.personalKeys.find("c-1", audits.fingerprint);
+    expect(since?.origins ?? null).toBeNull();
     expect(told).toEqual([]);
     committed();
     expect(told).toEqual(["sealed"]);

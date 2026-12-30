@@ -330,4 +330,30 @@ describe("what a copy took elsewhere for a forgetting, on SQLite (node:sqlite)",
     const { personalKeys } = await before.createStorage();
     expect(await personalKeys.list("c-1")).toEqual([]);
   });
+
+  it("ends what it kept beside what the person gave it since, once its database has", async () => {
+    const ledger = memory();
+    const { adapter, copy, deploy } = setup(ledger);
+    const both = (category: Category): Shape => ({
+      fields: { address: category, email: "census" },
+    });
+    const first = await deploy(adapter, address("contact"));
+    await first.order();
+    await first.pass(0.01);
+    const before = copy();
+    const live = await next(first, () => deploy(adapter, address("census")));
+    await live.app.forget("c-1");
+    await live.pass(0.01);
+    const used = await deploy(before, both("contact"), unread(ledger));
+    await used.pass(0.01);
+    await used.order();
+    const kept = await next(used, () => deploy(before, both("contact")));
+    await kept.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["census, kept"], ["gone", "census"]]);
+    await live.app.forget("c-1", { objection: true });
+    await live.pass(0.01);
+    const again = await next(kept, () => deploy(before, both("contact")));
+    await again.pass(0.01);
+    expect(await ordersOf(before)).toEqual([["gone"], ["gone", "census"]]);
+  });
 });

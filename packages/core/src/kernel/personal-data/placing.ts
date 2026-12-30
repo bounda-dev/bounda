@@ -580,15 +580,12 @@ const placedIn = async (
       const gone = taken ?? endedIn(value, history);
       const belongs = belongsIn(field, value, history);
       // Without a key to tell which it gives, one that may be there counts as there.
-      const kept =
-        joined && open !== null
-          ? []
-          : takenTo(keptFrom, history, value, [...through, field])
-              .filter(
-                ({ some }) =>
-                  open === null || !some || (isLeftAmong(history) && !mayBeLeft(stored, field)),
-              )
-              .map(({ category }) => category);
+      const kept = takenTo(keptFrom, history, value, [...through, field])
+        .filter(
+          ({ some }) =>
+            open === null || !some || (isLeftAmong(history) && !mayBeLeft(stored, field)),
+        )
+        .map(({ category }) => category);
       const into = gone ?? (kept.includes(belongs) ? belongs : (kept[0] ?? belongs));
       const own = gone === undefined && into === fieldCategory(marks, field);
       byStored.set(stored, [
