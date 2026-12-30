@@ -21,8 +21,8 @@ interface Case {
   readonly since: readonly Deploy[];
   // What the copy starts first with, each in turn.
   readonly before?: readonly Shape[];
-  // Whether each of those is replaced before its worker does anything.
-  readonly beforeReplaced?: boolean;
+  // How many of those, the first ones, are replaced before their worker does anything.
+  readonly replaced?: number;
   // The one both run once the copy is restored, the last since when it is left out.
   readonly restored?: Shape;
   readonly ends: readonly (readonly string[])[];
@@ -285,7 +285,7 @@ const CASES: readonly Case[] = [
       },
     ],
     before: [{ fields: { name: "contact", street: "offers" }, upcast: renamed }],
-    beforeReplaced: true,
+    replaced: 1,
     ends: [["gone", "invoices, kept"]],
     asks: ["invoices->offers"],
   },
@@ -351,11 +351,87 @@ const CASES: readonly Case[] = [
     copied: [["gone", "invoices, kept", "gone"]],
     asks: ["invoices->contact", "invoices->offers"],
   },
+  {
+    name: "a field marked once another was renamed twice, in events that had a new shape",
+    first: { address: null, phone: null },
+    shaped: same,
+    since: [
+      {
+        shape: { fields: { address: "invoices", phone: null }, upcast: same },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { street: "invoices", phone: null }, upcast: [same, renamed] } },
+      { shape: { fields: { road: "invoices", phone: null }, upcast: [same, renamed, moved] } },
+      { shape: { fields: { road: "invoices", phone: "offers" }, upcast: [same, renamed, moved] } },
+    ],
+    before: [{ fields: { address: null, phone: null }, upcast: same }],
+    ends: [["gone", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a renamed field in such an event beside one marked with it and renamed later",
+    first: { name: null, address: null, zip: null },
+    since: [
+      {
+        shape: { fields: { name: "invoices", address: "invoices", zip: "contact" } },
+        does: async ({ forget, redact }) => {
+          await forget("c-1", "invoices");
+          await redact("zip");
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "offers", address: "invoices", zip: "contact" },
+          upcast: named,
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "offers", street: "invoices", zip: "contact" },
+          upcast: [named, renamed],
+        },
+      },
+    ],
+    before: [
+      { fields: { fullName: "offers", address: "invoices", zip: "contact" }, upcast: named },
+    ],
+    replaced: 1,
+    ends: [["invoices, kept", "invoices, kept", "gone"]],
+    copied: [["invoices, kept", "gone", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a field that waits, once the copy went back to the code that did not mark it",
+    first: { name: null, address: null },
+    since: [
+      { shape: { fields: { name: "archive", address: null } } },
+      { shape: { fields: { name: "archive", address: "invoices" } } },
+      { shape: { fields: { name: "archive", address: "offers" } } },
+    ],
+    before: [
+      { fields: { name: "archive", address: "offers" } },
+      { fields: { name: "archive", address: null } },
+    ],
+    replaced: 1,
+    ends: [["archive", "invoices"]],
+    asks: ["invoices->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
   it.each(CASES)("ends as its database: $name", async (tried) => {
-    const { first, shaped, since, before = [], restored, ends, copied, asks, copyAsks } = tried;
+    const {
+      first,
+      shaped,
+      since,
+      before = [],
+      replaced = 0,
+      restored,
+      ends,
+      copied,
+      asks,
+      copyAsks,
+    } = tried;
     const { adapter, copy, deploy } = setup();
     const ordering = await deploy(adapter, {
       fields: first,
@@ -367,10 +443,10 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
     const backup = copy("backup");
     const run = async (
       database: Parameters<typeof deploy>[0],
-      { shape, does, replaced = false }: Deploy,
+      { shape, does, replaced: isReplaced = false }: Deploy,
     ): Promise<void> => {
       const deployed = await deploy(database, shape);
-      if (!replaced) {
+      if (!isReplaced) {
         await deployed.pass(0.01);
         await does?.(deployed);
         await deployed.pass(0.01);
@@ -378,7 +454,9 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
       await deployed.app.stop();
     };
     for (const each of since) await run(adapter, each);
-    for (const shape of before) await run(backup, { shape, replaced: tried.beforeReplaced });
+    for (const [at, shape] of before.entries()) {
+      await run(backup, { shape, replaced: at < replaced });
+    }
     // The copy first: what the database accepts, it tells the ledger both have.
     for (const [database, holds, waits] of [
       [backup, copied ?? ends, copyAsks ?? asks],

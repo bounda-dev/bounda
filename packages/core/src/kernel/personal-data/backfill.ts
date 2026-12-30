@@ -879,8 +879,11 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     if (fields.size === 0) return null;
     return (id, { written, position, asWritten, olderNames }, asked) => {
       const known = fields.get(id);
-      // It has it from no other name, whatever places it took over: one is there still.
-      const itself = asWritten || known?.formers.some((name) => olderNames.includes(name));
+      // It has it from no other name, whatever places it took over: those are there still.
+      const { formers = [] } = known ?? {};
+      const isBeside = (names: readonly string[]): boolean =>
+        names.some((name) => olderNames.includes(name));
+      const itself = asWritten || (formers.length > 0 && formers.every(isBeside));
       const field = itself && known !== undefined ? sinceMarked(known.field) : known?.field;
       const there = field === undefined ? undefined : clearAt(field, written, position, asked);
       if (asked !== undefined) return there;

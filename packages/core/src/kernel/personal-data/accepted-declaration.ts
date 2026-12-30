@@ -755,6 +755,12 @@ export const waitingMovesOf: WaitingMovesOfFunction = (declaration, categories) 
 // What the ids of the fields of one event, command or process start with.
 const ownerOf = (id: string): string => id.slice(0, id.lastIndexOf(":") + 1);
 
+// Whether both were in a place accepted at once, as those named one after another were.
+const sharesPlace = (one: AcceptedField, other: AcceptedField): boolean =>
+  placesOf(other).some(({ acceptedAt }) =>
+    placesOf(one).some((place) => place.acceptedAt === acceptedAt),
+  );
+
 type SkippedEvents = NonNullable<AcceptedFieldPlace["skipped"]>;
 
 export interface WalkedFieldsArgs {
@@ -870,17 +876,18 @@ export const walkedFields: WalkedFieldsFunction = ({
       ...(bringing === undefined ? {} : { brought: bringing }),
     };
   }
-  // What a copy held of the names the code dropped went with the fields it brought beside them: one
-  // marked later has nothing of theirs.
-  const owners = new Set(
-    Object.keys(walked).flatMap((id) =>
-      ended && acceptedFieldOf(declaration, id)?.brought !== undefined ? [ownerOf(id)] : [],
-    ),
-  );
-  for (const [id, { brought, ...field }] of Object.entries(declaration?.fields ?? {})) {
-    if (brought !== undefined && !categories.fields.has(id) && owners.has(ownerOf(id))) {
-      walked[id] = field;
-    }
+  // What a copy held of the names the code dropped went with the fields it brought in their places:
+  // one marked later has nothing of theirs. One in none of those, as after a rollback, is still so.
+  const broughtHere = Object.keys(walked).flatMap((id) => {
+    const field = acceptedFieldOf(declaration, id);
+    return ended && field?.brought !== undefined ? [{ owner: ownerOf(id), field }] : [];
+  });
+  for (const [id, one] of Object.entries(declaration?.fields ?? {})) {
+    const { brought, ...field } = one;
+    const isGone = broughtHere.some(
+      (other) => other.owner === ownerOf(id) && sharesPlace(other.field, one),
+    );
+    if (brought !== undefined && !categories.fields.has(id) && isGone) walked[id] = field;
   }
   return declaration === null || Object.keys(walked).length === 0
     ? null
@@ -1022,22 +1029,25 @@ export interface TakenNamesFunction {
     declaration: AcceptedDeclaration | null,
     categories: PersonalCategories,
     id: string,
-  ): readonly string[];
+  ): readonly (readonly string[])[];
 }
 
-// The names, no longer marked, that the field may have been named after.
+// The values the field may have been named after, each by the names, no longer marked, it went by.
 export const takenNames: TakenNamesFunction = (declaration, categories, id) => {
   const field = acceptedFieldOf(declaration, id);
   const owner = ownerOf(id);
-  return Object.entries(declaration?.fields ?? {})
-    .filter(
-      ([other, one]) =>
-        field !== undefined &&
-        other.startsWith(owner) &&
-        !categories.fields.has(other) &&
-        mayFollow(field, one),
-    )
-    .map(([other]) => other.slice(owner.length));
+  const formers = Object.entries(declaration?.fields ?? {}).filter(
+    ([other, one]) =>
+      field !== undefined &&
+      other.startsWith(owner) &&
+      !categories.fields.has(other) &&
+      mayFollow(field, one),
+  );
+  return formers.map(([, one]) =>
+    formers
+      .filter(([, other]) => other === one || mayFollow(other, one) || mayFollow(one, other))
+      .map(([other]) => other.slice(owner.length)),
+  );
 };
 
 // Whether the ledger tells the field was marked beside those, which others took the place of.
@@ -1047,15 +1057,11 @@ const markedBeside = (
   left: readonly AcceptedField[],
 ): boolean => {
   const field = told[id];
-  const shares = (one: AcceptedField, other: AcceptedField): boolean =>
-    placesOf(other).some(({ acceptedAt }) =>
-      placesOf(one).some((place) => place.acceptedAt === acceptedAt),
-    );
   return (
     field !== undefined &&
     left.every(
       (one) =>
-        !shares(one, field) &&
+        !sharesPlace(one, field) &&
         Object.entries(told).some(([other, taking]) => other !== id && mayFollow(taking, one)),
     )
   );
