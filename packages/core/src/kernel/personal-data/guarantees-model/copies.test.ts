@@ -206,17 +206,6 @@ const CAUSES: readonly Cause[] = [
       return steps.length === history.steps.length ? null : { ...history, steps };
     },
   },
-  // It ends what a forgetting kept by the days of the category it was in, though it moved since.
-  {
-    name: "waiting for nothing once somebody was forgotten",
-    without: (history) => {
-      const forgotten = history.steps.findIndex(({ do: what }) => what === "forget");
-      const steps = history.steps.filter(
-        (step, at) => forgotten === -1 || at < forgotten || step.do !== "wait",
-      );
-      return steps.length === history.steps.length ? null : { ...history, steps };
-    },
-  },
   // Once somebody was forgotten, a copy judges a move by what the category left keeps now.
   {
     name: "keeping the retention of each category",
@@ -847,6 +836,43 @@ const PINNED: readonly Pinned[] = [
       },
     ),
   },
+  {
+    name: "what the law kept of someone forgotten, its field moved since to where it is kept longer",
+    history: history(
+      { b: "receipts" },
+      wait(360),
+      backUp,
+      forget(),
+      to("archive"),
+      wait(8),
+      restore(),
+    ),
+  },
+  {
+    name: "what the law kept of someone forgotten, half of it split since to where it is kept longer",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      wait(31),
+      forget("receipts"),
+      reshaped("split", 0, 2, null, "archive", null),
+      wait(358),
+      restore(),
+    ),
+  },
+  {
+    name: "what the law kept of someone forgotten, split since and both halves kept longer",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      wait(31),
+      forget("receipts"),
+      reshaped("split", 0, 2, "invoices", "archive", null),
+      wait(358),
+      forget("receipts"),
+      restore(),
+    ),
+  },
 ];
 
 describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
@@ -915,18 +941,6 @@ const DEFECTS: readonly Pinned[] = [
         { do: "restore", nth: 1, changes: [] },
       ],
     },
-  },
-  {
-    name: "what the law kept of someone forgotten, its field moved since to where it is kept longer",
-    history: history(
-      { b: "receipts" },
-      wait(360),
-      backUp,
-      forget(),
-      to("archive"),
-      wait(8),
-      restore(),
-    ),
   },
   {
     name: "a value left whole with one that waits, which its database had moved alone",

@@ -1079,9 +1079,13 @@ export const forgetAgain: ForgetAgainFunction = async ({
         if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
         if (complete) {
+          const keysHere = await transaction.personalKeys.list(personId);
+          const categoryOfKey = new Map(
+            keysHere.map(({ key, category }) => [key.fingerprint, category]),
+          );
           const here = asHeldHere(
             entry,
-            await transaction.personalKeys.list(personId),
+            keysHere,
             isNamedSince(await transaction.acceptedDeclaration.get(), categories),
           );
           const then = await keepingAgain(transaction, categories, entry);
@@ -1113,7 +1117,10 @@ export const forgetAgain: ForgetAgainFunction = async ({
               ((await tellsMore(transaction, entry)) ||
                 (await dueWithoutEnded(transaction)) === null),
             covers: (key) => coveredAgain(asScope, [key]).length > 0,
-            reached: (key) => coveredAgain(asScope, [key], then.ends(reason)).length > 0,
+            // One that names keys reached what was still under them, in their category.
+            reached: (key) =>
+              coveredAgain(asScope, [key], then.ends(reason)).length > 0 &&
+              (asScope.kind !== "keys" || categoryOfKey.get(key.key.fingerprint) === key.category),
             kept: (category) =>
               !byKeys && asScope.kind !== "keys" && then.keeps(category, reason ?? "requested"),
           });
@@ -1149,6 +1156,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           kept: placed?.kept,
           parted: placed?.parted,
           sealing: placed?.sealing,
+          movedOn: placed?.movedOn,
         });
       },
     });

@@ -192,6 +192,9 @@ export interface PlacedAsOf {
   readonly ended: readonly string[];
   // The ones made for what it kept that is in the clear here, kept already, which stay.
   readonly kept: readonly string[];
+  // Those of what it kept that a move took elsewhere since, before the days of where it was then were
+  // over.
+  readonly movedOn?: ReadonlySet<string>;
   // The categories of what it reached that is sealed with something else it did not, for the walk to
   // end as it takes them apart.
   readonly parted?: readonly string[];
@@ -345,6 +348,8 @@ interface PlacedInArgs {
   readonly sparing?: CoversValueFunction;
   // Takes the category of each field it reaches of one that goes elsewhere.
   readonly parted?: Set<string> | undefined;
+  // Takes every field each value gives, those that stay where they are too.
+  readonly gives?: PlacedValue[] | undefined;
   // Whether the forgetting keeps what it reaches of the category.
   readonly keeps?: (category: string) => boolean;
   readonly endedThere?: EndedElsewhere | undefined;
@@ -447,6 +452,7 @@ const placedIn = async (
     keyOf,
     heldIn,
     parted,
+    gives,
     whole = false,
     origins = [],
     keptFrom = [],
@@ -787,6 +793,7 @@ const placedIn = async (
       .slice(0, 1)
       .map((one) => ({ ...one, beside }));
   };
+  gives?.push(...[...byStored.values()].flat());
   const values = [...byStored.values()]
     .flatMap(placeOf)
     .filter((one) => one.ended === "taken" || leaves(one));
@@ -967,6 +974,8 @@ interface Again {
   readonly ended: Map<string, PersonalKey>;
   // The categories of what it reached of a value that gives something it did not.
   readonly parted: Set<string>;
+  // The keys of what it kept that a move took elsewhere since, in time.
+  readonly movedOn: Set<string>;
   readonly kept: () => Promise<RetainKeyArgs>;
   // Whether it reached the value when it was asked for, had it been in the category.
   readonly reached: CoversValueFunction;
@@ -1103,6 +1112,8 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       { history, into }: PlacedValue,
       key: HeldPersonalKey,
       asked: string,
+      // Where it was by then, left out for what that place tells.
+      since = fieldPlace(history, asked).acceptedAt,
     ): Promise<boolean> => {
       activity ??= lastActivity({
         persons: transaction.persons,
@@ -1114,7 +1125,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         key.retainedSince === null
           ? { ...key, retainedSince: asked, lastActiveAt: await activity }
           : key;
-      const { acceptedAt: since } = fieldPlace(history, asked);
       let category = into;
       for (const next of placesOf(history)) {
         if (next.acceptedAt <= since || next.categories.includes(category)) continue;
@@ -1130,6 +1140,24 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         if (walkedPast(next, position, schemaVersion)) category = markedIn(next) ?? category;
       }
       return false;
+    };
+    // Whether what a forgetting asked for by then kept there went on in time to where its field, or
+    // one an upcast makes of it since, is.
+    const goesOn = async (
+      record: HeldRecord,
+      value: PlacedValue,
+      key: HeldPersonalKey,
+      asked: string,
+    ): Promise<boolean> => {
+      const [first, ...rest] = placesOf(value.history);
+      const markedSince = (first?.acceptedAt ?? "") > asked;
+      return (
+        keeps(value.into) &&
+        [...(markedSince && first ? [first] : []), ...rest].some(
+          ({ acceptedAt, categories }) => acceptedAt > asked && !categories.includes(value.into),
+        ) &&
+        !(await endedOnItsWay(record, value, key, asked, markedSince ? "" : undefined))
+      );
     };
     const waits = (
       { position, schemaVersion }: HeldRecord,
@@ -1176,6 +1204,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       }
     };
     const put: PlacingIn["put"] = async (record, keyFor) => {
+      const gives: PlacedValue[] = [];
       const placed = await placedIn(declared, {
         declaration,
         person,
@@ -1190,15 +1219,31 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         heldIn: (category) => listed.some((key) => key.category === category),
         whole: bringing,
         parted: again?.parted,
+        gives,
         sparing,
         keeps,
       });
-      if (placed === null) return null;
+      const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
+      // The key of each that goes on in some field, wherever it is put for all of them.
+      const goers = new Map<string, string>();
+      if (then !== undefined) {
+        for (const value of gives) {
+          const key = byFingerprint.get(value.value.$personal.key);
+          if (key === undefined || !(await goesOn(record, value, key, then.asked))) continue;
+          goers.set(value.stored, key.key.fingerprint);
+        }
+      }
+      const goOn = (): void => {
+        for (const key of goers.values()) then?.movedOn.add(key);
+      };
+      if (placed === null) {
+        goOn();
+        return null;
+      }
       const before = sealedBeforeIn(transaction, () => placed.owner, {
         ...record,
         written: record.timestamp,
       });
-      const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const sealed: Record<string, unknown> = {};
       const sealing: FieldToSeal[] = [];
       let thrownAway = false;
@@ -1293,11 +1338,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         });
         sealing.push({ field: stored, category: into, from, sealedIn, sources: opened.sources });
         if (then !== undefined) named.add(chosen.key.fingerprint);
+        if (goers.has(stored)) goers.set(stored, chosen.key.fingerprint);
         thrownAway ||= chosen.discarded;
         if (own) continue;
         if (record.stored) storesAway = true;
         else away = Math.min(away, record.position);
       }
+      goOn();
       if (sealing.length === 0) return null;
       moved = true;
       sealedAny ||= thrownAway;
@@ -1686,6 +1733,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         own: new Map(),
         ended: new Map(),
         parted: new Set(),
+        movedOn: new Set(),
         held,
         reached: ({ $personal }, category) => {
           const key = byFingerprint.get($personal.key);
@@ -1728,6 +1776,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         ended: [...[...again.ended.values()].map(({ fingerprint }) => fingerprint), ...emptied],
         kept: await keptOf(),
         parted: [...again.parted],
+        movedOn: again.movedOn,
         sealing,
         committed: () => (discarded ? sealedForGood() : undefined),
       };
