@@ -1224,16 +1224,22 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keeps,
       });
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
-      const goers: PlacedValue[] = [];
+      // The key of each that goes on in some field, wherever it is put for all of them.
+      const goers = new Map<string, string>();
       if (then !== undefined) {
         for (const value of gives) {
           const key = byFingerprint.get(value.value.$personal.key);
           if (key === undefined || !(await goesOn(record, value, key, then.asked))) continue;
-          goers.push(value);
-          if (value.into === categoryOf(value.value)) then.movedOn.add(key.key.fingerprint);
+          goers.set(value.stored, key.key.fingerprint);
         }
       }
-      if (placed === null) return null;
+      const goOn = (): void => {
+        for (const key of goers.values()) then?.movedOn.add(key);
+      };
+      if (placed === null) {
+        goOn();
+        return null;
+      }
       const before = sealedBeforeIn(transaction, () => placed.owner, {
         ...record,
         written: record.timestamp,
@@ -1332,14 +1338,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         });
         sealing.push({ field: stored, category: into, from, sealedIn, sources: opened.sources });
         if (then !== undefined) named.add(chosen.key.fingerprint);
-        if (goers.some((one) => one.stored === stored && one.into === into)) {
-          then?.movedOn.add(chosen.key.fingerprint);
-        }
+        if (goers.has(stored)) goers.set(stored, chosen.key.fingerprint);
         thrownAway ||= chosen.discarded;
         if (own) continue;
         if (record.stored) storesAway = true;
         else away = Math.min(away, record.position);
       }
+      goOn();
       if (sealing.length === 0) return null;
       moved = true;
       sealedAny ||= thrownAway;
