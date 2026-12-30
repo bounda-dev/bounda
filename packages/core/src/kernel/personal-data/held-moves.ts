@@ -381,8 +381,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
         ...(moved
           ? {
               ...clearWasIn(declaration, of, field, { namedAs, leftInClear }, record),
-              waits: (there: string) =>
-                accepted.unanswered !== true && accepted.categories.includes(there),
+              waits: (there: string) => accepted.categories.includes(there),
             }
           : {}),
         from,

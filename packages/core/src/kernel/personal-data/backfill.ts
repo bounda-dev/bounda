@@ -20,7 +20,7 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
-import { acceptedFieldOf, clearAt, walkedFields } from "./accepted-declaration.ts";
+import { acceptedFieldOf, clearAt, takenNames, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { endedWalks, latestOf } from "./declaration-ledger.ts";
@@ -867,17 +867,22 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // In a database restored, where the one it was taken from had brought the values in the clear of
   // such fields, `null` when nothing is yet to be taken anywhere.
   const bringing = (declaration: AcceptedDeclaration | null, ids = ""): ClearPlaces | null => {
+    if (!categories) return null;
     const fields = new Map(
-      [...(categories?.fields.keys() ?? [])].flatMap((id) => {
+      [...categories.fields.keys()].flatMap((id) => {
         const field = id.startsWith(ids) ? acceptedFieldOf(declaration, id) : undefined;
-        return field?.brought === undefined ? [] : [[id, field] as const];
+        return field?.brought === undefined
+          ? []
+          : [[id, { field, formers: takenNames(declaration, categories, id) }] as const];
       }),
     );
     if (fields.size === 0) return null;
-    return (id, { written, position, older }, asked) => {
+    return (id, { written, position, older, names }, asked) => {
       const known = fields.get(id);
-      // An older shape holds it under the name the field has: what that name took over was another's.
-      const field = older && known !== undefined ? sinceMarked(known) : known;
+      // An older shape holds it under the name the field has, and one beside those it took over is
+      // of none of them: what that name took over was another's.
+      const itself = older || known?.formers.every((name) => names.includes(name));
+      const field = itself && known !== undefined ? sinceMarked(known.field) : known?.field;
       const there = field === undefined ? undefined : clearAt(field, written, position, asked);
       if (asked !== undefined) return there;
       const waits = field?.categories.slice(0, -1) ?? [];

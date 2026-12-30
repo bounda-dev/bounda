@@ -1002,6 +1002,38 @@ const takenOver = (
   return takenByMarked(declaration, categories, id, beside) ? beside : lastNames(beside);
 };
 
+export interface TakenNamesFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+    categories: PersonalCategories,
+    id: string,
+  ): readonly string[];
+}
+
+// The names the code marks no longer that the field may have been named after: not those another
+// was named after before it.
+export const takenNames: TakenNamesFunction = (declaration, categories, id) => {
+  const field = acceptedFieldOf(declaration, id);
+  if (field === undefined) return [];
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  const beside = Object.entries(declaration?.fields ?? {}).filter(([other]) =>
+    other.startsWith(owner),
+  );
+  return beside
+    .filter(
+      ([name, one]) =>
+        !categories.fields.has(name) &&
+        mayFollow(field, one) &&
+        !beside.some(
+          ([other, taking]) =>
+            categories.fields.has(other) &&
+            mayFollow(taking, one) &&
+            lastNamedAt(taking) < lastNamedAt(field),
+        ),
+    )
+    .map(([name]) => name.slice(owner.length));
+};
+
 // Whether the ledger tells the field was marked beside those, which others took the place of.
 const markedBeside = (
   told: Readonly<Record<string, AcceptedField>>,
@@ -1032,10 +1064,13 @@ const inheritedOf = (
   const left = takenOver(declaration, categories, id);
   const [first] = left;
   if (first === undefined) return undefined;
-  const { behind: _, ...field } = first;
+  const { behind: _, brought, ...field } = first;
   const behind = Object.assign({}, ...left.map((each) => each.behind));
+  // What a copy had of them in the clear went where the one named after them is.
+  const isBrought = brought === undefined || takenByMarked(declaration, categories, id, left);
   return {
     ...field,
+    ...(isBrought ? {} : { brought }),
     categories: [...new Set(left.flatMap(({ categories: held }) => held))],
     ...(Object.keys(behind).length === 0 ? {} : { behind }),
   };
@@ -1614,7 +1649,8 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           // It moves no more, so how far the walk went there stays told, and that the copy has in
           // the clear what it holds of it, for the code that marks it, or what it became.
           replacedFields.set(id, {
-            ...(unsealed ? { ...walkedThere(went, last), brought: {} } : went),
+            ...went,
+            ...(unsealed ? { brought: {} } : {}),
             ...(behind === undefined ? {} : { behind }),
           });
         }

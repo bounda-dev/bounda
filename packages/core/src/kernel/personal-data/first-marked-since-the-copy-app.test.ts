@@ -15,10 +15,15 @@ interface Case {
   readonly name: string;
   readonly first: Shape["fields"];
   readonly since: readonly Deploy[];
+  // What the copy starts first with, each in turn.
+  readonly before?: readonly Shape[];
   // The one both run once the copy is restored, the last since when it is left out.
   readonly restored?: Shape;
   readonly ends: readonly (readonly string[])[];
+  // The same of the copy, when it differs.
+  readonly copied?: readonly (readonly string[])[];
   readonly asks: readonly string[];
+  readonly copyAsks?: readonly string[];
 }
 
 const renamed = ({ address, ...rest }: Held): Held => ({ ...rest, street: address });
@@ -90,32 +95,86 @@ const CASES: readonly Case[] = [
     ends: [["gone", "invoices, kept"]],
     asks: ["invoices->offers"],
   },
+  {
+    name: "a move that waits behind another the copy holds nothing of",
+    first: { address: null },
+    since: [
+      { shape: { fields: { address: "invoices" } } },
+      { shape: { fields: { address: "receipts" } }, does: ({ order }) => order() },
+      { shape: { fields: { street: "offers" }, upcast: renamed } },
+    ],
+    ends: [["invoices"], ["receipts"]],
+    copied: [["invoices"]],
+    asks: ["invoices->offers", "receipts->offers"],
+    copyAsks: ["invoices->offers"],
+  },
+  {
+    name: "a field marked as another beside it stopped being so",
+    first: { mail: null, street: null },
+    since: [
+      {
+        shape: { fields: { mail: "invoices", street: null } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { mail: null, street: "offers" } } },
+    ],
+    ends: [["invoices, kept", "gone"]],
+    // What the code marks no longer, a copy that held it in the clear leaves there.
+    copied: [["in the clear", "gone"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a field marked once another beside it was renamed",
+    first: { address: null, phone: null },
+    since: [
+      {
+        shape: { fields: { address: "invoices", phone: null } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { street: "invoices", phone: null }, upcast: renamed } },
+      { shape: { fields: { street: "invoices", phone: "offers" }, upcast: renamed } },
+    ],
+    before: [
+      { fields: { address: null, phone: null } },
+      { fields: { street: "invoices", phone: null }, upcast: renamed },
+    ],
+    ends: [["gone", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
-  it.each(CASES)("ends as its database: $name", async ({ first, since, restored, ends, asks }) => {
+  it.each(CASES)("ends as its database: $name", async (tried) => {
+    const { first, since, before = [], restored, ends, copied, asks, copyAsks } = tried;
     const { adapter, copy, deploy } = setup();
-    const before = await deploy(adapter, { fields: first });
-    await before.order();
-    await before.pass(0.01);
-    await before.app.stop();
+    const ordering = await deploy(adapter, { fields: first });
+    await ordering.order();
+    await ordering.pass(0.01);
+    await ordering.app.stop();
     const backup = copy("backup");
-    for (const { shape, does } of since) {
-      const deployed = await deploy(adapter, shape);
+    const run = async (
+      database: Parameters<typeof deploy>[0],
+      { shape, does }: Deploy,
+    ): Promise<void> => {
+      const deployed = await deploy(database, shape);
       await deployed.pass(0.01);
       await does?.(deployed);
       await deployed.pass(0.01);
       await deployed.app.stop();
-    }
-    const last = restored ?? (since.at(-1) as Deploy).shape;
+    };
+    for (const each of since) await run(adapter, each);
+    for (const shape of before) await run(backup, { shape });
     // The copy first: what the database accepts, it tells the ledger both have.
-    for (const database of [backup, adapter]) {
-      const running = await deploy(database, last);
+    for (const [database, holds, waits] of [
+      [backup, copied ?? ends, copyAsks ?? asks],
+      [adapter, ends, asks],
+    ] as const) {
+      const running = await deploy(database, restored ?? (since.at(-1) as Deploy).shape);
       await running.pass(0.01);
-      expect(await ordersOf(database)).toEqual(ends);
-      expect(await running.asked()).toEqual(asks);
+      expect(await ordersOf(database)).toEqual(holds);
+      expect(await running.asked()).toEqual(waits);
       await running.pass(40);
-      expect(await ordersOf(database)).toEqual(ends);
+      expect(await ordersOf(database)).toEqual(holds);
       await running.app.stop();
     }
   });
