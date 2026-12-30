@@ -14,6 +14,7 @@ import {
   files,
   type Held,
   onceAllRead,
+  ordersOf,
   runningClock,
   type Shape,
   stoppingPast,
@@ -1008,7 +1009,7 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
   });
 
   // What tells the ones left whole is where they are and the newest of their versions.
-  it.fails("keeps what a walk moved of an event in an older shape, between two it left whole", async () => {
+  it("keeps what a walk moved of an event in an older shape, between two it left whole", async () => {
     const { adapter, copy } = files();
     const deploy = deployment();
     const upcast = [
@@ -1039,8 +1040,152 @@ describe("a copy from before a field moved, restored, on SQLite (node:sqlite)", 
     await restored.pass();
     expect([live, await restored.held("c-2")]).toEqual([
       { email: "books", address: null },
-      { email: "books", address: null },
+      // The copy leaves it in its older shape, whose upcasts give the address no event holds.
+      { email: "books" },
     ]);
+  });
+
+  it.each([
+    ["the person", undefined, "gone"],
+    ["what it moved alone", ["books" as const], "contact"],
+  ])(
+    "tells apart the event a walk moved from those it left whole around it, forgetting %s",
+    async (_, asked, left) => {
+      const { adapter, copy } = files();
+      const deploy = deployment();
+      const upcast = [
+        (payload: Held) => ({ ...payload, address: "the address" }),
+        (payload: Held) => ({ ...payload }),
+      ];
+      const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
+      const first = await deploy(adapter, { fields: { email: "contact" } });
+      const second = await deploy(adapter, {
+        fields: { email: "contact", address: "invoices" },
+        upcast: upcast.slice(0, 1),
+      });
+      await second.order("c-2");
+      await first.order();
+      await second.order();
+      await first.app.stop();
+      await second.app.stop();
+      const before = copy();
+      const third = await deploy(adapter, shape("books"));
+      await third.pass();
+      await third.app.stop();
+      const back = await deploy(adapter, shape("contact"));
+      await back.app.forget("c-1", asked === undefined ? undefined : { categories: asked });
+      await back.pass();
+      const live = await ordersOf(adapter);
+      await back.app.stop();
+      const restored = await deploy(before, shape("contact"));
+      await restored.pass();
+      const emails = (orders: typeof live) => orders.map(([email]) => email);
+      // The first is of another person, whose keys these leave out.
+      expect(emails(live)).toEqual(["gone", "books, kept", left]);
+      expect(emails(await ordersOf(before))).toEqual(emails(live));
+    },
+  );
+
+  it("keeps the event a walk moved once the database ended elsewhere those it left whole", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast = [
+      (payload: Held) => ({ ...payload, address: "the address" }),
+      (payload: Held) => ({ ...payload }),
+    ];
+    const shape = (email: Category): Shape => ({ fields: { email, address: "contact" }, upcast });
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    const second = await deploy(adapter, {
+      fields: { email: "contact", address: "invoices" },
+      upcast: upcast.slice(0, 1),
+    });
+    await second.order("c-2");
+    await first.order();
+    await second.order();
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, shape("books"));
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, shape("contact"));
+    await back.forget("c-1", "books");
+    await back.pass();
+    await back.app.stop();
+    const last = await deploy(adapter, { ...shape("offers"), as: { offers: "contact" } });
+    await last.pass();
+    await last.forget("c-1", "offers");
+    await last.pass();
+    const emails = async (from: Adapter) => (await ordersOf(from)).map(([email]) => email);
+    const live = await emails(adapter);
+    await last.app.stop();
+    const restored = await deploy(before, { ...shape("offers"), as: { offers: "contact" } });
+    await restored.pass();
+    expect(live).toEqual(["gone", "books, kept", "gone"]);
+    expect(await emails(before)).toEqual(live);
+  });
+
+  it("tells it apart beside another of its fields that never waited", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast = [
+      (payload: Held) => ({ ...payload, street: "the street" }),
+      (payload: Held) => ({ ...payload }),
+    ];
+    const shape = (email: Category): Shape => ({
+      fields: { email, address: "receipts", street: "contact" },
+      upcast,
+    });
+    const first = await deploy(adapter, { fields: { email: "contact", address: "receipts" } });
+    const second = await deploy(adapter, {
+      fields: { email: "contact", address: "receipts", street: "invoices" },
+      upcast: upcast.slice(0, 1),
+    });
+    await second.order("c-2");
+    await first.order();
+    await second.order();
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, shape("books"));
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, shape("contact"));
+    await back.app.forget("c-1");
+    await back.pass();
+    const live = await ordersOf(adapter);
+    await back.app.stop();
+    const restored = await deploy(before, shape("contact"));
+    await restored.pass();
+    expect(live.map(([email]) => email)).toEqual(["gone", "books, kept", "gone"]);
+    expect((await ordersOf(before)).map(([email]) => email)).toEqual(live.map(([email]) => email));
+  });
+
+  it("tells it apart from one left whole for the other field its only value gives", async () => {
+    const { adapter, copy } = files();
+    const deploy = deployment();
+    const upcast: Upcast = ({ email }) => ({ email, address: `${email}` });
+    const fields = { email: "contact", address: "contact" } as const;
+    const first = await deploy(adapter, { fields: { email: "contact" } });
+    const second = await deploy(adapter, { fields, upcast });
+    await first.order();
+    await second.order();
+    await second.order("c-2");
+    await first.app.stop();
+    await second.app.stop();
+    const before = copy();
+    const third = await deploy(adapter, { fields: { email: "books", address: "offers" }, upcast });
+    await third.pass();
+    await third.app.stop();
+    const back = await deploy(adapter, { fields, upcast });
+    await back.app.forget("c-1");
+    await back.pass();
+    const live = await ordersOf(adapter);
+    await back.app.stop();
+    const restored = await deploy(before, { fields, upcast });
+    await restored.pass();
+    expect(live.map(([email]) => email)).toEqual(["gone", "books, kept", "gone"]);
+    expect((await ordersOf(before)).map(([email]) => email)).toEqual(live.map(([email]) => email));
   });
 
   it("keeps what a walk moved though the ledger holds its place from before", async () => {

@@ -2922,20 +2922,38 @@ describe("createResealKeys of a value moved past its days", () => {
       );
     });
 
-    it("but not that, when the ledger told the move: only what its key said already", async () => {
+    it("when the ledger told the move too, but not that one was in the clear", async () => {
       const made = await setup();
       const { offers, contact, keys, moved, storage } = made;
-      await taking(made, "census", [offers.fingerprint], { fromLedger: true });
-      // Nor when the database accepted no such field.
+      await taking(made, "books", [], { fromLedger: true });
+      // Nor where one was whose field the database never accepted.
       await moved([offers], 1);
       await keys.noteMoves();
       expect(await originsOf(storage)).toEqual({});
+      await taking(made, "census", [offers.fingerprint], { fromLedger: true });
       await taking(made, "contact", []);
       await keys.noteMoves();
       await taking(made, "census", [contact.fingerprint], { fromLedger: true });
       await keys.noteMoves();
+      const { census, ...others } = await originsOf(storage);
+      expect(others).toEqual({});
+      expect(census).toMatchObject([{ category: "census", field: address }]);
+      expect(new Set(census?.[0]?.from)).toEqual(
+        new Set([null, offers.fingerprint, contact.fingerprint]),
+      );
+    });
+
+    it("on the key its caller seals it under instead, of the last one chosen for", async () => {
+      const made = await setup();
+      const { offers, contact, keys, moved, storage } = made;
+      await taking(made, "census", [offers.fingerprint]);
+      keys.noteInstead(contact.fingerprint);
+      await moved([offers], 1);
+      // Nothing is to be noted of that one.
+      keys.noteInstead(offers.fingerprint);
+      await keys.noteMoves();
       expect(await originsOf(storage)).toEqual({
-        census: [{ category: "census", field: address, from: [null] }],
+        contact: [{ category: "census", field: address, from: [offers.fingerprint] }],
       });
     });
   });
