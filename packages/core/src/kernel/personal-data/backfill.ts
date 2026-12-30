@@ -870,12 +870,14 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const fields = new Map(
       [...(categories?.fields.keys() ?? [])].flatMap((id) => {
         const field = id.startsWith(ids) ? acceptedFieldOf(declaration, id) : undefined;
-        return field?.brought === undefined ? [] : [[id, sinceMarked(field)] as const];
+        return field?.brought === undefined ? [] : [[id, field] as const];
       }),
     );
     if (fields.size === 0) return null;
-    return (id, written, position, asked) => {
-      const field = fields.get(id);
+    return (id, { written, position, older }, asked) => {
+      const known = fields.get(id);
+      // An older shape holds it under the name the field has: what that name took over was another's.
+      const field = older && known !== undefined ? sinceMarked(known) : known;
       const there = field === undefined ? undefined : clearAt(field, written, position, asked);
       if (asked !== undefined) return there;
       const waits = field?.categories.slice(0, -1) ?? [];

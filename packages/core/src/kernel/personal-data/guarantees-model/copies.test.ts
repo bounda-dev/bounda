@@ -204,11 +204,14 @@ const CAUSES: readonly Cause[] = [
   {
     name: "letting each deploy work before the next",
     without: (history) => {
-      const steps = history.steps.flatMap((step): readonly CopyStep[] =>
-        step.do === "deploy"
-          ? step.changes.map((change) => ({ do: "deploy", changes: [change] }))
-          : [step],
-      );
+      const steps = history.steps.flatMap((step): readonly CopyStep[] => {
+        if (!("changes" in step)) return [step];
+        const [first, ...rest] = step.changes;
+        return [
+          { ...step, changes: first === undefined ? [] : [first] },
+          ...rest.map((change): CopyStep => ({ do: "deploy", changes: [change] })),
+        ];
+      });
       return steps.length === history.steps.length ? null : { ...history, steps };
     },
   },
@@ -255,6 +258,24 @@ const CAUSES: readonly Cause[] = [
     without: (history) => {
       const steps = history.steps.filter((step) => step.do !== "forget" || step.only === null);
       return steps.length < history.steps.length && Object.values(history.first).includes(null)
+        ? { ...history, steps }
+        : null;
+    },
+  },
+  // The database's retention names the key of what it ended in a category, which in a copy still seals
+  // what the law kept there on its way to another.
+  {
+    name: "waiting for no days once what a forgetting kept moved twice",
+    without: (history) => {
+      const forgotten = history.steps.findIndex(({ do: what }) => what === "forget");
+      const moves = forgotten === -1 ? [] : changesOf(history.steps.slice(forgotten));
+      const times = [
+        ...[0, 1, 2].map((at) => moves.filter(({ fields }) => fields?.[at] != null).length),
+        moves.filter(({ noting }) => noting !== undefined).length,
+        moves.filter(({ reminding }) => reminding !== undefined).length,
+      ];
+      const steps = history.steps.filter((step) => step.do !== "wait");
+      return steps.length < history.steps.length && Math.max(...times) > 1
         ? { ...history, steps }
         : null;
     },
@@ -1090,6 +1111,21 @@ const DEFECTS: readonly Pinned[] = [
       { do: "forget", who: "c-2", only: null, objection: false },
       to("contact"),
       { as: ["offers", "invoices"] },
+      restore(),
+    ),
+  },
+  {
+    name: "a value the law kept, on its way through where another it kept outlived its days",
+    history: history(
+      { a: "receipts", b: "books" },
+      backUp,
+      forget(),
+      to(null, "receipts"),
+      accept,
+      to(null, "books"),
+      to("census"),
+      accept,
+      wait(400),
       restore(),
     ),
   },

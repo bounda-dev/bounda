@@ -976,6 +976,20 @@ const lastNames = (fields: readonly AcceptedField[]): readonly AcceptedField[] =
       return before.length === 1 ? left.filter((one) => one !== before[0]) : left;
     }, fields);
 
+// Whether a field the code marks beside `id` may have been named after one of those.
+const takenByMarked = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+  ones: readonly AcceptedField[],
+): boolean =>
+  Object.entries(declaration?.fields ?? {}).some(
+    ([other, field]) =>
+      other.startsWith(id.slice(0, id.lastIndexOf(":") + 1)) &&
+      categories.fields.has(other) &&
+      ones.some((one) => mayFollow(field, one)),
+  );
+
 // The fields one the database knows nothing of may have been renamed from: those of the same event,
 // command or process the code no longer marks.
 const takenOver = (
@@ -984,15 +998,8 @@ const takenOver = (
   id: string,
 ): readonly AcceptedField[] => {
   const beside = leftBeside(declaration, categories, id);
-  const owner = id.slice(0, id.lastIndexOf(":") + 1);
   // One the code still has took them over, and may give this one its value: any may tell where.
-  const isTaken = Object.entries(declaration?.fields ?? {}).some(
-    ([other, field]) =>
-      other.startsWith(owner) &&
-      categories.fields.has(other) &&
-      beside.some((one) => mayFollow(field, one)),
-  );
-  return isTaken ? beside : lastNames(beside);
+  return takenByMarked(declaration, categories, id, beside) ? beside : lastNames(beside);
 };
 
 // Whether the ledger tells the field was marked beside those, which others took the place of.
@@ -1102,11 +1109,20 @@ export interface DeclarationAcceptance {
   walked(declaration: AcceptedDeclaration): Promise<boolean>;
 }
 
+// Whether a copy has in the clear all it holds of a field that its database had marked.
+const broughtNothing = ({ brought }: AcceptedField): boolean =>
+  brought !== undefined && Object.keys(brought).length === 0;
+
 // The categories of the field where the database a copy was taken from may have what the copy holds
-// of it in the clear, written before the code marked it at all.
+// of it in the clear, written before the code marked it at all: in any the first place had, which has
+// several once the field took over others renamed at once.
 const takenInTheClear = (field: AcceptedField): readonly string[] => {
-  const positions = [1, ...placesOf(field).map(({ walked = 0 }) => walked + 1)];
-  const there = new Set(positions.map((position) => clearAt(field, "", position)));
+  const places = placesOf(field);
+  const positions = [1, ...places.map(({ walked = 0 }) => walked + 1)];
+  const there = new Set([
+    ...(places[0]?.categories ?? []),
+    ...positions.map((position) => clearAt(field, "", position)),
+  ]);
   return field.categories.filter((category) => there.has(category));
 };
 
@@ -1465,9 +1481,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           // A copy that knows nothing of the field has in the clear what it holds of it, until its
           // walk ends, whatever deploys come before that.
           const unsealed =
-            former === undefined
-              ? holdsAny && inLedger !== undefined
-              : inCopy?.brought !== undefined && Object.keys(inCopy.brought).length === 0;
+            former === undefined ? holdsAny && inLedger !== undefined : broughtNothing(former);
           const placed =
             unsealed && inLedger !== undefined ? walkedThere(inLedger, last) : (inLedger ?? former);
           const values: Whereabouts =
@@ -1594,8 +1608,15 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           if (categories.fields.has(id) || listed.acceptedAt === inCopy?.acceptedAt) continue;
           const went = takenFromLedger(withEarlier(listed, inCopy), inCopy);
           const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
-          // It moves no more, so how far the walk went there stays told.
-          replacedFields.set(id, { ...went, ...(behind === undefined ? {} : { behind }) });
+          const unsealed =
+            !takenByMarked(toldOf, categories, id, [listed]) &&
+            (inCopy === undefined ? holdsAny : broughtNothing(inCopy));
+          // It moves no more, so how far the walk went there stays told, and that the copy has in
+          // the clear what it holds of it, for the code that marks it, or what it became.
+          replacedFields.set(id, {
+            ...(unsealed ? { ...walkedThere(went, last), brought: {} } : went),
+            ...(behind === undefined ? {} : { behind }),
+          });
         }
         return {
           categories: Object.fromEntries(replaced),

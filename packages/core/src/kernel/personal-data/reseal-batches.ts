@@ -70,6 +70,7 @@ import {
   type ClearWasFunction,
   createResealKeys,
   type FieldToSeal,
+  needsUpcastRewrite,
   type OpenedReseal,
   type OpenSealedFunction,
   planEventReseal,
@@ -144,18 +145,23 @@ export const addSealed: AddSealedFunction = (a, b) => ({
  * they are stored in, and leaves the rest to the one that follows.
  */
 export interface ClearPlaces {
-  (id: string, written: string, position: number, asked?: string): string | undefined;
+  (id: string, held: ClearHeld, asked?: string): string | undefined;
+}
+
+// What holds a value in the clear: when and where it was written, and whether it is in an `older`
+// shape still.
+interface ClearHeld {
+  readonly written: string;
+  readonly position: number;
+  readonly older: boolean;
 }
 
 const clearInOf = (
   clear: ClearPlaces | undefined,
   owner: () => string | null,
-  written: string,
-  position: number,
+  held: ClearHeld,
 ): ClearInFunction | undefined =>
-  clear === undefined
-    ? undefined
-    : (field, asked) => clear(`${owner()}:${field}`, written, position, asked);
+  clear === undefined ? undefined : (field, asked) => clear(`${owner()}:${field}`, held, asked);
 
 export interface ResealBatches {
   /**
@@ -305,16 +311,20 @@ export interface ChosenForFunction {
       before: SealedBefore | undefined,
       was: ClearWasFunction | undefined,
     ) => Promise<ChosenKey>,
+    waiting?: ReadonlyMap<string, string>,
   ): Promise<Chosen>;
 }
 
-// The key of each value a plan seals, chosen by `choose`.
-export const chosenFor: ChosenForFunction = async (sealing, before, choose) => {
+// The key of each value a plan seals, chosen by `choose`: in the category its field is marked in, or
+// in the one it is `waiting` in.
+export const chosenFor: ChosenForFunction = async (sealing, before, choose, waiting) => {
   const keys = new Map<string, PersonalKey>();
   let discarded = false;
   for (const value of sealing) {
-    const chosen = await choose(value.category, await before(value), value.was);
-    keys.set(value.field, chosen.key);
+    const there = waiting?.get(value.field);
+    const chosen = await choose(there ?? value.category, await before(value), value.was);
+    const { category = there } = chosen.key;
+    keys.set(value.field, category === undefined ? chosen.key : { ...chosen.key, category });
     discarded ||= chosen.discarded;
   }
   return { keys, discarded };
@@ -490,6 +500,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     const of = aggregates.commandLineage.get(type);
     return of === undefined ? null : commandOwner(of);
   };
+
+  const commandHeld = ({ type, timestamp, schemaVersion }: StoredCommand): ClearHeld => ({
+    written: timestamp,
+    position: STORED_AT,
+    older: schemaVersion < (aggregates.commandLineage.get(type)?.command.schemaVersion ?? 0),
+  });
 
   // Whether a move the rewrite of a stored command would make waits, or is of a field the database
   // has elsewhere.
@@ -677,12 +693,11 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           event,
           aggregates: marked,
           processes,
-          clearIn: clearInOf(
-            clear,
-            () => eventOwner({ aggregates, processes }, event),
-            event.timestamp,
-            event.position,
-          ),
+          clearIn: clearInOf(clear, () => eventOwner({ aggregates, processes }, event), {
+            written: event.timestamp,
+            position: event.position,
+            older: needsUpcastRewrite({ event, aggregates }),
+          }),
         });
       if (plan === "unsealable") nameless.push(event);
       else if (plan !== null && "bare" in plan) {
@@ -757,9 +772,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           plan.schemaVersion === undefined || opened === null || "unread" in opened
             ? new Map<string, string>()
             : await waitingInTheClear(opened.sealing, before);
-        const stays = holds || waiting.size > 0;
-        if (stays) await hold(true);
-        if (holding.held() && !stays) await hold(false);
+        if (holds) await hold(true);
+        else if (holding.held() || waiting.size > 0) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
           continue;
@@ -767,7 +781,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         if (opened === null) continue;
         const choose: Parameters<ChosenForFunction>[2] = (category, sealed, was) =>
           keys.event(plan.person, category, event.position, sealed, was);
-        if (stays) {
+        if (holds) {
           const clear = opened.inPlace?.();
           if (clear !== undefined && clear.left.size > 0) {
             logger.warn(
@@ -805,7 +819,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             { eventId: event.id, fields: opened.guessed },
           );
         }
-        const chosen = await chosenFor(opened.sealing, before, choose);
+        const chosen = await chosenFor(opened.sealing, before, choose, waiting);
         resealed.push({
           event,
           person: plan.person,
@@ -982,7 +996,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
         places: commandPlaces(stored),
-        clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
+        clearIn: clearInOf(clear, () => commandOwnerOf(stored), commandHeld(stored)),
       });
       if (plan === "unsealable") nameless.push(entry);
       else if (plan !== null) owned.push({ person: plan.person, item: { entry, plan } });
@@ -1203,7 +1217,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             payload: letter.payload,
             aggregateId: letter.aggregateId,
             places: commandPlaces(stored),
-            clearIn: clearInOf(clear, () => commandOwnerOf(stored), stored.timestamp, STORED_AT),
+            clearIn: clearInOf(clear, () => commandOwnerOf(stored), commandHeld(stored)),
           })
         : null;
     if (payload === "unsealable") return "unsealable";
