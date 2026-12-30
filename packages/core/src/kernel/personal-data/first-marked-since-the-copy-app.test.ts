@@ -471,4 +471,26 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
       await running.app.stop();
     }
   });
+
+  it.each([
+    { name: "everything", field: "contact", only: [], ends: "gone" },
+    { name: "the category", field: "contact", only: ["contact"], ends: "gone" },
+    { name: "all but what the law keeps", field: "invoices", only: [], ends: "invoices, kept" },
+  ] as const)("forgets $name in a second copy as in the first", async (tried) => {
+    const { field, only, ends } = tried;
+    const { adapter, copy, deploy } = setup();
+    const ordering = await deploy(adapter, { fields: { address: null } });
+    await ordering.order();
+    await ordering.pass(0.01);
+    await ordering.app.stop();
+    const [first, second] = [copy("first"), copy("second")];
+    for (const database of [adapter, first, second]) {
+      const running = await deploy(database, { fields: { address: field } });
+      await running.pass(0.01);
+      if (database === first) await running.forget("c-1", ...only);
+      await running.pass(0.01);
+      if (database !== adapter) expect(await ordersOf(database)).toEqual([[ends]]);
+      await running.app.stop();
+    }
+  });
 });
