@@ -331,9 +331,11 @@ interface Forget {
   readonly only: readonly Category[] | null;
   readonly keys?: readonly number[];
   readonly reason: Reason;
-  // A ledger's entry: when it was asked for, and the keys it names, which are all it may reach.
+  // A ledger's entry: when it was asked for, the keys it names, which are all it may reach, and what
+  // its database kept.
   readonly named?: readonly number[];
   readonly at?: number;
+  readonly retained?: readonly Category[];
 }
 
 const coversKey = (draft: Draft, { person, only, keys, reason, at }: Forget, key: Key): boolean => {
@@ -361,34 +363,24 @@ const forget = (draft: Draft, asked: Forget): void => {
   // It goes by where the address is, though no walk moved it yet.
   if (asked.named === undefined) place(draft, person);
   const covered = covers(draft, asked);
-  if (asked.named === undefined) {
-    const categories =
-      keys === undefined
-        ? only
-        : covered.filter(({ keptBy }) => keptBy === null).map(({ category }) => category);
-    draft.ledger.push({
-      kind: "forgetting",
-      person,
-      only: categories,
-      reason,
-      at,
-      keys: covered.map(({ id }) => id),
-    });
-    db.applied = draft.ledger.length;
-  }
+  // Before anything goes: what a retention names is what it found in force.
+  const entryOnly =
+    keys === undefined
+      ? only
+      : covered.filter(({ keptBy }) => keptBy === null).map(({ category }) => category);
   db.order += 1;
   const order = db.order;
   const gone = new Set<Category>();
   for (const key of covered) {
     const from = db.activity[person].last ?? now;
-    if (keys === undefined && outlives(draft, key.category, reason, asked.at)) {
-      const over = asked.at !== undefined && kept(draft, key.category, from, at) <= at;
-      if (kept(draft, key.category, from) > now && !over) {
-        key.keptBy = order;
-        key.lastActive = from;
-        for (const value of db.values) if (value.under === key.id) value.kept = true;
-        continue;
-      }
+    // Applied again, it keeps what its database kept, which may have seen what a copy never did.
+    const keeps =
+      asked.retained?.includes(key.category) ?? outlives(draft, key.category, reason, asked.at);
+    if (keys === undefined && keeps && kept(draft, key.category, from) > now) {
+      key.keptBy = order;
+      key.lastActive = from;
+      for (const value of db.values) if (value.under === key.id) value.kept = true;
+      continue;
     }
     if (key.keptBy === null || keys === undefined) gone.add(key.category);
     db.keys = db.keys.filter((held) => held !== key);
@@ -398,18 +390,24 @@ const forget = (draft: Draft, asked: Forget): void => {
   const keeping = new Set(left.filter((key) => key.keptBy !== null).map((key) => key.category));
   const named = keys === undefined ? (only ?? CATEGORIES) : [...gone];
   const whole = keys === undefined && only === null && holding.size === 0;
-  db.forgettings.push({
-    order,
-    person,
-    whole,
-    categories: named.filter(
-      (name) => gone.has(name) || (!keeping.has(name) && !holding.has(name)),
-    ),
-    retained: keys === undefined ? named.filter((name) => keeping.has(name)) : [],
-    at,
-    reason,
-    keys: covered.map(({ id }) => id),
-  });
+  const categories = named.filter(
+    (name) => gone.has(name) || (!keeping.has(name) && !holding.has(name)),
+  );
+  const retained = keys === undefined ? named.filter((name) => keeping.has(name)) : [];
+  const ids = covered.map(({ id }) => id);
+  db.forgettings.push({ order, person, whole, categories, retained, at, reason, keys: ids });
+  if (asked.named === undefined) {
+    draft.ledger.push({
+      kind: "forgetting",
+      person,
+      only: entryOnly,
+      reason,
+      at,
+      keys: ids,
+      retained: retained.filter((name) => !categories.includes(name)),
+    });
+    db.applied = draft.ledger.length;
+  }
   if (whole) db.activity[person].forgotten = true;
   // What waits to run or failed goes with any of the keys its payload is sealed under.
   db.reminders = db.reminders.filter(({ values }) =>
@@ -722,8 +720,8 @@ const reconcile = (draft: Draft): void => {
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
-        const { person, only, reason, keys, at } = entry;
-        const asked = { person, only, reason, named: keys, at };
+        const { person, only, reason, keys, at, retained } = entry;
+        const asked = { person, only, reason, named: keys, at, retained };
         // Whether it reached an address where it was then, under the key of where the copy has it.
         const reached = (takes: (key: Key) => boolean = () => true): boolean =>
           placesOf(draft, person, at).some(({ value, from, into }) => {

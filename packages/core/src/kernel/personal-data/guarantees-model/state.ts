@@ -245,6 +245,8 @@ export type Entry =
       readonly reason: Reason;
       readonly at: number;
       readonly keys: readonly number[];
+      // What its database kept of it.
+      readonly retained: readonly Category[];
     }
   | { readonly kind: "redaction"; readonly text: string }
   | { readonly kind: "restriction"; readonly restriction: Restriction }

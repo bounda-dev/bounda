@@ -1119,6 +1119,20 @@ const PINNED: readonly Pinned[] = [
       { do: "restore" },
     ],
   },
+  {
+    name: "keeps nothing in a copy that its database ended for what the person did since",
+    adapters: ["sqlite"],
+    steps: [
+      by("remind"),
+      { do: "backUp" },
+      by("file"),
+      { do: "deploy", change: { idle: "3y" } },
+      { do: "accept" },
+      { do: "near", side: "after", nth: 0 },
+      { do: "near", side: "after", nth: 3 },
+      { do: "restore" },
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
