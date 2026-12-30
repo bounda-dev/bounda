@@ -874,19 +874,28 @@ export const createResealKeys: CreateResealKeysFunction = ({
         );
       });
       if (forgotten) return thrownAway(person);
+    }
+    const past = await endsWithItsKeys(person, category, held, before);
+    if (record !== undefined && acceptedAt !== null) {
+      for (const key of held) {
+        if (past) {
+          const silent = fromLedger === true;
+          ended.push({ person, key, record, acceptedAt, silent, field: before.field });
+        } else takenOn.add(taken(person, key.category, record, acceptedAt));
+      }
+    }
+    if (past) return thrownAway(person);
+    if (was !== undefined && before.inCopy === true && !held.some(isKeptSource)) {
       // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
-      const by =
-        before.inCopy !== true || held.some(isKeptSource)
-          ? undefined
-          : (await forgettingsOf(person)).find((one) => {
-              const there = written(one) ? was(opened.category, one.timestamp) : undefined;
-              return (
-                there !== undefined &&
-                there.category !== opened.category &&
-                // One that found nothing there to keep would have kept it.
-                coverOf(one, there.category) !== null
-              );
-            });
+      const by = (await forgettingsOf(person)).find((one) => {
+        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
+        return (
+          there !== undefined &&
+          there.category !== opened.category &&
+          // One that found nothing there to keep would have kept it.
+          coverOf(one, there.category) !== null
+        );
+      });
       if (by !== undefined) {
         const lastActiveAt = held.reduce(
           (soonest, one) =>
@@ -899,16 +908,6 @@ export const createResealKeys: CreateResealKeysFunction = ({
         };
       }
     }
-    const past = await endsWithItsKeys(person, category, held, before);
-    if (record !== undefined && acceptedAt !== null) {
-      for (const key of held) {
-        if (past) {
-          const silent = fromLedger === true;
-          ended.push({ person, key, record, acceptedAt, silent, field: before.field });
-        } else takenOn.add(taken(person, key.category, record, acceptedAt));
-      }
-    }
-    if (past) return thrownAway(person);
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
         ? []

@@ -110,7 +110,9 @@ database held, or keep it for the days of another category.
 
 A field an [upcast](/guides/changing-events/) renamed or split since the backup is followed too. If
 one joined two fields in between, swapped their names, or gave a field the name another had, check
-what the copy holds of them before you put it in production.
+what the copy holds of them before you put it in production. Check too an event whose fields changed
+while another change of the same event waited for you to
+[accept it](/personal-data/changing-the-declaration/).
 
 ### SQLite
 

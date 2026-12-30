@@ -6,7 +6,7 @@ import type {
 import type { StoredEvent } from "../../contracts/event.ts";
 import { acceptedFieldOf } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { isCopy, markedIn, placesOf, sinceMarked } from "./field-moves.ts";
+import { isCopy, lastNamedAt, markedIn, placesOf, sinceMarked } from "./field-moves.ts";
 
 export interface FirstMarkedFunction {
   (declaration: AcceptedDeclaration | null, id: string): string;
@@ -163,15 +163,21 @@ export interface IsNamedSinceFunction {
 }
 
 // Whether a field is what the code calls a former one since, whose places it took over with its name.
+// Of several first marked and named together, nothing tells which is which.
 export const isNamedSince: IsNamedSinceFunction =
   (declaration, { fields }) =>
   (former, field) => {
-    const accepted = acceptedFieldOf(declaration, field);
-    return (
-      accepted !== undefined &&
-      !fields.has(former) &&
-      former.slice(0, former.lastIndexOf(":")) === field.slice(0, field.lastIndexOf(":")) &&
-      placesOf(accepted).some(({ renamed }) => renamed !== undefined) &&
-      firstMarked(declaration, former) === firstMarked(declaration, field)
+    const owner = field.slice(0, field.lastIndexOf(":") + 1);
+    if (!former.startsWith(owner) || fields.has(former)) return false;
+    const since = firstMarked(declaration, field);
+    const together = Object.entries(declaration?.fields ?? {}).filter(
+      ([id]) => id.startsWith(owner) && firstMarked(declaration, id) === since,
     );
+    const namedAt = (name: string): string | undefined => {
+      const at = together.filter(([id]) => id === name).map(([, one]) => lastNamedAt(one))[0];
+      const alike = together.filter(([, one]) => lastNamedAt(one) === at);
+      return alike.length === 1 ? at : undefined;
+    };
+    const [was, is] = [namedAt(former), namedAt(field)];
+    return was !== undefined && is !== undefined && is > was;
   };

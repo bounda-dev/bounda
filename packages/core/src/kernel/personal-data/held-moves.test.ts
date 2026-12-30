@@ -363,6 +363,32 @@ describe("where a database had a value a copy holds in the clear", () => {
     expect((await told({ address, email }, [["street", "address"]])).was(3)).toEqual(["contact"]);
   });
 
+  it("is told by nothing, of one sealed under a name it was split from, for a field never accepted", async () => {
+    const was = async (...names: readonly string[]) =>
+      (
+        await sealedBeforeIn(
+          {
+            acceptedDeclaration: {
+              get: async () => ({
+                categories: {},
+                fields: { [FIELD]: moved([place("contact", 2), place("invoices", 5)]) },
+              }),
+              put: async () => {},
+            },
+          },
+          () => "event:customer.Ordered",
+          record(),
+        )({
+          field: "line",
+          category: "invoices",
+          from: ["contact"],
+          split: { names, written: on(3) },
+        })
+      ).was;
+    expect((await was("address"))?.("contact", on(6))?.category).toBe("invoices");
+    expect(await was("address", "line")).toBeUndefined();
+  });
+
   it("is where its field was, in an older shape too, though another's move waited", async () => {
     const waiting = [place(["contact", "offers"], 2), place("archive", 5), place("invoices", 8)];
     expect((await told({ address: waiting })).was(3)).toEqual(["offers"]);

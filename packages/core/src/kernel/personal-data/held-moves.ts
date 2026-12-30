@@ -201,14 +201,14 @@ const wasIn = (
   { names, written }: NonNullable<FieldToSeal["split"]>,
 ): SealedBefore["was"] => {
   const known = names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`));
+  const last = known.at(-1);
+  if (last === undefined) return undefined;
   const apart = besideIn(declaration, owner);
   const through = sealedThrough(known, written, apart);
   if (through === null) return undefined;
   // One its database had yet to take from the value it is made of was where that was.
   const marked =
-    apart && sealedThrough(known, written) === null
-      ? placesOf(known.at(-1) as AcceptedField)[0]?.acceptedAt
-      : undefined;
+    apart && sealedThrough(known, written) === null ? placesOf(last)[0]?.acceptedAt : undefined;
   const all = placesOf(through);
   const shared = all.some(({ renamed }) => renamed !== undefined && written < renamed);
   return (from, asked) => {

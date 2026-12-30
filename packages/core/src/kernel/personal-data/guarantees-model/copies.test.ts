@@ -788,6 +788,44 @@ const PINNED: readonly Pinned[] = [
       to("books", "archive", "archive"),
     ),
   },
+  {
+    name: "a field split and moved at once, both by newer code, and split again as it is restored",
+    history: {
+      ...history(
+        { a: "census" },
+        backUp,
+        { do: "deploy", changes: [reshaped("split", 0, 0), to("books", "books", "books")] },
+        order,
+        order,
+        {
+          do: "restore",
+          nth: 0,
+          changes: [
+            to(null, "books", null),
+            { ...reshaped("split", 0, 0, "offers", "offers", "books"), as: ["offers", "contact"] },
+          ],
+        },
+      ),
+      reminding: "census",
+      noting: "books",
+    },
+  },
+  {
+    name: "two fields renamed one after the other, and one of them split as it is restored again",
+    history: history(
+      { a: "offers", b: "books" },
+      to("books", "receipts", "receipts"),
+      backUp,
+      restore(reshaped("rename", 0, 0)),
+      accept,
+      reshaped("rename", 1, 0),
+      {
+        do: "restore",
+        nth: 0,
+        changes: [reshaped("split", 0, 0), to("offers", null, "offers")],
+      },
+    ),
+  },
 ];
 
 describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {

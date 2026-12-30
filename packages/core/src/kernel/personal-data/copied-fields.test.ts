@@ -181,6 +181,20 @@ describe("whether a field is what the code calls a former one since", () => {
     expect(isNow({ a: former, b: later })(`${OWNER}:a`, `${OWNER}:b`)).toBe(false);
   });
 
+  it("is not told of two named together, nor of one of several the code dropped at once", () => {
+    const named = isNow({ a: former, x: former, b: taken, d: taken }, ["b", "d"]);
+    expect(named(`${OWNER}:a`, `${OWNER}:b`)).toBe(false);
+    expect(isNow({ a: former, x: former, b: taken })(`${OWNER}:a`, `${OWNER}:b`)).toBe(false);
+  });
+
+  it("is, through every name the code gave it in turn, and never one before", () => {
+    const last = field({ in: ["books"], since: 0, renamed: day(8) });
+    const named = isNow({ a: former, b: taken, c: last }, ["c"]);
+    expect(named(`${OWNER}:a`, `${OWNER}:c`)).toBe(true);
+    expect(named(`${OWNER}:b`, `${OWNER}:c`)).toBe(true);
+    expect(named(`${OWNER}:b`, `${OWNER}:a`)).toBe(false);
+  });
+
   it("is not one of another event", () => {
     const other = "event:customer.Paid:b";
     expect(isNow({ a: former, [other]: taken })(`${OWNER}:a`, other)).toBe(false);

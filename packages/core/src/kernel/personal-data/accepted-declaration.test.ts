@@ -2012,6 +2012,34 @@ describe("a field moved to another category", () => {
     ]);
   });
 
+  it("was walked under its new name as far as every one it took over was, none with values left behind", async () => {
+    const walkedAs = async (...left: readonly Partial<AcceptedField>[]) => {
+      const { storage, ledger } = await opened(["orders"]);
+      await at(marking("orders"), { storage, ledger }).settle();
+      await storage.transact(async ({ acceptedDeclaration }) => {
+        const accepted = await acceptedDeclaration.get();
+        const fields = left.map((one, nth) => [
+          `event:customer.ordered:was${nth}`,
+          { categories: ["orders"], acceptedAt: START, ...one },
+        ]);
+        await acceptedDeclaration.put({
+          categories: accepted?.categories ?? {},
+          fields: Object.fromEntries(fields),
+        });
+      });
+      await at(marking("orders"), { storage, ledger: null }, days(1)).settle();
+      return (await fieldOf({ storage }))?.walked;
+    };
+    expect(await walkedAs({ walked: 6 })).toBe(6);
+    expect(await walkedAs({ walked: 6 }, { walked: 4 })).toBe(4);
+    expect(await walkedAs({ walked: 6 }, {})).toBeUndefined();
+    const skipped = { first: 2, last: 5, version: 1 };
+    expect(await walkedAs({ walked: 6 }, { walked: 6, skipped })).toBeUndefined();
+    expect(await walkedAs({ walked: 6 }, { walked: 6, behind: { audits: "orders" } })).toBe(
+      undefined,
+    );
+  });
+
   it("is told nothing of by a ledger that holds no declaration, nor with none", async () => {
     const { ledger } = await opened();
     for (const read of [

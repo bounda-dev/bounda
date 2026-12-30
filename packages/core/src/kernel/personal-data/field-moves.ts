@@ -289,3 +289,11 @@ export const isCopy: IsCopyFunction = (declaration) =>
   Object.values(declaration?.fields ?? {}).some((field) =>
     placesOf(field).some(({ fromLedger }) => fromLedger === true),
   );
+
+export interface LastNamedAtFunction {
+  (field: AcceptedField): string;
+}
+
+// When the code last gave the field its name, empty for one it has from the first.
+export const lastNamedAt: LastNamedAtFunction = (field) =>
+  placesOf(field).reduce((last, { renamed = "" }) => (renamed > last ? renamed : last), "");

@@ -70,7 +70,7 @@ import { pastItsDays } from "./past-its-days.ts";
 import { lifecycleStateOf } from "./process-state.ts";
 import type { RetentionDueFunction } from "./reconciliation.ts";
 import { createRenamedOrigins, type RenamedOriginsFunction } from "./renamed-origins.ts";
-import { personsAfter } from "./reseal-batches.ts";
+import { openedOrUnread, personsAfter } from "./reseal-batches.ts";
 import {
   type ChosenKey,
   createResealKeys,
@@ -106,11 +106,16 @@ export interface ValuePlacing {
   /**
    * In a copy restored, takes the values of the persons' events between the two positions where the
    * database it was taken from had brought them, and with `null` those of what they scheduled, for
-   * the walk to go on from there.
+   * the walk to go on from there. An event is written in its current shape only where the walk
+   * `rewrites` it, as what holds the walk off holds this off too.
    */
   bring(
     persons: Iterable<string>,
-    between: { readonly after: number; readonly through: number } | null,
+    between: {
+      readonly after: number;
+      readonly through: number;
+      readonly rewrites: (position: number) => boolean;
+    } | null,
   ): Promise<void>;
   /**
    * Unwraps the person's keys, so the transaction `asOf` runs in waits for no remote key service.
@@ -414,6 +419,15 @@ const endedElsewhere = async ({
     }
   }
   return { moves, ends: ({ $personal }, move) => past.has(id($personal.key, move)) };
+};
+
+// What it returns, `null` where it throws.
+const unlessThrown = <Value>(read: () => Value): Value | null => {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 };
 
 // The person's values a record holds of fields that moved, and where each belongs: where its field
@@ -763,7 +777,7 @@ const placedIn = async (
       // Where two keep it apart, one for longer and the other past a request, past it.
       among.find(({ into }) => acceptedOf(declaration, into)?.survivesRequest) ??
       among[0];
-    for (const { value, into } of given) {
+    for (const { value, into } of at === undefined ? [] : given) {
       if (into !== most?.into && sparing(value, into) && keeps?.(into) !== true) parted?.add(into);
     }
     const there = given.filter(({ into }) => into === most?.into);
@@ -968,9 +982,9 @@ interface Again {
 
 // A forgetting asked for now.
 interface AskedNow {
-  // Whether an event in an older shape is written in its current one where what it holds gives fields
-  // that belong apart.
-  readonly apart?: boolean;
+  // For a copy brought to where its database had its values: whether an event may be written in its
+  // current shape where what it holds gives fields that belong apart.
+  readonly rewrites?: (position: number) => boolean;
   readonly covers: (key: HeldPersonalKey) => boolean;
   readonly reason: PersonalDataForgottenReason | undefined;
 }
@@ -1021,7 +1035,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     by: AskedNow | Again,
   ): Promise<PlacingIn> => {
     const again = "asked" in by ? by : undefined;
-    const bringing = "reason" in by && by.apart === true;
+    const bringing = "reason" in by && by.rewrites !== undefined;
     const listed = "asked" in by ? by.held : await transaction.personalKeys.list(person);
     const byFingerprint = new Map(listed.map((key) => [key.key.fingerprint, key]));
     const sparing = "asked" in by ? by.reached : coveredNow(listed, by.covers);
@@ -1299,15 +1313,18 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         open,
         whole: true,
       });
-      const plan = placed && planUpcastReseal({ event, aggregates: declared.aggregates });
+      // The walk leaves as stored one its upcasts throw on, and says so.
+      const plan =
+        placed && unlessThrown(() => planUpcastReseal({ event, aggregates: declared.aggregates }));
       if (placed === null || plan === null || plan === "unsealable" || "bare" in plan) return null;
       const places = new Map(placed.values.map(({ field, into }) => [field, into]));
       let elsewhere = false;
-      const opened = await plan.opened(async (sealed, at) => {
+      const opened = await openedOrUnread(plan, async (sealed, at) => {
         const value = await open(sealed, at);
         elsewhere ||= value === null && byFingerprint.has(sealed.$personal.key);
         return value;
       });
+      if (opened === null || "unread" in opened) return null;
       const { sealing } = opened;
       if (elsewhere || sealing.some(({ from }) => from.length !== 1)) return null;
       const categoryFor = ({ field, from }: FieldToSeal): string =>
@@ -1445,7 +1462,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     for (const event of events) {
       const record = eventRecord(declared, event);
       const apart =
-        record !== null && "reason" in by && by.apart === true
+        record !== null && "reason" in by && by.rewrites?.(event.position) === true
           ? await placing.apart(record, event)
           : null;
       if (apart === "left") continue;
@@ -1599,7 +1616,11 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       }
     },
     bring: async (persons, between) => {
-      const by = { covers: () => true, reason: undefined, apart: true };
+      const by = {
+        covers: () => true,
+        reason: undefined,
+        rewrites: between?.rewrites ?? (() => false),
+      };
       for (const person of persons) {
         await wrapping.over(storage.personalKeys).heldAll(person);
         if (between === null) await storesOf(person, by);
