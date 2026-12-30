@@ -255,8 +255,9 @@ export interface SealedBefore {
   };
   /**
    * For one written in the clear that a copy restored holds, whose field the ledger tells was
-   * elsewhere: where the database had each value it is made of at a time.
+   * elsewhere: where the database had each value it is made of at a time, or by now.
    */
+  readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
   /**
    * Beside it, where the database took them from then on, but for where the field is now, with what

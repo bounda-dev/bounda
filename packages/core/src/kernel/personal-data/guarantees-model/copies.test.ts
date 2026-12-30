@@ -115,7 +115,13 @@ const historyOf = (length: number): fc.Arbitrary<History> =>
       ]);
     return fc.record({
       first: fc
-        .array(category, { minLength: 1, maxLength: 2 })
+        .array(
+          fc.oneof(
+            { weight: 3, arbitrary: category as fc.Arbitrary<Category | null> },
+            { weight: 1, arbitrary: fc.constant(null) },
+          ),
+          { minLength: 1, maxLength: 2 },
+        )
         .map((drawn) => Object.fromEntries(drawn.map((each, at) => ["ab"[at], each]))),
       reminding: some(4, category).map((drawn) => drawn ?? null),
       noting: some(3, category).map((drawn) => drawn ?? null),
@@ -229,6 +235,28 @@ const CAUSES: readonly Cause[] = [
         return step.do !== "remind" || undone.has(at) || !forgotten.has(step.who);
       });
       return steps.length === history.steps.length ? null : { ...history, steps };
+    },
+  },
+  // What was stored before its field was marked keeps no time of its person's last activity, so its
+  // database does not end it on its days, and a copy that seals it anew may.
+  {
+    name: "waiting for no days of a field not marked at first",
+    without: (history) => {
+      const steps = history.steps.filter((step) => step.do !== "wait");
+      return steps.length < history.steps.length && Object.values(history.first).includes(null)
+        ? { ...history, steps }
+        : null;
+    },
+  },
+  // A category forgotten while no field was marked in it names no key, and a copy takes it for one that
+  // reached nobody.
+  {
+    name: "forgetting no category alone with a field not marked at first",
+    without: (history) => {
+      const steps = history.steps.filter((step) => step.do !== "forget" || step.only === null);
+      return steps.length < history.steps.length && Object.values(history.first).includes(null)
+        ? { ...history, steps }
+        : null;
     },
   },
   // The rare ones left once a copy follows a field by its names: the last tried, as it says little.
@@ -905,6 +933,123 @@ const PINNED: readonly Pinned[] = [
       reshaped("split", 0, 2, "invoices", "archive", null),
       wait(358),
       forget("receipts"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, forgotten, moved and renamed",
+    history: history(
+      { a: null },
+      backUp,
+      to("contact"),
+      forget(),
+      { ...reshaped("rename", 0, 0), fields: ["invoices", null, null] },
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, kept by law, moved and renamed",
+    history: history(
+      { a: null },
+      backUp,
+      to("receipts"),
+      forget(),
+      { ...reshaped("rename", 0, 0), fields: ["archive", null, null] },
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, whose move waits, renamed after",
+    history: history(
+      { a: null },
+      backUp,
+      to("invoices"),
+      to("offers"),
+      reshaped("rename", 0, 0),
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, renamed twice before it moves",
+    history: history(
+      { a: null },
+      backUp,
+      to("invoices"),
+      reshaped("rename", 0, 0),
+      reshaped("rename", 0, 0),
+      to("offers"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, as another is renamed and moved",
+    history: history(
+      { a: "invoices", b: null },
+      backUp,
+      reshaped("rename", 0, 2, "offers", "books"),
+      {},
+      order,
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked beside another since the copy, both renamed as they move",
+    history: history(
+      { a: "contact", b: null },
+      backUp,
+      to("invoices", "census"),
+      order,
+      reshaped("rename", 1, 1, null, "contact"),
+      reshaped("rename", 0, 3, "contact"),
+      restore(),
+      accept,
+    ),
+  },
+  {
+    name: "a field first marked since the copy, moved as another is renamed",
+    history: history(
+      { a: null, b: "offers" },
+      wait(8),
+      backUp,
+      to("archive"),
+      reshaped("rename", 1, 1, "offers"),
+      restore(),
+      forget(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, once another was forgotten and renamed",
+    history: history(
+      { a: "census", b: null },
+      backUp,
+      to("invoices"),
+      forget("invoices"),
+      reshaped("rename", 0, 2, null, "archive"),
+      accept,
+      {},
+      to("census", "books"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy where another had moved to, that one renamed",
+    history: history(
+      { a: "books", b: null },
+      backUp,
+      reshaped("rename", 0, 0, "invoices", "invoices", "receipts"),
+      order,
+      {},
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked since the copy, and moved to where it is kept longer, with an order since",
+    history: history(
+      { a: null, b: "archive" },
+      backUp,
+      reshaped("rename", 1, 0, "contact"),
+      to("books"),
+      order,
       restore(),
     ),
   },

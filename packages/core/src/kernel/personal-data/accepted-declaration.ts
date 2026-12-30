@@ -995,6 +995,27 @@ const takenOver = (
   return isTaken ? beside : lastNames(beside);
 };
 
+// Whether the ledger tells the field was marked beside those, which others took the place of.
+const markedBeside = (
+  told: Readonly<Record<string, AcceptedField>>,
+  id: string,
+  left: readonly AcceptedField[],
+): boolean => {
+  const field = told[id];
+  const shares = (one: AcceptedField, other: AcceptedField): boolean =>
+    placesOf(other).some(({ acceptedAt }) =>
+      placesOf(one).some((place) => place.acceptedAt === acceptedAt),
+    );
+  return (
+    field !== undefined &&
+    left.every(
+      (one) =>
+        !shares(one, field) &&
+        Object.entries(told).some(([other, taking]) => other !== id && mayFollow(taking, one)),
+    )
+  );
+};
+
 // Where the database accepted the values of such a field: in those of the ones it took over.
 const inheritedOf = (
   declaration: AcceptedDeclaration | null,
@@ -1370,7 +1391,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
               ...new Set([
                 ...fields.map(([id]) => id),
                 ...Object.keys(current?.fields ?? {}),
-                ...(await held.renamed()),
+                ...(await held.named()),
               ]),
             ],
             known,
@@ -1424,8 +1445,13 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
         };
         const placedOf = fields.map(([id, { category: own }]) => {
           const inCopy = acceptedFieldOf(accepted, id);
-          const former = inCopy ?? inheritedOf(accepted, categories, id);
-          const unnamed = taking && inCopy === undefined && former !== undefined;
+          const inherited =
+            inCopy === undefined &&
+            !markedBeside(toldOf.fields ?? {}, id, takenOver(accepted, categories, id))
+              ? inheritedOf(accepted, categories, id)
+              : undefined;
+          const former = inCopy ?? inherited;
+          const unnamed = taking && inCopy === undefined;
           const told =
             sinceFields.get(id) ?? (unnamed ? inheritedOf(toldOf, categories, id) : undefined);
           const midWalk = wentFurther(inCopy, told);

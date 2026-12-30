@@ -307,7 +307,7 @@ const clearWasIn = (
   field: string,
   { namedAs, leftInClear }: ClearNames,
   { written, position }: RecordAt,
-): Required<Pick<SealedBefore, "clearWas" | "clearWent">> => {
+): Required<Pick<SealedBefore, "clearNow" | "clearWas" | "clearWent">> => {
   let known: readonly AcceptedField[] | undefined;
   const fields = (): readonly AcceptedField[] =>
     (namedAs?.() ?? [[field]]).flatMap((names) => {
@@ -329,6 +329,7 @@ const clearWasIn = (
     return known;
   };
   return {
+    clearNow: () => all().flatMap((one) => clearAt(one, written, position) ?? []),
     clearWas: (asked) => all().flatMap((one) => clearAt(one, written, position, asked) ?? []),
     clearWent: (asked) =>
       all().flatMap((one) =>

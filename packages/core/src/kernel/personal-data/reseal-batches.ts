@@ -383,10 +383,25 @@ interface GoesIn {
   readonly giving?: FieldToSeal;
 }
 
-const goesIn = (value: FieldToSeal): readonly GoesIn[] =>
+const goesIn = (value: FieldToSeal, waiting: string | undefined): readonly GoesIn[] =>
   value.from.length === 0
-    ? [{ category: value.category, giving: value }]
+    ? [{ category: waiting ?? value.category, giving: value }]
     : [...new Set(value.sealedIn)].map((category) => ({ category }));
+
+// In a copy restored, the values it holds in the clear, by their field, that the database it was
+// taken from had sealed by now where their move waits, with where.
+const waitingInTheClear = async (
+  sealing: readonly FieldToSeal[],
+  before: (sealing: FieldToSeal) => Promise<SealedBefore>,
+): Promise<ReadonlyMap<string, string>> => {
+  const waiting = new Map<string, string>();
+  for (const value of sealing) {
+    const { clearNow, waits } = await before(value);
+    const there = clearNow?.().find((category) => category !== value.category && waits?.(category));
+    if (there !== undefined) waiting.set(value.field, there);
+  }
+  return waiting;
+};
 
 // Leaves where it is a value sealed elsewhere, as one whose key is gone, and tells `met`.
 const leavingElsewhere =
@@ -532,6 +547,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   const sealedInPlace = async (
     transaction: Pick<StorageTransaction, "acceptedDeclaration">,
     clear: ClearInPlace | undefined,
+    waiting: ReadonlyMap<string, string>,
     choose: (goes: GoesIn) => Promise<ChosenKey>,
   ): Promise<{
     readonly payload: unknown;
@@ -548,7 +564,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     let discarded = false;
     let kept = false;
     for (const [name, giving] of clear.giving) {
-      const all = giving.flatMap(goesIn);
+      const all = giving.flatMap((value) => goesIn(value, waiting.get(value.field)));
       const [first, ...rest] = all.toSorted((a, b) => keeping(a, all) - keeping(b, all));
       let goes = first as GoesIn;
       let chosen = await choose(goes);
@@ -719,10 +735,9 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const leaving = leavingElsewhere(holding.open, warnElsewhere({ eventId: event.id }));
         // Rewritten in its current shape, an event is sealed anew whole. One that waits stays, and
         // what it holds in the clear is sealed where it is, so a forgetting reaches it meanwhile.
-        const stays =
+        const holds =
           plan.schemaVersion !== undefined &&
           (await holdsMoveIn(event, { ...holding, open: leaving }, transaction));
-        if (stays) await hold(true);
         const splits = older && (await splitsOf(older, leaving));
         const opened = await openedOrUnread(
           plan,
@@ -733,17 +748,23 @@ export const createResealBatches: CreateResealBatchesFunction = ({
                   ? null
                   : leaving(sealed, at, into, field),
         );
+        const before = sealedBeforeIn(
+          transaction,
+          () => eventOwner({ aggregates, processes }, event),
+          recordAt(event),
+        );
+        const waiting =
+          plan.schemaVersion === undefined || opened === null || "unread" in opened
+            ? new Map<string, string>()
+            : await waitingInTheClear(opened.sealing, before);
+        const stays = holds || waiting.size > 0;
+        if (stays) await hold(true);
         if (holding.held() && !stays) await hold(false);
         if (opened !== null && "unread" in opened) {
           unreadOfPerson.push({ event, error: opened.unread });
           continue;
         }
         if (opened === null) continue;
-        const before = sealedBeforeIn(
-          transaction,
-          () => eventOwner({ aggregates, processes }, event),
-          recordAt(event),
-        );
         const choose: Parameters<ChosenForFunction>[2] = (category, sealed, was) =>
           keys.event(plan.person, category, event.position, sealed, was);
         if (stays) {
@@ -754,8 +775,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
               { eventId: event.id, fields: [...clear.left.keys()] },
             );
           }
-          const inPlace = await sealedInPlace(transaction, clear, async ({ category, giving }) =>
-            choose(category, giving && (await before(giving)), giving?.was),
+          const inPlace = await sealedInPlace(
+            transaction,
+            clear,
+            waiting,
+            async ({ category, giving }) =>
+              choose(category, giving && (await before(giving)), giving?.was),
           );
           if (inPlace === null) continue;
           resealed.push({

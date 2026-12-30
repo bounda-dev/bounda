@@ -169,7 +169,8 @@ const furtherIn = (
   const same = places.find(({ acceptedAt }) => acceptedAt === place.acceptedAt);
   if (same === undefined || (same.walked ?? 0) <= (place.walked ?? 0)) return place;
   const { categories, renamed } = place;
-  return { ...same, categories, ...(renamed === undefined ? {} : { renamed }) };
+  const { renamed: _, ...further } = same;
+  return { ...further, categories, ...(renamed === undefined ? {} : { renamed }) };
 };
 
 export interface RenamedThroughFunction {

@@ -85,6 +85,10 @@ await app.as("ops-ana").acceptPersonalDataChanges();
   recorded there first: when the ledger does not take it, the call rejects with
   [`FORGET_LEDGER_UNAVAILABLE`](/reference/errors/#forget_ledger_unavailable) and nothing is accepted. Without a ledger,
   [what the copy accepted](/reference/limitations/) is in force.
+- **The ledger lists the names of your fields.** With each declaration it keeps the name of every
+  field that is or was marked, such as `event:customer.CustomerRegistered:address`, and no value of anyone's.
+  A copy from before you marked a field finds by them what your database did of it, though the code
+  has renamed it since. They stay as long as the ledger does.
 - **Make an objection again once accepted.** One [upheld](/personal-data/forgetting/#after-an-objection) while the change waits
   keeps what the accepted declaration exempts, until its retention ends. After accepting, call
   `forget` with `objection: true` again for whoever objected meanwhile.

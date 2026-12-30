@@ -26,6 +26,7 @@ import type { PersonalCategories } from "./categories.ts";
 import { endedWalks, latestOf } from "./declaration-ledger.ts";
 import type { EndedToldReader } from "./ended-told.ts";
 import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
+import { sinceMarked } from "./field-moves.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
@@ -869,7 +870,7 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
     const fields = new Map(
       [...(categories?.fields.keys() ?? [])].flatMap((id) => {
         const field = id.startsWith(ids) ? acceptedFieldOf(declaration, id) : undefined;
-        return field?.brought === undefined ? [] : [[id, field] as const];
+        return field?.brought === undefined ? [] : [[id, sinceMarked(field)] as const];
       }),
     );
     if (fields.size === 0) return null;
