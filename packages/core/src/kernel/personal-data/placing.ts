@@ -739,16 +739,29 @@ const placedIn = async (
   const leaves = ({ field, value, into }: PlacedValue): boolean =>
     moved(field) || into !== categoryOf(value);
   // Whether an earlier forgetting ended what the value gives the field, as it was put with another it
-  // gives too: the person holds no key where the field was, nor the one it was taken from.
-  const wasEnded = ({ value, into }: PlacedValue): boolean => {
+  // gives too: the person holds no key where the field was, nor the one it was taken from. The move of
+  // another before this one was marked tells of none: it left that key by itself.
+  const wasEnded = ({ field: ended, value, into }: PlacedValue): boolean => {
+    const marked = firstMarked(declaration, `${owner}:${ended}`);
+    const movedBefore = (id: string, category: string): boolean => {
+      const other = asked === undefined ? acceptedFieldOf(declaration, id) : undefined;
+      return (
+        other !== undefined &&
+        placesOf(other).some(
+          ({ categories: places, acceptedAt }) =>
+            places.includes(category) && acceptedAt > timestamp && acceptedAt < marked,
+        )
+      );
+    };
     const key = keyOf?.(value.$personal.key);
     return (
       !whole &&
       into !== categoryOf(value) &&
       heldIn?.(into) === false &&
       (key?.origins ?? []).some(
-        ({ field, from }) =>
+        ({ field, category, from }) =>
           field.startsWith(`${owner}:`) &&
+          !movedBefore(field, category) &&
           from.some((earlier) => earlier !== null && keyOf?.(earlier) === undefined),
       )
     );
@@ -1730,7 +1743,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration) && !marksBeside(declaration)) return;
-      await unwrap(person);
+      await wrapping.over(storage.personalKeys).heldAll(person);
       const checkpoints = await storage.checkpointStore.list();
       // What the walk went past is where its field is.
       const by = { covers, reason };

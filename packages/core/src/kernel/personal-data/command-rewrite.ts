@@ -2,12 +2,12 @@ import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import type { CommandOf } from "../aggregate/runtime.ts";
 import { type StoredCommand, upcastCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
-import { commandAsHeld } from "./command-shapes.ts";
+import { commandAsHeld, olderCommandShapeOf } from "./command-shapes.ts";
 import type { OpenedPayload } from "./commands.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
 import { declaredIn, prunedIn } from "./declared.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { copiedFrom } from "./older-shapes.ts";
+import { copiedFrom, namesThrough } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
 import {
   type ChosenKey,
@@ -133,6 +133,20 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
     const value = isRecord(args.payload) ? args.payload[field] : undefined;
     return isSealed(value) ? [value] : [];
   };
+  const older = olderCommandShapeOf({ of, stored });
+  // The names a value that gives another marked field too went by up to this one.
+  const splitOf = (field: string, from: readonly string[]): Pick<FieldToSeal, "split"> => {
+    const [first] = from;
+    const splits =
+      first !== undefined &&
+      from.length === 1 &&
+      marks.fields.some((other) => other !== field && feeding.get(other)?.includes(first));
+    const names =
+      splits && older !== null
+        ? namesThrough({ shape: older, payload: read, stored: first, field })
+        : null;
+    return names === null ? {} : { split: { names, written: stored.timestamp } };
+  };
   const kept: Record<string, CommandRewrite["renamed"][string]> = {};
   const sealing: CommandFieldToSeal[] = [];
   for (const [field, value] of Object.entries(current)) {
@@ -158,6 +172,7 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
       from: [...new Set(made.map(({ $personal }) => $personal.key))],
       sealedIn: made.flatMap(categoriesSealedIn),
       ...(from.length === 0 ? {} : { stored: from }),
+      ...splitOf(field, from),
     });
   }
   const [first] = sealing;

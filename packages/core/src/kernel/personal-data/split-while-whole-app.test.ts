@@ -29,12 +29,31 @@ const split = (fields: Shape["fields"], more: Omit<Shape, "fields" | "upcast"> =
   ...more,
 });
 
+// The same of a command too, which waits as its event does.
+const both = (fields: Shape["fields"]): Shape =>
+  split(fields, { remindingOf: { fields, upcast: repeated } });
+
 describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
-  const opened = async (first: Shape["fields"], more: Omit<Shape, "fields"> = {}) => {
+  const opened = async (
+    first: Shape["fields"],
+    more: Omit<Shape, "fields"> = {},
+    remindsIn?: "1s" | "900d",
+  ) => {
     const adapter = open();
     const deploy = deployment();
-    const before = await deploy(adapter, { fields: first, ...more });
+    const before = await deploy(adapter, {
+      fields: first,
+      ...(remindsIn !== undefined && { remindingOf: { fields: first } }),
+      ...more,
+    });
     await before.order();
+    if (remindsIn !== undefined) {
+      const { remindOf } = before.app.commands as unknown as Readonly<
+        Record<string, (payload: object, options: object) => Promise<unknown>>
+      >;
+      const held = Object.keys(first).map((field) => [field, `the ${field}`]);
+      await remindOf?.({ customerId: "c-1", ...Object.fromEntries(held) }, { delay: remindsIn });
+    }
     await before.pass(TICK);
     await before.app.stop();
     return { adapter, deploy: (shape: Shape) => deploy(adapter, shape) };
@@ -101,34 +120,47 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     expect(await ordersOf(adapter)).toEqual([["archive", "invoices"]]);
   });
 
+  it("outlives a forgetting of a category the first moved to before the split", async () => {
+    const { adapter, deploy } = await opened({ address: "offers" });
+    const moved = await deploy({ fields: { address: "contact" } });
+    await moved.pass(TICK);
+    await moved.forget("c-1", "offers");
+    await moved.app.stop();
+    const live = await deploy(split({ address: "contact", billing: "offers" }));
+    await live.forget("c-1", "contact");
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([["gone", "offers"]]);
+  });
+
+  it.each([
+    ["the first", "contact", { address: "offers" }, { address: null, billing: "the address" }],
+    ["the second", "offers", { billing: "archive" }, { address: "the address", billing: null }],
+  ] as const)(
+    "stays forgotten in %s once that one moves, in an event and a command that waited",
+    async (_which, forgotten, moves, left) => {
+      const { deploy } = await opened({ address: "contact", email: "books" }, {}, "900d");
+      const billing = forgotten === "offers" ? "offers" : "invoices";
+      const fields = { address: "contact", email: "contact", billing } as const;
+      const live = await deploy(both(fields));
+      await live.pass(TICK);
+      await live.forget("c-1", forgotten);
+      await live.app.stop();
+      const next = await deploy(both({ ...fields, ...moves }));
+      await next.app.acceptPersonalDataChanges();
+      await next.pass(TICK);
+      expect(await reads(next)).toMatchObject(left);
+      const { scheduledCommands } = await next.app.exportPersonalData("c-1");
+      expect(scheduledCommands[0]?.data).toMatchObject(left);
+    },
+  );
+
   it.each([
     ["scheduled", "900d", "scheduledCommands"],
     ["in a dead letter", "1s", "deadLetters"],
   ] as const)("outlives them in a command %s too", async (_where, delay, held) => {
-    const adapter = open();
-    const deploy = deployment();
-    const reminding = (remindingOf: Pick<Shape, "fields" | "upcast">): Shape => ({
-      fields: { note: "archive" },
-      remindingOf,
-    });
-    const before = await deploy(
-      adapter,
-      reminding({ fields: { address: "contact", email: "invoices" } }),
-    );
-    await before.order();
-    const { remindOf } = before.app.commands as unknown as Readonly<
-      Record<string, (payload: object, options: object) => Promise<unknown>>
-    >;
-    await remindOf?.({ customerId: "c-1", address: "the address", email: "the email" }, { delay });
-    await before.pass(TICK);
-    await before.app.stop();
-    const live = await deploy(
-      adapter,
-      reminding({
-        fields: { address: "contact", email: "contact", billing: "invoices" },
-        upcast: repeated,
-      }),
-    );
+    const { deploy } = await opened({ address: "contact", email: "invoices" }, {}, delay);
+    const live = await deploy(both({ address: "contact", email: "contact", billing: "invoices" }));
     await live.pass(TICK);
     await live.pass(31);
     const [command] = (await live.app.exportPersonalData("c-1"))[held];
