@@ -260,6 +260,10 @@ export interface SealedBefore {
   readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
   /**
+   * Beside it, whether the database had some field in a category at a time.
+   */
+  readonly wasMarked?: (category: string, asked: string) => boolean;
+  /**
    * Beside it, where the database took them from then on, but for where the field is now, with what
    * each category was held to by then.
    */
@@ -581,9 +585,13 @@ export const createResealKeys: CreateResealKeysFunction = ({
       return forgettingsAmong(events);
     });
 
-  // The last forgetting that forgot or kept the category.
-  const lastCovering = async (person: string, category: string): Promise<Forgetting | undefined> =>
-    (await forgettingsOf(person)).findLast((forgetting) => coverOf(forgetting, category) !== null);
+  // The last forgetting that forgot or kept the category, of those not passed by.
+  const lastCovering = async (
+    person: string,
+    category: string,
+    isPassed: (by: Forgetting) => boolean,
+  ): Promise<Forgetting | undefined> =>
+    (await forgettingsOf(person)).findLast((by) => coverOf(by, category) !== null && !isPassed(by));
 
   const current = (person: string, category: string): Promise<PersonalKey | null> => {
     const id = JSON.stringify([person, category]);
@@ -953,6 +961,14 @@ export const createResealKeys: CreateResealKeysFunction = ({
     };
   };
 
+  // Where a value held in the clear was at a time, nowhere where nothing tells.
+  const clearPlacesOf =
+    (before: SealedBefore | undefined, was: ClearWasFunction | undefined) =>
+    (asked: string): readonly string[] =>
+      (was === undefined ? (before?.clearWas?.(asked) ?? []) : [was(asked)]).filter(
+        (there) => there !== undefined,
+      );
+
   // Where a value held in the clear was, on its way to the category, by each forgetting since it was
   // written that reached it there or in the category itself.
   const reachedOnItsWay = async (
@@ -961,16 +977,29 @@ export const createResealKeys: CreateResealKeysFunction = ({
     was: ClearWasFunction | undefined,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<readonly { readonly by: Forgetting; readonly there: string }[]> => {
-    const at = (asked: string): readonly (string | undefined)[] =>
-      was === undefined ? (before?.clearWas?.(asked) ?? []) : [was(asked)];
-    if (was === undefined && before?.clearWas === undefined) return [];
+    const at = clearPlacesOf(before, was);
     return (await forgettingsOf(person))
       .filter(written)
       .flatMap((by) =>
-        at(by.timestamp).flatMap((there) =>
-          there === undefined || coverOf(by, there) === null ? [] : [{ by, there }],
-        ),
+        at(by.timestamp).flatMap((there) => (coverOf(by, there) === null ? [] : [{ by, there }])),
       );
+  };
+
+  // Whether a forgetting reached nothing of a value held in the clear, which was somewhere else by
+  // then: it says nothing of what is in the category that value came to since. Where nothing tells
+  // where the value was, neither does one of a category that no field was marked in yet.
+  const isPassedBy = (
+    before: SealedBefore | undefined,
+    was: ClearWasFunction | undefined,
+    category: string,
+  ): ((by: Forgetting) => boolean) => {
+    const at = clearPlacesOf(before, was);
+    return (by) => {
+      const all = at(by.timestamp);
+      return all.length === 0
+        ? by.payload?.whole === false && before?.wasMarked?.(category, by.timestamp) === false
+        : all.every((there) => coverOf(by, there) === null);
+    };
   };
 
   // Whether one a forgetting kept was taken to a category that keeps nothing of such a forgetting,
@@ -1043,7 +1072,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
     }
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
-    const first = firstCovering(await forgettingsOf(person), category, position);
+    const passedBy = isPassedBy(before, was, category);
+    const reaching = (await forgettingsOf(person)).filter((by) => !passedBy(by));
+    const first = firstCovering(reaching, category, position);
     if (first === null) return kept(person, category);
     switch (first.cover) {
       case "retained":
@@ -1067,7 +1098,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
     const [last, key] = await Promise.all([
-      lastCovering(person, category),
+      lastCovering(person, category, isPassedBy(before, was, category)),
       current(person, category),
     ]);
     if (key === null) return last === undefined ? kept(person, category) : thrownAway(person);

@@ -251,17 +251,6 @@ const CAUSES: readonly Cause[] = [
         : null;
     },
   },
-  // A category forgotten while no field was marked in it names no key, and a copy takes it for one that
-  // reached nobody.
-  {
-    name: "forgetting no category alone with a field not marked at first",
-    without: (history) => {
-      const steps = history.steps.filter((step) => step.do !== "forget" || step.only === null);
-      return steps.length < history.steps.length && Object.values(history.first).includes(null)
-        ? { ...history, steps }
-        : null;
-    },
-  },
   // The database's retention names the key of what it ended in a category, which in a copy still seals
   // what the law kept there on its way to another.
   {

@@ -679,12 +679,12 @@ const endsElsewhere: EndsElsewhereFunction = async ({ stores, ...args }) => {
   const foundKept =
     (entry.outcome?.retained.length ?? 0) > 0 &&
     held.some(({ retainedSince }) => retainedSince !== null);
-  // It was done, and found no key: all there was of the person was in the clear, of no field marked by
-  // then.
+  // It was done, and found no key: all there was of the person in what it asked of was in the clear, of
+  // no field marked there by then.
   const beforeMarks =
     requested &&
     entry.outcome !== undefined &&
-    scope.kind === "whole" &&
+    scope.kind !== "keys" &&
     entry.fingerprints?.length === 0 &&
     !foundKept &&
     Object.keys(declaration?.fields ?? {}).length > 0;

@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { type Category, type Held, ordersOf, type Shape, setup } from "./moves.test-support.ts";
+
+// A category forgotten by its name before any field of what the person did was marked in it, in the
+// database and in a copy restored from before the forgetting.
+
+interface Case {
+  readonly name: string;
+  readonly first?: Shape["fields"];
+  readonly asked: Shape["fields"];
+  readonly forgets: readonly Category[];
+  readonly objection?: true;
+  readonly since: readonly Shape[];
+  readonly ends: readonly (readonly string[])[];
+  readonly asks?: readonly string[];
+}
+
+const renamed = ({ address, ...rest }: Held): Held => ({ ...rest, street: address });
+
+const CASES: readonly Case[] = [
+  {
+    name: "the one its field is marked in later",
+    asked: { address: null },
+    forgets: ["contact"],
+    since: [{ fields: { address: "contact" } }],
+    ends: [["gone"]],
+  },
+  {
+    name: "several, one for each field",
+    first: { address: null, name: null },
+    asked: { address: null, name: null },
+    forgets: ["contact", "offers"],
+    since: [{ fields: { address: "contact", name: "offers" } }],
+    ends: [["gone", "gone"]],
+  },
+  {
+    name: "one of those its fields are marked in later",
+    first: { address: null, name: null },
+    asked: { address: null, name: null },
+    forgets: ["contact"],
+    since: [{ fields: { address: "contact", name: "offers" } }],
+    ends: [["gone", "offers"]],
+  },
+  {
+    name: "the one its field is marked in later, and renamed since",
+    asked: { address: null },
+    forgets: ["contact"],
+    since: [{ fields: { address: "contact" } }, { fields: { street: "contact" }, upcast: renamed }],
+    ends: [["gone"]],
+  },
+  {
+    name: "one that a law keeps, whose field nobody had marked to be kept",
+    asked: { address: null },
+    forgets: ["invoices"],
+    since: [{ fields: { address: "invoices" } }],
+    ends: [["gone"]],
+  },
+  {
+    name: "several, with what a law kept of one",
+    first: { address: null, name: "invoices" },
+    asked: { address: null, name: "invoices" },
+    forgets: ["contact", "invoices"],
+    since: [{ fields: { address: "contact", name: "invoices" } }],
+    ends: [["gone", "invoices, kept"]],
+  },
+  {
+    name: "several, one of them marked already",
+    first: { address: null, name: "offers" },
+    asked: { address: null, name: "offers" },
+    forgets: ["contact", "offers"],
+    since: [{ fields: { address: "contact", name: "offers" } }],
+    ends: [["gone", "gone"]],
+  },
+  {
+    name: "several, one of them marked since the backup",
+    first: { address: null, name: null },
+    asked: { address: null, name: "offers" },
+    forgets: ["contact", "offers"],
+    since: [{ fields: { address: "contact", name: "offers" } }],
+    ends: [["gone", "gone"]],
+  },
+  {
+    name: "one beside what is in force in another",
+    first: { address: null, name: "offers" },
+    asked: { address: null, name: "offers" },
+    forgets: ["contact"],
+    since: [{ fields: { address: "contact", name: "offers" } }],
+    ends: [["gone", "offers"]],
+  },
+  {
+    name: "one its field came to later, from where it was marked since the forgetting",
+    asked: { address: null },
+    forgets: ["archive"],
+    objection: true,
+    since: [{ fields: { address: "contact" } }, { fields: { address: "archive" } }],
+    ends: [["archive"]],
+  },
+  {
+    name: "one its field came to later, from where it was marked already",
+    asked: { address: "contact" },
+    forgets: ["archive"],
+    objection: true,
+    since: [{ fields: { address: "archive" } }],
+    ends: [["archive"]],
+  },
+  {
+    name: "one its field came to later, and waits to leave",
+    asked: { address: "contact" },
+    forgets: ["archive"],
+    objection: true,
+    since: [{ fields: { address: "archive" } }, { fields: { address: "invoices" } }],
+    ends: [["archive"]],
+    asks: ["archive->invoices"],
+  },
+];
+
+describe("a category forgotten before its fields were marked, on SQLite (node:sqlite)", () => {
+  it.each(CASES)("ends in a copy as in its database: $name", async (tried) => {
+    const { asked, first = { address: null }, forgets, objection, since, ends, asks = [] } = tried;
+    const { adapter, copy, deploy } = setup();
+    const run = async (
+      database: typeof adapter,
+      shape: Shape,
+      does?: (deployed: Awaited<ReturnType<typeof deploy>>) => Promise<unknown>,
+    ): Promise<readonly string[]> => {
+      const deployed = await deploy(database, shape);
+      await deployed.pass(0.01);
+      await does?.(deployed);
+      await deployed.pass(0.01);
+      const waiting = await deployed.asked();
+      await deployed.app.stop();
+      return waiting;
+    };
+    await run(adapter, { fields: first }, ({ order }) => order());
+    const backup = copy("backup");
+    await run(adapter, { fields: asked }, ({ app }) =>
+      app.forget("c-1", {
+        categories: forgets as never,
+        ...(objection ? { reason: "objection" as const } : {}),
+      }),
+    );
+    for (const shape of since) await run(adapter, shape);
+    expect(await ordersOf(adapter)).toEqual(ends);
+    expect(await run(backup, since.at(-1) as Shape)).toEqual(asks);
+    expect(await ordersOf(backup)).toEqual(ends);
+  });
+});

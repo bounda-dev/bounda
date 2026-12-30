@@ -387,6 +387,12 @@ export const sealedBeforeIn: SealedBeforeInFunction =
               ...clear,
               clearNow: () =>
                 clear.clearNow().filter((there) => accepted?.categories.includes(there)),
+              wasMarked: (there: string, asked: string) =>
+                Object.values(declaration?.fields ?? {}).some((one) =>
+                  placesOf(one)
+                    .findLast(({ acceptedAt }) => acceptedAt <= asked)
+                    ?.categories.includes(there),
+                ),
               waits: (there: string) =>
                 accepted?.unanswered === true || accepted?.categories.includes(there) === true,
             }),
