@@ -190,15 +190,19 @@ export interface SealedBeforeInFunction {
   ): (sealing: FieldToSeal) => Promise<SealedBefore>;
 }
 
+export interface WasInFunction {
+  (
+    declaration: AcceptedDeclaration | null,
+    owner: string,
+    split: NonNullable<FieldToSeal["split"]>,
+  ): SealedBefore["was"];
+}
+
 // Where a value was at `asked`, by the names it went by: where the first was, and from then on where
 // each move took it, but where it waited. A name that only counts as where every one the code dropped
 // with it was says nothing: it was then in `from`, that of its key, since the first place that had
 // it. `undefined` where nothing tells, as past a move that waits from elsewhere alone.
-const wasIn = (
-  declaration: AcceptedDeclaration | null,
-  owner: string,
-  { names, written }: NonNullable<FieldToSeal["split"]>,
-): SealedBefore["was"] => {
+export const wasIn: WasInFunction = (declaration, owner, { names, written }) => {
   const known = names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`));
   const last = known.at(-1);
   if (last === undefined) return undefined;

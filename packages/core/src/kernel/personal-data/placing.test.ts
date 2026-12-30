@@ -105,7 +105,7 @@ interface Enveloped {
 // `guarded` as an app reads, which refuses what newer code wrote.
 const opened = async (
   field: AcceptedField = MOVED,
-  { guarded = false, aggregates = AGGREGATES } = {},
+  { guarded = false, aggregates = AGGREGATES, wrapping = testWrapping(createFixedClock()) } = {},
 ) => {
   const stored = await memory().createStorage();
   let keyReads = 0;
@@ -143,7 +143,7 @@ const opened = async (
     categories,
     aggregates,
     processes,
-    wrapping: testWrapping(createFixedClock()),
+    wrapping,
     marks: "m1",
     batchSize: 2,
     clock: createFixedClock(new Date(day(20))),
@@ -287,6 +287,47 @@ describe("before a forgetting asked for now", () => {
     await placing.now("c-1", () => true);
     expect(await placed()).toEqual(["orders"]);
   });
+
+  it.each([
+    ["none", 2, false],
+    ["one", 1, true],
+  ] as const)(
+    "opens the keys of an app that only marked a field beside others where %s it wrote since the walk is in an older shape",
+    async (_which, version, asks) => {
+      const { before: _, ...still } = MOVED;
+      const down = testWrapping(createFixedClock());
+      const { placing, sealedIn, write, storage } = await opened(still, {
+        aggregates: aggregatesOf({
+          personal,
+          schemaVersion: 2,
+          upcasts: [({ address }: { address: unknown }) => ({ address, site: address })],
+        }),
+        wrapping: {
+          ...down,
+          over: (keys) => ({
+            ...down.over(keys),
+            heldAll: () => Promise.reject(new Error("the key service is down")),
+          }),
+        },
+      });
+      await storage.transact((transaction) =>
+        transaction.acceptedDeclaration.put({
+          categories: {},
+          fields: {
+            [EVENT]: still,
+            [EVENT.replace("address", "site")]: { ...still, acceptedAt: day(12) },
+          },
+        }),
+      );
+      await write(day(1), await sealedIn("orders"), undefined, version);
+      await walked(storage, 1);
+      for (const at of [day(13), day(14), day(15)]) {
+        await write(at, await sealedIn("orders"), undefined, at === day(15) ? version : 2);
+      }
+      const now = placing.now("c-1", () => true);
+      await (asks ? expect(now).rejects.toThrow("down") : expect(now).resolves.toBeUndefined());
+    },
+  );
 
   it("leaves alone what is in the clear, another person's, or under no key left", async () => {
     const { placing, sealedIn, write, events, orders } = await opened();

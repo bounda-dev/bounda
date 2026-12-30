@@ -139,6 +139,29 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
   });
 
   it.each([
+    ["ended", "offers", "archive", ["gone", "archive", "gone"]],
+    ["kept", "receipts", "offers", ["gone", "offers", "receipts, kept"]],
+  ] as const)(
+    "outlives a forgetting of the first after one that %s a third field of the same value",
+    async (_did, third, own, after) => {
+      const { adapter, deploy } = await opened({ address: "books" });
+      const moved = await deploy({ fields: { address: "contact" } });
+      await moved.app.acceptPersonalDataChanges();
+      await moved.pass(TICK);
+      await moved.order();
+      await moved.app.stop();
+      const live = await deploy({
+        fields: { address: "contact", home: own, billing: third },
+        upcast: ({ address }) => ({ address, home: address, billing: address }),
+      });
+      await live.forget("c-1", third);
+      await live.forget("c-1", "contact");
+      await live.pass(TICK);
+      expect(await ordersOf(adapter)).toEqual([after, after]);
+    },
+  );
+
+  it.each([
     ["the first", "contact", { address: "offers" }, { address: null, billing: "the address" }],
     [
       "the first, to where the second is,",

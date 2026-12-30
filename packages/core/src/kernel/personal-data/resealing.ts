@@ -490,6 +490,27 @@ const spared = (
 ): boolean =>
   rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
 
+export interface DoneWhereItWasFunction {
+  (
+    was: NonNullable<SealedBefore["was"]>,
+    // The category of the key it is under.
+    from: string,
+    forgettings: readonly Forgetting[],
+  ): "forgot" | "kept" | null;
+}
+
+// What the forgettings, those asked for since it was written, did to a value that gives another
+// field too where this one had it: one of them forgot it, or some kept it and none did.
+export const doneWhereItWas: DoneWhereItWasFunction = (was, from, forgettings) => {
+  const done = forgettings.flatMap((one) => {
+    const there = was(from, one.timestamp);
+    const cover = there === undefined ? null : coverOf(one, there.category);
+    if (there === undefined || cover === null) return [];
+    return cover === "forgot" && !spared(there, one) ? ["forgot" as const] : ["kept" as const];
+  });
+  return done.includes("forgot") ? "forgot" : (done[0] ?? null);
+};
+
 type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
 
 type KeptSource = HeldPersonalKey & {
@@ -863,13 +884,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (opened === undefined) return thrownAway(person);
     const { was } = before;
     if (was !== undefined) {
-      const forgotten = (await forgettingsOf(person)).some((one) => {
-        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
-        return (
-          there !== undefined && coverOf(one, there.category) === "forgot" && !spared(there, one)
-        );
-      });
-      if (forgotten) return thrownAway(person);
+      const since = (await forgettingsOf(person)).filter(written);
+      if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
     }
     const past = await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {

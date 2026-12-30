@@ -9,7 +9,7 @@ import type { KeyOrigin } from "../../adapter/storage/key-origins.ts";
 import type { HeldPersonalKey, RetainKeyArgs } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import type { PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
+import { BOUNDA_AGGREGATE, type PersonalDataForgottenReason } from "../../modules/bounda-events.ts";
 import { keepingUnread } from "../aggregate/unread.ts";
 import { recordSealedForGood } from "../read-model/settled-scrubs.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -56,7 +56,8 @@ import {
   sinceMarked,
   whereaboutsOf,
 } from "./field-moves.ts";
-import { rewriteWaitsFor, sealedBeforeIn } from "./held-moves.ts";
+import { type Forgetting, forgettingsAmong } from "./forgettings.ts";
+import { rewriteWaitsFor, sealedBeforeIn, wasIn as wasInBy } from "./held-moves.ts";
 import {
   eventRecord,
   type HeldRecord,
@@ -75,6 +76,7 @@ import { openedOrUnread, personsAfter } from "./reseal-batches.ts";
 import {
   type ChosenKey,
   createResealKeys,
+  doneWhereItWas,
   type FieldToSeal,
   type OpenSealedFunction,
   openSealedWith,
@@ -355,6 +357,8 @@ interface PlacedInArgs {
   readonly keeps?: (category: string) => boolean;
   // Whether the law keeps the category through a request, as declared now.
   readonly exempts?: (category: string) => boolean;
+  // Those of the person so far, for one asked for now.
+  readonly forgettings?: (() => Promise<readonly Forgetting[]>) | undefined;
   readonly endedThere?: EndedElsewhere | undefined;
   readonly origins?: readonly HeldOrigin[] | undefined;
   readonly keptFrom?: readonly KeptOrigin[] | undefined;
@@ -455,6 +459,7 @@ const placedIn = async (
     endedThere,
     keyOf,
     heldIn,
+    forgettings,
     parted,
     gives,
     whole = false,
@@ -738,34 +743,35 @@ const placedIn = async (
   }
   const leaves = ({ field, value, into }: PlacedValue): boolean =>
     moved(field) || into !== categoryOf(value);
-  // Whether an earlier forgetting ended what the value gives the field, as it was put with another it
-  // gives too: the person holds no key where the field was, nor the one it was taken from. The move of
-  // another before this one was marked tells of none: it left that key by itself, whichever event
-  // sealed under the one it went to is asked about.
-  const wasEnded = ({ field: ended, value, into }: PlacedValue): boolean => {
-    const marked = firstMarked(declaration, `${owner}:${ended}`);
-    const movedBefore = (id: string, category: string): boolean => {
-      const other = asked === undefined ? acceptedFieldOf(declaration, id) : undefined;
-      return (
-        other !== undefined &&
-        placesOf(other)
-          .slice(1)
-          .some(
-            ({ categories: places, acceptedAt }) =>
-              places.includes(category) && acceptedAt < marked,
-          )
-      );
-    };
+  // What an earlier forgetting did to a value for some of the fields it gives, as it went on for
+  // another: for one asked for now, by where each field had it.
+  const several = [...byStored.values()].filter((given) => given.length > 1).flat();
+  const earlier =
+    several.length === 0
+      ? []
+      : ((await forgettings?.()) ?? []).filter((one) =>
+          record.stored === true ? one.timestamp > timestamp : one.position > position,
+        );
+  const doneBefore = new Map(
+    several.map((one) => {
+      const { names, value } = one;
+      const was = names && wasInBy(declaration, owner, { names, written: timestamp });
+      return [one, was ? doneWhereItWas(was, categoryOf(value), earlier) : null];
+    }),
+  );
+  // For one applied again, by the keys: the person holds none where the field was, nor the one it
+  // was taken from.
+  const wasEnded = (one: PlacedValue): boolean => {
+    if (asked === undefined) return doneBefore.get(one) === "forgot";
+    const { value, into } = one;
     const key = keyOf?.(value.$personal.key);
     return (
-      !whole &&
       into !== categoryOf(value) &&
       heldIn?.(into) === false &&
       (key?.origins ?? []).some(
-        ({ field, category, from }) =>
+        ({ field, from }) =>
           field.startsWith(`${owner}:`) &&
-          !movedBefore(field, category) &&
-          from.some((earlier) => earlier !== null && keyOf?.(earlier) === undefined),
+          from.some((former) => former !== null && keyOf?.(former) === undefined),
       )
     );
   };
@@ -842,7 +848,9 @@ const placedIn = async (
     const spared = given.filter((one) => !sparing(one.value, one.into) && !wasEnded(one));
     // Of what one applied again reached, only what it kept can have been where it says so.
     const kept = at === undefined ? [] : given.filter(({ into }) => keeps?.(into) === true);
-    const among = [spared, kept, given].find((some) => some.length > 0) ?? given;
+    // Kept for what the law says alone, it would end for the others: the walk keeps it so again.
+    const active = spared.filter((one) => doneBefore.get(one) !== "kept");
+    const among = [active, spared, kept, given].find((some) => some.length > 0) ?? given;
     // Of what that one did not reach, the ledger does not tell whether the law kept it.
     const isKept = ({ value, into }: PlacedValue): boolean =>
       keeps?.(into) === true ||
@@ -1133,6 +1141,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     by: AskedNow | Again,
   ): Promise<PlacingIn> => {
     const again = "asked" in by ? by : undefined;
+    let known: Promise<readonly Forgetting[]> | undefined;
+    const forgettings = (): Promise<readonly Forgetting[]> => {
+      known ??= transaction.eventStore
+        .load({ aggregateType: BOUNDA_AGGREGATE, aggregateId: person })
+        .then(({ events }) => forgettingsAmong(events));
+      return known;
+    };
     const bringing = "reason" in by && by.rewrites !== undefined;
     const listed = "asked" in by ? by.held : await transaction.personalKeys.list(person);
     const byFingerprint = new Map(listed.map((key) => [key.key.fingerprint, key]));
@@ -1307,6 +1322,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keyOf: (fingerprint) => byFingerprint.get(fingerprint),
         heldIn: (category) => listed.some((key) => key.category === category),
         whole: bringing,
+        forgettings: again === undefined && !bringing ? forgettings : undefined,
         parted: again?.parted,
         gives,
         sparing,
@@ -1719,6 +1735,21 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     await wrapping.over(storage.personalKeys).heldAll(person);
   };
 
+  // Whether an event past the position is in an older shape: with none, there is no key to open, and
+  // a key service out of reach stops no forgetting.
+  const holdsOlder = async (person: string, from: number): Promise<boolean> => {
+    for (let after: number | null = from; after !== null; ) {
+      const events: readonly StoredEvent[] = await storage.eventStore.readByPerson(
+        keepingUnread({ person, afterPosition: after, limit: batchSize }),
+      );
+      if (events.some((event) => (eventRecord(declared, event)?.older() ?? null) !== null)) {
+        return true;
+      }
+      after = events[batchSize - 1]?.position ?? null;
+    }
+    return false;
+  };
+
   const told = ({ discarded }: PlacedSoFar): void => {
     if (discarded) sealedForGood();
   };
@@ -1749,14 +1780,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       const checkpoints = await storage.checkpointStore.list();
       const from = walkedThrough(checkpoints, marks);
       const storesWalked = walkedStores(checkpoints, marks);
-      // Nothing left in an older shape has no key to open, and a key service out of reach stops no
-      // forgetting.
-      if (
-        !hasMoved(declaration) &&
-        storesWalked &&
-        from >= (await storage.eventStore.lastPosition())
-      )
-        return;
+      if (!hasMoved(declaration) && storesWalked && !(await holdsOlder(person, from))) return;
       await wrapping.over(storage.personalKeys).heldAll(person);
       // What the walk went past is where its field is.
       const by = { covers, reason };

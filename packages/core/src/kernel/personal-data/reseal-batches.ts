@@ -1264,7 +1264,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       if (opened !== null) {
         changed = true;
         const chosen = await chosenFor(opened.sealing, before, (category, sealed, was) =>
-          keys.payload(payload.person, category, letter.firstFailedAt, sealed, was),
+          keys.payload(payload.person, category, letterCommandOf(letter).timestamp, sealed, was),
         );
         discarded ||= chosen.discarded;
         const sealed = await opened.seal(keyOfChosen(chosen));
