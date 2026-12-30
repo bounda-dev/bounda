@@ -88,7 +88,8 @@ const shapeOf = ({ fields, upcasts, reminding, noting, as, exempt }: Code): Shap
   fields,
   ...(upcasts.length > 0 && { upcast: upcasts }),
   ...(reminding && { reminding }),
-  ...(noting && { noting }),
+  // Longer than any history, as its end is an event, which counts as activity of the customer.
+  ...(noting && { noting, notingFor: "36500d" }),
   ...(as && { as: { [as[0]]: as[1] } }),
   ...(exempt && { exempt }),
 });
