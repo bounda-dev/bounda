@@ -348,7 +348,7 @@ interface PlacedInArgs {
   readonly sparing?: CoversValueFunction;
   // Takes the category of each field it reaches of one that goes elsewhere.
   readonly parted?: Set<string> | undefined;
-  // Takes what each value gives every field, where it is already included.
+  // Takes every field each value gives, those that stay where they are too.
   readonly gives?: PlacedValue[] | undefined;
   // Whether the forgetting keeps what it reaches of the category.
   readonly keeps?: (category: string) => boolean;
@@ -1225,11 +1225,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       });
       const then = again !== undefined && record.timestamp <= again.asked ? again : undefined;
       const goers: PlacedValue[] = [];
-      for (const value of then === undefined ? [] : gives) {
-        const key = byFingerprint.get(value.value.$personal.key);
-        if (key === undefined || !(await goesOn(record, value, key, then?.asked ?? ""))) continue;
-        goers.push(value);
-        if (value.into === categoryOf(value.value)) then?.movedOn.add(key.key.fingerprint);
+      if (then !== undefined) {
+        for (const value of gives) {
+          const key = byFingerprint.get(value.value.$personal.key);
+          if (key === undefined || !(await goesOn(record, value, key, then.asked))) continue;
+          goers.push(value);
+          if (value.into === categoryOf(value.value)) then.movedOn.add(key.key.fingerprint);
+        }
       }
       if (placed === null) return null;
       const before = sealedBeforeIn(transaction, () => placed.owner, {

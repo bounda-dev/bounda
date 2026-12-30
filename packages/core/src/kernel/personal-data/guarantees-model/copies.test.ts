@@ -848,6 +848,31 @@ const PINNED: readonly Pinned[] = [
       restore(),
     ),
   },
+  {
+    name: "what the law kept of someone forgotten, half of it split since to where it is kept longer",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      wait(31),
+      forget("receipts"),
+      reshaped("split", 0, 2, null, "archive", null),
+      wait(358),
+      restore(),
+    ),
+  },
+  {
+    name: "what the law kept of someone forgotten, split since and both halves kept longer",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      wait(31),
+      forget("receipts"),
+      reshaped("split", 0, 2, "invoices", "archive", null),
+      wait(358),
+      forget("receipts"),
+      restore(),
+    ),
+  },
 ];
 
 describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
