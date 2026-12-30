@@ -148,16 +148,13 @@ export interface ClearPlaces {
   (id: string, held: ClearHeld, asked?: string): string | undefined;
 }
 
-// What holds a value in the clear: when and where it was written, whether it is in an `older` shape
-// still, and the names of all it holds.
+// What holds a value in the clear: when and where it was written, and whether it is in the shape it
+// was written in for sure, as nothing tells of one in the current shape that was in another before.
 interface ClearHeld {
   readonly written: string;
   readonly position: number;
-  readonly older: boolean;
-  readonly names: readonly string[];
+  readonly asWritten: boolean;
 }
-
-const namesIn = (held: unknown): readonly string[] => (isRecord(held) ? Object.keys(held) : []);
 
 const clearInOf = (
   clear: ClearPlaces | undefined,
@@ -504,14 +501,12 @@ export const createResealBatches: CreateResealBatchesFunction = ({
     return of === undefined ? null : commandOwner(of);
   };
 
-  const commandHeld = (
-    { type, timestamp, schemaVersion }: StoredCommand,
-    payload: unknown,
-  ): ClearHeld => ({
+  const commandHeld = ({ type, timestamp, schemaVersion }: StoredCommand): ClearHeld => ({
     written: timestamp,
     position: STORED_AT,
-    older: schemaVersion < (aggregates.commandLineage.get(type)?.command.schemaVersion ?? 0),
-    names: namesIn(payload),
+    asWritten:
+      schemaVersion === 1 ||
+      schemaVersion < (aggregates.commandLineage.get(type)?.command.schemaVersion ?? 0),
   });
 
   // Whether a move the rewrite of a stored command would make waits, or is of a field the database
@@ -703,12 +698,8 @@ export const createResealBatches: CreateResealBatchesFunction = ({
           clearIn: clearInOf(clear, () => eventOwner({ aggregates, processes }, event), {
             written: event.timestamp,
             position: event.position,
-            older: needsUpcastRewrite({ event, aggregates }),
-            names: namesIn(
-              processOfStream(event.aggregateType) !== null && isRecord(event.payload)
-                ? event.payload.state
-                : event.payload,
-            ),
+            asWritten:
+              event.metadata.schemaVersion === 1 || needsUpcastRewrite({ event, aggregates }),
           }),
         });
       if (plan === "unsealable") nameless.push(event);
@@ -1008,11 +999,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         payload: entry.command.payload,
         aggregateId: entry.command.aggregateId,
         places: commandPlaces(stored),
-        clearIn: clearInOf(
-          clear,
-          () => commandOwnerOf(stored),
-          commandHeld(stored, entry.command.payload),
-        ),
+        clearIn: clearInOf(clear, () => commandOwnerOf(stored), commandHeld(stored)),
       });
       if (plan === "unsealable") nameless.push(entry);
       else if (plan !== null) owned.push({ person: plan.person, item: { entry, plan } });
@@ -1233,11 +1220,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
             payload: letter.payload,
             aggregateId: letter.aggregateId,
             places: commandPlaces(stored),
-            clearIn: clearInOf(
-              clear,
-              () => commandOwnerOf(stored),
-              commandHeld(stored, letter.payload),
-            ),
+            clearIn: clearInOf(clear, () => commandOwnerOf(stored), commandHeld(stored)),
           })
         : null;
     if (payload === "unsealable") return "unsealable";

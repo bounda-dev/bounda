@@ -1002,36 +1002,40 @@ const takenOver = (
   return takenByMarked(declaration, categories, id, beside) ? beside : lastNames(beside);
 };
 
-export interface TakenNamesFunction {
-  (
-    declaration: AcceptedDeclaration | null,
-    categories: PersonalCategories,
-    id: string,
-  ): readonly string[];
+// Whether a field the code marks, named before `until` when it is given, was named after that one:
+// it may have been after no other of those the code marks no longer.
+const wasTaken = (
+  declaration: AcceptedDeclaration | null,
+  categories: PersonalCategories,
+  id: string,
+  one: AcceptedField,
+  until?: string,
+): boolean => {
+  const beside = leftBeside(declaration, categories, id);
+  return Object.entries(declaration?.fields ?? {}).some(
+    ([other, taking]) =>
+      other.startsWith(id.slice(0, id.lastIndexOf(":") + 1)) &&
+      categories.fields.has(other) &&
+      (until === undefined || lastNamedAt(taking) < until) &&
+      mayFollow(taking, one) &&
+      beside.every((each) => each === one || !mayFollow(taking, each)),
+  );
+};
+
+export interface TookFromOthersFunction {
+  (declaration: AcceptedDeclaration | null, categories: PersonalCategories, id: string): boolean;
 }
 
-// The names the code marks no longer that the field may have been named after: not those another
-// was named after before it.
-export const takenNames: TakenNamesFunction = (declaration, categories, id) => {
+// Whether the places the field took over are of others alone, each of which another was named after
+// before it.
+export const tookFromOthers: TookFromOthersFunction = (declaration, categories, id) => {
   const field = acceptedFieldOf(declaration, id);
-  if (field === undefined) return [];
-  const owner = id.slice(0, id.lastIndexOf(":") + 1);
-  const beside = Object.entries(declaration?.fields ?? {}).filter(([other]) =>
-    other.startsWith(owner),
+  if (field === undefined) return false;
+  const formers = leftBeside(declaration, categories, id).filter((one) => mayFollow(field, one));
+  return (
+    formers.length > 0 &&
+    formers.every((one) => wasTaken(declaration, categories, id, one, lastNamedAt(field)))
   );
-  return beside
-    .filter(
-      ([name, one]) =>
-        !categories.fields.has(name) &&
-        mayFollow(field, one) &&
-        !beside.some(
-          ([other, taking]) =>
-            categories.fields.has(other) &&
-            mayFollow(taking, one) &&
-            lastNamedAt(taking) < lastNamedAt(field),
-        ),
-    )
-    .map(([name]) => name.slice(owner.length));
 };
 
 // Whether the ledger tells the field was marked beside those, which others took the place of.
@@ -1064,13 +1068,15 @@ const inheritedOf = (
   const left = takenOver(declaration, categories, id);
   const [first] = left;
   if (first === undefined) return undefined;
-  const { behind: _, brought, ...field } = first;
+  const { behind: _, brought: __, ...field } = first;
   const behind = Object.assign({}, ...left.map((each) => each.behind));
   // What a copy had of them in the clear went where the one named after them is.
-  const isBrought = brought === undefined || takenByMarked(declaration, categories, id, left);
+  const { brought } =
+    left.find((one) => one.brought !== undefined && !wasTaken(declaration, categories, id, one)) ??
+    {};
   return {
     ...field,
-    ...(isBrought ? {} : { brought }),
+    ...(brought === undefined ? {} : { brought }),
     categories: [...new Set(left.flatMap(({ categories: held }) => held))],
     ...(Object.keys(behind).length === 0 ? {} : { behind }),
   };
@@ -1517,8 +1523,14 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           // walk ends, whatever deploys come before that.
           const unsealed =
             former === undefined ? holdsAny && inLedger !== undefined : broughtNothing(former);
+          const taken = inLedger ?? former;
+          // One left as told while the code did not mark it says as little of where its walk went.
           const placed =
-            unsealed && inLedger !== undefined ? walkedThere(inLedger, last) : (inLedger ?? former);
+            unsealed &&
+            taken !== undefined &&
+            (inLedger !== undefined || taken.walked === undefined)
+              ? walkedThere(taken, last)
+              : taken;
           const values: Whereabouts =
             inLedger === undefined
               ? placed === undefined
@@ -1644,7 +1656,7 @@ export const createDeclarationAcceptance: CreateDeclarationAcceptanceFunction = 
           const went = takenFromLedger(withEarlier(listed, inCopy), inCopy);
           const { behind } = inPlace(went, whereaboutsIn(inCopy, listed));
           const unsealed =
-            !takenByMarked(toldOf, categories, id, [listed]) &&
+            !wasTaken(toldOf, categories, id, listed) &&
             (inCopy === undefined ? holdsAny : broughtNothing(inCopy));
           // It moves no more, so how far the walk went there stays told, and that the copy has in
           // the clear what it holds of it, for the code that marks it, or what it became.

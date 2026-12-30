@@ -9,6 +9,8 @@ type Deployed = Awaited<ReturnType<ReturnType<typeof deployment>>>;
 interface Deploy {
   readonly shape: Shape;
   readonly does?: (deployed: Deployed) => Promise<unknown>;
+  // Whether it is replaced before its worker does anything.
+  readonly replaced?: boolean;
 }
 
 interface Case {
@@ -27,6 +29,7 @@ interface Case {
 }
 
 const renamed = ({ address, ...rest }: Held): Held => ({ ...rest, street: address });
+const named = ({ name, ...rest }: Held): Held => ({ ...rest, fullName: name });
 const trimmed = ({ address }: Held): Held => ({ street: (address as string).trim() });
 const besideOneInTheClear = ({ address }: Held): Held => ({ street: address, city: address });
 
@@ -141,6 +144,84 @@ const CASES: readonly Case[] = [
     ends: [["gone", "invoices, kept"]],
     asks: ["invoices->offers"],
   },
+  {
+    name: "a field replaced twice before any walk, the copy started on code from before the marks",
+    first: { address: null },
+    since: [
+      { shape: { fields: { address: "invoices" } } },
+      { shape: { fields: { address: "books" } }, replaced: true },
+      { shape: { fields: { street: "offers" }, upcast: renamed } },
+    ],
+    before: [{ fields: { address: null } }],
+    ends: [["invoices"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "two fields marked together and renamed one after the other, on such a copy",
+    first: { name: null, address: null },
+    since: [
+      {
+        shape: { fields: { name: "invoices", address: "invoices" } },
+        does: ({ forget }) => forget("c-1", "invoices"),
+      },
+      { shape: { fields: { fullName: "invoices", address: "invoices" }, upcast: named } },
+      { shape: { fields: { fullName: "invoices", street: "offers" }, upcast: [named, renamed] } },
+    ],
+    before: [{ fields: { name: null, address: null } }],
+    ends: [["invoices, kept", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "the same, in an event a redaction writes again before the walk",
+    first: { name: null, address: null, zip: null },
+    since: [
+      {
+        shape: { fields: { name: "invoices", address: "invoices", zip: "contact" } },
+        does: async ({ forget, redact }) => {
+          await forget("c-1", "invoices");
+          await redact("zip");
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", address: "invoices", zip: "contact" },
+          upcast: named,
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", street: "offers", zip: "contact" },
+          upcast: [named, renamed],
+        },
+      },
+    ],
+    ends: [["invoices, kept", "gone", "invoices, kept"]],
+    // Written again in its current shape there, where the database left it in its older one.
+    copied: [["gone", "invoices, kept", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a field renamed in such an event, its old name given to what is not personal",
+    first: { name: null, address: null },
+    since: [
+      {
+        shape: { fields: { name: "contact", address: "invoices" } },
+        does: async ({ forget, redact }) => {
+          await forget("c-1", "invoices");
+          await redact("name");
+        },
+      },
+      {
+        shape: {
+          fields: { name: "contact", address: null, street: "offers" },
+          upcast: ({ address, ...rest }) => ({ ...rest, address: "a town", street: address }),
+        },
+      },
+    ],
+    ends: [["gone", "invoices, kept"]],
+    copied: [["gone", "in the clear", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
@@ -154,12 +235,14 @@ describe("a copy from before a field was marked, on SQLite (node:sqlite)", () =>
     const backup = copy("backup");
     const run = async (
       database: Parameters<typeof deploy>[0],
-      { shape, does }: Deploy,
+      { shape, does, replaced = false }: Deploy,
     ): Promise<void> => {
       const deployed = await deploy(database, shape);
-      await deployed.pass(0.01);
-      await does?.(deployed);
-      await deployed.pass(0.01);
+      if (!replaced) {
+        await deployed.pass(0.01);
+        await does?.(deployed);
+        await deployed.pass(0.01);
+      }
       await deployed.app.stop();
     };
     for (const each of since) await run(adapter, each);
