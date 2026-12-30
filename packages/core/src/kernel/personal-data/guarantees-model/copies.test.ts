@@ -193,6 +193,19 @@ const CAUSES: readonly Cause[] = [
       return added ? { ...history, steps } : null;
     },
   },
+  // Code replaced before its worker did anything leaves in the ledger what it declared, as any other,
+  // and nothing says that no walk of it ran.
+  {
+    name: "letting each deploy work before the next",
+    without: (history) => {
+      const steps = history.steps.flatMap((step): readonly CopyStep[] =>
+        step.do === "deploy"
+          ? step.changes.map((change) => ({ do: "deploy", changes: [change] }))
+          : [step],
+      );
+      return steps.length === history.steps.length ? null : { ...history, steps };
+    },
+  },
   // It ends what a forgetting kept by the days of the category it was in, though it moved since.
   {
     name: "waiting for nothing once somebody was forgotten",
@@ -875,6 +888,24 @@ const DEFECTS: readonly Pinned[] = [
         soon: true,
       }),
       reminding: "contact",
+    },
+  },
+  {
+    name: "a field split by code that newer code replaced before it did any work",
+    history: {
+      first: { a: "books", b: "books" },
+      reminding: null,
+      noting: null,
+      steps: [
+        { do: "deploy", changes: [to(null, "invoices", null)] },
+        { do: "order", who: "c-2" },
+        backUp,
+        {
+          do: "deploy",
+          changes: [reshaped("split", 1, 3, null, "books", null), to(null, null, "offers")],
+        },
+        { do: "restore", nth: 1, changes: [] },
+      ],
     },
   },
   {
