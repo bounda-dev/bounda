@@ -54,6 +54,9 @@ export interface Shape {
   readonly copiedTo?: string;
   // The category of the address a command `remind` takes, which nobody handles.
   readonly reminding?: Category | "default" | null;
+  // The fields of a command `remindOf`, which nobody handles either, and what turns the values it
+  // held before into those.
+  readonly remindingOf?: Pick<Shape, "fields" | "upcast">;
   // The category of the address a process keeps of each order in its state.
   readonly noting?: Category | null;
   // How long that process lasts, the default of the runtime when it is left out.
@@ -115,6 +118,7 @@ export const registryOf = ({
   copied = false,
   copiedTo,
   reminding,
+  remindingOf,
   noting,
   notingFor,
   exempt,
@@ -183,6 +187,30 @@ export const registryOf = ({
                       throw new Error("nobody reminds");
                     },
                   },
+                },
+              }),
+          ...(remindingOf === undefined
+            ? {}
+            : {
+                remindOf: {
+                  module: {
+                    payload: (args: CommandPayloadArgs) =>
+                      args.z.object({
+                        customerId: args.notPersonal(args.z.string()),
+                        ...Object.fromEntries(
+                          Object.entries(remindingOf.fields).map(([field, category]) => [
+                            field,
+                            markedIn(args, category),
+                          ]),
+                        ),
+                      }),
+                    handler: () => {
+                      throw new Error("nobody reminds");
+                    },
+                  },
+                  ...(remindingOf.upcast === undefined
+                    ? {}
+                    : { upcasts: { upcasts: [remindingOf.upcast].flat() } }),
                 },
               }),
         },

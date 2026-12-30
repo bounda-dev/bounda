@@ -1,0 +1,288 @@
+import { describe, expect, it } from "vitest";
+import type { Adapter } from "../../adapter/adapter.ts";
+import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { memory } from "../../memory/index.ts";
+import {
+  cleanups,
+  deployment,
+  type Held,
+  ordersOf,
+  type Shape,
+  setup,
+} from "./moves.test-support.ts";
+
+// An upcast gives a field of its own what another held. Until the walk rewrites an event, both read
+// the one value stored, which a retention or a forgetting may reach before.
+
+const TICK = 0.01;
+
+const ADAPTERS: readonly (readonly [string, () => Adapter])[] = [
+  ["memory", memory],
+  [
+    "SQLite (node:sqlite)",
+    () => {
+      const { adapter, db } = createNodeSqliteAdapter();
+      cleanups.push(() => db.close());
+      return adapter;
+    },
+  ],
+];
+
+const repeated = (payload: Held): Held => ({ ...payload, billing: payload.address });
+
+const split = (fields: Shape["fields"], more: Omit<Shape, "fields" | "upcast"> = {}): Shape => ({
+  fields,
+  upcast: repeated,
+  ...more,
+});
+
+// The same of a command too, which waits as its event does.
+const both = (fields: Shape["fields"]): Shape =>
+  split(fields, { remindingOf: { fields, upcast: repeated } });
+
+describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
+  const opened = async (
+    first: Shape["fields"],
+    more: Omit<Shape, "fields"> = {},
+    remindsIn?: "1s" | "10d" | "900d",
+  ) => {
+    const adapter = open();
+    const deploy = deployment();
+    const before = await deploy(adapter, {
+      fields: first,
+      ...(remindsIn !== undefined && { remindingOf: { fields: first } }),
+      ...more,
+    });
+    await before.order();
+    if (remindsIn !== undefined) {
+      const { remindOf } = before.app.commands as unknown as Readonly<
+        Record<string, (payload: object, options: object) => Promise<unknown>>
+      >;
+      const held = Object.keys(first).map((field) => [field, `the ${field}`]);
+      await remindOf?.({ customerId: "c-1", ...Object.fromEntries(held) }, { delay: remindsIn });
+    }
+    await before.pass(TICK);
+    await before.app.stop();
+    return { adapter, deploy: (shape: Shape) => deploy(adapter, shape) };
+  };
+  const reads = async ({ app }: Awaited<ReturnType<ReturnType<typeof deployment>>>) => {
+    const { events } = await app.exportPersonalData("c-1");
+    return events.find(({ type }) => type === "Ordered")?.data;
+  };
+
+  it("outlives the days of the first while another move of its event waits", async () => {
+    const { adapter, deploy } = await opened({ address: "contact", email: "invoices" });
+    const live = await deploy(split({ address: "contact", email: "contact", billing: "invoices" }));
+    await live.pass(TICK);
+    await live.pass(31);
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+    expect(await live.asked()).toEqual(["invoices->contact"]);
+    await live.app.acceptPersonalDataChanges();
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([["gone", "gone", "invoices"]]);
+    expect(await reads(live)).toEqual({ address: null, email: null, billing: "the address" });
+  });
+
+  it("ends as any other once no field keeps it", async () => {
+    const { adapter, deploy } = await opened({ address: "offers", email: "invoices" });
+    const live = await deploy(split({ address: "offers", email: "contact", billing: "contact" }));
+    await live.pass(TICK);
+    await live.pass(8);
+    expect(await ordersOf(adapter)).toEqual([["contact", "invoices"]]);
+    await live.pass(31);
+    expect(await ordersOf(adapter)).toEqual([["gone", "invoices"]]);
+  });
+
+  it("outlives a forgetting of the first asked before the worker got to its event", async () => {
+    const { adapter, deploy } = await opened({ address: "contact" });
+    const live = await deploy(split({ address: "contact", billing: "invoices" }));
+    await live.forget("c-1", "contact");
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([["gone", "invoices"]]);
+    expect(await reads(live)).toEqual({ address: null, billing: "the address" });
+  });
+
+  it("goes on kept in the first past a forgetting, once the days of the other end", async () => {
+    const { adapter, deploy } = await opened(
+      { address: "invoices", email: "archive" },
+      { exempt: "invoices" },
+    );
+    const live = await deploy(
+      split({ address: "invoices", email: "contact", billing: "offers" }, { exempt: "invoices" }),
+    );
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.pass(8);
+    expect(await ordersOf(adapter)).toEqual([["invoices, kept", "archive"]]);
+  });
+
+  it("stays past the days of one key in a category that has none of the person's", async () => {
+    const { adapter, deploy } = await opened({ address: "receipts", email: "invoices" });
+    const live = await deploy(
+      split({ address: "receipts", email: "contact", billing: "archive" }, { exempt: "receipts" }),
+    );
+    await live.pass(TICK);
+    await live.pass(366);
+    expect(await ordersOf(adapter)).toEqual([["archive", "invoices"]]);
+  });
+
+  it("outlives a forgetting of a category the first moved to before the split", async () => {
+    const { adapter, deploy } = await opened({ address: "offers" });
+    const moved = await deploy({ fields: { address: "contact" } });
+    await moved.pass(TICK);
+    // Written since, under the key the move sealed the first in.
+    await moved.order();
+    await moved.forget("c-1", "offers");
+    await moved.app.stop();
+    const live = await deploy(split({ address: "contact", billing: "offers" }));
+    await live.forget("c-1", "contact");
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+    await live.pass(TICK);
+    expect(await ordersOf(adapter)).toEqual([
+      ["gone", "offers"],
+      ["gone", "offers"],
+    ]);
+  });
+
+  it.each([
+    ["ended", "offers", "archive", ["gone", "archive", "gone"]],
+    ["kept", "receipts", "offers", ["gone", "offers", "receipts, kept"]],
+  ] as const)(
+    "outlives a forgetting of the first after one that %s a third field of the same value",
+    async (_did, third, own, after) => {
+      const { adapter, deploy } = await opened({ address: "books" });
+      const moved = await deploy({ fields: { address: "contact" } });
+      await moved.app.acceptPersonalDataChanges();
+      await moved.pass(TICK);
+      await moved.order();
+      await moved.app.stop();
+      const live = await deploy({
+        fields: { address: "contact", home: own, billing: third },
+        upcast: ({ address }) => ({ address, home: address, billing: address }),
+      });
+      await live.forget("c-1", third);
+      await live.forget("c-1", "contact");
+      await live.pass(TICK);
+      expect(await ordersOf(adapter)).toEqual([after, after]);
+    },
+  );
+
+  it.each([
+    ["the first", "contact", { address: "offers" }, { address: null, billing: "the address" }],
+    [
+      "the first, to where the second is,",
+      "contact",
+      { address: "invoices" },
+      { address: null, billing: "the address" },
+    ],
+    ["the second", "offers", { billing: "archive" }, { address: "the address", billing: null }],
+    [
+      "the second, to where the first is,",
+      "offers",
+      { billing: "contact" },
+      { address: "the address", billing: null },
+    ],
+  ] as const)(
+    "stays forgotten in %s once that one moves, in an event and a command that waited",
+    async (_which, forgotten, moves, left) => {
+      const { deploy } = await opened({ address: "contact", email: "books" }, {}, "900d");
+      const billing = forgotten === "offers" ? "offers" : "invoices";
+      const fields = { address: "contact", email: "contact", billing } as const;
+      const live = await deploy(both(fields));
+      await live.pass(TICK);
+      await live.forget("c-1", forgotten);
+      await live.app.stop();
+      const next = await deploy(both({ ...fields, ...moves }));
+      await next.app.acceptPersonalDataChanges();
+      await next.pass(TICK);
+      expect(await reads(next)).toMatchObject(left);
+      const { scheduledCommands } = await next.app.exportPersonalData("c-1");
+      expect(scheduledCommands[0]?.data).toMatchObject(left);
+    },
+  );
+
+  it("stays forgotten in a command that failed after the forgetting", async () => {
+    const { deploy } = await opened({ address: "contact", email: "books" }, {}, "10d");
+    const fields = { address: "contact", email: "contact", billing: "offers" } as const;
+    const live = await deploy(both(fields));
+    await live.pass(TICK);
+    await live.forget("c-1", "offers");
+    await live.pass(11);
+    for (let retried = 0; retried < 5; retried += 1) await live.pass(1);
+    await live.app.stop();
+    const next = await deploy(both({ ...fields, billing: "archive" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    const { deadLetters } = await next.app.exportPersonalData("c-1");
+    expect(deadLetters[0]?.data).toMatchObject({ address: "the address", billing: null });
+  });
+
+  it("stays forgotten though it went by a name nobody deployed", async () => {
+    const { deploy } = await opened({ address: "contact", email: "books" });
+    const through = (fields: Shape["fields"]): Shape => ({
+      fields,
+      upcast: [
+        (payload) => ({ ...payload, home: payload.address }),
+        ({ home, ...payload }) => ({ ...payload, billing: home }),
+      ],
+    });
+    const fields = { address: "contact", email: "contact", billing: "offers" } as const;
+    const live = await deploy(through(fields));
+    await live.pass(TICK);
+    await live.forget("c-1", "offers");
+    await live.app.stop();
+    const next = await deploy(through({ ...fields, billing: "archive" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ address: "the address", billing: null });
+  });
+
+  it.each([
+    ["scheduled", "900d", "scheduledCommands"],
+    ["in a dead letter", "1s", "deadLetters"],
+  ] as const)("outlives them in a command %s too", async (_where, delay, held) => {
+    const { deploy } = await opened({ address: "contact", email: "invoices" }, {}, delay);
+    const live = await deploy(both({ address: "contact", email: "contact", billing: "invoices" }));
+    await live.pass(TICK);
+    await live.pass(31);
+    const [command] = (await live.app.exportPersonalData("c-1"))[held];
+    expect(command?.data).toMatchObject({ billing: "the address" });
+  });
+});
+
+describe("a field split in three in a restored copy", () => {
+  it.each(["before", "after"] as const)(
+    "outlives a forgetting of the first after one of another, taken %s the split",
+    async (taken) => {
+      const { adapter, copy, deploy } = setup();
+      const before = await deploy(adapter, {
+        fields: { address: "contact", email: "invoices" },
+      });
+      await before.order();
+      await before.pass(TICK);
+      await before.app.stop();
+      const shape: Shape = {
+        fields: { address: "contact", email: "contact", home: "offers", billing: "census" },
+        upcast: (payload) => ({ ...payload, home: payload.address, billing: payload.address }),
+      };
+      let restored = copy();
+      const live = await deploy(adapter, shape);
+      await live.pass(TICK);
+      await live.app.stop();
+      if (taken === "after") restored = copy("after");
+      const back = await deploy(restored, shape);
+      await back.pass(TICK);
+      await back.app.forget("c-1", { categories: ["census" as never], objection: true });
+      await back.forget("c-1", "contact");
+      await back.app.acceptPersonalDataChanges();
+      await back.pass(TICK);
+      const { events } = await back.app.exportPersonalData("c-1");
+      expect(events.find(({ type }) => type === "Ordered")?.data).toMatchObject({
+        address: null,
+        home: "the address",
+        billing: null,
+      });
+    },
+  );
+});

@@ -152,11 +152,12 @@ value, and forgetting the new one does, even before the worker gets to it: a for
 retention's included, first moves the values of the person it reaches, those a scheduled command or
 a dead letter holds, and those an event in an older shape holds under a name an
 [upcast](/guides/changing-events/) changes, too. A value an upcast makes
-several fields of goes to the category that keeps it most of those the forgetting does not reach; the
-fields it does reach read as forgotten once the worker seals each in its own category, and one whose
-move waits for you waits on. While any of them waits, the event keeps the whole value there, so a
-field that was forgotten, or whose own retention ended, can still be read until you accept the move,
-or until that category's retention ends: 6 years, if an invoice keeps the other. One the [forget
+several fields of goes to the category that keeps it most of those the forgetting, or the retention
+that ended, does not reach, so what one of them is kept for outlives the others; the fields it does
+reach read as forgotten once the worker seals each in its own category, and one whose move waits for
+you waits on. While any of them waits, the event keeps the whole value there, so a field that was
+forgotten, or whose own retention ended, can still be read until you accept the move, or until that
+category's retention ends: 6 years, if an invoice keeps the other. One the [forget
 ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field was when it was
 asked for, under the name it had then: what it destroyed before the move is destroyed again, and
 what had moved by then stays. A field renamed to a name another value had in an older shape, as two

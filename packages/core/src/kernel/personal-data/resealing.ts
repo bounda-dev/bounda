@@ -301,17 +301,13 @@ export interface SealedBefore {
   /**
    * For a value that gives another field too, and so was sealed for one of them alone: where this
    * field had it at a time, by the category of its key, with what was accepted of that one. What a
-   * forgetting forgot there is forgotten in this field, though the other kept the value.
+   * forgetting forgot there is forgotten in this field, though the other kept the value, and what
+   * one kept there goes on kept.
    */
   readonly was?: (
     from: string,
     asked: string,
   ) => { readonly category: string; readonly rule?: AcceptedCategory } | undefined;
-  /**
-   * Set beside it in a copy restored, where that field had it as the database the copy was taken from
-   * did: what a forgetting kept there goes on kept in this field.
-   */
-  readonly inCopy?: true;
 }
 
 /**
@@ -493,6 +489,27 @@ const spared = (
   forgetting: Pick<Forgetting, "payload" | "timestamp">,
 ): boolean =>
   rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
+
+export interface DoneWhereItWasFunction {
+  (
+    was: NonNullable<SealedBefore["was"]>,
+    // The category of the key it is under.
+    from: string,
+    forgettings: readonly Forgetting[],
+  ): "forgot" | "kept" | null;
+}
+
+// What the forgettings, those asked for since it was written, did to a value that gives another
+// field too where this one had it: one of them forgot it, or some kept it and none did.
+export const doneWhereItWas: DoneWhereItWasFunction = (was, from, forgettings) => {
+  const done = forgettings.flatMap((one) => {
+    const there = was(from, one.timestamp);
+    const cover = there === undefined ? null : coverOf(one, there.category);
+    if (there === undefined || cover === null) return [];
+    return cover === "forgot" && !spared(there, one) ? ["forgot" as const] : ["kept" as const];
+  });
+  return done.includes("forgot") ? "forgot" : (done[0] ?? null);
+};
 
 type Retained = Omit<KeptKey<StoredPersonalKey>, "names">;
 
@@ -867,13 +884,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (opened === undefined) return thrownAway(person);
     const { was } = before;
     if (was !== undefined) {
-      const forgotten = (await forgettingsOf(person)).some((one) => {
-        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
-        return (
-          there !== undefined && coverOf(one, there.category) === "forgot" && !spared(there, one)
-        );
-      });
-      if (forgotten) return thrownAway(person);
+      const since = (await forgettingsOf(person)).filter(written);
+      if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
     }
     const past = await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {
@@ -885,7 +897,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
       }
     }
     if (past) return thrownAway(person);
-    if (was !== undefined && before.inCopy === true && !held.some(isKeptSource)) {
+    if (was !== undefined && !held.some(isKeptSource)) {
       // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
       const by = (await forgettingsOf(person)).find((one) => {
         const there = written(one) ? was(opened.category, one.timestamp) : undefined;
@@ -1168,6 +1180,9 @@ export interface OpenedReseal<Value> {
   // could not tell which of them what a redaction sealed for good gives: every marked one left
   // `null`.
   readonly guessed?: readonly string[];
+  // For an event stored in an older shape: the names of what it holds sealed that gives several
+  // marked fields.
+  readonly splits?: ReadonlySet<string>;
   seal(keyOf: (field: string) => PersonalKey): Promise<Value>;
   // For an event stored in an older shape that stays in it.
   inPlace?(): ClearInPlace;
@@ -1849,6 +1864,11 @@ const upcastPlanOf = (
       return {
         sealing,
         ...(feeds.guessed && gone.length > 0 ? { guessed: gone } : {}),
+        splits: new Set(
+          [...(all?.from.keys() ?? [])].filter(
+            (name) => given.filter(({ heldAs }) => heldAs?.includes(name)).length > 1,
+          ),
+        ),
         inPlace: () => ({
           ...clearHeld(),
           seal: async (sealing) => {
