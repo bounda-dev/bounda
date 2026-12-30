@@ -16,6 +16,8 @@ interface Deploy {
 interface Case {
   readonly name: string;
   readonly first: Shape["fields"];
+  // The upcast the first code has already.
+  readonly shaped?: (held: Held) => Held;
   readonly since: readonly Deploy[];
   // What the copy starts first with, each in turn.
   readonly before?: readonly Shape[];
@@ -31,6 +33,13 @@ interface Case {
 }
 
 const renamed = ({ address, ...rest }: Held): Held => ({ ...rest, street: address });
+const same = (held: Held): Held => held;
+const moved = ({ street, ...rest }: Held): Held => ({ ...rest, road: street });
+const together = ({ name, address, ...rest }: Held): Held => ({
+  ...rest,
+  fullName: name,
+  street: address,
+});
 const named = ({ name, ...rest }: Held): Held => ({ ...rest, fullName: name });
 const trimmed = ({ address }: Held): Held => ({ street: (address as string).trim() });
 const besideOneInTheClear = ({ address }: Held): Held => ({ street: address, city: address });
@@ -272,7 +281,7 @@ const CASES: readonly Case[] = [
       },
       { shape: { fields: { name: "contact", street: "offers" }, upcast: renamed } },
       {
-        shape: { fields: { name: "contact", street: "offers" }, upcast: [renamed, (was) => was] },
+        shape: { fields: { name: "contact", street: "offers" }, upcast: [renamed, same] },
       },
     ],
     before: [{ fields: { name: "contact", street: "offers" }, upcast: renamed }],
@@ -280,13 +289,78 @@ const CASES: readonly Case[] = [
     ends: [["gone", "invoices, kept"]],
     asks: ["invoices->offers"],
   },
+  ...(["started first on code from before the marks", "started on the code of today"] as const).map(
+    (start): Case => ({
+      name: `a field marked once another was renamed, in events that had a new shape, ${start}`,
+      first: { address: null, phone: null },
+      shaped: same,
+      since: [
+        {
+          shape: { fields: { address: "invoices", phone: null }, upcast: same },
+          does: ({ forget }) => forget("c-1"),
+        },
+        { shape: { fields: { street: "invoices", phone: null }, upcast: [same, renamed] } },
+        { shape: { fields: { street: "invoices", phone: "offers" }, upcast: [same, renamed] } },
+      ],
+      before: start.startsWith("started first")
+        ? [{ fields: { address: null, phone: null }, upcast: same }]
+        : [],
+      ends: [["gone", "invoices, kept"]],
+      asks: ["invoices->offers"],
+    }),
+  ),
+  {
+    name: "a field marked once the copy brought another renamed twice",
+    first: { address: null, city: null },
+    since: [
+      {
+        shape: { fields: { address: "invoices", city: null } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      { shape: { fields: { street: "invoices", city: null }, upcast: renamed } },
+      { shape: { fields: { road: "invoices", city: null }, upcast: [renamed, moved] } },
+      { shape: { fields: { road: "invoices", city: "offers" }, upcast: [renamed, moved] } },
+    ],
+    before: [{ fields: { road: "invoices", city: null }, upcast: [renamed, moved] }],
+    ends: [["gone", "invoices, kept"]],
+    asks: ["invoices->offers"],
+  },
+  {
+    name: "a field marked once the copy brought two others renamed at once",
+    first: { name: null, address: null, city: null },
+    since: [
+      {
+        shape: { fields: { name: "invoices", address: "contact", city: null } },
+        does: ({ forget }) => forget("c-1"),
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", street: "contact", city: null },
+          upcast: together,
+        },
+      },
+      {
+        shape: {
+          fields: { fullName: "invoices", street: "contact", city: "offers" },
+          upcast: together,
+        },
+      },
+    ],
+    before: [{ fields: { fullName: "invoices", street: "contact", city: null }, upcast: together }],
+    ends: [["invoices, kept", "gone", "gone"]],
+    copied: [["gone", "invoices, kept", "gone"]],
+    asks: ["invoices->contact", "invoices->offers"],
+  },
 ];
 
 describe("a copy from before a field was marked, on SQLite (node:sqlite)", () => {
   it.each(CASES)("ends as its database: $name", async (tried) => {
-    const { first, since, before = [], restored, ends, copied, asks, copyAsks } = tried;
+    const { first, shaped, since, before = [], restored, ends, copied, asks, copyAsks } = tried;
     const { adapter, copy, deploy } = setup();
-    const ordering = await deploy(adapter, { fields: first });
+    const ordering = await deploy(adapter, {
+      fields: first,
+      ...(shaped === undefined ? {} : { upcast: shaped }),
+    });
     await ordering.order();
     await ordering.pass(0.01);
     await ordering.app.stop();
