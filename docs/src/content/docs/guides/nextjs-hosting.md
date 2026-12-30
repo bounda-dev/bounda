@@ -188,6 +188,9 @@ where it happened, and without its `cause` or its other fields.
 [`runtime.telemetry.errorText: "include"`](/reference/observability/#error-text) in `bounda.config.ts`.
 When the app cannot start, only the variable counts.
 
+**Watch the log, not only the 500s.** A page that fails inside a `<Suspense>`, in a query or because its
+tenant is refused, has already answered 200. Its error still reaches the log and `onRequestError`.
+
 ## Tenants
 
 One app serves every request, for the tenant `BOUNDA_TENANT` names, `default` without it.

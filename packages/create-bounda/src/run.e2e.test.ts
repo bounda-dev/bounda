@@ -966,10 +966,14 @@ describe("a project created by create-bounda", () => {
     } finally {
       await development.stop();
     }
-    await run(process.execPath, [next, "build"], {
+    const built = await run(process.execPath, [next, "build"], {
       cwd: project,
       env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
     });
+    // As in a project of `create-next-app`, which turns both on.
+    const output = stripVTControlCharacters(`${built.stdout}${built.stderr}`);
+    expect(output).toContain("Cache Components enabled");
+    expect(output).toContain("Partial Prefetching enabled");
     // Next.js rewrites a tsconfig.json that lacks something it needs.
     expect(await readFile(join(project, "tsconfig.json"), "utf8")).toBe(written);
     const production = await startServer(project, serving("start", "production"));

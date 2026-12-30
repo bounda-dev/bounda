@@ -228,7 +228,8 @@ export default function OrdersPage() {
 ```
 
 **The `<Suspense>` is Next.js's rule**, not Bounda's: a project with `cacheComponents`, as
-`create-next-app` makes since Next.js 16.4, does not build when a page reads data outside one.
+`create-bounda` makes, and `create-next-app` since Next.js 16.4, does not build when a page reads data
+outside one.
 
 `commands` and `queries` are typed from your modules: payloads, options and results are checked where
 you call them. The client is the same `BoundaClient` every host gives. Besides those two it has
@@ -242,6 +243,9 @@ since the module is server-only. In a script or a seed, outside a request, use
 
 Every call waits for a request, so what it reads is never prerendered or cached, and a person you
 [forget](/personal-data/forgetting/) is gone from the next page. A call inside `"use cache"` fails.
+
+With `partialPrefetching`, which those projects turn on too, a `<Link>` on screen to a page runs none of
+its queries: they run on the click.
 
 The exception is a route with `dynamic = "force-static"`, which projects without `cacheComponents` can
 have. Next.js stores that page with what it read and serves it to everyone. A forgetting does not reach

@@ -55,6 +55,59 @@ export const install = async (): Promise<string> => {
   return app;
 };
 
+/**
+ * Gives each tenant a database of its own, and reads who asks and for which tenant from cookies.
+ */
+export const installForTenants = async (): Promise<string> => {
+  const app = await install();
+  await writeFile(
+    join(app, "bounda.config.ts"),
+    `import { defineConfig } from "@bounda-dev/core/config";
+import { sqlite } from "@bounda-dev/sqlite";
+
+export default defineConfig(({ tenant }) => ({
+  storage: sqlite({ path: \`\${process.env.BOUNDA_DB}-\${tenant}.db\` }),
+}));
+`,
+  );
+  await writeFile(
+    join(app, "lib/bounda.ts"),
+    `import { createBounda } from "@bounda-dev/nextjs/server";
+import { cookies } from "next/headers";
+
+const read = async (name: string) => (await cookies()).get(name)?.value;
+
+export const bounda = createBounda({
+  actor: () => read("user"),
+  tenant: async () => (await read("tenant")) ?? "",
+  tenantApps: { max: 2 },
+});
+`,
+  );
+  return app;
+};
+
+/**
+ * Turns on what `create-next-app` does. A page then queries inside `<Suspense>`, which
+ * `loading.tsx` puts around each, and none is `force-static`: either fails the build.
+ */
+export const cacheComponents = async (app: string): Promise<void> => {
+  const { major, minor } = await nextVersion(app);
+  const prefetching = major > 16 || minor >= 3 ? ", partialPrefetching: true" : "";
+  await writeFile(
+    join(app, "next.config.ts"),
+    `import { withBounda } from "@bounda-dev/nextjs";
+
+export default withBounda({ cacheComponents: true${prefetching} });
+`,
+  );
+  await writeFile(
+    join(app, "app/loading.tsx"),
+    "export default function Loading() {\n  return <p>Loading</p>;\n}\n",
+  );
+  await rm(join(app, "app/forced"), { recursive: true });
+};
+
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
     const probe = createServer();
