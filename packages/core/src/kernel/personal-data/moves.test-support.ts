@@ -192,6 +192,7 @@ export const registryOf = ({
                   module: {
                     config: ({ events }: { events: { customer: Record<string, string> } }) => ({
                       startedBy: [events.customer.Ordered],
+                      timeout: "36500d",
                     }),
                     state: (args: EventPayloadArgs) =>
                       args.z.object({ address: markedIn(args, noting).nullable().default(null) }),

@@ -229,7 +229,8 @@ you to [stop using their data](/personal-data/restricting/) since the backup is 
 - **Stop every instance before you restore**, and start them after. Versions after 0.8.0 also [hold when
   the backup lands under a running app](/guides/after-a-restore/#commands-and-pending-work). In 0.8.0 and
   earlier, a command or a pending email could use what it brought back before the app noticed.
-- **Start the code that was running, or newer.** An older version may not know a kind of data that was
+- **Start the code that was running**, and [deploy newer code once the copy caught
+  up](/guides/backups/#the-code-to-start-on). An older version may not know a kind of data that was
   deleted since, and would leave that deletion for the newer one.
 - **Leave personal columns encrypted.** That is the default. One you keep [in the
   clear](/personal-data/read-models/#in-the-clear), to sort by it, is readable in every backup, and in a

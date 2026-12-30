@@ -9,7 +9,7 @@ import {
   refuses,
   writtenIn,
 } from "./expected.ts";
-import type { Category, Declaration } from "./registry.ts";
+import { type Category, type Declaration, lawsLeft } from "./registry.ts";
 import {
   type Accepted,
   CATEGORIES,
@@ -731,6 +731,9 @@ const reconcile = (draft: Draft): void => {
             return value.at <= at && coversKey(draft, asked, there) && takes(there);
           });
         if (reason !== "retention") {
+          if (only === null && keys.length === 0 && db.activity[person].last !== null) {
+            draft.defects.add("NOTHING-HELD");
+          }
           if (covers(draft, asked).length > 0 || reached()) {
             forgetAgain(draft, asked);
           }
@@ -1043,6 +1046,17 @@ const taken = (state: State, step: Step, now: number, written: Written): After =
         break;
       }
       case "forget":
+        if (
+          step.objection &&
+          step.only?.includes("records") !== false &&
+          !lawsLeft(draft.declared).includes("gdpr") &&
+          db.keys.some(
+            ({ person, category, keptBy }) =>
+              person === step.who && category === "records" && keptBy !== null,
+          )
+        ) {
+          draft.defects.add("OBJECTION-AFTER-LEAVING");
+        }
         forget(draft, {
           person: step.who,
           only: step.only,

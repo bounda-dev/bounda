@@ -152,6 +152,20 @@ aggregate and before its handler runs. One answered again under its
 | Who was [presumed](/personal-data/recipients-over-time/#a-port-declared-late) to hold data no disclosure recorded | [Presumed again](/personal-data/recipients-over-time/#who-is-presumed-after-a-restore), whichever implementation the configuration chooses now |
 | Whatever it holds, when it cannot be read | The restored start fails before it serves anything. The next start, once it can be read, applies the whole restore |
 
+### What the copy cannot know
+
+The copy knows what it held on the day of the backup, and what the ledger tells. Where neither
+tells, it differs from the database it replaces:
+
+| What happened | What the copy does | What you can do |
+| --- | --- | --- |
+| A person came back after the backup | Counts their [retention](/personal-data/retention/) from the last activity it holds, and destroys their data once those days are over | Nothing: the restore undid the activity too |
+| A value ran out of days while the app was stopped, or in a category its field only passed through | Keeps it for the days of the category the field is in now | [Forget](/personal-data/forgetting/) that category for the person, if it has to go |
+| A [move ended a value](/personal-data/ledger-entries/#what-a-move-had-ended) seconds before the restore, or while the ledger was down | Keeps it: the ledger never heard of it | The same |
+| Someone was forgotten by newer code, in an entry [this code does not know](/personal-data/forget-ledger/#entries-only-newer-code-knows) | Shows their data until the newer code starts, and counts the entry in `waiting` | Deploy that code |
+| Two databases ran at once on one ledger | Applies what either wrote, so it may lose a value its own database held | Give a rehearsal [a ledger of its own](/guides/backups/#trying-a-backup-beside-production) |
+| Newer code changed a field's category before the copy caught up | May destroy a value, or keep it for the days of another category | Start the copy [on the code its database ran](/guides/backups/#the-code-to-start-on) |
+
 ### For a forgotten tenant, and during a reseal
 
 - **A tenant [forgotten](/personal-data/forgetting-a-tenant/) after the copy stays forgotten.** Its

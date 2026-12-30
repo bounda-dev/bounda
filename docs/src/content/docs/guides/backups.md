@@ -96,6 +96,21 @@ hand](/personal-data/ledger-upkeep/#forgetting-again-by-hand)).
 it went back. Run [`bounda restored`](/reference/cli/database/#bounda-restored) after restoring, so
 its background jobs start over from the copy. `bounda restore` needs no `bounda restored` after it.
 
+### The code to start on
+
+**Start the copy on the code its database was running, and deploy anything newer once it caught
+up.** [`bounda status`](/reference/cli/operations/#bounda-status) says so in the line `personal data
+backfill`: it ends in `caught up`.
+
+A copy takes some time to move its values to the [category](/personal-data/changing-the-declaration/)
+its database had moved them to. If newer code marks one of those fields in yet another category
+before that, the copy judges the value by where the copy has it. It may then destroy a value the
+database held, or keep it for the days of another category.
+
+This is about fields that kept their name from the backup to the restore. If an
+[upcast](/guides/changing-events/) renamed or split one in between, check what the copy holds of it
+before you put it in production.
+
 ### SQLite
 
 Run `bounda restore` with the copy, from the project's root, with the app running or not. It puts
