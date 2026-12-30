@@ -8,7 +8,6 @@ import type {
 } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { ForgetLedger, ForgetLedgerMark } from "../../adapter/storage/forget-ledger.ts";
 import { digest } from "../read-model/fingerprint.ts";
-import { placesOf } from "./field-moves.ts";
 import { spelled, spelledIn } from "./mark-text.ts";
 
 type Rule = Omit<AcceptedRule, "acceptedAt">;
@@ -50,8 +49,9 @@ const unansweredAt = (at: number, field: string, place: number): string =>
 // When the code first marked the field, where it was then.
 const renamedAt = (at: number, field: string, place: number): string =>
   `${CHANGES}:${at}:renamed:${field}:${place}`;
-// The fields it was so for, numbered from `0`, as a copy from before knows none of their names:
-// each in as many marks as its name takes, some bytes in each.
+// The name of every field, numbered from `0`, as a copy from before knows none of those marked
+// since, which the code may have renamed by then: each in as many marks as it takes, some bytes in
+// each.
 const nameAt = (at: number, index: number, nth: number): string =>
   `${CHANGES}:${at}:name:${index}:${nth}`;
 const named = (category: string): number => Number.parseInt(digest(category).slice(0, 12), 16);
@@ -188,9 +188,9 @@ export interface DeclarationLedger {
     fields: Readonly<Record<string, AcceptedField>>,
   ): Promise<ReadonlyMap<string, Pick<AcceptedFieldPlace, "walked" | "skipped">>>;
   /**
-   * The fields the code began to mark in place of others, in the latest declaration they hold.
+   * The names of the fields in the latest declaration they hold.
    */
-  renamed(): Promise<readonly string[]>;
+  named(): Promise<readonly string[]>;
   /**
    * Records the declaration in the ledger in force, whole or not at all, unless it holds one as
    * late. `committing` runs before the write that puts it in force: when this rejects without
@@ -317,7 +317,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
       }
       return rules;
     },
-    renamed: async () => {
+    named: async () => {
       const names: string[] = [];
       if (store === null || latest === 0) return names;
       for (;;) {
@@ -501,10 +501,7 @@ export const readDeclarationLedger: ReadDeclarationLedgerFunction = async ({ led
           }
         }
       }
-      const renamed = Object.entries(declaration.fields ?? {}).filter(([, field]) =>
-        placesOf(field).some((place) => place.renamed !== undefined),
-      );
-      for (const [index, [field]] of renamed.entries()) {
+      for (const [index, field] of Object.keys(declaration.fields ?? {}).entries()) {
         for (const [nth, value] of spelled(field).entries()) {
           await ledger.raiseMark(nameAt(at, index, nth), { value, raisedAt });
         }

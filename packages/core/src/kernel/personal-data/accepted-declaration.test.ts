@@ -2048,7 +2048,7 @@ describe("a field moved to another category", () => {
     ]) {
       expect([...(await read.rules(["orders"]))]).toEqual([]);
       expect([...(await read.fields([FIELD], ["orders"]))]).toEqual([]);
-      expect(await read.renamed()).toEqual([]);
+      expect(await read.named()).toEqual([]);
     }
     expect([...waitingMovesOf(null, marking("orders"))]).toEqual([]);
   });
@@ -2077,7 +2077,11 @@ describe("a field moved to another category", () => {
     });
     const read = await readDeclarationLedger({ ledger });
     expect((await read.fields([FIELD], ["orders", "audits"])).get(FIELD)).toEqual(field);
-    expect(await read.renamed()).toEqual([FIELD, "process:envío:señas"]);
+    expect(await read.named()).toEqual([
+      FIELD,
+      "event:customer.ordered:since",
+      "process:envío:señas",
+    ]);
   });
 
   it("is told by the ledger of a retention no mark can hold as one without end", async () => {

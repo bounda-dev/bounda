@@ -68,14 +68,15 @@ export type CopyStep =
   | { readonly do: "restore"; readonly nth: number; readonly changes: readonly Change[] };
 
 export interface History {
-  readonly first: Readonly<Record<string, Category>>;
+  // `null` for a field not marked yet, which a deploy may mark.
+  readonly first: Readonly<Record<string, Category | null>>;
   // `null` for an app without that command, or that process.
   readonly reminding: Category | null;
   readonly noting: Category | null;
   readonly steps: readonly CopyStep[];
 }
 
-type Fields = Readonly<Record<string, Category>>;
+type Fields = Readonly<Record<string, Category | null>>;
 
 interface Code extends Pick<History, "reminding" | "noting"> {
   readonly fields: Fields;
@@ -136,7 +137,7 @@ const changed = (code: Code, change: Change): Code => {
     fields: Object.fromEntries(
       Object.entries(reshaped).map(([name, category], at) => [
         name,
-        change.fields?.[at] ?? (category as Category),
+        change.fields?.[at] ?? (category as Category | null),
       ]),
     ),
     upcasts: upcast === null ? code.upcasts : [...code.upcasts, upcast],

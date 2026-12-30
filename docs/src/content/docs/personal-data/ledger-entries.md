@@ -10,6 +10,10 @@ about a person who was forgotten, or to write a ledger of your own.
 It is a suppression list: the one thing about a forgotten person that has to outlive their data. So
 an entry holds ids, names, a time and fingerprints, and no field of theirs.
 
+Beside the entries, it keeps [each declaration the database
+accepted](/personal-data/changing-the-declaration/): what every category keeps, and which fields
+your app marks as personal, by their names in the code. Those say nothing of any person.
+
 ```json
 {
   "personId": "c-42",

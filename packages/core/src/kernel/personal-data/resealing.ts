@@ -255,8 +255,9 @@ export interface SealedBefore {
   };
   /**
    * For one written in the clear that a copy restored holds, whose field the ledger tells was
-   * elsewhere: where the database had each value it is made of at a time.
+   * elsewhere: where the database had each value it is made of at a time, or has it waiting now.
    */
+  readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
   /**
    * Beside it, where the database took them from then on, but for where the field is now, with what
@@ -569,7 +570,6 @@ export const createResealKeys: CreateResealKeysFunction = ({
     readonly record: string;
     readonly from: readonly (string | null)[];
     readonly some?: boolean;
-    readonly silent: boolean;
   }[] = [];
 
   const forgettingsOf = (person: string): Promise<readonly Forgetting[]> =>
@@ -803,10 +803,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
         (origin: KeyOrigin): boolean =>
           origin.field === field || formerly.includes(origin.field);
       for (const value of values) {
-        const { key, category, field, from, silent } = value;
+        const { key, category, field, from } = value;
         if (key === null) continue;
         const before = from.flatMap((one): readonly (string | null)[] => {
-          if (one === null) return silent ? [] : [null];
+          if (one === null) return [null];
           const keys = namesOf(one);
           const earlier = keys.flatMap((each) =>
             (known.get(each) ?? []).filter(isOf(value)).flatMap((origin) => origin.from),
@@ -850,18 +850,16 @@ export const createResealKeys: CreateResealKeysFunction = ({
     { into, from, fromLedger }: SealedBefore,
   ): ChosenKey => {
     const { fingerprint } = chosen.key;
-    const silent = fromLedger === true;
     last = undefined;
     // One a move this database accepted ended was in the key it ends with; the one that accepted any
     // other may have taken it on.
-    if (into !== undefined && (!chosen.discarded || silent)) {
+    if (into !== undefined && (!chosen.discarded || fromLedger === true)) {
       last = {
         ...into,
         person,
         key: chosen.discarded ? null : fingerprint,
         category: chosen.key.category ?? category,
         from: from.length === 0 ? [null] : from,
-        silent,
       };
       rekeyed.push(last);
     }
@@ -1030,7 +1028,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
       if (source === null || !isKeptSource(source)) continue;
       return { key: await keptAs(person, category, source), discarded: false };
     }
-    if (stays !== null) return stays;
+    // Kept where it waits itself, that is the one of those it is in which keeps the most.
+    if (stays !== null && !(keptThere && waits?.(category))) return stays;
     return waiting && !keptThere ? kept(person, category) : null;
   };
 

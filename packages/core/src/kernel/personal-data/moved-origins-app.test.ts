@@ -227,31 +227,31 @@ describe("a copy from before a value changed place, its person forgotten since, 
     });
 
     it.each<[string, Shape, readonly Category[], Shape, readonly string[]]>([
-      // As before: the copy leaves in force what it cannot tell, and ends nothing the law keeps.
       [
         "kept by law, whose move waits",
         both("archive", "offers"),
         [],
         renamed("offers"),
-        ["offers", "offers"],
+        ["archive, kept", "gone"],
       ],
       [
         "of another field, in the category forgotten since",
         both("contact", "receipts"),
         ["contact"],
         renamed("contact"),
-        ["contact", "contact"],
+        ["gone", "receipts"],
       ],
       [
         "of another field, the two having changed places",
         both("contact", "receipts"),
         ["contact"],
         renamed("receipts", "contact"),
-        ["receipts", "contact"],
+        ["gone", "receipts"],
       ],
     ])("destroys nothing %s", async (_, marked, forget, now, expected) => {
-      const { copy } = await ended(before, [{ to: marked }, { forget }], now);
-      expect(copy).toEqual([expected]);
+      const { live, copy } = await ended(before, [{ to: marked }, { forget }], now);
+      expect(live).toEqual([expected]);
+      expect(copy).toEqual(live);
     });
 
     it("leaves what a forgetting of another category did not reach", async () => {
@@ -628,7 +628,7 @@ describe("a copy from before a value changed place, its person forgotten since, 
         { older: unmarked },
       );
       expect(live).toEqual([["archive, kept"]]);
-      expect(copy).not.toContainEqual(["gone"]);
+      expect(copy).toEqual(live);
       expect(reads).toBe(true);
     });
   });

@@ -2922,20 +2922,22 @@ describe("createResealKeys of a value moved past its days", () => {
       );
     });
 
-    it("when the ledger told the move too, but not that one was in the clear", async () => {
+    it("when the ledger told the move too, for another copy of the same backup", async () => {
       const made = await setup();
       const { offers, contact, keys, moved, storage } = made;
       await taking(made, "books", [], { fromLedger: true });
       // Nor where one was whose field the database never accepted.
       await moved([offers], 1);
       await keys.noteMoves();
-      expect(await originsOf(storage)).toEqual({});
+      expect(await originsOf(storage)).toEqual({
+        books: [{ category: "books", field: address, from: [null] }],
+      });
       await taking(made, "census", [offers.fingerprint], { fromLedger: true });
       await taking(made, "contact", []);
       await keys.noteMoves();
       await taking(made, "census", [contact.fingerprint], { fromLedger: true });
       await keys.noteMoves();
-      const { census, ...others } = await originsOf(storage);
+      const { census, books: _, ...others } = await originsOf(storage);
       expect(others).toEqual({});
       expect(census).toMatchObject([{ category: "census", field: address }]);
       expect(new Set(census?.[0]?.from)).toEqual(

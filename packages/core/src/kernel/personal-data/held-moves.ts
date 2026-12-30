@@ -307,7 +307,7 @@ const clearWasIn = (
   field: string,
   { namedAs, leftInClear }: ClearNames,
   { written, position }: RecordAt,
-): Required<Pick<SealedBefore, "clearWas" | "clearWent">> => {
+): Required<Pick<SealedBefore, "clearNow" | "clearWas" | "clearWent">> => {
   let known: readonly AcceptedField[] | undefined;
   const fields = (): readonly AcceptedField[] =>
     (namedAs?.() ?? [[field]]).flatMap((names) => {
@@ -329,6 +329,7 @@ const clearWasIn = (
     return known;
   };
   return {
+    clearNow: () => all().flatMap((one) => clearAt(one, written, position) ?? []),
     clearWas: (asked) => all().flatMap((one) => clearAt(one, written, position, asked) ?? []),
     clearWent: (asked) =>
       all().flatMap((one) =>
@@ -372,17 +373,23 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       const accepted = into === undefined ? undefined : acceptedFieldOf(declaration, into);
       const moved =
         of !== null &&
-        accepted?.before !== undefined &&
+        accepted !== undefined &&
+        (accepted.before !== undefined || accepted.categories.length > 1) &&
         placesOf(accepted).some(({ fromLedger }) => fromLedger === true);
+      const clear = moved
+        ? clearWasIn(declaration, of, field, { namedAs, leftInClear }, record)
+        : undefined;
       return {
         ...taken,
-        ...(moved
-          ? {
-              ...clearWasIn(declaration, of, field, { namedAs, leftInClear }, record),
+        ...(clear === undefined
+          ? {}
+          : {
+              ...clear,
+              clearNow: () =>
+                clear.clearNow().filter((there) => accepted?.categories.includes(there)),
               waits: (there: string) =>
-                accepted.unanswered === true || accepted.categories.includes(there),
-            }
-          : {}),
+                accepted?.unanswered === true || accepted?.categories.includes(there) === true,
+            }),
         from,
         acceptedAt: null,
         ...(told ? { fromLedger: true } : {}),

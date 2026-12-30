@@ -20,12 +20,13 @@ import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { createLease, LEASE_MS, type Lease } from "../shared/lease.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { ATTRIBUTES, type TracerFunction, traced } from "../telemetry.ts";
-import { acceptedFieldOf, clearAt, walkedFields } from "./accepted-declaration.ts";
+import { acceptedFieldOf, clearAt, takenNames, walkedFields } from "./accepted-declaration.ts";
 import type { AtRestSealer } from "./at-rest.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { endedWalks, latestOf } from "./declaration-ledger.ts";
 import type { EndedToldReader } from "./ended-told.ts";
 import { COMMAND_FIELDS, eventOwner } from "./field-categories.ts";
+import { sinceMarked } from "./field-moves.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
 import { addHeld, type HeldMoves } from "./held-moves.ts";
 import { createPause, holdAfter } from "./hold.ts";
@@ -866,15 +867,24 @@ export const createPersonalDataBackfill: CreatePersonalDataBackfillFunction = ({
   // In a database restored, where the one it was taken from had brought the values in the clear of
   // such fields, `null` when nothing is yet to be taken anywhere.
   const bringing = (declaration: AcceptedDeclaration | null, ids = ""): ClearPlaces | null => {
+    if (!categories) return null;
     const fields = new Map(
-      [...(categories?.fields.keys() ?? [])].flatMap((id) => {
+      [...categories.fields.keys()].flatMap((id) => {
         const field = id.startsWith(ids) ? acceptedFieldOf(declaration, id) : undefined;
-        return field?.brought === undefined ? [] : [[id, field] as const];
+        return field?.brought === undefined
+          ? []
+          : [[id, { field, formers: takenNames(declaration, categories, id) }] as const];
       }),
     );
     if (fields.size === 0) return null;
-    return (id, written, position, asked) => {
-      const field = fields.get(id);
+    return (id, { written, position, asWritten, olderNames }, asked) => {
+      const known = fields.get(id);
+      // It has it from no other name, whatever places it took over: those are there still.
+      const { formers = [] } = known ?? {};
+      const isBeside = (names: readonly string[]): boolean =>
+        names.some((name) => olderNames.includes(name));
+      const itself = asWritten || (formers.length > 0 && formers.every(isBeside));
+      const field = itself && known !== undefined ? sinceMarked(known.field) : known?.field;
       const there = field === undefined ? undefined : clearAt(field, written, position, asked);
       if (asked !== undefined) return there;
       const waits = field?.categories.slice(0, -1) ?? [];
