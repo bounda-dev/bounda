@@ -34,7 +34,6 @@ const cli = async (
   options: {
     readonly exec?: Exec;
     readonly prompts?: Prompts | null;
-    readonly offerNextjs?: boolean;
   } = {},
 ) => {
   const stdout = capture();
@@ -48,7 +47,6 @@ const cli = async (
     userAgent: "pnpm/12.4.2 npm/? node/v25",
     exec: options.exec ?? recorder().exec,
     prompts: options.prompts ?? null,
-    ...(options.offerNextjs === undefined ? {} : { offerNextjs: options.offerNextjs }),
   });
   return { code, stdout: stdout.text(), stderr: stderr.text() };
 };
@@ -243,21 +241,12 @@ describe("create-bounda", () => {
     expect(result.stdout).toContain("next:\n  cd web\n  pnpm install\n  pnpm test\n  pnpm dev\n");
   });
 
-  it("scaffolds a Next.js app, once it is offered, and points at the dev server", async () => {
+  it("scaffolds a Next.js app and points at the dev server", async () => {
     const cwd = await workspace();
-    const argv = ["web", "--framework", "nextjs", "--no-git", "--no-install"];
-    const early = await cli(argv, cwd);
-    expect(early.code).toBe(EXIT_FAILURE);
-    expect(early.stderr).toContain("--framework must be one of none, react-router");
-    expect((await cli(["--help"], cwd)).stdout).toContain("none or react-router (default: none");
-
-    const result = await cli(argv, cwd, { offerNextjs: true });
+    const result = await cli(["web", "--framework", "nextjs", "--no-git", "--no-install"], cwd);
     expect(result.code).toBe(EXIT_OK);
     expect(result.stdout).toContain("created web in web (25 files, node, nextjs, sqlite)");
     expect(result.stdout).toContain("next:\n  cd web\n  pnpm install\n  pnpm test\n  pnpm dev\n");
-    expect(
-      (await cli(["--help"], cwd, { offerNextjs: true })).stdout.replace(/\s+/g, " "),
-    ).toContain("none, react-router, or nextjs (default: none");
   });
 
   it("rejects bad flag values and prints help", async () => {
@@ -269,10 +258,13 @@ describe("create-bounda", () => {
     expect(help.code).toBe(EXIT_OK);
     expect(help.stdout).toContain("--runtime <name>");
     expect(help.stdout).toContain("--framework <name>");
+    expect(help.stdout.replace(/\s+/g, " ")).toContain(
+      "none, react-router, or nextjs (default: none",
+    );
     expect(help.stdout).toContain("--database <name>");
     const framework = await cli(["shop", "--framework", "next", "--no-git", "--no-install"], cwd);
     expect(framework.code).toBe(EXIT_FAILURE);
-    expect(framework.stderr).toContain("--framework must be one of none, react-router");
+    expect(framework.stderr).toContain("--framework must be one of none, react-router, nextjs");
     const runtime = await cli(
       ["shop", "--runtime", "cloudflare", "--database", "sqlite", "--no-git", "--no-install"],
       cwd,

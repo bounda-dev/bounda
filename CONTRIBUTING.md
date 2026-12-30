@@ -28,7 +28,7 @@ does the same but tests only the packages your change since `origin/main` reache
 
 | Path | What it holds |
 | --- | --- |
-| `packages/` | The published packages: `core`, `cli`, the adapters, `react-router` and `create-bounda`; `nextjs`, not on npm yet; and `test-containers`, for the tests |
+| `packages/` | The published packages: `core`, `cli`, the adapters, `react-router`, `nextjs` and `create-bounda`; and `test-containers`, for the tests |
 | `examples/` | `storefront` (Node, SQLite) and `onboarding` (React Router), checked by CI |
 | `benchmarks/` | how long a rebuild takes, measured on the real adapters |
 | `docs/` | The documentation site, [docs.bounda.dev](https://docs.bounda.dev), built with Starlight |

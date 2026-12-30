@@ -97,6 +97,7 @@ describe("readUnits", () => {
         "@bounda-dev/postgresql",
         "@bounda-dev/cloudflare",
         "@bounda-dev/react-router",
+        "@bounda-dev/nextjs",
       ]),
     );
   });

@@ -2,13 +2,7 @@ import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as clack from "@clack/prompts";
 import { Command, CommanderError } from "commander";
-import {
-  type CreateOptions,
-  frameworksOffered,
-  OFFER_NEXTJS,
-  type Prompts,
-  resolveOptions,
-} from "./options.ts";
+import { type CreateOptions, FRAMEWORKS, type Prompts, resolveOptions } from "./options.ts";
 import { scaffoldProject } from "./scaffold.ts";
 import { type Exec, generateCommand, installCommand, realExec, runCommand } from "./steps.ts";
 import { currentVersions } from "./versions.ts";
@@ -27,7 +21,6 @@ export interface RunCreateArgs {
   readonly exec?: Exec;
   readonly userAgent?: string | undefined;
   readonly templateRoot?: string;
-  readonly offerNextjs?: boolean;
 }
 
 export interface RunCreateFunction {
@@ -111,18 +104,10 @@ const create = async (
     exec,
     userAgent,
     templateRoot,
-    offerNextjs,
   }: Required<
     Pick<
       RunCreateArgs,
-      | "cwd"
-      | "stdout"
-      | "stderr"
-      | "prompts"
-      | "exec"
-      | "userAgent"
-      | "templateRoot"
-      | "offerNextjs"
+      "cwd" | "stdout" | "stderr" | "prompts" | "exec" | "userAgent" | "templateRoot"
     >
   >,
 ): Promise<number> => {
@@ -140,7 +125,6 @@ const create = async (
     cwd,
     userAgent,
     prompts,
-    offerNextjs,
   });
   if (resolved === "cancelled") {
     stderr.write("cancelled\n");
@@ -194,7 +178,6 @@ export const runCreate: RunCreateFunction = async ({
   exec = realExec,
   userAgent = process.env.npm_config_user_agent,
   templateRoot = defaultTemplateRoot(),
-  offerNextjs = OFFER_NEXTJS,
 }) => {
   let exitCode = EXIT_OK;
   const program = new Command("create-bounda")
@@ -203,7 +186,7 @@ export const runCreate: RunCreateFunction = async ({
     .option("--runtime <name>", "node or cloudflare (default: node, or asked)")
     .option(
       "--framework <name>",
-      `${new Intl.ListFormat("en", { type: "disjunction" }).format(frameworksOffered(offerNextjs))} (default: none, or asked)`,
+      `${new Intl.ListFormat("en", { type: "disjunction" }).format(FRAMEWORKS)} (default: none, or asked)`,
     )
     .option("--database <name>", "sqlite or postgresql, on node (default: sqlite, or asked)")
     .option(
@@ -227,7 +210,6 @@ export const runCreate: RunCreateFunction = async ({
         exec,
         userAgent,
         templateRoot,
-        offerNextjs,
       });
     });
   try {
