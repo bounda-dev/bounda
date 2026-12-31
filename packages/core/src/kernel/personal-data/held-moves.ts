@@ -3,7 +3,10 @@ import type {
   AcceptedDeclaration,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
-import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
+import type {
+  HeldPersonalKey,
+  PersonalKeyStore,
+} from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -522,6 +525,31 @@ export interface WaitingMove {
   readonly into: string;
 }
 
+export interface HeldKeyOfFunction {
+  (
+    keys: Pick<PersonalKeyStore, "predecessors">,
+    person: string,
+    held: readonly HeldPersonalKey[],
+  ): Promise<(fingerprint: string) => HeldPersonalKey | undefined>;
+}
+
+// The key a person holds by its fingerprint, or by that of one it took the place of: where a value
+// was goes by the keys of then, which a rotation of the tenant's key replaces.
+export const heldKeyOf: HeldKeyOfFunction = async (keys, person, held) => {
+  const known = new Map(held.map((key) => [key.key.fingerprint, key]));
+  const isReplaced = held.some(({ origins = [] }) =>
+    origins.some(({ from }) => from.some((one) => one !== null && !known.has(one))),
+  );
+  if (isReplaced) {
+    for (const key of held) {
+      for (const former of await keys.predecessors(person, [key.key.fingerprint])) {
+        if (!known.has(former)) known.set(former, key);
+      }
+    }
+  }
+  return (fingerprint) => known.get(fingerprint);
+};
+
 export interface WaitsBehindFunction {
   (args: {
     readonly declaration: AcceptedDeclaration | null;
@@ -583,9 +611,9 @@ export const waitsBehindIn: WaitsBehindInFunction = async (
     const categories = acceptedFieldOf(declaration, id)?.categories ?? [];
     if (categories.length < 2) continue;
     for (const value of heldAs.map((name) => holder[name]).filter(isSealed)) {
-      const keys = await transaction.personalKeys.list(value.$personal.person);
-      const keyOf = (fingerprint: string) =>
-        keys.find(({ key }) => key.fingerprint === fingerprint);
+      const { person } = value.$personal;
+      const { personalKeys } = transaction;
+      const keyOf = await heldKeyOf(personalKeys, person, await personalKeys.list(person));
       const from = waitsBehind({ declaration, id, written, value, keyOf });
       if (from !== undefined) return { from, into: categories.at(-1) as string };
     }

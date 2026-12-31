@@ -63,6 +63,7 @@ import {
 } from "./field-moves.ts";
 import { type Forgetting, forgettingsAmong } from "./forgettings.ts";
 import {
+  heldKeyOf,
   rewriteWaitsFor,
   sealedBeforeIn,
   waitsBehind,
@@ -1025,6 +1026,7 @@ export const createReaches: CreateReachesFunction =
     }
     const listed = await stores.personalKeys.list(person);
     const held = new Map(listed.map((key) => [key.key.fingerprint, key]));
+    const keyOf = await heldKeyOf(stores.personalKeys, person, listed);
     const open =
       wrapping === undefined ? null : openHeld(wrapping.over(stores.personalKeys), person, listed);
     const endedThere = await endedElsewhere({
@@ -1050,7 +1052,7 @@ export const createReaches: CreateReachesFunction =
         record,
         asked,
         open,
-        keyOf: (fingerprint) => held.get(fingerprint),
+        keyOf,
         endedThere,
         origins,
         keptFrom,
@@ -1254,6 +1256,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const bringing = "reason" in by && by.rewrites !== undefined;
     const listed = "asked" in by ? by.held : await transaction.personalKeys.list(person);
     const byFingerprint = new Map(listed.map((key) => [key.key.fingerprint, key]));
+    const keyOf = await heldKeyOf(transaction.personalKeys, person, listed);
     const sparing = "asked" in by ? by.reached : coveredNow(listed, by.covers, by.ends);
     // Only what was asked for tells a restored copy what to put in place.
     const covering = "asked" in by ? by.reached : coveredNow(listed, by.covers);
@@ -1424,7 +1427,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         origins: again?.origins,
         keptFrom: again?.keptFrom,
         open,
-        keyOf: (fingerprint) => byFingerprint.get(fingerprint),
+        keyOf,
         heldIn: (category) => listed.some((key) => key.category === category),
         whole: bringing,
         forgettings: bringing ? undefined : forgettings,
@@ -1574,7 +1577,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         record,
         asked: undefined,
         open,
-        keyOf: (fingerprint) => byFingerprint.get(fingerprint),
+        keyOf,
         whole: true,
       });
       // The walk leaves as stored one its upcasts throw on, and says so.

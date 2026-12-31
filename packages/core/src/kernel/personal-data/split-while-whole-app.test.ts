@@ -117,6 +117,40 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     expect(await ordersOf(adapter)).toEqual([["invoices, kept", "archive"]]);
   });
 
+  it("goes on kept in the first past a forgetting, its move accepted once the days of the other ended with no process running", async () => {
+    const { adapter, deploy, stopped } = setup();
+    const before = await deploy(adapter, { fields: { address: "archive" } });
+    await before.order();
+    await before.pass(TICK);
+    await before.app.stop();
+    const shape = split({ address: "invoices", billing: "offers" });
+    const live = await deploy(adapter, shape);
+    await live.pass(TICK);
+    await live.forget("c-1", "archive");
+    await live.app.stop();
+    stopped(9);
+    const next = await deploy(adapter, shape);
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    expect(await reads(next)).toEqual({ address: "the address", billing: null });
+    expect(await ordersOf(adapter)).toEqual([["invoices, kept", "gone"]]);
+  });
+
+  it.each(["before", "after"] as const)(
+    "goes on kept in the first past a forgetting and a rotation of the tenant's key, %s the days of the other end",
+    async (when) => {
+      const { adapter, deploy } = await opened({ address: "invoices" });
+      const live = await deploy(split({ address: "contact", billing: "contact" }));
+      await live.pass(TICK);
+      await live.forget("c-1", "invoices");
+      if (when === "before") await live.app.rotateTenantKey({ reseal: true });
+      await live.pass(when === "before" ? 8 : 31);
+      if (when === "after") await live.app.rotateTenantKey({ reseal: true });
+      await live.pass(60);
+      expect(await ordersOf(adapter)).toEqual([["invoices, kept"]]);
+    },
+  );
+
   it("ends once the days of both fields are over, kept past a forgetting", async () => {
     const { adapter, deploy } = await opened({ address: "invoices" });
     const live = await deploy(split({ address: "receipts", billing: "census" }));

@@ -87,6 +87,8 @@ The field reads `null` from then on, as a forgotten one does. The types say so a
 
 So does every copy of the database restored from then on. The forget ledger [redacts
 again](/personal-data/how-a-correction-works/#after-a-restore) a backup taken before the redaction.
+Only while a [change of the declaration](/personal-data/changing-the-declaration/) waits for you can
+that one still show the old value: accept the change and it is redacted.
 
 The old value also goes from what quotes it: snapshots, remembered answers, scheduled commands and
 dead letters. [How a correction works](/personal-data/how-a-correction-works/) lists every place,
