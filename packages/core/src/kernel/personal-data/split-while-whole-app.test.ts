@@ -151,6 +151,69 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     },
   );
 
+  it.each([
+    ["", false],
+    [", the tenant's key rotated meanwhile", true],
+  ] as const)(
+    "goes on in the other alone once its days ended, wherever a later deploy moves the first%s",
+    async (_how, rotated) => {
+      const { deploy } = await opened({ address: "receipts" });
+      const live = await deploy(split({ address: "offers", billing: "invoices" }));
+      await live.pass(TICK);
+      await live.forget("c-1");
+      if (rotated) await live.app.rotateTenantKey({ reseal: true });
+      await live.pass(400);
+      await live.pass(TICK);
+      await live.app.stop();
+      const next = await deploy(split({ address: "census", billing: "invoices" }));
+      await next.app.acceptPersonalDataChanges();
+      await next.pass(TICK);
+      expect(await reads(next)).toEqual({ address: null, billing: "the address" });
+    },
+  );
+
+  it("goes on in the one the law keeps for longer, once the days of the other end where both went", async () => {
+    const { deploy } = await opened({ address: "receipts" });
+    const live = await deploy(split({ address: "census", billing: "invoices" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "receipts");
+    await live.pass(400);
+    await live.app.stop();
+    const next = await deploy(split({ address: "books", billing: "contact" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    await next.pass(60);
+    expect(await reads(next)).toEqual({ address: "the address", billing: null });
+  });
+
+  it("goes on in both for an order whose own days have yet to end", async () => {
+    const { deploy } = await opened({ address: "receipts" });
+    const live = await deploy(split({ address: "offers", billing: "invoices" }));
+    await live.pass(TICK);
+    await live.forget("c-1");
+    await live.pass(30);
+    // Left whole by an instance of the code before, which has yet to stop.
+    await live.app.stop();
+    const former = await deploy({ fields: { address: "receipts" } });
+    await former.order();
+    await former.pass(TICK);
+    await former.app.stop();
+    const again = await deploy(split({ address: "offers", billing: "invoices" }));
+    await again.pass(TICK);
+    await again.forget("c-1");
+    await again.pass(340);
+    await again.pass(TICK);
+    await again.app.stop();
+    const next = await deploy(split({ address: "census", billing: "invoices" }));
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    const { events } = await next.app.exportPersonalData("c-1");
+    expect(events.filter(({ type }) => type === "Ordered").map(({ data }) => data)).toEqual([
+      { address: null, billing: "the address" },
+      { address: "the address", billing: "the address" },
+    ]);
+  });
+
   it("ends once the days of both fields are over, kept past a forgetting", async () => {
     const { adapter, deploy } = await opened({ address: "invoices" });
     const live = await deploy(split({ address: "receipts", billing: "census" }));

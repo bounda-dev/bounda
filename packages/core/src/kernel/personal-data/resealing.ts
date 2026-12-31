@@ -499,21 +499,35 @@ const spared = (
   rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
 
 export interface DoneWhereItWasFunction {
-  (
-    was: NonNullable<SealedBefore["was"]>,
+  (args: {
+    readonly was: NonNullable<SealedBefore["was"]>;
     // The category of the key it is under.
-    from: string,
-    forgettings: readonly Forgetting[],
-  ): "forgot" | "kept" | null;
+    readonly from: string;
+    // Those asked for since it was written, in order.
+    readonly forgettings: readonly Forgetting[];
+    // Whether the person holds a key kept past a forgetting in the category.
+    readonly keepsIn: (category: string) => boolean;
+  }): "forgot" | "kept" | null;
 }
 
-// What the forgettings, those asked for since it was written, did to a value that gives another
-// field too where this one had it: one of them forgot it, or some kept it and none did.
-export const doneWhereItWas: DoneWhereItWasFunction = (was, from, forgettings) => {
+// What the forgettings did to a value that gives another field too where this one had it: one of
+// them forgot it, or ended what an earlier one kept, or some kept it and none did.
+export const doneWhereItWas: DoneWhereItWasFunction = ({ was, from, forgettings, keepsIn }) => {
+  // The end of a key names no field, and what it was kept under may have gone on under another for
+  // the other field: it was this one's when the first to keep it there named the same key, or when
+  // none is left there, as a rotation gives a key another name.
+  const endsKept = ({ payload }: Forgetting, category: string): boolean => {
+    if (category === from || !payload?.expired?.includes(category as never)) return false;
+    const keeping = forgettings.find((one) => coverOf(one, category) === "retained");
+    const named = keeping?.payload?.fingerprints ?? [];
+    return payload.fingerprints?.some((key) => named.includes(key)) || !keepsIn(category);
+  };
   const done = forgettings.flatMap((one) => {
     const there = was(from, one.timestamp);
-    const cover = there === undefined ? null : coverOf(one, there.category);
-    if (there === undefined || cover === null) return [];
+    if (there === undefined) return [];
+    if (endsKept(one, there.category)) return ["forgot" as const];
+    const cover = coverOf(one, there.category);
+    if (cover === null) return [];
     return cover === "forgot" && !spared(there, one) ? ["forgot" as const] : ["kept" as const];
   });
   return done.includes("forgot") ? "forgot" : (done[0] ?? null);
@@ -893,8 +907,12 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (opened === undefined) return thrownAway(person);
     const { was } = before;
     if (was !== undefined) {
-      const since = (await forgettingsOf(person)).filter(written);
-      if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
+      const forgettings = (await forgettingsOf(person)).filter(written);
+      const kept = (await keys.list(person)).filter(isKeptSource);
+      const keepsIn = (there: string): boolean => kept.some((key) => key.category === there);
+      if (doneWhereItWas({ was, from: opened.category, forgettings, keepsIn }) === "forgot") {
+        return thrownAway(person);
+      }
     }
     const lastActiveAt = (since: string): string =>
       held.reduce(
@@ -904,7 +922,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
       );
     // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
     let keptThere: (KeptSource & { readonly category: string }) | undefined;
-    if (was !== undefined && !held.some(isKeptSource)) {
+    if (was !== undefined) {
       for (const one of await forgettingsOf(person)) {
         const there = written(one) ? was(opened.category, one.timestamp) : undefined;
         if (there === undefined || there.category === opened.category) continue;
@@ -929,7 +947,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
       }
     }
     if (past) return thrownAway(person);
-    if (keptThere !== undefined) {
+    if (keptThere !== undefined && !held.some(isKeptSource)) {
       return { key: await keptAs(person, category, keptThere), discarded: false };
     }
     const reaching =
