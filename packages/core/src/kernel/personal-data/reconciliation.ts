@@ -604,7 +604,7 @@ const isWrittenSince = async (
   }: Pick<DueStores, "eventStore" | "scheduler" | "deadLetterStore">,
   person: string,
   asked: string,
-  { batchSize, yetNamed = createYetNamed() }: Pick<DueKeysOfArgs, "batchSize" | "yetNamed">,
+  { batchSize, yetNamed = createYetNamed(null) }: Pick<DueKeysOfArgs, "batchSize" | "yetNamed">,
 ): Promise<boolean> => {
   if (await yetNamed.isWrittenSince(eventStore, person, asked, batchSize)) return true;
   const isSince = (
@@ -1718,6 +1718,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // Whether this instance has yet to look among the entries read before for what its code marks and no
   // walk went through: what one found no mark for then may be marked now.
   let marksUnread = true;
+  // Whether it left for later one of those, which no row keeps the place of.
+  let leftBefore = false;
   // How many writes of those rows a frozen tenant refused: runs may overlap, and each compares it.
   let rowsRefused = 0;
   // How many restores it was told of: a run that began before the last one tells nothing of it.
@@ -1879,6 +1881,8 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Why the first entry left for another reason than its age waits, `null` when none does.
     readonly waits: BoundaError | null;
     readonly kept: string | null;
+    // Whether it left one landed before where the database read its store.
+    readonly leftBefore: boolean;
     // How many it left, as the status counts them.
     readonly waiting: number;
     readonly blocked: number;
@@ -2026,8 +2030,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
     // One run reads every store, so an entry a copy of a store holds too is told once.
     const told = new Map<string, boolean>();
+    // Those the database had read before this pass read again for what the code marks now: they tell
+    // of no restore that was not told then.
+    const readBefore = new Set<string>();
+    let leftEarlier = false;
     const tells = (entry: ForgetLedgerEntry): boolean =>
-      entry.committed !== false && since(entry, covered);
+      entry.committed !== false && since(entry, covered) && !readBefore.has(entry.eventId);
     const applied = (entry: ForgetLedgerEntry): void => {
       forgotten += 1;
       if (entry.committed === false) intended += 1;
@@ -2182,35 +2190,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Once an entry of the ledger in force met newer code, what landed after it in any store waits
     // behind it. One of a former store holds back that store alone.
     let metInForce = false;
-    const again = marksUnread && (await holdsUnsealed());
-    // Applies the forgettings the store holds up to where the database read it that found no key, of
-    // which one may reach what the code marks now. It tells nothing of a restore, and leaves to the
-    // code that can read it, which marks something else, what only that code can.
-    const forgetUnmarked = async (store: ForgetLedger, through: number): Promise<void> => {
-      let after: ForgetLedgerLanding | null | undefined;
-      while (after !== null && (after?.landed ?? 0) < through) {
-        const page = await pageOf(store, after);
-        for (const entry of page) {
-          if (entry.landed > through) return;
-          if (
-            !forgets(entry) ||
-            entry.outcome === undefined ||
-            entry.fingerprints?.length !== 0 ||
-            categoriesOfEntry(entry).some((name) => categories.of(name) === undefined)
-          ) {
-            continue;
-          }
-          const kind = await appliedAgain(entry, store).catch((error: unknown) => {
-            if (metNewerCode(error)) return null;
-            throw error;
-          });
-          if (kind !== "forgetting") continue;
-          forgotten += 1;
-          tally.add(entry, kind);
-        }
-        after = nextAfter(page);
-      }
-    };
+    const again = leftBefore || (marksUnread && (await holdsUnsealed()));
     // Reads the store through, giving where each entry landed before it is applied.
     const read = async function* ({
       ledger: store,
@@ -2230,17 +2210,23 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         const whole = before === undefined && (restoredSince || rowsStale);
         if (whole) await unlessFrozen(() => checkpointStore.remove(own));
         from = before ?? (whole ? 0 : await checkpointStore.get(own));
-        if (again && before === undefined) await forgetUnmarked(store, from);
         rowsRead.set(own, from);
         row = before === undefined ? own : null;
       }
+      // The row stays where it is meanwhile: a pass that stops leaves the next one to read as this.
+      const earlier = again ? from : 0;
+      if (again) from = 0;
       // Read by landing, so a write that lands late is read however old its time.
       let after = landedReadFrom(from);
       // Where the first young entry left landed: the row stays there, so the next read takes it
       // again.
       let leftAt: number | null = null;
+      const holdRow = (entry: LandedForgetLedgerEntry): void => {
+        if (entry.landed < earlier) leftEarlier = true;
+        else leftAt ??= entry.landed;
+      };
       const leave = (entry: LandedForgetLedgerEntry): void => {
-        leftAt ??= entry.landed;
+        holdRow(entry);
         if (inForce) kept = earliest(entry.forgottenAt, kept ?? entry.forgottenAt);
       };
       try {
@@ -2250,7 +2236,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           let pageWentBack = false;
           let pageReachedPast = 0;
           const pageTold = new Set<string>();
-          const ahead = await behind(page, covered, started, pageTold);
+          for (const { landed, eventId } of page) if (landed < earlier) readBefore.add(eventId);
+          const unread = page.filter(({ eventId }) => !readBefore.has(eventId));
+          const ahead = await behind(unread, covered, started, pageTold);
           if (ahead !== null) {
             pageWentBack = true;
             pageReachedPast = ahead;
@@ -2282,8 +2270,10 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             // Applying it would record a category this code cannot tell from one it dropped: it is
             // left where the row stays, for the start to refuse, or for code that declares it.
-            const unknown = categoriesOfEntry(entry).find(
-              (name) => categories.of(name) === undefined,
+            // One read before was read by code that knew them all: this code dropped it, unless the
+            // database says otherwise.
+            const unknown = categoriesOfEntry(entry).find((name) =>
+              entry.landed < earlier ? categories.ahead(name) : categories.of(name) === undefined,
             );
             if (unknown !== undefined && !(await heldNow(entry))) {
               leave(entry);
@@ -2293,7 +2283,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             if (commitsAfterLifts(entry) && !(await heldNow(entry))) {
               // The row stays where it landed, for a read after a pass that stopped before the end.
-              leftAt ??= entry.landed;
+              holdRow(entry);
               asked.push({ entry, store });
               continue;
             }
@@ -2329,7 +2319,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
-              if (!toldBack.has(entry.eventId) && (await lost(entry, covered))) {
+              if (
+                !readBefore.has(entry.eventId) &&
+                !toldBack.has(entry.eventId) &&
+                (await lost(entry, covered))
+              ) {
                 pageTold.add(entry.eventId);
                 pageWentBack = true;
                 pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);
@@ -2468,6 +2462,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       youngRedaction,
       waits,
       kept,
+      leftBefore: leftEarlier,
       waiting: waiting.size,
       blocked: blocked.size,
     };
@@ -2558,7 +2553,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
           });
         }
       }
-      result = await run(at).finally(() => intentions.placing()?.yetNamed.release());
+      result = await run(at);
     } catch (error) {
       done = false;
       // What newer code wrote waits for that code, spending no attempt.
@@ -2608,6 +2603,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     restoredSince = false;
     rowsStale = rowsRefused !== refusedBefore;
     marksUnread = false;
+    leftBefore = result.leftBefore;
     settledAt = result.youngRedaction || result.waiting > 0 ? null : at;
     dueAt = result.young;
     periodicAt = at + reconcileEveryMs;

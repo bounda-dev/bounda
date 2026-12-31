@@ -324,7 +324,7 @@ const walks = new WeakMap<ReconciliationRules, Pick<DueKeysOfArgs, "marks" | "ye
 const walkOf = (rules: ReconciliationRules): Pick<DueKeysOfArgs, "marks" | "yetNamed"> => {
   const walk = walks.get(rules) ?? {
     marks: rules.fingerprint?.(rules.aggregates) ?? undefined,
-    yetNamed: createYetNamed(),
+    yetNamed: createYetNamed(rules),
   };
   walks.set(rules, walk);
   return walk;

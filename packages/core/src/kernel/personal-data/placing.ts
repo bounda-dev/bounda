@@ -1792,7 +1792,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   return {
     reaches: createReaches({ ...declared, batchSize, retentionDue, wrapping }),
     renamed: createRenamedOrigins({ ...declared, batchSize }),
-    yetNamed: createYetNamed(),
+    yetNamed: createYetNamed(declared),
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration) && !marksBeside(declaration)) return;
