@@ -111,6 +111,7 @@ const RULES: ReconciliationRules = {
     storedStream: (type: string) => type,
   } as unknown as AggregatesRuntime,
   processes: { byName: {} },
+  fingerprint: () => null,
   batchSize: 100,
   addressOf: (address) => address,
 };

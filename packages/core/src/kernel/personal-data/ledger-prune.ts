@@ -121,7 +121,7 @@ export interface ReconciliationRules {
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
   // The fingerprint of what the walk of this code goes through, `null` where it marks nothing.
-  readonly fingerprint?: ((aggregates: AggregatesRuntime) => string | null) | undefined;
+  readonly fingerprint: (aggregates: AggregatesRuntime) => string | null;
   readonly batchSize: number;
   // The key a disclosure's port goes by now, across the renames the code declares.
   readonly addressOf: CurrentAddressFunction;
@@ -323,7 +323,7 @@ const walks = new WeakMap<ReconciliationRules, Pick<DueKeysOfArgs, "marks" | "ye
 // What tells how far the walk of these rules went, and whose may be what it has yet to name.
 const walkOf = (rules: ReconciliationRules): Pick<DueKeysOfArgs, "marks" | "yetNamed"> => {
   const walk = walks.get(rules) ?? {
-    marks: rules.fingerprint?.(rules.aggregates) ?? undefined,
+    marks: rules.fingerprint(rules.aggregates) ?? undefined,
     yetNamed: createYetNamed(rules),
   };
   walks.set(rules, walk);

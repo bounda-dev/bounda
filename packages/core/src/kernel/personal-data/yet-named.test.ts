@@ -92,7 +92,7 @@ describe("whether an event that is or may be the person's was written since", ()
   const isSince = (person: string, of: Partial<StoredEvent> & Pick<StoredEvent, "type">) =>
     createYetNamed(declared).isWrittenSince(storeOf([stored(1, of)]), person, ASKED, 10);
 
-  it("goes by whom it names, or whom its marks do, and not by one that marks nothing or names no one", async () => {
+  it("goes by whom it names, or whom its marks do, and by one that marks nothing where it holds their id", async () => {
     const event = { type: "OrderPlaced", payload: placed("c-1") };
     expect(await isSince("c-1", event)).toBe(true);
     expect(await isSince("c-2", event)).toBe(false);
@@ -101,6 +101,11 @@ describe("whether an event that is or may be the person's was written since", ()
     expect(await isSince("c-1", { ...event, person: "c-2" })).toBe(false);
     expect(await isSince("c-1", { type: "OrderPlaced", payload: { note: "ring" } })).toBe(false);
     expect(await isSince("c-1", { type: "OrderPaid", payload: { total: 1 } })).toBe(false);
+    const unmarked = { type: "OrderPaid", payload: { by: { id: "c-1" }, no: null } };
+    expect(await isSince("c-1", unmarked)).toBe(true);
+    expect(await isSince("o-1", unmarked)).toBe(true);
+    expect(await isSince("c-2", unmarked)).toBe(false);
+    expect(await isSince("c-1", { ...unmarked, timestamp: ASKED })).toBe(false);
   });
 
   it("takes any that names nobody as anybody's where nothing tells what the code declares", async () => {
@@ -171,13 +176,15 @@ describe("a stored command that names nobody yet", () => {
     return scheduled;
   };
 
-  it("is of whom its marks name, by its payload or its aggregate, and of nobody where it marks nothing", () => {
+  it("is of whom its marks name, by its payload or its aggregate, and of whom it holds the id of where it marks nothing", () => {
     const payload = { customerId: "c-1", note: "ring" };
     expect(isOf("c-1", "Remind", payload)).toBe(true);
     expect(isOf("c-2", "Remind", payload)).toBe(false);
     expect(isOf("o-1", "Close", payload)).toBe(true);
     expect(isOf("c-1", "Close", payload)).toBe(false);
-    expect(isOf("c-1", "Count", payload)).toBe(false);
+    expect(isOf("c-1", "Count", payload)).toBe(true);
+    expect(isOf("o-1", "Count", payload)).toBe(true);
+    expect(isOf("c-2", "Count", payload)).toBe(false);
     expect(isOf("c-1", "Remind", null)).toBe(false);
   });
 

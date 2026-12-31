@@ -787,11 +787,13 @@ const reconcilingOn = async (
     wrap = (storage) => storage,
     held,
     placing,
+    categories = NO_CATEGORIES,
   }: {
     readonly landing?: Landing;
     // The database another instance left, in place of a new one.
     readonly held?: Storage;
     readonly placing?: ValuePlacing;
+    readonly categories?: typeof NO_CATEGORIES;
     readonly logger?: Logger;
     // What the reconciliation is given in place of the store.
     readonly wrap?: (storage: Storage) => Storage;
@@ -816,7 +818,7 @@ const reconcilingOn = async (
       clock,
       logger,
       concurrencyRetries: 3,
-      categories: NO_CATEGORIES,
+      categories,
       batchSize: 10,
       reconcileEveryMs: EVERY,
       keepForMs: null,
@@ -1197,13 +1199,33 @@ describe("the forget ledger's reconciliation, for what the code marks since it l
     const { ledger, storage } = await readBefore(
       [
         { ...entry("c-1", "e-1", at(1)), categories: ["account", "dropped"] },
+        { ...entry("c-3", "e-3", at(1)), categories: ["dropped"] },
         entry("c-2", "e-2", at(2)),
       ],
       1,
     );
-    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+      held: storage,
+      placing,
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
     await reconciliation.reconcile(NOW);
     expect(await reconciliation.status()).toMatchObject({ reconciled: true, waiting: 0 });
+  });
+
+  it("tells no restore by one it had read and commits ahead of its turn", async () => {
+    // The one asked for first landed two pages after the other.
+    const entries = [
+      entry("c-1", "e-late", at(9)),
+      entry("c-2", "e-2", at(2)),
+      entry("c-3", "e-3", at(3)),
+      entry("c-1", "e-first", at(1)),
+      entry("c-4", "e-4", at(4)),
+    ];
+    const { ledger, storage } = await readBefore(entries, 1);
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toBeGreaterThan(0);
+    expect(reconciliation.undone()).toBe(1);
   });
 });
 
@@ -2430,7 +2452,11 @@ describe("dueKeysOf", () => {
           restrictions: [],
         },
       } as LedgerRestriction;
-      const rules = { categories: NO_CATEGORIES, batchSize: 10 } as ReconciliationRules;
+      const rules = {
+        categories: NO_CATEGORIES,
+        batchSize: 10,
+        fingerprint: () => null,
+      } as unknown as ReconciliationRules;
       const applies = (entries: readonly ForgetLedgerEntry[]) =>
         appliesNow(
           storage,

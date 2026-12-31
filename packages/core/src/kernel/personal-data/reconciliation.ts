@@ -2032,16 +2032,20 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     const told = new Map<string, boolean>();
     // Those the database had read before this pass read again for what the code marks now: they tell
     // of no restore that was not told then.
+    const again = leftBefore || (marksUnread && (await holdsUnsealed()));
     const readBefore = new Set<string>();
     let leftEarlier = false;
     const tells = (entry: ForgetLedgerEntry): boolean =>
       entry.committed !== false && since(entry, covered) && !readBefore.has(entry.eventId);
-    const applied = (entry: ForgetLedgerEntry): void => {
+    // One committed ahead of its turn while the pass reads again tells it in its turn, when it is
+    // known whether the database had read it.
+    const applied = (entry: ForgetLedgerEntry, ahead = false): void => {
+      const telling = !(ahead && again) && tells(entry);
       forgotten += 1;
       if (entry.committed === false) intended += 1;
-      else if (tells(entry)) undone += 1;
+      else if (telling) undone += 1;
       // Committed again once in a run: the database holds it for every later entry naming it.
-      told.set(appliedEntryOf(entry).eventId, tells(entry));
+      told.set(appliedEntryOf(entry).eventId, telling);
     };
     const toldLate = (entry: ForgetLedgerEntry): void => {
       const { eventId } = appliedEntryOf(entry);
@@ -2137,7 +2141,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         besideDone: (one, did) => {
           if (did !== "applied") return;
           tally.add(one, "redaction");
-          applied(one);
+          applied(one, true);
         },
       });
     };
@@ -2180,7 +2184,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
         }
         if (kind !== "forgetting" && kind !== "redaction") continue;
         tally.add(earlier, kind);
-        applied(earlier);
+        applied(earlier, true);
       }
       const kind = await appliedAgain(own, held.get(own) ?? store);
       if (kind === null) notDue.add(eventId);
@@ -2190,7 +2194,12 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // Once an entry of the ledger in force met newer code, what landed after it in any store waits
     // behind it. One of a former store holds back that store alone.
     let metInForce = false;
-    const again = leftBefore || (marksUnread && (await holdsUnsealed()));
+    // An entry read before was read by code that knew every category it names: of one this code does
+    // not know, dropped since, nothing is left to forget.
+    const knownOf = (entry: LandedForgetLedgerEntry): LandedForgetLedgerEntry => {
+      const known = entry.categories?.filter((name) => categories.of(name) !== undefined);
+      return known === undefined || known.length === 0 ? entry : { ...entry, categories: known };
+    };
     // Reads the store through, giving where each entry landed before it is applied.
     const read = async function* ({
       ledger: store,
@@ -2243,8 +2252,9 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             pageWentBack = true;
             pageReachedPast = ahead;
           }
-          for (const entry of page) {
-            yield entry.landed;
+          for (const landed of page) {
+            yield landed.landed;
+            const entry = landed.landed < earlier ? knownOf(landed) : landed;
             const time = Date.parse(entry.forgottenAt);
             if (isYoung(entry)) {
               youngest = Math.max(youngest ?? time, time);
@@ -2270,11 +2280,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             }
             // Applying it would record a category this code cannot tell from one it dropped: it is
             // left where the row stays, for the start to refuse, or for code that declares it.
-            // One read before was read by code that knew them all: this code dropped it, unless the
-            // database says otherwise.
-            const unknown = categoriesOfEntry(entry).find((name) =>
-              entry.landed < earlier ? categories.ahead(name) : categories.of(name) === undefined,
+            const unknown = categoriesOfEntry(entry).find(
+              (name) => categories.of(name) === undefined,
             );
+            // Whatever it names was dropped since it was read.
+            if (unknown !== undefined && entry.landed < earlier) continue;
             if (unknown !== undefined && !(await heldNow(entry))) {
               leave(entry);
               leaveFor(entry, waiting);
@@ -2315,7 +2325,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
               continue;
             }
             if (kind !== null) tally.add(commits, kind);
-            if (kind !== null && kind !== "disclosure") applied(commits);
+            if (kind !== null && kind !== "disclosure") applied(commits, commits !== entry);
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
