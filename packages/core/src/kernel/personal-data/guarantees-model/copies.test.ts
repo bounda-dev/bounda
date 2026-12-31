@@ -269,6 +269,39 @@ const CAUSES: readonly Cause[] = [
         : null;
     },
   },
+  // A forgetting that found a key in the category is taken to have reached what is there now, though
+  // a field stored in the clear was in another category by then and came since.
+  {
+    name: "forgetting no category alone that a field not marked at first moved to since",
+    without: (history) => {
+      const fields = ["a", "b"].flatMap((name, at) => (history.first[name] === null ? [at] : []));
+      const isTo = (change: Change, category: Category, noted: boolean): boolean =>
+        fields.some((at) => change.fields?.[at] === category) ||
+        (noted && [change.noting, change.reminding, change.fields?.[2]].includes(category));
+      const markedBy = (at: number): readonly Change[] => [
+        {
+          fields: Object.values(history.first),
+          ...(history.noting !== null && { noting: history.noting }),
+          ...(history.reminding !== null && { reminding: history.reminding }),
+        },
+        ...changesOf(history.steps.slice(0, at)),
+      ];
+      const steps = history.steps.filter((step, at) => {
+        if (step.do !== "forget" || step.only === null) return true;
+        const { only } = step;
+        const before = markedBy(at);
+        const moves = before.some(({ fields: to }) => fields.some((one) => to?.[one] != null));
+        const since = changesOf(history.steps.slice(at)).some((change) =>
+          isTo(change, only, false),
+        );
+        const held = before.some(
+          (change) => isTo(change, only, true) || Object.values(change.fields ?? []).includes(only),
+        );
+        return !(moves && since && held);
+      });
+      return steps.length === history.steps.length ? null : { ...history, steps };
+    },
+  },
   // The rare ones left once a copy follows a field by its names: the last tried, as it says little.
   {
     name: "keeping the name of each field",
@@ -1063,6 +1096,128 @@ const PINNED: readonly Pinned[] = [
       restore(),
     ),
   },
+  {
+    name: "a category forgotten before a field was marked in it, where another field had moved to since and left",
+    history: {
+      first: { a: "receipts", b: null },
+      reminding: null,
+      noting: null,
+      steps: [
+        { do: "order", who: "c-1" },
+        { do: "backUp" },
+        { do: "forget", who: "c-1", only: "archive", objection: false },
+        { do: "restore", nth: 3, changes: [{ fields: ["archive", null, null] }] },
+        { do: "deploy", changes: [{ fields: ["receipts", "archive", null] }] },
+      ],
+    },
+  },
+  {
+    name: "a category objected to before a field was marked in it, where a process had moved to since",
+    history: {
+      first: { a: null },
+      reminding: null,
+      noting: "archive",
+      steps: [
+        { do: "order", who: "c-1" },
+        { do: "backUp" },
+        { do: "forget", who: "c-1", only: "invoices", objection: true },
+        { do: "restore", nth: 2, changes: [{ noting: "invoices" }] },
+        { do: "accept" },
+        { do: "deploy", changes: [{ fields: ["invoices", null, "invoices"] }] },
+      ],
+    },
+  },
+  {
+    name: "a person forgotten before any field was marked, with an order of another since the copy",
+    history: {
+      first: { a: null },
+      reminding: null,
+      noting: null,
+      steps: [
+        order,
+        backUp,
+        forget(),
+        restore(),
+        { do: "order", who: "c-2" },
+        { do: "deploy", changes: [to("archive")] },
+      ],
+    },
+  },
+  {
+    name: "a category forgotten before any field was marked in it, with an order of another since the copy",
+    history: {
+      first: { a: "receipts", b: null },
+      reminding: null,
+      noting: null,
+      steps: [
+        order,
+        backUp,
+        forget("archive"),
+        restore(),
+        { do: "order", who: "c-2" },
+        { do: "deploy", changes: [to("receipts", "archive")] },
+      ],
+    },
+  },
+  {
+    name: "a person forgotten before any field was marked, with another forgotten since the copy",
+    history: {
+      first: { a: null },
+      reminding: null,
+      noting: null,
+      steps: [
+        order,
+        backUp,
+        forget(),
+        restore(),
+        { do: "forget", who: "c-2", only: null, objection: false },
+        backUp,
+        backUp,
+        backUp,
+        backUp,
+        { do: "deploy", changes: [to("archive")] },
+      ],
+    },
+  },
+  {
+    name: "a category objected to before a field was marked in it, with a command of another since the copy",
+    history: {
+      first: { a: null },
+      reminding: null,
+      noting: "archive",
+      steps: [
+        order,
+        backUp,
+        forget("invoices", true),
+        restore(),
+        { do: "forget", who: "c-2", only: null, objection: false },
+        accept,
+        backUp,
+        { do: "remind", who: "c-2", soon: true },
+        { do: "deploy", changes: [{ fields: ["invoices", null, "invoices"] }] },
+      ],
+    },
+  },
+  {
+    name: "a person forgotten again before a field was marked, once a law kept what they had",
+    history: history(
+      { a: "books", b: null },
+      forget("books"),
+      backUp,
+      forget(),
+      restore(to("books", "census")),
+    ),
+  },
+  {
+    name: "a category forgotten before a field was marked in it, once a law kept what the person had in another",
+    history: history(
+      { a: "books", b: null },
+      forget("books"),
+      backUp,
+      forget("census"),
+      restore(to("books", "census")),
+    ),
+  },
 ];
 
 describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
@@ -1073,6 +1228,20 @@ describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
 
 // Not fixed yet: once one is, its test here fails.
 const DEFECTS: readonly Pinned[] = [
+  {
+    name: "a field first marked elsewhere that came to a category forgotten while a process had it there",
+    history: {
+      ...history(
+        { a: null },
+        backUp,
+        to("census", null, "census"),
+        forget("archive"),
+        to("archive", null, "archive"),
+        restore(),
+      ),
+      noting: "archive",
+    },
+  },
   {
     name: "two fields that exchange their names, the category one of them left forgotten",
     history: history(

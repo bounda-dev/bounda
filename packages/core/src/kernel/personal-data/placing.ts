@@ -88,6 +88,7 @@ import {
 import { sealCopy } from "./sealed-copy.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "./wrapped-keys.ts";
+import { createYetNamed, type YetNamed } from "./yet-named.ts";
 
 /**
  * Puts a person's values where their fields were accepted to be when a forgetting was asked for,
@@ -134,6 +135,7 @@ export interface ValuePlacing {
   readonly reaches: ReachesFunction;
   // What an entry of the ledger calls the fields this code has renamed since, as it does.
   readonly renamed: RenamedOriginsFunction;
+  readonly yetNamed: YetNamed;
 }
 
 // Where the database that wrote a forgetting had what this one holds under a key.
@@ -173,6 +175,10 @@ export interface AppliedAgain {
   readonly keptFrom?: readonly KeptOrigin[] | undefined;
   // The categories of what it kept that is in the clear here, for which the person holds no key.
   readonly clearKept?: readonly string[] | undefined;
+  /**
+   * Whether all it reached was in the clear: what is sealed here it never did, wherever it was then.
+   */
+  readonly clearOnly?: boolean | undefined;
   // Whether it is applied to nothing else than what moves had ended, or what was elsewhere.
   readonly endedAlone?: boolean | undefined;
   // Whether it was no retention's.
@@ -1786,6 +1792,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   return {
     reaches: createReaches({ ...declared, batchSize, retentionDue, wrapping }),
     renamed: createRenamedOrigins({ ...declared, batchSize }),
+    yetNamed: createYetNamed(declared),
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration) && !marksBeside(declaration)) return;
@@ -1828,6 +1835,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         origins = [],
         keptFrom = [],
         clearKept = [],
+        clearOnly = false,
         endedAlone = false,
         requested,
         covers,
@@ -1858,7 +1866,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         return made;
       };
       const accepted = await transaction.acceptedDeclaration.get();
-      if (origins.length + keptFrom.length === 0 && !hasMoved(accepted) && !hasBeside(accepted)) {
+      if (
+        origins.length + keptFrom.length === 0 &&
+        (clearOnly || (!hasMoved(accepted) && !hasBeside(accepted)))
+      ) {
         return { keys, own: [], ended: [], kept: await keptOf(), committed: () => undefined };
       }
       const held = await transaction.personalKeys.list(personId);

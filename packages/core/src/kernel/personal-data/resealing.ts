@@ -990,7 +990,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
 
   // Whether a forgetting reached nothing of a value held in the clear, which was somewhere else by
   // then: it says nothing of what is in the category that value came to since. Where nothing tells
-  // where the value was, neither does one of a category that no field was marked in yet.
+  // where the value was, neither does one of a category that no field was marked in yet. One that did
+  // find a key is applied by it, as before.
   const isPassedBy = (
     before: SealedBefore | undefined,
     was: ClearWasFunction | undefined,
@@ -999,9 +1000,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (was === undefined && before?.wentBy === undefined) return () => false;
     const at = clearPlacesOf(before?.wentBy, was);
     return (by) => {
+      if (by.payload?.whole !== false || by.payload.fingerprints?.length !== 0) return false;
       const all = at(by.timestamp);
       return all.length === 0
-        ? by.payload?.whole === false && before?.wasMarked?.(category, by.timestamp) === false
+        ? before?.wasMarked?.(category, by.timestamp) === false
         : all.every((there) => coverOf(by, there) === null);
     };
   };

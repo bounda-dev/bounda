@@ -293,6 +293,18 @@ const pastWaiting = (field: AcceptedField, written: string): AcceptedField => {
   return { ...now, before: [...before.slice(0, since), ...(taken < 0 ? [] : before.slice(taken))] };
 };
 
+// The last of the names a value went by, where the code marked it before those it had until then: the
+// value was in the clear under them, whatever became of them since.
+const markedFirst = (names: readonly (AcceptedField | undefined)[]): readonly AcceptedField[] => {
+  const own = names.at(-1);
+  const [first, ...rest] = names
+    .flatMap((one) => (one === undefined ? [] : [placesOf(one)[0]?.acceptedAt ?? ""]))
+    .toReversed();
+  return own !== undefined && first !== undefined && rest.every((since) => first < since)
+    ? [own]
+    : [];
+};
+
 interface ClearNames {
   readonly namedAs: FieldToSeal["namedAs"];
   readonly leftInClear: FieldToSeal["leftInClear"];
@@ -318,7 +330,7 @@ const clearWasIn = (
         first < 0
           ? null
           : renamedThrough(accepted.slice(first), written, besideIn(declaration, owner));
-      if (through === null) return [];
+      if (through === null) return markedFirst(accepted);
       return first > 0 && !tookOverAnother(declaration, owner, ids, through)
         ? [pastWaiting(through, written)]
         : [sinceMarked(through)];

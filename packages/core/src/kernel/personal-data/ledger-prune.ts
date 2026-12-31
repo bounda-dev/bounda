@@ -97,6 +97,7 @@ import { restrictionDue } from "./restriction.ts";
 import { retentionDueOf } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
 import { openTenantKeyStore } from "./tenant-key-source.ts";
+import { createYetNamed } from "./yet-named.ts";
 
 export type AppliedStorage = Pick<
   Storage,
@@ -352,6 +353,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     batchSize: rules.batchSize,
     reaches: createReaches({ ...rules, retentionDue }),
     renamed: renamedBy(rules),
+    yetNamed: createYetNamed(rules),
   });
   const keys = await due(storage);
   if (keys === null) return false;

@@ -2171,6 +2171,7 @@ describe("dueKeysOf", () => {
       const placing: ValuePlacing = {
         reaches,
         renamed: async ({ origins }) => origins,
+        yetNamed: { event: () => true, scheduled: () => true, letter: () => true },
         now: async () => {},
         bring: async () => {},
         unwrap: async () => {},

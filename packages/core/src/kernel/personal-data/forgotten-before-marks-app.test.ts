@@ -8,6 +8,9 @@ interface Case {
   readonly name: string;
   readonly first?: Shape["fields"];
   readonly asked: Shape["fields"];
+  readonly upcast?: Shape["upcast"];
+  // How many days after it the forgetting is asked for.
+  readonly after?: number;
   readonly forgets: readonly Category[];
   readonly objection?: true;
   readonly since: readonly Shape[];
@@ -109,6 +112,33 @@ const CASES: readonly Case[] = [
     ends: [["contact", "archive"]],
   },
   {
+    name: "one of a field split since, marked before the one it was split from",
+    asked: { address: null },
+    forgets: ["contact"],
+    since: [
+      { fields: { address: null, city: "contact" }, upcast: split },
+      { fields: { address: "contact", city: "offers" }, upcast: split },
+    ],
+    ends: [["gone", "gone"]],
+  },
+  {
+    name: "several, a field split by then marked in one of them",
+    asked: { address: null, city: "contact" },
+    upcast: split,
+    forgets: ["contact", "offers"],
+    since: [{ fields: { address: "contact", city: "offers" }, upcast: split }],
+    ends: [["gone", "gone"]],
+  },
+  {
+    name: "one its field came to once the days of where it was were over",
+    first: { address: "contact", name: null },
+    asked: { address: "contact", name: "offers" },
+    after: 20,
+    forgets: ["contact"],
+    since: [{ fields: { address: "contact", name: "contact" } }],
+    ends: [["gone", "gone"]],
+  },
+  {
     name: "one its field came to later, from where it was marked since the forgetting",
     asked: { address: null },
     forgets: ["archive"],
@@ -137,7 +167,8 @@ const CASES: readonly Case[] = [
 
 describe("a category forgotten before its fields were marked, on SQLite (node:sqlite)", () => {
   it.each(CASES)("ends in a copy as in its database: $name", async (tried) => {
-    const { asked, first = { address: null }, forgets, objection, since, ends, asks = [] } = tried;
+    const { asked, upcast, after = 0, forgets, objection, since, ends } = tried;
+    const { first = { address: null }, asks = [] } = tried;
     const { adapter, copy, deploy } = setup();
     const run = async (
       database: typeof adapter,
@@ -154,12 +185,13 @@ describe("a category forgotten before its fields were marked, on SQLite (node:sq
     };
     await run(adapter, { fields: first }, ({ order }) => order());
     const backup = copy("backup");
-    await run(adapter, { fields: asked }, ({ app }) =>
-      app.forget("c-1", {
+    await run(adapter, { fields: asked, ...(upcast && { upcast }) }, async ({ app, pass }) => {
+      await pass(after);
+      await app.forget("c-1", {
         categories: forgets as never,
         ...(objection ? { objection: true } : {}),
-      }),
-    );
+      });
+    });
     for (const shape of since) await run(adapter, shape);
     expect(await ordersOf(adapter)).toEqual(ends);
     expect(await run(backup, since.at(-1) as Shape)).toEqual(asks);
