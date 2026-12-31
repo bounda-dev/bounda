@@ -1422,6 +1422,32 @@ describe("createResealKeys", () => {
       ).toMatchObject({ discarded: false, key: { fingerprint: kept.fingerprint } });
     });
 
+    it("is passed by a forgetting that found no key in a category no field was marked in then, where nothing tells where it was", async () => {
+      const { reseal, forget } = await forgettings("eve");
+      const position = await forget({ categories: ["invoices"], fingerprints: [] }, day(3));
+      const asked: string[][] = [];
+      const discarded = async (marked: boolean | undefined, went: readonly string[] = []) =>
+        (
+          await reseal().event("eve", "invoices", position - 1, {
+            from: [],
+            acceptedAt: null,
+            wentBy: () => went,
+            ...(marked !== undefined && {
+              wasMarked: (...args: string[]) => {
+                asked.push(args);
+                return marked;
+              },
+            }),
+          })
+        ).discarded;
+      expect(await discarded(false)).toBe(false);
+      expect(asked).toEqual([["invoices", day(3)]]);
+      expect(await discarded(true)).toBe(true);
+      expect(await discarded(undefined)).toBe(true);
+      expect(await discarded(true, ["profile"])).toBe(false);
+      expect(await discarded(false, ["invoices"])).toBe(true);
+    });
+
     describe("while its move waits for the operator", () => {
       const waiting = (clearWas: (asked: string) => readonly string[]) => ({
         from: [],

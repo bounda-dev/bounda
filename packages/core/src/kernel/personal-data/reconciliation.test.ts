@@ -788,12 +788,14 @@ const reconcilingOn = async (
     held,
     placing,
     categories = NO_CATEGORIES,
+    keepForMs = null,
   }: {
     readonly landing?: Landing;
     // The database another instance left, in place of a new one.
     readonly held?: Storage;
     readonly placing?: ValuePlacing;
     readonly categories?: typeof NO_CATEGORIES;
+    readonly keepForMs?: number | null;
     readonly logger?: Logger;
     // What the reconciliation is given in place of the store.
     readonly wrap?: (storage: Storage) => Storage;
@@ -810,6 +812,7 @@ const reconcilingOn = async (
       intentions: {
         ...withoutLedger({ ids: createSequentialIdGenerator(), clock }),
         ...(placing !== undefined && { placing: () => placing }),
+        ...(keepForMs !== null && { record: (entry: ForgetLedgerEntry) => ledger.append([entry]) }),
       },
       retentionDue: NEVER_DUE,
       ledger,
@@ -821,7 +824,7 @@ const reconcilingOn = async (
       categories,
       batchSize: 10,
       reconcileEveryMs: EVERY,
-      keepForMs: null,
+      keepForMs,
       pageSize: 2,
     }),
   };
@@ -1195,22 +1198,51 @@ describe("the forget ledger's reconciliation, for what the code marks since it l
     expect(reconciliation.undone()).toBe(1);
   });
 
-  it("leaves waiting none it had read for naming a category dropped since", async () => {
+  it("leaves waiting none it had read for naming a category dropped since, and forgets nothing for one that names no other", async () => {
     const { ledger, storage } = await readBefore(
       [
-        { ...entry("c-1", "e-1", at(1)), categories: ["account", "dropped"] },
+        { ...entry("c-1", "e-1", at(1)), categories: ["default", "dropped"] },
         { ...entry("c-3", "e-3", at(1)), categories: ["dropped"] },
         entry("c-2", "e-2", at(2)),
       ],
       1,
     );
-    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1", "c-3"], {
       held: storage,
       placing,
       categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
     });
-    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
     expect(await reconciliation.status()).toMatchObject({ reconciled: true, waiting: 0 });
+    const events = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    expect(events.map(({ id }) => id)).toStrictEqual(["e-1"]);
+  });
+
+  it("carries one it had read and could not apply yet, unless it names a category dropped since", async () => {
+    const { ledger, storage } = await readBefore(
+      [
+        entry("c-1", "e-1", at(1)),
+        { ...entry("c-2", "e-2", at(2)), categories: ["default", "dropped"] },
+        entry("c-3", "e-3", at(3)),
+        entry("c-4", "e-4", at(4)),
+      ],
+      1,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1", "c-2", "c-3"], {
+      held: storage,
+      placing,
+      keepForMs: 4 * EVERY,
+      wrap: (stores) => ({
+        ...stores,
+        transact: async () => {
+          throw new CategoryAheadError("profile");
+        },
+      }),
+    });
+    const later = new Date(NOW.getTime() + 4 * EVERY);
+    expect(await reconciliation.reconcile(later)).toEqual({ failed: expect.anything() });
+    const carried = (await ledger.read({ limit: 20 })).slice(4);
+    expect(carried.map(({ personId }) => personId)).toStrictEqual(["c-1", "c-3", "c-4"]);
   });
 
   it("tells no restore by one it had read and commits ahead of its turn", async () => {

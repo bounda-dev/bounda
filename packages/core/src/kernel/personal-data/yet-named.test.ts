@@ -115,6 +115,19 @@ describe("whether an event that is or may be the person's was written since", ()
     expect(await createYetNamed(null).isWrittenSince(store, "c-1", ASKED, 10)).toBe(true);
   });
 
+  it("takes one its upcasts throw on as anybody's", async () => {
+    const throwing = {
+      ...declared,
+      aggregates: new Proxy(declared.aggregates, {
+        get: () => {
+          throw new Error("unread");
+        },
+      }),
+    };
+    const store = storeOf([stored(1, { type: "OrderPlaced", payload: { note: "ring" } })]);
+    expect(await createYetNamed(throwing).isWrittenSince(store, "c-9", ASKED, 10)).toBe(true);
+  });
+
   it("reads back to the first written before, each event once, and what was written meanwhile", async () => {
     const before = "2026-05-01T00:00:00.000Z";
     const store = storeOf(
