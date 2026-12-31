@@ -813,7 +813,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         }
         if (opened === null) continue;
         const choose: Parameters<ChosenForFunction>[2] = (category, sealed, was) =>
-          keys.event(plan.person, category, event, sealed, was);
+          keys.event(plan.person, category, event.position, sealed, was);
         if (holds) {
           const clear = opened.inPlace?.();
           if (clear !== undefined && clear.left.size > 0) {

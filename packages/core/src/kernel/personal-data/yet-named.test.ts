@@ -3,64 +3,7 @@ import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.t
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import type { EventPayloadArgs } from "../../modules/payload.ts";
-import type { Registry } from "../../modules/registry.ts";
-import { buildAggregates } from "../aggregate/build-aggregates.ts";
-import type { PlacedValuesArgs } from "./held-records.ts";
 import { createYetNamed } from "./yet-named.ts";
-
-const built = buildAggregates({
-  registry: {
-    aggregates: {
-      order: {
-        events: {
-          orderPlaced: {
-            payload: ({ z, personal, person }: EventPayloadArgs) =>
-              z.object({ customerId: person(z.string()), note: personal(z.string()) }),
-            evolve: () => ({}),
-          },
-          orderPaid: {
-            payload: ({ z }: EventPayloadArgs) => z.object({ total: z.number() }),
-            evolve: () => ({}),
-          },
-        },
-        commands: {},
-        policies: {},
-        processes: {},
-      },
-    },
-    readModels: {},
-  } as unknown as Registry,
-  ports: {},
-});
-
-const command = (personal: object | null) => ({
-  aggregate: {},
-  command: {
-    personal,
-    schemaVersion: 2,
-    upcasts: [
-      ({ customer, ...rest }: { customer?: string }) => {
-        if (customer === "unread") throw new Error("unread");
-        return { ...rest, ...(customer !== undefined && { customerId: customer }) };
-      },
-    ],
-  },
-});
-
-const declared = {
-  aggregates: {
-    ...built,
-    commandLineage: new Map([
-      ["Remind", command({ person: "customerId", fields: ["note"], categories: {} })],
-      ["Close", command({ person: null, fields: ["note"], categories: {} })],
-      ["Count", command(null)],
-    ]),
-  },
-  processes: { byName: {} },
-} as unknown as PlacedValuesArgs;
-
-const yetNamed = createYetNamed(declared);
 
 const ASKED = "2026-06-01T00:00:00.000Z";
 
@@ -90,22 +33,25 @@ const placed = (customerId: string) => ({ customerId, note: "ring" });
 
 describe("whether an event that is or may be the person's was written since", () => {
   const isSince = (person: string, of: Partial<StoredEvent> & Pick<StoredEvent, "type">) =>
-    createYetNamed(declared).isWrittenSince(storeOf([stored(1, of)]), person, ASKED, 10);
+    createYetNamed().isWrittenSince(storeOf([stored(1, of)]), person, ASKED, 10);
 
-  it("goes by whom it names, or whom its marks do, and not by one that marks nothing or names no one", async () => {
+  it("goes by whom it names, and where it names nobody, by the ids its stream and what it holds are", async () => {
     const event = { type: "OrderPlaced", payload: placed("c-1") };
     expect(await isSince("c-1", event)).toBe(true);
+    expect(await isSince("o-1", event)).toBe(true);
     expect(await isSince("c-2", event)).toBe(false);
     expect(await isSince("c-1", { ...event, timestamp: ASKED })).toBe(false);
     expect(await isSince("c-2", { ...event, person: "c-2" })).toBe(true);
     expect(await isSince("c-1", { ...event, person: "c-2" })).toBe(false);
-    expect(await isSince("c-1", { type: "OrderPlaced", payload: { note: "ring" } })).toBe(false);
-    expect(await isSince("c-1", { type: "OrderPaid", payload: { total: 1 } })).toBe(false);
+    expect(await isSince("7", { type: "OrderPaid", payload: { by: { id: 7 }, no: null } })).toBe(
+      true,
+    );
+    expect(await isSince("c-1", { type: "OrderPaid", payload: null })).toBe(false);
   });
 
-  it("takes any that names nobody as anybody's where nothing tells what the code declares", async () => {
-    const store = storeOf([stored(1, { type: "OrderPaid", payload: { total: 1 } })]);
-    expect(await createYetNamed(null).isWrittenSince(store, "c-1", ASKED, 10)).toBe(true);
+  it("goes by no event of the runtime's own", async () => {
+    const event = { type: "PersonalDataForgotten", payload: { personId: "c-1" } };
+    expect(await isSince("c-1", { ...event, aggregateType: "bounda" })).toBe(false);
   });
 
   it("reads back to the first written before, each event once, and what was written meanwhile", async () => {
@@ -119,10 +65,14 @@ describe("whether an event that is or may be the person's was written since", ()
         }),
       ),
     );
-    const yet = createYetNamed(declared);
+    const yet = createYetNamed();
     expect(await yet.isWrittenSince(store, "c-1", ASKED, 5)).toBe(true);
     expect(await yet.isWrittenSince(store, "c-3", ASKED, 5)).toBe(false);
     expect(store.read()).toBeLessThan(40);
+    const once = store.read();
+    yet.release();
+    expect(await yet.isWrittenSince(store, "c-3", ASKED, 5)).toBe(false);
+    expect(store.read()).toBeGreaterThan(once + 5);
     store.events.push(stored(41, { type: "OrderPlaced", payload: placed("c-3") }));
     expect(await yet.isWrittenSince(store, "c-3", ASKED, 5)).toBe(true);
   });
@@ -132,7 +82,7 @@ describe("whether an event that is or may be the person's was written since", ()
       stored(1, { type: "OrderPlaced", payload: placed("c-2") }),
       stored(2, { type: "OrderPlaced", payload: placed("c-1") }),
     ]);
-    const yet = createYetNamed(declared);
+    const yet = createYetNamed();
     expect(await yet.isWrittenSince(store, "c-1", ASKED, 5)).toBe(true);
     store.events.splice(1, 1, {
       ...stored(2, { type: "OrderPlaced", payload: placed("c-2") }),
@@ -145,51 +95,18 @@ describe("whether an event that is or may be the person's was written since", ()
 });
 
 describe("a stored command that names nobody yet", () => {
-  const isOf = (person: string, type: string, payload: unknown, schemaVersion = 2) => {
-    const at = "2026-06-01T00:00:00.000Z";
-    const entry = {
-      dedupeKey: "command:1",
-      schemaVersion,
-      scheduledAt: at,
-      executeAt: at,
-      command: { type, aggregateId: "o-1", payload },
-    } as unknown as ScheduledCommand;
-    const letter = {
-      kind: "scheduled",
-      eventId: "command:1",
-      eventType: type,
-      aggregateId: "o-1",
-      payload,
-      schemaVersion,
-      scheduledAt: at,
-    } as unknown as StoredDeadLetter;
-    const [scheduled, failed] = [
-      yetNamed.scheduled(entry, person),
-      yetNamed.letter(letter, person),
-    ];
-    expect(failed).toBe(scheduled);
-    return scheduled;
-  };
-
-  it("is of whom its marks name, by its payload or its aggregate, and of nobody where it marks nothing", () => {
+  it("may be of whom its aggregate or what it holds names", () => {
+    const yet = createYetNamed();
     const payload = { customerId: "c-1", note: "ring" };
-    expect(isOf("c-1", "Remind", payload)).toBe(true);
-    expect(isOf("c-2", "Remind", payload)).toBe(false);
-    expect(isOf("o-1", "Close", payload)).toBe(true);
-    expect(isOf("c-1", "Close", payload)).toBe(false);
-    expect(isOf("c-1", "Count", payload)).toBe(false);
-    expect(isOf("c-1", "Remind", null)).toBe(false);
-  });
-
-  it("is of whom it names in its current shape", () => {
-    expect(isOf("c-1", "Remind", { customer: "c-1", note: "ring" }, 1)).toBe(true);
-    expect(isOf("c-2", "Remind", { customer: "c-1", note: "ring" }, 1)).toBe(false);
-  });
-
-  it("may be anybody's where its upcasts throw, in a shape newer than this code's, or of a command it does not know", () => {
-    const payload = { customerId: "c-1", note: "ring" };
-    expect(isOf("c-2", "Remind", { customer: "unread" }, 1)).toBe(true);
-    expect(isOf("c-2", "Count", payload, 3)).toBe(true);
-    expect(isOf("c-2", "Gone", payload)).toBe(true);
+    const entry = { command: { aggregateId: "o-1", payload } } as unknown as ScheduledCommand;
+    const letter = { aggregateId: "o-1", payload } as unknown as StoredDeadLetter;
+    for (const [person, is] of [
+      ["c-1", true],
+      ["o-1", true],
+      ["c-2", false],
+    ] as const) {
+      expect(yet.scheduled(entry, person)).toBe(is);
+      expect(yet.letter(letter, person)).toBe(is);
+    }
   });
 });

@@ -1550,7 +1550,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const { key, discarded: gone } = await keys.event(
           person,
           category,
-          event,
+          event.position,
           await before({ ...one, category }),
         );
         chosen.set(one.field, { ...key, category });
@@ -1644,7 +1644,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         apart ??
         (record &&
           (await placing.put(record, (keys, category, before) =>
-            keys.event(person, category, event, before),
+            keys.event(person, category, event.position, before),
           )));
       if (placed === null) continue;
       const { aggregateType, aggregateId, type } = event;
@@ -1792,7 +1792,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
   return {
     reaches: createReaches({ ...declared, batchSize, retentionDue, wrapping }),
     renamed: createRenamedOrigins({ ...declared, batchSize }),
-    yetNamed: createYetNamed(declared),
+    yetNamed: createYetNamed(),
     now: async (person, covers, reason) => {
       const declaration = await storage.acceptedDeclaration.get();
       if (!hasMoved(declaration) && !marksBeside(declaration)) return;

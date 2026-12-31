@@ -320,11 +320,11 @@ const renamedBy = (rules: ReconciliationRules): RenamedOriginsFunction => {
 
 const walks = new WeakMap<ReconciliationRules, Pick<DueKeysOfArgs, "marks" | "yetNamed">>();
 
-// What tells how far the walk of these rules went, and whose is what it has yet to name.
+// What tells how far the walk of these rules went, and whose may be what it has yet to name.
 const walkOf = (rules: ReconciliationRules): Pick<DueKeysOfArgs, "marks" | "yetNamed"> => {
   const walk = walks.get(rules) ?? {
     marks: rules.fingerprint?.(rules.aggregates) ?? undefined,
-    yetNamed: createYetNamed(rules),
+    yetNamed: createYetNamed(),
   };
   walks.set(rules, walk);
   return walk;

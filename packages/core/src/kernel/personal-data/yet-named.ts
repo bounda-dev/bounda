@@ -2,20 +2,10 @@ import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.t
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
-import { unreadOf } from "../aggregate/unread.ts";
-import {
-  letterCommandOf,
-  type StoredCommand,
-  scheduledCommandOf,
-  upcastCommand,
-} from "../command/stored-commands.ts";
-import { isRecord } from "../shared/merge-fields.ts";
 import { isActivity } from "./activity.ts";
-import type { PlacedValuesArgs } from "./held-records.ts";
-import { planEventReseal, planUpcastReseal } from "./resealing.ts";
 
-// Whose is what names nobody yet, as stored before its type marked anything, by what the walk would
-// seal it for. What this code cannot read may be anybody's.
+// Whose may be what names nobody yet, as stored before its type marked anything: of anyone it holds
+// the id of, since what marks it later names its person by its stream or by a value it holds.
 export interface YetNamed {
   // Whether the app wrote an event that is or may be the person's after `asked`.
   isWrittenSince(
@@ -26,16 +16,13 @@ export interface YetNamed {
   ): Promise<boolean>;
   scheduled(entry: ScheduledCommand, person: string): boolean;
   letter(letter: StoredDeadLetter, person: string): boolean;
+  // Lets go of what was read of the events, once a pass over the entries is done.
+  release(): void;
 }
 
 export interface CreateYetNamedFunction {
-  // Without what the code declares, all that names nobody may be anybody's.
-  (declared: Pick<PlacedValuesArgs, "aggregates" | "processes"> | null): YetNamed;
+  (): YetNamed;
 }
-
-const ANYBODY = Symbol("anybody");
-
-type Whose = string | typeof ANYBODY | null;
 
 // What was read of the events between two positions, so a pass over many entries reads them once.
 interface Read {
@@ -45,62 +32,51 @@ interface Read {
   lastId: string | null;
   // When the earliest was written.
   oldest: string | null;
-  // When each person's last was.
-  readonly latest: Map<Exclude<Whose, null>, string>;
+  // When the last that may be of each id was.
+  readonly latest: Map<string, string>;
 }
 
-export const createYetNamed: CreateYetNamedFunction = (declared) => {
-  const ofEvent = (event: StoredEvent): Whose => {
-    if (event.person !== null) return event.person;
-    if (declared === null || unreadOf(event) !== undefined) return ANYBODY;
-    const { aggregates, processes } = declared;
-    try {
-      const plan =
-        planUpcastReseal({ event, aggregates }) ??
-        planEventReseal({ event, aggregates, processes });
-      return plan === null || plan === "unsealable" || "bare" in plan ? null : plan.person;
-    } catch {
-      return ANYBODY;
-    }
-  };
+const idsIn = function* (value: unknown): Generator<string> {
+  if (typeof value === "string" || typeof value === "number") yield String(value);
+  else if (typeof value === "object" && value !== null) {
+    for (const held of Object.values(value)) yield* idsIn(held);
+  }
+};
 
-  const ofCommand = (stored: StoredCommand, payload: unknown): Whose => {
-    const of = declared?.aggregates.commandLineage.get(stored.type);
-    if (of === undefined || stored.schemaVersion > of.command.schemaVersion) return ANYBODY;
-    const marks = of.command.personal;
-    if (marks === null) return null;
-    if (marks.person === null) return stored.aggregateId;
-    try {
-      const current = upcastCommand({ of, stored, payload });
-      const named = isRecord(current) ? current[marks.person] : undefined;
-      return typeof named === "string" || typeof named === "number" ? String(named) : null;
-    } catch {
-      return ANYBODY;
-    }
-  };
+const mayBeOf = (person: string, aggregateId: string, payload: unknown): boolean => {
+  if (aggregateId === person) return true;
+  for (const id of idsIn(payload)) if (id === person) return true;
+  return false;
+};
 
+const note = (into: Read, event: StoredEvent): void => {
+  const { timestamp } = event;
+  if (into.oldest === null || timestamp < into.oldest) into.oldest = timestamp;
+  const add = (id: string): void => {
+    if (timestamp > (into.latest.get(id) ?? "")) into.latest.set(id, timestamp);
+  };
+  if (event.person !== null) {
+    add(event.person);
+    return;
+  }
+  add(event.aggregateId);
+  for (const id of idsIn(event.payload)) add(id);
+};
+
+export const createYetNamed: CreateYetNamedFunction = () => {
   let read: Read | null = null;
-
-  const isTheirs = (whose: Whose, person: string): boolean => whose === ANYBODY || whose === person;
-
   return {
     isWrittenSince: async (eventStore, person, asked, batchSize) => {
       const take = async (into: Read, after: number, through: number): Promise<void> => {
         for (let from = after; from < through; ) {
           const page = await eventStore.readAll({ afterPosition: from, limit: batchSize });
           for (const event of page) {
-            if (event.position > through) break;
+            if (event.position > through) return;
             if (event.position >= into.high) {
               into.high = event.position;
               into.lastId = event.id;
             }
-            if (!isActivity(event)) continue;
-            const { timestamp } = event;
-            if (into.oldest === null || timestamp < into.oldest) into.oldest = timestamp;
-            const whose = ofEvent(event);
-            if (whose !== null && timestamp > (into.latest.get(whose) ?? "")) {
-              into.latest.set(whose, timestamp);
-            }
+            if (isActivity(event)) note(into, event);
           }
           const last = page.at(-1);
           if (last === undefined || page.length < batchSize) return;
@@ -124,12 +100,12 @@ export const createYetNamed: CreateYetNamedFunction = (declared) => {
         current.low = after;
       }
       read = current;
-      return [person, ANYBODY].some((whose) => (current.latest.get(whose as string) ?? "") > asked);
+      return (current.latest.get(person) ?? "") > asked;
     },
-    scheduled: (entry, person) =>
-      isTheirs(ofCommand(scheduledCommandOf(entry), entry.command.payload), person),
-    letter: (letter, person) =>
-      letter.kind !== "scheduled" ||
-      isTheirs(ofCommand(letterCommandOf(letter), letter.payload), person),
+    scheduled: ({ command }, person) => mayBeOf(person, command.aggregateId, command.payload),
+    letter: (letter, person) => mayBeOf(person, letter.aggregateId, letter.payload),
+    release: () => {
+      read = null;
+    },
   };
 };

@@ -337,7 +337,7 @@ export interface ClearWasFunction {
  */
 export interface ResealKeys {
   /**
-   * For a value of `category` in an event, what the first forgetting after it to
+   * For a value of `category` in an event at `position`, what the first forgetting after it to
    * cover that category of the person did: a key no store keeps when it forgot the category, the
    * key it kept it under, while that lasts, when it retained it, and with none after it their key
    * in force, created when they hold none.
@@ -345,7 +345,7 @@ export interface ResealKeys {
   event(
     person: string,
     category: string,
-    at: Pick<StoredEvent, "position" | "timestamp">,
+    position: number,
     before?: SealedBefore,
     was?: ClearWasFunction,
   ): Promise<ChosenKey>;
@@ -533,10 +533,6 @@ const isKeptSource = (key: HeldPersonalKey): key is KeptSource => key.retainedSi
 // of the forget ledger may hold them all, and a store caps how much a row holds: past it a restored
 // copy keeps the rest.
 const ENDED_RECORDS_LIMIT = 10_000;
-
-// How far apart the clocks of two instances may be, or a forgetting be committed after it was asked
-// for: an event is taken as written since only past it.
-const CLOCKS_APART_MS = 60_000;
 
 const NOTHING_TOLD: EndedTold = { names: () => false, complete: () => false };
 
@@ -1072,13 +1068,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
     return waiting && !keptThere ? kept(person, category) : null;
   };
 
-  const eventKey: ResealKeys["event"] = async (person, category, at, before, was) => {
+  const eventKey: ResealKeys["event"] = async (person, category, position, before, was) => {
+    const written = (one: Forgetting): boolean => one.position > position;
     if (before !== undefined && before.from.length > 0)
-      return followed(person, category, before, ({ position }) => position > at.position);
-    // One applied again comes after what was written since it was asked for, which it never reached.
-    const written = (one: Forgetting): boolean =>
-      one.position > at.position &&
-      Date.parse(at.timestamp) <= Date.parse(one.timestamp) + CLOCKS_APART_MS;
+      return followed(person, category, before, written);
     const reached = await reachedOnItsWay(person, before, was, written);
     if (was === undefined && (await endedOnItsWay(person, before, written))) {
       return thrownAway(person);
@@ -1086,8 +1079,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
     const passedBy = isPassedBy(before, was, category);
-    const reaching = (await forgettingsOf(person)).filter((by) => written(by) && !passedBy(by));
-    const first = firstCovering(reaching, category, at.position);
+    const reaching = (await forgettingsOf(person)).filter((by) => !passedBy(by));
+    const first = firstCovering(reaching, category, position);
     if (first === null) return kept(person, category);
     switch (first.cover) {
       case "retained":
@@ -1126,8 +1119,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     noteInstead: (fingerprint) => {
       if (last !== undefined) last.key = fingerprint;
     },
-    event: async (person, category, at, before, was) => {
-      const chosen = await eventKey(person, category, at, before, was);
+    event: async (person, category, position, before, was) => {
+      const chosen = await eventKey(person, category, position, before, was);
       return before === undefined ? chosen : noting(person, category, chosen, before);
     },
     payload: async (person, category, at, before, was) => {
