@@ -1219,13 +1219,42 @@ describe("the forget ledger's reconciliation, for what the code marks since it l
       entry("c-1", "e-late", at(9)),
       entry("c-2", "e-2", at(2)),
       entry("c-3", "e-3", at(3)),
-      entry("c-1", "e-first", at(1)),
+      { ...entry("c-1", "e-first", at(1)), fingerprints: ["f-c-1"] },
       entry("c-4", "e-4", at(4)),
     ];
     const { ledger, storage } = await readBefore(entries, 1);
     const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
     expect(await reconciliation.reconcile(NOW)).toBeGreaterThan(0);
     expect(reconciliation.undone()).toBe(1);
+  });
+
+  it("tells a restore by one it commits ahead of its turn though the pass stops before it", async () => {
+    const { ledger, storage, row } = await readBefore(
+      [
+        entry("c-1", "e-late", at(9)),
+        entry("c-2", "e-2", at(2)),
+        { ...entry("c-1", "e-first", at(1)), fingerprints: ["f-c-1"] },
+        entry("c-3", "e-3", at(3)),
+      ],
+      1,
+    );
+    const second = (await ledger.readLanded?.({ limit: 2 }))?.at(-1)?.landed ?? 0;
+    await storage.checkpointStore.set(row, second);
+    let fails = true;
+    const failing: ForgetLedger = {
+      ...ledger,
+      readLanded: async (args) => {
+        if (fails && args.after !== undefined) throw new Error("cannot read");
+        return (await ledger.readLanded?.(args)) ?? [];
+      },
+    };
+    const { reconciliation } = await reconcilingOn(failing, ["c-1"], { held: storage, placing });
+    await reconciliation.reconcile(NOW);
+    const before = reconciliation.undone();
+    fails = false;
+    await reconciliation.reconcile(NOW);
+    // By the one committed ahead, and by those after the row nobody holds.
+    expect(reconciliation.undone() - before).toBe(2);
   });
 });
 

@@ -54,7 +54,10 @@ const slotOf = (id: string): number => {
 const idsIn = function* (value: unknown): Generator<string> {
   if (typeof value === "string" || typeof value === "number") yield String(value);
   else if (typeof value === "object" && value !== null) {
-    for (const held of Object.values(value)) yield* idsIn(held);
+    for (const [key, held] of Object.entries(value)) {
+      yield key;
+      yield* idsIn(held);
+    }
   }
 };
 
