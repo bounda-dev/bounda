@@ -370,8 +370,6 @@ interface PlacedInArgs {
   readonly keyOf?: (fingerprint: string) => HeldPersonalKey | undefined;
   // Whether the person holds one of the category.
   readonly heldIn?: (category: string) => boolean;
-  // Whether the person holds one there kept past a forgetting.
-  readonly keepsIn?: (category: string) => boolean;
   // Whether a value that gives several fields goes where the one it is stored under is.
   readonly whole?: boolean;
   // What the forgetting the values are placed for reaches: a value that gives several fields then
@@ -488,7 +486,6 @@ const placedIn = async (
     endedThere,
     keyOf,
     heldIn,
-    keepsIn,
     forgettings,
     parted,
     gives,
@@ -838,15 +835,7 @@ const placedIn = async (
         (accepted !== null && accepted < at
           ? { category: into, ...(rule === undefined ? {} : { rule }) }
           : undefined);
-      return [
-        one,
-        doneWhereItWas({
-          was: had,
-          from: categoryOf(value),
-          forgettings: earlier,
-          keepsIn: (there) => keepsIn?.(there) !== false,
-        }),
-      ];
+      return [one, doneWhereItWas(had, categoryOf(value), earlier)];
     }),
   );
   // For one applied again, by the keys too: the person holds none where the field was, nor the one
@@ -1440,8 +1429,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         open,
         keyOf,
         heldIn: (category) => listed.some((key) => key.category === category),
-        keepsIn: (category) =>
-          listed.some((key) => key.category === category && key.retainedSince !== null),
         whole: bringing,
         forgettings: bringing ? undefined : forgettings,
         parted: again?.parted,
@@ -1496,8 +1483,6 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         });
         return was === undefined ? {} : { was };
       };
-      const goesApart = (one: PlacedValue, value: PlacedValue): boolean =>
-        one.stored === value.stored && one.into !== value.into;
       for (const value of placed.values.filter(reached)) {
         const { field, stored, into, own, ended, beside = [] } = value;
         const under = value.value.$personal.key;
@@ -1560,9 +1545,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               }
             : followed;
         if (followed !== null && apart) keys.noteInstead(chosen.key.fingerprint);
-        // What ended for the field that takes it whole goes on for another it gives, which the walk
-        // takes apart from where it is.
-        if (bringing && chosen.discarded && gives.some((one) => goesApart(one, value))) {
+        // What ended for the field that takes it whole may go on for another it gives: the walk, which
+        // judges each, takes them apart from where it is.
+        if (
+          bringing &&
+          chosen.discarded &&
+          gives.some((one) => one.stored === stored && one.field !== field)
+        ) {
           keys.noteInstead(under);
           continue;
         }

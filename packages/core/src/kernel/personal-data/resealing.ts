@@ -310,12 +310,14 @@ export interface SealedBefore {
    * For a value that gives another field too, and so was sealed for one of them alone: where this
    * field had it at a time, by the category of its key, with what was accepted of that one. What a
    * forgetting forgot there is forgotten in this field, though the other kept the value, and what
-   * one kept there goes on kept.
+   * one kept there goes on kept. `since` is when the last move took it there, none where it began.
    */
   readonly was?: (
     from: string,
     asked: string,
-  ) => { readonly category: string; readonly rule?: AcceptedCategory } | undefined;
+  ) =>
+    | { readonly category: string; readonly rule?: AcceptedCategory; readonly since?: string }
+    | undefined;
 }
 
 /**
@@ -499,28 +501,27 @@ const spared = (
   rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
 
 export interface DoneWhereItWasFunction {
-  (args: {
-    readonly was: NonNullable<SealedBefore["was"]>;
+  (
+    was: NonNullable<SealedBefore["was"]>,
     // The category of the key it is under.
-    readonly from: string;
-    // Those asked for since it was written, in order.
-    readonly forgettings: readonly Forgetting[];
-    // Whether the person holds a key kept past a forgetting in the category.
-    readonly keepsIn: (category: string) => boolean;
-  }): "forgot" | "kept" | null;
+    from: string,
+    forgettings: readonly Forgetting[],
+  ): "forgot" | "kept" | null;
 }
 
-// What the forgettings did to a value that gives another field too where this one had it: one of
-// them forgot it, or ended what an earlier one kept, or some kept it and none did.
-export const doneWhereItWas: DoneWhereItWasFunction = ({ was, from, forgettings, keepsIn }) => {
-  // The end of a key names no field, and what it was kept under may have gone on under another for
-  // the other field: it was this one's when the first to keep it there named the same key, or when
-  // none is left there, as a rotation gives a key another name.
+// What the forgettings, those asked for since it was written, did to a value that gives another
+// field too where this one had it: one of them forgot it, or ended what an earlier one kept, or some
+// kept it and none did.
+export const doneWhereItWas: DoneWhereItWasFunction = (was, from, forgettings) => {
+  // The end of a key names no field: it was this one's when it names a key the first to keep it
+  // there named too, as it names those a rotation replaced.
   const endsKept = ({ payload }: Forgetting, category: string): boolean => {
     if (category === from || !payload?.expired?.includes(category as never)) return false;
-    const keeping = forgettings.find((one) => coverOf(one, category) === "retained");
-    const named = keeping?.payload?.fingerprints ?? [];
-    return payload.fingerprints?.some((key) => named.includes(key)) || !keepsIn(category);
+    const named = forgettings.find(
+      (one) =>
+        was(from, one.timestamp)?.category === category && coverOf(one, category) === "retained",
+    )?.payload?.fingerprints;
+    return payload.fingerprints?.some((key) => named?.includes(key)) === true;
   };
   const done = forgettings.flatMap((one) => {
     const there = was(from, one.timestamp);
@@ -747,6 +748,28 @@ export const createResealKeys: CreateResealKeysFunction = ({
     );
   };
 
+  // Whether what a forgetting kept of a value that gives another field too was past its days when
+  // any move since took it on, each judged by where the one before had left it.
+  const pastOnItsWay = async (
+    person: string,
+    category: string,
+    from: string,
+    kept: KeptSource,
+    before: SealedBefore,
+  ): Promise<boolean> => {
+    let [into, { acceptedAt }] = [category, before];
+    while (acceptedAt !== null && acceptedAt > kept.retainedSince) {
+      const until = new Date(Date.parse(acceptedAt) - 1).toISOString();
+      const there = before.was?.(from, until);
+      const held = [{ ...kept, category: there?.category ?? kept.category }];
+      if (await endsWithItsKeys(person, into, held, { ...before, acceptedAt })) return true;
+      if (there?.since === undefined) return false;
+      into = there.category;
+      acceptedAt = there.since;
+    }
+    return false;
+  };
+
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
 
@@ -907,12 +930,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (opened === undefined) return thrownAway(person);
     const { was } = before;
     if (was !== undefined) {
-      const forgettings = (await forgettingsOf(person)).filter(written);
-      const kept = (await keys.list(person)).filter(isKeptSource);
-      const keepsIn = (there: string): boolean => kept.some((key) => key.category === there);
-      if (doneWhereItWas({ was, from: opened.category, forgettings, keepsIn }) === "forgot") {
-        return thrownAway(person);
-      }
+      const since = (await forgettingsOf(person)).filter(written);
+      if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
     }
     const lastActiveAt = (since: string): string =>
       held.reduce(
@@ -937,7 +956,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
         break;
       }
     }
-    const past = await endsWithItsKeys(person, category, keptThere ? [keptThere] : held, before);
+    const past = keptThere
+      ? await pastOnItsWay(person, category, opened.category, keptThere, before)
+      : await endsWithItsKeys(person, category, held, before);
     if (record !== undefined && acceptedAt !== null) {
       for (const key of held) {
         if (past) {
