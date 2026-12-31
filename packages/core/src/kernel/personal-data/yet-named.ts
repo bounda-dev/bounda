@@ -55,7 +55,7 @@ const idsIn = function* (value: unknown): Generator<string> {
   if (typeof value === "string" || typeof value === "number") yield String(value);
   else if (typeof value === "object" && value !== null) {
     for (const [key, held] of Object.entries(value)) {
-      yield key;
+      if (!Array.isArray(value)) yield key;
       yield* idsIn(held);
     }
   }

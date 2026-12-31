@@ -105,6 +105,7 @@ describe("whether an event that is or may be the person's was written since", ()
     expect(await isSince("c-1", unmarked)).toBe(true);
     expect(await isSince("o-1", unmarked)).toBe(true);
     expect(await isSince("by", unmarked)).toBe(true);
+    expect(await isSince("0", { ...unmarked, payload: { items: ["a"] } })).toBe(false);
     expect(await isSince("c-2", unmarked)).toBe(false);
     expect(await isSince("c-1", { ...unmarked, timestamp: ASKED })).toBe(false);
   });

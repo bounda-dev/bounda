@@ -1250,11 +1250,31 @@ describe("the forget ledger's reconciliation, for what the code marks since it l
     };
     const { reconciliation } = await reconcilingOn(failing, ["c-1"], { held: storage, placing });
     await reconciliation.reconcile(NOW);
-    const before = reconciliation.undone();
+    // By the one committed ahead, which the next pass finds held, and by the one the row stands at.
+    expect(reconciliation.undone()).toBe(2);
     fails = false;
     await reconciliation.reconcile(NOW);
-    // By the one committed ahead, and by those after the row nobody holds.
-    expect(reconciliation.undone() - before).toBe(2);
+    // Once more by the last, which nobody holds.
+    expect(reconciliation.undone()).toBe(3);
+  });
+
+  it("commits in the order asked one it had read that names a category dropped since", async () => {
+    const { ledger, storage } = await readBefore(
+      [
+        entry("c-1", "e-late", at(9)),
+        {
+          ...entry("c-1", "e-first", at(1)),
+          categories: ["default", "dropped"],
+          fingerprints: ["f-c-1"],
+        },
+        entry("c-2", "e-2", at(2)),
+      ],
+      1,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    await reconciliation.reconcile(NOW);
+    const events = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    expect(events.map(({ id }) => id)).toStrictEqual(["e-first"]);
   });
 });
 
