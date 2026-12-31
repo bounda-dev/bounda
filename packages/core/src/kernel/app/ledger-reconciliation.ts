@@ -16,6 +16,7 @@ import {
   type RetentionDueFunction,
 } from "../personal-data/reconciliation.ts";
 import type { Redactions } from "../personal-data/redact.ts";
+import { walkFingerprint } from "../personal-data/resealing.ts";
 import type { PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
@@ -95,6 +96,8 @@ export const createLedgerReconciliation: CreateLedgerReconciliationFunction = ({
                         categories: personalCategories,
                         aggregates,
                         processes: processDefinitions,
+                        fingerprint: (marked) =>
+                          walkFingerprint({ aggregates: marked, processes: processDefinitions }),
                         batchSize: config.runtime.dispatcher.batchSize,
                         addressOf: currentAddress(recipients),
                       }),

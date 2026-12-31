@@ -7,7 +7,7 @@ import type { OpenedPayload } from "./commands.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue, seal } from "./crypto.ts";
 import { declaredIn, prunedIn } from "./declared.ts";
 import { fieldCategory, personNamedBy } from "./marks.ts";
-import { copiedFrom, namesThrough } from "./older-shapes.ts";
+import { copiedFrom, namesInTheClear, namesThrough } from "./older-shapes.ts";
 import { commandPlaces } from "./places.ts";
 import {
   type ChosenKey,
@@ -178,6 +178,9 @@ export const planCommandRewrite: PlanCommandRewriteFunction = (args) => {
       sealedIn: made.flatMap(categoriesSealedIn),
       ...(from.length === 0 ? {} : { stored: from }),
       ...splitOf(field, from),
+      ...(made.length > 0 || older === null
+        ? {}
+        : { namedAs: () => namesInTheClear({ shape: older, held: read, current, field }) }),
     });
   }
   const [first] = sealing;

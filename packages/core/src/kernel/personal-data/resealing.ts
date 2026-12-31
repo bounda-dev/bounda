@@ -55,6 +55,7 @@ import {
   copiedFrom,
   fedBy,
   fedFrom,
+  namesInTheClear,
   namesThrough,
   type OlderShape,
   olderShapeThrough,
@@ -259,6 +260,12 @@ export interface SealedBefore {
    */
   readonly clearNow?: () => readonly string[];
   readonly clearWas?: (asked: string) => readonly string[];
+  /**
+   * `clearWas`, for one of a field that took over another's values too, and whether the database had
+   * some field in a category at a time.
+   */
+  readonly wentBy?: (asked: string) => readonly string[];
+  readonly wasMarked?: (category: string, asked: string) => boolean;
   /**
    * Beside it, where the database took them from then on, but for where the field is now, with what
    * each category was held to by then.
@@ -581,9 +588,13 @@ export const createResealKeys: CreateResealKeysFunction = ({
       return forgettingsAmong(events);
     });
 
-  // The last forgetting that forgot or kept the category.
-  const lastCovering = async (person: string, category: string): Promise<Forgetting | undefined> =>
-    (await forgettingsOf(person)).findLast((forgetting) => coverOf(forgetting, category) !== null);
+  // The last forgetting that forgot or kept the category, of those not passed by.
+  const lastCovering = async (
+    person: string,
+    category: string,
+    isPassed: (by: Forgetting) => boolean,
+  ): Promise<Forgetting | undefined> =>
+    (await forgettingsOf(person)).findLast((by) => coverOf(by, category) !== null && !isPassed(by));
 
   const current = (person: string, category: string): Promise<PersonalKey | null> => {
     const id = JSON.stringify([person, category]);
@@ -953,6 +964,14 @@ export const createResealKeys: CreateResealKeysFunction = ({
     };
   };
 
+  // Where a value held in the clear was at a time, nowhere where nothing tells.
+  const clearPlacesOf =
+    (went: SealedBefore["wentBy"], was: ClearWasFunction | undefined) =>
+    (asked: string): readonly string[] =>
+      (was === undefined ? (went?.(asked) ?? []) : [was(asked)]).filter(
+        (there) => there !== undefined,
+      );
+
   // Where a value held in the clear was, on its way to the category, by each forgetting since it was
   // written that reached it there or in the category itself.
   const reachedOnItsWay = async (
@@ -961,16 +980,32 @@ export const createResealKeys: CreateResealKeysFunction = ({
     was: ClearWasFunction | undefined,
     written: (forgetting: Forgetting) => boolean,
   ): Promise<readonly { readonly by: Forgetting; readonly there: string }[]> => {
-    const at = (asked: string): readonly (string | undefined)[] =>
-      was === undefined ? (before?.clearWas?.(asked) ?? []) : [was(asked)];
-    if (was === undefined && before?.clearWas === undefined) return [];
+    const at = clearPlacesOf(before?.clearWas, was);
     return (await forgettingsOf(person))
       .filter(written)
       .flatMap((by) =>
-        at(by.timestamp).flatMap((there) =>
-          there === undefined || coverOf(by, there) === null ? [] : [{ by, there }],
-        ),
+        at(by.timestamp).flatMap((there) => (coverOf(by, there) === null ? [] : [{ by, there }])),
       );
+  };
+
+  // Whether a forgetting reached nothing of a value held in the clear, which was somewhere else by
+  // then: it says nothing of what is in the category that value came to since. Where nothing tells
+  // where the value was, neither does one of a category that no field was marked in yet. One that did
+  // find a key is applied by it, as before.
+  const isPassedBy = (
+    before: SealedBefore | undefined,
+    was: ClearWasFunction | undefined,
+    category: string,
+  ): ((by: Forgetting) => boolean) => {
+    if (was === undefined && before?.wentBy === undefined) return () => false;
+    const at = clearPlacesOf(before?.wentBy, was);
+    return (by) => {
+      if (by.payload?.whole !== false || by.payload.fingerprints?.length !== 0) return false;
+      const all = at(by.timestamp);
+      return all.length === 0
+        ? before?.wasMarked?.(category, by.timestamp) === false
+        : all.every((there) => coverOf(by, there) === null);
+    };
   };
 
   // Whether one a forgetting kept was taken to a category that keeps nothing of such a forgetting,
@@ -1043,7 +1078,9 @@ export const createResealKeys: CreateResealKeysFunction = ({
     }
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
-    const first = firstCovering(await forgettingsOf(person), category, position);
+    const passedBy = isPassedBy(before, was, category);
+    const reaching = (await forgettingsOf(person)).filter((by) => !passedBy(by));
+    const first = firstCovering(reaching, category, position);
     if (first === null) return kept(person, category);
     switch (first.cover) {
       case "retained":
@@ -1067,7 +1104,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     const elsewhere = await followedFrom(person, category, reached, before?.waits);
     if (elsewhere !== null) return elsewhere;
     const [last, key] = await Promise.all([
-      lastCovering(person, category),
+      lastCovering(person, category, isPassedBy(before, was, category)),
       current(person, category),
     ]);
     if (key === null) return last === undefined ? kept(person, category) : thrownAway(person);
@@ -1792,13 +1829,6 @@ const upcastPlanOf = (
         all === null || pending.length === 0
           ? new Map<string, readonly string[]>()
           : fedFrom({ shape: older, payload, fields: [...all.from.keys()] });
-      const namesOf = (field: string, held: Readonly<Record<string, unknown>>) => {
-        const fields = Object.keys(held).filter((name) => holdsValue(held[name]));
-        const feeds = fedFrom({ shape: older, payload: held, fields }).get(field) ?? [];
-        return copiedFrom(isRecord(current) ? current[field] : undefined, feeds, held).map((one) =>
-          namesThrough({ shape: older, payload: held, stored: one, field }),
-        );
-      };
       const clearHeld = (): ReturnType<typeof clearGiving> => {
         heldClear ??= clearGiving({
           shape: older,
@@ -1837,7 +1867,7 @@ const upcastPlanOf = (
           heldAs: made,
           ...(made.length === 0 && isRecord(stored)
             ? {
-                namedAs: () => namesOf(field, stored),
+                namedAs: () => namesInTheClear({ shape: older, held: stored, current, field }),
                 leftInClear: () =>
                   [...clearHeld().left.values()].flat().some((value) => value.field === field),
               }

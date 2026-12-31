@@ -25,7 +25,7 @@ import { memory } from "../../memory/index.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import type { PersonalDataModule } from "../../modules/personal-data.ts";
 import { NO_RECIPIENTS } from "../recipients/build.ts";
-import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { RESTORE_COVERED, RESTORE_GENERATION, RESTORES_FOUND } from "../shared/restores.ts";
 import {
   called,
   createRecordingLogger,
@@ -72,6 +72,7 @@ import {
 import { withdrawalOf } from "./redaction-withdrawal.ts";
 import { type LiftRestrictionPayload, liftAnnounced, restrictAgain } from "./restriction.ts";
 import { DEFAULT_TENANT } from "./tenant-keys.ts";
+import { createYetNamed } from "./yet-named.ts";
 
 // Each error line as its message, marked when it carries no error.
 const loggingErrors = (errors: unknown[]): Logger => ({
@@ -784,14 +785,21 @@ const reconcilingOn = async (
     landing,
     logger = silentLogger,
     wrap = (storage) => storage,
+    held,
+    placing,
+    categories = NO_CATEGORIES,
   }: {
     readonly landing?: Landing;
+    // The database another instance left, in place of a new one.
+    readonly held?: Storage;
+    readonly placing?: ValuePlacing;
+    readonly categories?: typeof NO_CATEGORIES;
     readonly logger?: Logger;
     // What the reconciliation is given in place of the store.
     readonly wrap?: (storage: Storage) => Storage;
   } = {},
 ) => {
-  const storage = await memory().createStorage();
+  const storage = held ?? (await memory().createStorage());
   await keyed(storage, persons);
   const clock = createFixedClock(NOW);
   return {
@@ -799,7 +807,10 @@ const reconcilingOn = async (
     reconciliation: createForgetLedgerReconciliation({
       ...(landing === undefined ? {} : { landing }),
       recipients: NO_RECIPIENTS,
-      intentions: withoutLedger({ ids: createSequentialIdGenerator(), clock }),
+      intentions: {
+        ...withoutLedger({ ids: createSequentialIdGenerator(), clock }),
+        ...(placing !== undefined && { placing: () => placing }),
+      },
       retentionDue: NEVER_DUE,
       ledger,
       storage: wrap(storage),
@@ -807,7 +818,7 @@ const reconcilingOn = async (
       clock,
       logger,
       concurrencyRetries: 3,
-      categories: NO_CATEGORIES,
+      categories,
       batchSize: 10,
       reconcileEveryMs: EVERY,
       keepForMs: null,
@@ -1095,6 +1106,175 @@ describe("the forget ledger's reconciliation, by landing", () => {
       { after: { landed: landed[1]?.landed, eventId: "e-8" }, limit: 2 },
       { after: { landed: landed[3]?.landed, eventId: "e-6" }, limit: 2 },
     ]);
+  });
+});
+
+describe("the forget ledger's reconciliation, for what the code marks since it last read it", () => {
+  const placing: ValuePlacing = {
+    reaches: async () => false,
+    renamed: async ({ origins }) => origins,
+    yetNamed: createYetNamed(null),
+    now: async () => {},
+    bring: async () => {},
+    unwrap: async () => {},
+    marks: "newer",
+    asOf: async () => ({ keys: [], own: [], ended: [], kept: [], committed: () => {} }),
+  };
+
+  // A database that read the entries, restored so many times, under an instance of newer code.
+  const readBefore = async (entries: readonly ForgetLedgerEntry[], restores: number) => {
+    const { ledger, reads, append } = await landingLedger();
+    const { storage, reconciliation } = await reconcilingOn(ledger, []);
+    await append(entries);
+    await reconciliation.reconcile(NOW);
+    const row = (await landedRowIn(ledger)) ?? "";
+    const last = (await ledger.readLanded?.({ limit: 10 }))?.at(-1)?.landed ?? 0;
+    await storage.checkpointStore.set(row, last);
+    await storage.checkpointStore.set(RESTORES_FOUND, restores);
+    reads.length = 0;
+    return { ledger, reads, storage, row, last };
+  };
+
+  it("reads a copy restored from the first again, once, telling no restore by what it had read", async () => {
+    const entries = ["c-1", "c-2", "c-3"].map((person, index) =>
+      entry(person, `e-${index}`, at(index)),
+    );
+    const { ledger, reads, storage, row, last } = await readBefore(entries, 1);
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    // The last alone tells it: the row stands at it, so every start reads it again.
+    expect(reconciliation.undone()).toBe(1);
+    expect(await storage.checkpointStore.get(row)).toBe(last);
+    reads.length = 0;
+    await reconciliation.reconcile(NOW);
+    expect(reads[0]?.after?.landed).toBe(last);
+  });
+
+  it("reads on from where it was in a database never restored", async () => {
+    const { ledger, reads, storage, last } = await readBefore(
+      [entry("c-1", "e-1", at(1)), entry("c-2", "e-2", at(2))],
+      0,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    expect(reads[0]?.after?.landed).toBe(last);
+  });
+
+  it("reads again later what it left as it read from the first", async () => {
+    const { ledger, storage } = await readBefore(
+      [intended("c-1", "e-1", NOW.toISOString()), entry("c-2", "e-2", at(2))],
+      1,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toBe(0);
+    const later = new Date(NOW.getTime() + 2 * FORGET_LEDGER_GRACE_MS);
+    expect(await reconciliation.reconcile(later)).toBe(1);
+  });
+
+  it("leaves where it reads from as it was when a pass fails, and the next reads as it did", async () => {
+    const entries = ["c-1", "c-2", "c-3"].map((person, index) =>
+      entry(person, `e-${index}`, at(index)),
+    );
+    const { ledger, reads, storage, row, last } = await readBefore(entries, 1);
+    let fails = true;
+    const failing: ForgetLedger = {
+      ...ledger,
+      readLanded: async (args) => {
+        if (fails && args.after !== undefined) throw new Error("cannot read");
+        return (await ledger.readLanded?.(args)) ?? [];
+      },
+    };
+    const { reconciliation } = await reconcilingOn(failing, ["c-3"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toStrictEqual({ failed: expect.anything() });
+    expect(await storage.checkpointStore.get(row)).toBe(last);
+    fails = false;
+    reads.length = 0;
+    expect(await reconciliation.reconcile(NOW)).toBe(1);
+    expect(reads[0]).toStrictEqual({ limit: 2 });
+    expect(reconciliation.undone()).toBe(1);
+  });
+
+  it("leaves waiting none it had read for naming a category dropped since", async () => {
+    const { ledger, storage } = await readBefore(
+      [
+        { ...entry("c-1", "e-1", at(1)), categories: ["account", "dropped"] },
+        { ...entry("c-3", "e-3", at(1)), categories: ["dropped"] },
+        entry("c-2", "e-2", at(2)),
+      ],
+      1,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], {
+      held: storage,
+      placing,
+      categories: buildPersonalCategories({ module: undefined, retention: null, recorded: [] }),
+    });
+    await reconciliation.reconcile(NOW);
+    expect(await reconciliation.status()).toMatchObject({ reconciled: true, waiting: 0 });
+  });
+
+  it("tells no restore by one it had read and commits ahead of its turn", async () => {
+    // The one asked for first landed two pages after the other.
+    const entries = [
+      entry("c-1", "e-late", at(9)),
+      entry("c-2", "e-2", at(2)),
+      entry("c-3", "e-3", at(3)),
+      { ...entry("c-1", "e-first", at(1)), fingerprints: ["f-c-1"] },
+      entry("c-4", "e-4", at(4)),
+    ];
+    const { ledger, storage } = await readBefore(entries, 1);
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    expect(await reconciliation.reconcile(NOW)).toBeGreaterThan(0);
+    expect(reconciliation.undone()).toBe(1);
+  });
+
+  it("tells a restore by one it commits ahead of its turn though the pass stops before it", async () => {
+    const { ledger, storage, row } = await readBefore(
+      [
+        entry("c-1", "e-late", at(9)),
+        entry("c-2", "e-2", at(2)),
+        { ...entry("c-1", "e-first", at(1)), fingerprints: ["f-c-1"] },
+        entry("c-3", "e-3", at(3)),
+      ],
+      1,
+    );
+    const second = (await ledger.readLanded?.({ limit: 2 }))?.at(-1)?.landed ?? 0;
+    await storage.checkpointStore.set(row, second);
+    let fails = true;
+    const failing: ForgetLedger = {
+      ...ledger,
+      readLanded: async (args) => {
+        if (fails && args.after !== undefined) throw new Error("cannot read");
+        return (await ledger.readLanded?.(args)) ?? [];
+      },
+    };
+    const { reconciliation } = await reconcilingOn(failing, ["c-1"], { held: storage, placing });
+    await reconciliation.reconcile(NOW);
+    // By the one committed ahead, which the next pass finds held, and by the one the row stands at.
+    expect(reconciliation.undone()).toBe(2);
+    fails = false;
+    await reconciliation.reconcile(NOW);
+    // Once more by the last, which nobody holds.
+    expect(reconciliation.undone()).toBe(3);
+  });
+
+  it("commits in the order asked one it had read that names a category dropped since", async () => {
+    const { ledger, storage } = await readBefore(
+      [
+        entry("c-1", "e-late", at(9)),
+        {
+          ...entry("c-1", "e-first", at(1)),
+          categories: ["default", "dropped"],
+          fingerprints: ["f-c-1"],
+        },
+        entry("c-2", "e-2", at(2)),
+      ],
+      1,
+    );
+    const { reconciliation } = await reconcilingOn(ledger, ["c-1"], { held: storage, placing });
+    await reconciliation.reconcile(NOW);
+    const events = await storage.eventStore.readAll({ afterPosition: 0, limit: 10 });
+    expect(events.map(({ id }) => id)).toStrictEqual(["e-first"]);
   });
 });
 
@@ -2171,6 +2351,7 @@ describe("dueKeysOf", () => {
       const placing: ValuePlacing = {
         reaches,
         renamed: async ({ origins }) => origins,
+        yetNamed: createYetNamed(null),
         now: async () => {},
         bring: async () => {},
         unwrap: async () => {},
@@ -2320,7 +2501,11 @@ describe("dueKeysOf", () => {
           restrictions: [],
         },
       } as LedgerRestriction;
-      const rules = { categories: NO_CATEGORIES, batchSize: 10 } as ReconciliationRules;
+      const rules = {
+        categories: NO_CATEGORIES,
+        batchSize: 10,
+        fingerprint: () => null,
+      } as unknown as ReconciliationRules;
       const applies = (entries: readonly ForgetLedgerEntry[]) =>
         appliesNow(
           storage,

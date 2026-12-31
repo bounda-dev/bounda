@@ -79,7 +79,8 @@ export interface ForgetWithinArgs {
    */
   readonly kept?: readonly string[] | undefined;
   /**
-   * The categories of what it reached that is sealed under another's key, for the walk to end.
+   * The categories of what it reached that is in the clear, or sealed under another's key, for the
+   * walk to end.
    */
   readonly parted?: readonly string[] | undefined;
   /**

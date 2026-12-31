@@ -512,6 +512,30 @@ export const copiedFrom: CopiedFromFunction = (value, fields, payload) => {
   return copied.length > 0 ? copied : fields;
 };
 
+export interface NamesInTheClearArgs {
+  readonly shape: OlderShape;
+  // What holds it as stored, and in the current shape.
+  readonly held: Readonly<Record<string, unknown>>;
+  readonly current: unknown;
+  readonly field: string;
+}
+
+export interface NamesInTheClearFunction {
+  (args: NamesInTheClearArgs): readonly (readonly string[] | null)[];
+}
+
+// The names each value the field of the current shape is made of went by, `null` where the upcasts
+// do not tell.
+export const namesInTheClear: NamesInTheClearFunction = ({ shape, held, current, field }) => {
+  const fields = Object.keys(held).filter(
+    (name) => held[name] !== undefined && held[name] !== null,
+  );
+  const feeds = fedFrom({ shape, payload: held, fields }).get(field) ?? [];
+  return copiedFrom(isRecord(current) ? current[field] : undefined, feeds, held).map((stored) =>
+    namesThrough({ shape, payload: held, stored, field }),
+  );
+};
+
 export interface ChangedByArgs {
   readonly shape: OlderShape;
   // The stored payload as the upcasts read it.
