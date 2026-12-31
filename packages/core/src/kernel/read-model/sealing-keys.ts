@@ -75,6 +75,22 @@ const inPlace = ({ key }: CategoryKey): boolean => key.successor === undefined;
 // The newest a forgetting kept comes last.
 const byRetainedSince = (a: Kept, b: Kept): number => (a.retainedSince < b.retainedSince ? -1 : 1);
 
+// The keys read as in force that one of the forgettings, read after them, kept.
+const keptSinceRead = (
+  held: readonly CategoryKey[],
+  forgettings: readonly Forgetting[],
+): readonly string[] =>
+  held
+    .filter((one) => !isKept(one) && inPlace(one))
+    .filter(({ category, key }) =>
+      forgettings.some(
+        (one) =>
+          coverOf(one, category) === "retained" &&
+          one.payload?.fingerprints?.includes(key.fingerprint) === true,
+      ),
+    )
+    .map(({ key }) => key.fingerprint);
+
 // The key of the event a value of the category goes under, `undefined` when it opened under none.
 const openedFor = (
   ofCategory: readonly CategoryKey[],
@@ -217,15 +233,35 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
     );
     for (const id of asked) answered.add(id);
   };
+  // Each person's keys, with the forgettings read after them, so one that changed the keys read is
+  // among them: read before, one committed in between would leave the key given after it as held all
+  // along. One that kept a key read as in force has them read again, or what it kept would be taken
+  // for gone; `seen` holds the keys that already did, so it ends whatever the store answers. A ring
+  // that fetches on its own reads the forgettings when it writes, which a query never does.
+  const readHeld = async (
+    persons: readonly string[],
+    seen: readonly string[] = [],
+  ): Promise<ReadonlyMap<string, readonly CategoryKey[]>> => {
+    const fetched = await keys.heldAllOf(persons);
+    const theirs = new Map(persons.map((person) => [person, fetched.get(person) ?? []]));
+    if (fetching) return theirs;
+    await fetchForgettings(persons.filter((person) => fetched.has(person)));
+    const stale = [...theirs].flatMap(([person, held]) =>
+      keptSinceRead(held, forgotten.get(person) ?? [])
+        .filter((fingerprint) => !seen.includes(fingerprint))
+        .map((fingerprint) => ({ person, fingerprint })),
+    );
+    if (stale.length === 0) return theirs;
+    const again = await readHeld(
+      [...new Set(stale.map(({ person }) => person))],
+      [...seen, ...stale.map(({ fingerprint }) => fingerprint)],
+    );
+    return new Map([...theirs, ...again]);
+  };
   const fetch = async (persons: Iterable<string>): Promise<void> => {
     const missing = [...new Set(persons)].filter((person) => !held.has(person));
     if (missing.length === 0) return fetchReplaced();
-    const fetched = await keys.heldAllOf(missing);
-    // Read after their keys, so a forgetting that changed the keys read is among them: read
-    // before, one committed in between would leave the key given after it as held all along. A
-    // ring that fetches on its own reads them when it writes, which a query never does.
-    if (!fetching) await fetchForgettings(missing.filter((person) => fetched.has(person)));
-    for (const person of missing) held.set(person, fetched.get(person) ?? []);
+    for (const [person, theirs] of await readHeld(missing)) held.set(person, theirs);
     if (!fetching) await fetchReplaced();
   };
   const of = async (person: string): Promise<readonly CategoryKey[]> => {
