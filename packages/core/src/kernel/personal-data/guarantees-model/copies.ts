@@ -26,10 +26,10 @@ const NAMES = ["a", "b", "c", "d", "e"] as const;
 
 /**
  * How a deploy reads the orders of the code before it. `field` and `other` count, round, the fields
- * of that code, and `other` the names free for a new one.
+ * of that code, and `other` the names free for a new one. `same` changes something of no field here.
  */
 export interface Reshape {
-  readonly kind: "rename" | "split" | "exchange" | "join";
+  readonly kind: "rename" | "split" | "exchange" | "join" | "same";
   readonly field: number;
   readonly other: number;
 }
@@ -103,6 +103,7 @@ const joined = (one: unknown, other: unknown): string | null =>
 
 // `null` where the code has no other field, or no name free, for it.
 const upcastOf = (fields: Fields, { kind, field, other }: Reshape): Upcast | null => {
+  if (kind === "same") return (held) => ({ ...held });
   const names = Object.keys(fields);
   const one = names[field % names.length] as string;
   const rest = names.filter((name) => name !== one);

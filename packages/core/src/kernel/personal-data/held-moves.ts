@@ -3,6 +3,7 @@ import type {
   AcceptedDeclaration,
   AcceptedField,
 } from "../../adapter/storage/accepted-declaration-store.ts";
+import type { HeldPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { StoredCommand } from "../command/stored-commands.ts";
 import { isRecord } from "../shared/merge-fields.ts";
@@ -17,7 +18,7 @@ import {
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
 import { besideIn } from "./copied-fields.ts";
-import { categoryOf, isSealed } from "./crypto.ts";
+import { categoriesSealedIn, categoryOf, isSealed, type SealedValue } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
 import type { EndedTold } from "./ended-told.ts";
@@ -206,20 +207,13 @@ export const wasIn: WasInFunction = (declaration, owner, { names, written }) => 
   const known = names.map((name) => acceptedFieldOf(declaration, `${owner}:${name}`));
   const last = known.at(-1);
   if (last === undefined) return undefined;
-  const apart = besideIn(declaration, owner);
-  // Elsewhere, one marked beside the value it is made of goes by its own places from then on, as a
-  // forgetting that finds the event whole judges each field by its own.
-  const beside = apart ?? (() => true);
-  const through = sealedThrough(known, written, beside);
+  // One marked beside the value it is made of goes by its own places from then on, as a forgetting
+  // that finds the event whole judges each field by its own.
+  const through = sealedThrough(known, written, () => true);
   if (through === null) return undefined;
-  // One its database had yet to take from the value it is made of was where that was.
-  const marked =
-    apart && sealedThrough(known, written) === null ? placesOf(last)[0]?.acceptedAt : undefined;
   const all = placesOf(through);
   const shared = all.some(({ renamed }) => renamed !== undefined && written < renamed);
   return (from, asked) => {
-    if (marked !== undefined && marked <= asked && apart?.(marked, asked) !== true)
-      return undefined;
     const places = all.filter(({ acceptedAt }) => acceptedAt <= asked);
     const first = shared
       ? places.findIndex(({ categories }) => categories.includes(from))
@@ -527,6 +521,77 @@ export interface WaitingMove {
   readonly from: string;
   readonly into: string;
 }
+
+export interface WaitsBehindFunction {
+  (args: {
+    readonly declaration: AcceptedDeclaration | null;
+    // The id of the field, and when what holds the value was written.
+    readonly id: string;
+    readonly written: string;
+    readonly value: SealedValue;
+    readonly keyOf: (fingerprint: string) => HeldPersonalKey | undefined;
+  }): string | undefined;
+}
+
+// Where the law keeps the value for the field alone, though a forgetting put it where another field
+// it gives is: the field goes there too, by a move that waits. `undefined` where it waits nowhere.
+export const waitsBehind: WaitsBehindFunction = ({ declaration, id, written, value, keyOf }) => {
+  const accepted = acceptedFieldOf(declaration, id);
+  const waiting = accepted?.categories.slice(0, -1) ?? [];
+  const there = categoryOf(value);
+  if (accepted === undefined || waiting.length === 0) return undefined;
+  if (written > accepted.acceptedAt) return undefined;
+  const owner = id.slice(0, id.lastIndexOf(":") + 1);
+  const taken = (keyOf(value.$personal.key)?.origins ?? []).filter(
+    ({ category, field }) => category === there && field.startsWith(owner),
+  );
+  if (taken.some(({ field }) => field === id)) return undefined;
+  // The key may hold others too, which were never where this one was.
+  const was = categoriesSealedIn(value);
+  return taken
+    .flatMap(({ from }) => from.map((key) => (key === null ? undefined : keyOf(key))))
+    .find(
+      (key) =>
+        key?.retainedSince != null && waiting.includes(key.category) && was.includes(key.category),
+    )?.category;
+};
+
+export interface WaitsBehindInFunction {
+  (
+    transaction: Pick<StorageTransaction, "acceptedDeclaration" | "personalKeys">,
+    held: {
+      // What holds the fields, `null` for nothing marked, and when it was written.
+      readonly owner: string | null;
+      readonly written: string;
+      readonly holder: unknown;
+      // Each with the names of what gives it there, any where they are left out.
+      readonly sealing: readonly Pick<FieldToSeal, "field" | "stored" | "heldAs">[];
+    },
+  ): Promise<WaitingMove | null>;
+}
+
+// The first move that waits of a field whose value a forgetting put elsewhere, for another field it
+// gives, `null` for none: rewriting what holds it in its current shape would make that move.
+export const waitsBehindIn: WaitsBehindInFunction = async (
+  transaction,
+  { owner, written, holder, sealing },
+) => {
+  if (owner === null || !isRecord(holder)) return null;
+  const declaration = await declarationOf(transaction);
+  for (const { field, stored = Object.keys(holder), heldAs = stored } of sealing) {
+    const id = `${owner}:${field}`;
+    const categories = acceptedFieldOf(declaration, id)?.categories ?? [];
+    if (categories.length < 2) continue;
+    for (const value of heldAs.map((name) => holder[name]).filter(isSealed)) {
+      const keys = await transaction.personalKeys.list(value.$personal.person);
+      const keyOf = (fingerprint: string) =>
+        keys.find(({ key }) => key.fingerprint === fingerprint);
+      const from = waitsBehind({ declaration, id, written, value, keyOf });
+      if (from !== undefined) return { from, into: categories.at(-1) as string };
+    }
+  }
+  return null;
+};
 
 export interface RewriteWaitsForFunction {
   (

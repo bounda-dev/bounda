@@ -4,6 +4,7 @@ import type { Category } from "../moves.test-support.ts";
 import {
   type Change,
   type CopyStep,
+  type Difference,
   differs,
   givingNoNameTwice,
   type History,
@@ -41,32 +42,35 @@ const historyOf = (length: number): fc.Arbitrary<History> =>
   fc.uniqueArray(fc.constantFrom(...CATEGORIES), { minLength: 2, maxLength: 4 }).chain((pool) => {
     const category = fc.constantFrom(...pool);
     const who = fc.constantFrom("c-1" as const, "c-1" as const, "c-2" as const);
-    const change = fc
-      .record({
-        reshape: some(
-          3,
-          fc.record({
-            kind: fc.constantFrom<Reshape["kind"]>("rename", "rename", "split", "exchange"),
-            field: fc.nat({ max: 2 }),
-            other: fc.nat({ max: 3 }),
-          }),
-        ),
-        fields: some(
-          8,
-          fc.array(
-            fc.oneof(
-              { weight: 7, arbitrary: category as fc.Arbitrary<Category | null> },
-              { weight: 3, arbitrary: fc.constant(null) },
-            ),
-            { minLength: 3, maxLength: 3 },
+    const kinds = fc.constantFrom<Reshape["kind"]>("rename", "rename", "split", "exchange", "same");
+    const changeOf = (reshaped: number) =>
+      fc
+        .record({
+          reshape: some(
+            reshaped,
+            fc.record({
+              kind: kinds,
+              field: fc.nat({ max: 2 }),
+              other: fc.nat({ max: 3 }),
+            }),
           ),
-        ),
-        reminding: some(5, category),
-        noting: some(5, category),
-        as: some(1, fc.tuple(category, fc.constantFrom(...CATEGORIES))),
-        exempt: some(1, category),
-      })
-      .map((drawn) => said(drawn) as Change);
+          fields: some(
+            8,
+            fc.array(
+              fc.oneof(
+                { weight: 7, arbitrary: category as fc.Arbitrary<Category | null> },
+                { weight: 3, arbitrary: fc.constant(null) },
+              ),
+              { minLength: 3, maxLength: 3 },
+            ),
+          ),
+          reminding: some(5, category),
+          noting: some(5, category),
+          as: some(1, fc.tuple(category, fc.constantFrom(...CATEGORIES))),
+          exempt: some(1, category),
+        })
+        .map((drawn) => said(drawn) as Change);
+    const change = changeOf(3);
     const changes = fc.oneof(
       { weight: 4, arbitrary: fc.tuple(change) as fc.Arbitrary<readonly Change[]> },
       { weight: 1, arbitrary: fc.tuple(change, change) },
@@ -98,10 +102,18 @@ const historyOf = (length: number): fc.Arbitrary<History> =>
     );
     const steps = (minLength: number, maxLength: number) =>
       fc.array(step, { minLength, maxLength, size: "max" });
+    // One event changed by two deploys, as what happens between them is told in the names of the first.
+    const reshape = fc.record({
+      do: fc.constant("deploy" as const),
+      changes: fc.tuple(changeOf(10)),
+    });
+    const twice = fc
+      .tuple(reshape, steps(1, 3), reshape, steps(0, 2))
+      .map(([first, between, second, after]): CopyStep[] => [first, ...between, second, ...after]);
     const round = fc
       .tuple(
         steps(0, 2),
-        steps(1, 4),
+        fc.oneof({ weight: 2, arbitrary: steps(1, 4) }, { weight: 1, arbitrary: twice }),
         fc.nat({ max: 3 }),
         fc.oneof({ weight: 2, arbitrary: fc.constant([]) }, { weight: 1, arbitrary: changes }),
         steps(0, 3),
@@ -174,6 +186,8 @@ const changing = (history: History, by: (change: Change) => Change): History => 
 
 interface Cause {
   readonly name: string;
+  // Whether it is no excuse for a copy that shows what its database ended.
+  readonly showsNothing?: true;
   // The history without it, or `null` where it has none.
   without(history: History): History | null;
 }
@@ -186,6 +200,7 @@ const CAUSES: readonly Cause[] = [
   // values went on alone.
   {
     name: "accepting what each new shape asks",
+    showsNothing: true,
     without: (history) => {
       let shaped = false;
       let added = false;
@@ -305,6 +320,7 @@ const CAUSES: readonly Cause[] = [
   // The rare ones left once a copy follows a field by its names: the last tried, as it says little.
   {
     name: "keeping the name of each field",
+    showsNothing: true,
     without: (history) =>
       changesOf(history.steps).some(({ reshape }) => reshape !== undefined)
         ? changing(history, ({ reshape: _, ...change }) => change)
@@ -312,12 +328,23 @@ const CAUSES: readonly Cause[] = [
   },
 ];
 
+// Whether the copy holds a value its database holds in no category.
+const shows = ({ database, copy }: Pick<Difference, "database" | "copy">): boolean => {
+  const shown = (held: string): string => held.slice(0, held.lastIndexOf(" in "));
+  const held = new Set(database.map(shown));
+  return copy.some((one) => !held.has(shown(one)));
+};
+
 // What is known to set a copy apart from its database, and not fixed, by what makes the copy end
 // right; `null` for something new. Once it is fixed, take it from here, and its history below goes
 // to `PINNED`.
-const knownBy = async (history: History): Promise<string | null> => {
+const knownBy = async (
+  history: History,
+  difference: Pick<Difference, "database" | "copy">,
+): Promise<string | null> => {
   const tried = [{ names: [] as readonly string[], history }];
-  for (const { name, without } of CAUSES) {
+  for (const { name, without, showsNothing = false } of CAUSES) {
+    if (showsNothing && shows(difference)) continue;
     for (const { names, history: before } of [...tried]) {
       const after = without(before);
       if (after !== null) tried.push({ names: [...names, name], history: after });
@@ -342,7 +369,7 @@ const told = async (history: History): Promise<Told | null> => {
   try {
     const difference = await differs(history);
     if (difference === null) return null;
-    return { known: await knownBy(history), why: difference.why };
+    return { known: await knownBy(history, difference), why: difference.why };
   } catch (error) {
     const why = error instanceof Error ? (error.stack ?? error.message) : String(error);
     return { known: null, why };
@@ -675,6 +702,278 @@ const PINNED: readonly Pinned[] = [
       wait(60),
       forget(),
       restore(),
+    ),
+  },
+  {
+    name: "a category of a field split forgotten that held nothing yet, and then the one it left",
+    history: history(
+      { a: "invoices" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 1, other: 3 }, fields: ["contact", "contact", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: "contact", objection: false },
+      { do: "forget", who: "c-1", only: "invoices", objection: true },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split and kept whole past a forgetting, moved since to where the law kept the other",
+    history: history(
+      { a: "invoices" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 1, other: 2 }, fields: ["contact", "offers", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: null, objection: false },
+      { do: "deploy", changes: [{ fields: [null, "invoices", null] }] },
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "a field split past its days, its person then forgotten",
+    history: history(
+      { a: "receipts" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 1, other: 1 }, fields: ["offers", "archive", null] },
+        ],
+      },
+      wait(366),
+      { do: "forget", who: "c-1", only: null, objection: false },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, both halves waiting, the category it left forgotten and theirs ended",
+    history: history(
+      { a: "invoices" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 2, other: 0 }, fields: ["offers", "offers", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: "invoices", objection: false },
+      wait(32),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, both halves waiting, objected to where it was and theirs ended",
+    history: history(
+      { a: "census" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 2, other: 3 }, fields: ["offers", "offers", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: "census", objection: true },
+      wait(400),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, both halves kept by the law apart",
+    history: history(
+      { a: "offers" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 0, other: 2 }, fields: ["census", "invoices", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: null, objection: false },
+      { do: "deploy", changes: [{ fields: ["offers", null, null] }] },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split and kept whole past a forgetting, one half moved to where the law keeps it",
+    history: history(
+      { a: "books" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 2, other: 3 }, fields: ["census", "offers", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: null, objection: false },
+      { do: "deploy", changes: [{ fields: ["books", "invoices", null] }] },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split, both halves waiting, objected to where the law keeps it",
+    history: history(
+      { a: "books" },
+      backUp,
+      {
+        do: "deploy",
+        changes: [
+          { reshape: { kind: "split", field: 0, other: 0 }, fields: ["census", "census", null] },
+        ],
+      },
+      { do: "forget", who: "c-1", only: "books", objection: true },
+      restore(),
+    ),
+  },
+  {
+    name: "a field split in three steps, one half past its days and the rest kept by the law",
+    history: {
+      ...history(
+        { a: "census", b: "contact" },
+        backUp,
+        {
+          do: "deploy",
+          changes: [
+            {
+              reshape: { kind: "split", field: 0, other: 3 },
+              fields: ["census", "census", "contact"],
+              exempt: "receipts",
+            },
+          ],
+        },
+        wait(32),
+        { do: "deploy", changes: [{ fields: [null, "books", "books"], exempt: "receipts" }] },
+        { do: "forget", who: "c-1", only: null, objection: false },
+        restore(),
+      ),
+      reminding: "census",
+      noting: null,
+    },
+  },
+  {
+    name: "a field split, one half kept by the law and the other ended years after",
+    history: {
+      ...history(
+        { a: "receipts" },
+        { do: "remind", who: "c-1", soon: false },
+        backUp,
+        {
+          do: "deploy",
+          changes: [
+            {
+              reshape: { kind: "split", field: 0, other: 2 },
+              fields: ["invoices", "contact", "invoices"],
+            },
+          ],
+        },
+        { do: "forget", who: "c-1", only: "invoices", objection: true },
+        { do: "forget", who: "c-1", only: "invoices", objection: false },
+        wait(2000),
+        { do: "order", who: "c-1" },
+        restore(),
+      ),
+      reminding: "receipts",
+      noting: null,
+    },
+  },
+  {
+    name: "two fields that exchange their names while one is forgotten, and one of them renamed after",
+    history: history(
+      { a: null, b: "archive" },
+      backUp,
+      forget("receipts"),
+      reshaped("exchange", 1, 1, "offers", "receipts", "census"),
+      forget(),
+      reshaped("rename", 0, 2, "census", "books", "offers"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field that takes a name another had, and leaves it to a third, each forgotten on its way",
+    history: history(
+      { a: "invoices", b: null },
+      backUp,
+      forget("receipts", true),
+      reshaped("rename", 1, 0, "invoices", "census", "offers"),
+      forget(),
+      reshaped("exchange", 0, 3, null, "contact", "books"),
+      to("offers", "receipts", "receipts"),
+      accept,
+      restore(),
+    ),
+  },
+  {
+    name: "two fields that exchange their names, one marked again where the other waits",
+    history: history(
+      { a: "archive", b: "offers" },
+      backUp,
+      forget("invoices"),
+      reshaped("exchange", 1, 2, null, "offers", null),
+      forget(),
+      to("offers", null, "census"),
+      order,
+      to("books", "offers", null),
+      wait(400),
+      restore(),
+    ),
+  },
+  {
+    name: "a field first marked before it exchanges its name with one kept past a request",
+    history: history(
+      { a: null, b: null },
+      backUp,
+      to("offers", "books", null),
+      forget("offers"),
+      reshaped("exchange", 1, 0, "archive", null, "census"),
+      forget("invoices", true),
+      restore(),
+    ),
+  },
+  {
+    name: "a value forgotten as the two names were exchanged, one of them marked again since",
+    history: history(
+      { a: null, b: null },
+      backUp,
+      reshaped("exchange", 1, 2, "receipts", "census", null),
+      forget(null, true),
+      to(null, "contact", null),
+      restore(),
+    ),
+  },
+  {
+    name: "a field renamed twice onto names another had, and moved again once restored",
+    history: history(
+      { a: "offers", b: null },
+      backUp,
+      reshaped("rename", 0, 2, "books", null, "offers"),
+      reshaped("rename", 0, 3, null, "offers", null),
+      forget(),
+      order,
+      to("receipts", "census", null),
+      restore(),
+      to("books", "archive", null),
+    ),
+  },
+  {
+    name: "a value that swapped names while the move of its field waits from elsewhere",
+    history: history(
+      { a: "books", b: null },
+      backUp,
+      shaped("exchange", "offers", "invoices"),
+      forget("offers", true),
+      to(null, "receipts"),
+      forget(),
+      to("archive", "contact"),
+      forget("books"),
+      restore(),
+      wait(400),
     ),
   },
   {
@@ -1250,6 +1549,44 @@ const PINNED: readonly Pinned[] = [
       backUp,
       forget("census"),
       restore(to("books", "census")),
+    ),
+  },
+  {
+    name: "a half the law keeps, back under a name it had, once the other half's days ended",
+    history: history(
+      { a: "offers", b: "offers" },
+      backUp,
+      reshaped("rename", 1, 3, "offers", "books", "offers"),
+      wait(366),
+      reshaped("split", 1, 3, "offers", "offers", "offers"),
+      { do: "forget", who: "c-1", only: null, objection: true },
+      restore(),
+      accept,
+    ),
+  },
+  {
+    name: "a half forgotten under the key of another the law keeps, two joined since",
+    history: history(
+      { a: "invoices", b: "books" },
+      reshaped("split", 2, 2, "census", "books", "books"),
+      backUp,
+      reshaped("same", 2, 1, "contact", "invoices", "census"),
+      { do: "forget", who: "c-1", only: "invoices", objection: true },
+      reshaped("join", 1, 0, "invoices", null, "contact"),
+      { do: "forget", who: "c-1", only: null, objection: true },
+      restore(),
+    ),
+  },
+  {
+    name: "a half the law keeps, once the days of the other ended where it went",
+    history: history(
+      { a: "books" },
+      reshaped("rename", 1, 3, null, "contact", null),
+      backUp,
+      reshaped("split", 2, 0, null, "contact", "books"),
+      forget("books"),
+      accept,
+      restore(),
     ),
   },
 ];
