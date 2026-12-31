@@ -534,16 +534,14 @@ export interface HeldKeyOfFunction {
 }
 
 // The key a person holds by its fingerprint, or by that of one it took the place of: where a value
-// was goes by the keys of then, which a rotation of the tenant's key replaces.
+// was goes by the keys of then, and a rotation of the tenant's key replaces them one at a time. Read
+// only where some key says where its values were.
 export const heldKeyOf: HeldKeyOfFunction = async (keys, person, held) => {
   const known = new Map(held.map((key) => [key.key.fingerprint, key]));
-  const isReplaced = held.some(({ origins = [] }) =>
-    origins.some(({ from }) => from.some((one) => one !== null && !known.has(one))),
-  );
-  if (isReplaced) {
+  if (held.some(({ origins = [] }) => origins.length > 0)) {
     for (const key of held) {
       for (const former of await keys.predecessors(person, [key.key.fingerprint])) {
-        if (!known.has(former)) known.set(former, key);
+        known.set(former, key);
       }
     }
   }
