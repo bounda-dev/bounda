@@ -325,6 +325,106 @@ describe("a forgetting recorded after the event", () => {
     } as unknown as PersonalDataForgottenPayload,
   });
 
+  describe("and committed while the keys are read", () => {
+    // Answers the keys of ana as `reads` lists them, one after another, and the last from then on.
+    const readInTurn = (
+      reads: readonly (readonly CategoryKey[])[],
+      forgettings: readonly Forgetting[],
+    ) => {
+      const asked: string[][] = [];
+      const source = eachPerson(
+        (person) => (person === "ana" ? (reads[asked.length - 1] ?? reads.at(-1) ?? []) : []),
+        (person) => (person === "ana" ? forgettings : []),
+      );
+      const ring = createSealingKeyRing({
+        keys: {
+          ...source,
+          heldAllOf: (persons) => {
+            asked.push([...persons]);
+            return source.heldAllOf(persons);
+          },
+        },
+        fetching: false,
+      });
+      return { ring, asked };
+    };
+
+    it("reads again the keys of that person alone, and writes under the one it kept", async () => {
+      const before = await key();
+      const after = { ...before, retained: true };
+      const { ring, asked } = readInTurn(
+        [[held("invoices", before)], [held("invoices", after, JANUARY)]],
+        [forgetting(5, { kept: ["invoices"], named: [before] })],
+      );
+      await ring.fetch(["ana", "bo"]);
+      expect(asked).toEqual([["ana", "bo"], ["ana"]]);
+      expect(await ring.forWrite("ana", "invoices", at(1))).toBe(after);
+      expect(await ring.kept("ana", "invoices")).toBe(true);
+    });
+
+    it("holds none of the person's once the second read finds them gone", async () => {
+      const before = await key();
+      const { ring } = readInTurn(
+        [[held("invoices", before)], []],
+        [forgetting(5, { kept: ["invoices"], named: [before] })],
+      );
+      await ring.fetch(["ana"]);
+      expect(await ring.forOpen("ana", before.fingerprint)).toBeNull();
+    });
+
+    it("reads them once more for each forgetting that comes in between", async () => {
+      const [first, second] = [await key(), await key()];
+      const kept = held("invoices", { ...first, retained: true }, JANUARY);
+      const both = [kept, held("invoices", { ...second, retained: true }, FEBRUARY)];
+      const { ring, asked } = readInTurn(
+        [[held("invoices", first)], [kept, held("invoices", second)], both],
+        [
+          forgetting(5, { kept: ["invoices"], named: [first] }),
+          forgetting(9, { kept: ["invoices"], named: [second] }),
+        ],
+      );
+      await ring.fetch(["ana"]);
+      expect(asked).toHaveLength(3);
+      expect(await ring.forWrite("ana", "invoices", at(7))).toBe(both[1]?.key);
+    });
+
+    it("asks no more once a second read answers the same", async () => {
+      const inForce = await key();
+      const { ring, asked } = readInTurn(
+        [[held("invoices", inForce)]],
+        [forgetting(5, { kept: ["invoices"], named: [inForce] })],
+      );
+      await ring.fetch(["ana"]);
+      expect(asked).toHaveLength(2);
+    });
+
+    it.each<[string, (named: PersonalKey) => Did]>([
+      ["destroyed the key", (named) => ({ forgot: ["invoices"], named: [named] })],
+      ["kept another category", (named) => ({ kept: ["contact"], named: [named] })],
+      ["kept another key", () => ({ kept: ["invoices"], named: [] })],
+      ["names no key", () => ({ kept: ["invoices"] })],
+    ])("reads them once when the forgetting %s", async (_, did) => {
+      const inForce = await key();
+      const { ring, asked } = readInTurn(
+        [[held("invoices", inForce)]],
+        [forgetting(5, did(inForce))],
+      );
+      await ring.fetch(["ana"]);
+      expect(asked).toHaveLength(1);
+    });
+
+    it("reads them once when what it kept is already read as kept, or superseded", async () => {
+      const kept = await key(true);
+      const replaced = { ...(await key()), successor: kept.fingerprint };
+      const { ring, asked } = readInTurn(
+        [[held("invoices", kept, JANUARY), held("invoices", replaced)]],
+        [forgetting(5, { kept: ["invoices"], named: [kept, replaced] })],
+      );
+      await ring.fetch(["ana"]);
+      expect(asked).toHaveLength(1);
+    });
+  });
+
   it("writes under a key no one keeps what the event gave a category it forgot, never under the key in force given since", async () => {
     const inForce = await key();
     const ring = createSealingKeyRing({
