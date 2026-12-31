@@ -381,6 +381,7 @@ export const redactPersonalData: RedactPersonalDataFunction = async ({
     eventStore: redactions.storage.eventStore,
     checkpoints: redactions.storage.checkpointStore,
     acceptedDeclaration: redactions.storage.acceptedDeclaration,
+    personalKeys: redactions.storage.personalKeys,
     keys: redactions.wrapping.over(redactions.storage.personalKeys),
     aggregates: redactions.aggregates,
     processes: redactions.processes,

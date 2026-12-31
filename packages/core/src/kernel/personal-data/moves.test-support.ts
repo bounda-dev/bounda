@@ -59,6 +59,8 @@ export interface Shape {
   readonly remindingOf?: Pick<Shape, "fields" | "upcast">;
   // The category of the address a process keeps of each order in its state.
   readonly noting?: Category | null;
+  // The fields such a process keeps instead, and what turns the state it held before into those.
+  readonly notingOf?: Pick<Shape, "fields" | "upcast">;
   // How long that process lasts, the default of the runtime when it is left out.
   readonly notingFor?: `${number}d`;
   // The one an obligation of law keeps through a forgetting the person asks for.
@@ -120,6 +122,7 @@ export const registryOf = ({
   reminding,
   remindingOf,
   noting,
+  notingOf,
   notingFor,
   exempt,
 }: Shape): Registry =>
@@ -216,7 +219,7 @@ export const registryOf = ({
         },
         policies: {},
         processes:
-          noting === undefined
+          noting === undefined && notingOf === undefined
             ? {}
             : {
                 notes: {
@@ -226,11 +229,23 @@ export const registryOf = ({
                       ...(notingFor === undefined ? {} : { timeout: notingFor }),
                     }),
                     state: (args: EventPayloadArgs) =>
-                      args.z.object({ address: markedIn(args, noting).nullable().default(null) }),
+                      args.z.object(
+                        Object.fromEntries(
+                          Object.entries(notingOf?.fields ?? { address: noting ?? null }).map(
+                            ([field, category]) => [
+                              field,
+                              markedIn(args, category).nullable().default(null),
+                            ],
+                          ),
+                        ),
+                      ),
                   },
                   handlers: {
                     customer: { ordered: { handler: () => ({ address: "the addr" }) } },
                   },
+                  ...(notingOf?.upcast === undefined
+                    ? {}
+                    : { upcasts: { upcasts: [notingOf.upcast].flat() } }),
                 },
               },
       },

@@ -326,6 +326,8 @@ export const namedKeysOf: NamedKeysOfFunction = ({ scope, ends }, held, fingerpr
 
 interface EntryHeldHere extends ForgetAgainEntry {
   readonly origins?: readonly HeldOrigin[];
+  // Those of its fingerprints that stand here for others it names.
+  readonly standing?: readonly string[];
 }
 
 interface AsHeldHereFunction {
@@ -384,7 +386,7 @@ const asHeldHere: AsHeldHereFunction = async ({ stores, entry, held, categories,
     origins: [...origins, ...taken],
     ...(fingerprints === undefined
       ? {}
-      : { fingerprints: [...new Set([...fingerprints, ...standing])] }),
+      : { fingerprints: [...new Set([...fingerprints, ...standing])], standing }),
   };
 };
 
@@ -1194,6 +1196,8 @@ export const forgetAgain: ForgetAgainFunction = async ({
             clearKept: elsewhere.clearKept,
             clearOnly: elsewhere.clearGone.length > 0,
             requested: reason !== "retention",
+            objected: reason === "objection",
+            standing: here.standing,
             // The retention would have forgotten nothing else of theirs then.
             endedAlone:
               byKeys &&

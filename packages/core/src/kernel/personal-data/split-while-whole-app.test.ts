@@ -117,6 +117,102 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     expect(await ordersOf(adapter)).toEqual([["invoices, kept", "archive"]]);
   });
 
+  it("ends once the days of both fields are over, kept past a forgetting", async () => {
+    const { adapter, deploy } = await opened({ address: "invoices" });
+    const live = await deploy(split({ address: "receipts", billing: "census" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.pass(6 * 366 + 1);
+    expect(await ordersOf(adapter)).toEqual([["gone"]]);
+    expect(await live.app.nextDueAt()).toBeNull();
+  });
+
+  it("goes back to where the law keeps it for the first, whose move waits, once the other ends", async () => {
+    const { adapter, deploy } = await opened({ address: "invoices" });
+    const live = await deploy(split({ address: "offers", billing: "offers" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.pass(8);
+    expect(await ordersOf(adapter)).toEqual([["invoices, kept"]]);
+    expect(await reads(live)).toMatchObject({ address: "the address" });
+  });
+
+  it("stays there though another field of the event is redacted meanwhile", async () => {
+    const { adapter, deploy } = await opened({ address: "invoices", email: "contact" });
+    const live = await deploy(split({ address: "offers", email: "contact", billing: "offers" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.redact("email");
+    await live.pass(TICK);
+    await live.pass(8);
+    expect(await ordersOf(adapter)).toEqual([["invoices, kept", "gone"]]);
+    expect(await reads(live)).toMatchObject({ address: "the address" });
+  });
+
+  it("goes back there in the state of a process too", async () => {
+    const { deploy } = await opened(
+      { email: "contact" },
+      { notingOf: { fields: { address: "invoices" } } },
+    );
+    const live = await deploy({
+      fields: { email: "contact" },
+      notingOf: { fields: { address: "offers", billing: "offers" }, upcast: repeated },
+    });
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.pass(TICK);
+    await live.pass(8);
+    expect(await live.exports("the addr")).toBe(true);
+    expect(await live.asked()).toEqual(["invoices->offers"]);
+  });
+
+  it("goes on in the default category while a restriction holds the app's retention", async () => {
+    const { deploy } = await opened(
+      { address: "receipts", email: "archive" },
+      { appRetention: "30d" },
+    );
+    const live = await deploy(
+      split({ address: "receipts", email: "contact", billing: "default" }, { appRetention: "30d" }),
+    );
+    await live.pass(TICK);
+    await live.app.restrict("c-1", { ground: "legal-claims", categories: ["offers"] as never });
+    await live.pass(367);
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+  });
+
+  it("goes back there from where a third field waits to go", async () => {
+    const { adapter, deploy } = await opened({ address: "invoices", email: "archive" });
+    const live = await deploy(split({ address: "offers", email: "offers", billing: "contact" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.pass(32);
+    expect(await ordersOf(adapter)).toEqual([["invoices, kept", "archive"]]);
+  });
+
+  it("stays whole while the law keeps it for the first, though newer code walks again", async () => {
+    const { deploy } = await opened({ address: "invoices", email: "contact" });
+    const live = await deploy(split({ address: "offers", email: "contact", billing: "offers" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "invoices");
+    await live.app.stop();
+    const next = await deploy(split({ address: "offers", email: "books", billing: "offers" }));
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ address: "the address", billing: "the address" });
+    await next.pass(8);
+    expect(await reads(next)).toMatchObject({ address: "the address" });
+  });
+
+  it("is kept by the law of the second once the first ended before the forgetting", async () => {
+    const { adapter, deploy } = await opened({ address: "receipts" });
+    const live = await deploy(split({ address: "offers", billing: "archive" }));
+    await live.pass(TICK);
+    await live.pass(366);
+    await live.app.forget("c-1");
+    await live.pass(1);
+    expect(await ordersOf(adapter)).toEqual([["archive, kept"]]);
+    expect(await reads(live)).toMatchObject({ billing: "the address" });
+  });
+
   it("stays past the days of one key in a category that has none of the person's", async () => {
     const { adapter, deploy } = await opened({ address: "receipts", email: "invoices" });
     const live = await deploy(

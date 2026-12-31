@@ -116,7 +116,7 @@ const judgedOf = async (
     const refused = (await checkpointStore.get(refusalRowOf(identity.id))) > 0;
     const rewriting: Rewriting = {
       allowed: allowedIn({ checkpoints: checkpointStore, rewrites, heldBack, among, identity }),
-      waitsFor: waitingIn(transaction, categories),
+      waitsFor: waitingIn(transaction, categories, { aggregates, processes: args.processes }),
       // Only which fields it would seal is read, never what they hold.
       payload: async () => ({}),
     };

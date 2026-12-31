@@ -56,6 +56,7 @@ import {
   recordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
+  waitsBehindIn,
 } from "./held-moves.ts";
 import { holdsCommand } from "./held-records.ts";
 import { fieldCategory } from "./marks.ts";
@@ -510,7 +511,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
   // Whether a move the rewrite of a stored command would make waits, or is of a field the database
   // has elsewhere.
   const holdsRewrite = async (
-    transaction: Pick<StorageTransaction, "acceptedDeclaration">,
+    transaction: Pick<StorageTransaction, "acceptedDeclaration" | "personalKeys">,
     stored: StoredCommand,
     payload: unknown,
     { sealing }: CommandRewrite,
@@ -522,7 +523,14 @@ export const createResealBatches: CreateResealBatchesFunction = ({
       sealing.map(({ category }) => category),
     )) !== null ||
     (categories !== null &&
-      (await movesElsewhere(transaction, commandOwnerOf(stored), payload, sealing)));
+      (await movesElsewhere(transaction, commandOwnerOf(stored), payload, sealing))) ||
+    (await waitsBehindIn(transaction, {
+      owner: commandOwnerOf(stored),
+      written: stored.timestamp,
+      holder: payload,
+      // One made of nothing sealed goes by no sealed value.
+      sealing: sealing.filter(({ from }) => from.length > 0),
+    })) !== null;
 
   // Whether the event, as stored, holds a value its marks of today move to another category whose
   // move waits, as `holding` tells it.
@@ -783,7 +791,7 @@ export const createResealBatches: CreateResealBatchesFunction = ({
         const leaving = leavingElsewhere(holding.open, warnElsewhere({ eventId: event.id }));
         // Rewritten in its current shape, an event is sealed anew whole. One that waits stays, and
         // what it holds in the clear is sealed where it is, so a forgetting reaches it meanwhile.
-        const holds =
+        const moves =
           plan.schemaVersion !== undefined &&
           (await holdsMoveIn(event, { ...holding, open: leaving }, transaction));
         const splits = older && (await splitsOf(older, leaving));
@@ -796,6 +804,17 @@ export const createResealBatches: CreateResealBatchesFunction = ({
                   ? null
                   : leaving(sealed, at, into, field),
         );
+        const holds =
+          moves ||
+          (plan.schemaVersion !== undefined &&
+            opened !== null &&
+            !("unread" in opened) &&
+            (await waitsBehindIn(transaction, {
+              owner: eventOwner({ aggregates, processes }, event),
+              written: event.timestamp,
+              holder: fieldsOf(event),
+              sealing: opened.sealing,
+            })) !== null);
         const before = sealedBeforeIn(
           transaction,
           () => eventOwner({ aggregates, processes }, event),

@@ -76,7 +76,13 @@ import {
 } from "./errors.ts";
 import { eventOwner } from "./field-categories.ts";
 import { withFreshMarks } from "./fresh-marks.ts";
-import { recordAt, rewriteWaitsFor, sealedBeforeIn, type WaitingMove } from "./held-moves.ts";
+import {
+  recordAt,
+  rewriteWaitsFor,
+  sealedBeforeIn,
+  type WaitingMove,
+  waitsBehindIn,
+} from "./held-moves.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import {
   changedBy,
@@ -92,7 +98,7 @@ import { appliedParts, blockedRowOf } from "./redaction-parts.ts";
 import { redactionReach, targetUnderCurrentName, unsealedFor } from "./redaction-targets.ts";
 import { dropWaitsRows, heldBackEvents, holdsBack, waitsRowOf } from "./redaction-waits.ts";
 import { refusalRowOf } from "./redaction-withdrawal.ts";
-import { chosenFor, keyOfChosen } from "./reseal-batches.ts";
+import { chosenFor, keyOfChosen, openedOrUnread } from "./reseal-batches.ts";
 import {
   createResealKeys,
   needsUpcastRewrite,
@@ -342,8 +348,12 @@ export interface Rewriting {
   allowed(event: Pick<StoredEvent, "id">): Promise<boolean>;
   // The move of a value the event holds that waits, which the walk leaves the event as stored for.
   waitsFor(
+    event: StoredEvent,
     holder: Readonly<Record<string, unknown>>,
     marks: PersonalMarks | null,
+    plan: UpcastPlan,
+    // `null` where no key is at hand, and any value may be any field's.
+    open: OpenSealedFunction | null,
   ): Promise<WaitingMove | null>;
   // With each of `redacting` sealed there, though the current schema may not declare it.
   payload(plan: UpcastPlan, event: StoredEvent, redacting: readonly string[]): Promise<unknown>;
@@ -353,16 +363,30 @@ export interface Rewriting {
 // or once a transaction.
 export const waitingIn =
   (
-    stores: Pick<StorageTransaction, "acceptedDeclaration">,
+    stores: Pick<StorageTransaction, "acceptedDeclaration" | "personalKeys">,
     categories: PersonalCategories | undefined,
+    declared: Parameters<typeof eventOwner>[0],
   ): Rewriting["waitsFor"] =>
-  (holder, marks) =>
-    rewriteWaitsFor(
+  async (event, holder, marks, plan, open) => {
+    const fields = marks?.fields ?? [];
+    const waits = await rewriteWaitsFor(
       stores,
       categories ?? null,
       holder,
-      marks?.fields.map((field) => fieldCategory(marks, field)) ?? [],
+      fields.map((field) => fieldCategory(marks as PersonalMarks, field)),
     );
+    if (waits !== null) return waits;
+    const held = { owner: eventOwner(declared, event), written: event.timestamp, holder };
+    const any = await waitsBehindIn(stores, {
+      ...held,
+      sealing: fields.map((field) => ({ field })),
+    });
+    if (any === null || open === null) return any;
+    const opened = await openedOrUnread(plan, open);
+    return opened === null || "unread" in opened
+      ? any
+      : waitsBehindIn(stores, { ...held, sealing: opened.sealing });
+  };
 
 interface Holding {
   readonly event: StoredEvent;
@@ -687,7 +711,9 @@ const reachOlder = async ({
   const plan =
     rewriting === null ? null : planUpcastRewrite({ event, aggregates, person: personId });
   const moving =
-    rewriting === null || plan === null ? null : await rewriting.waitsFor(holder, marks);
+    rewriting === null || plan === null
+      ? null
+      : await rewriting.waitsFor(event, holder, marks, plan, opening);
   const rewrite =
     rewriting !== null && plan !== null && moving === null && (await rewriting.allowed(event))
       ? rewriteWith(args, event, plan, rewriting)
@@ -1026,6 +1052,7 @@ export interface CheckReachableArgs {
   readonly eventStore: Pick<EventStore, "readOne" | "marksOf" | "types" | "lineageNames">;
   readonly checkpoints: Pick<CheckpointStore, "list">;
   readonly acceptedDeclaration: AcceptedDeclarationStore;
+  readonly personalKeys: PersonalKeyStore;
   // The person's keys as the kernel reads them, unwrapped: an event stored in an older shape is
   // read through its upcasts as its export gives it.
   readonly keys: Pick<PersonalKeys, "opened">;
@@ -1053,6 +1080,7 @@ export const checkReachable: CheckReachableFunction = async ({
   eventStore,
   checkpoints,
   acceptedDeclaration,
+  personalKeys,
   keys,
   aggregates: started,
   processes,
@@ -1066,7 +1094,10 @@ export const checkReachable: CheckReachableFunction = async ({
   // Sealed under a key no store keeps: what is checked is only whom each field is sealed for.
   const rewriting: Rewriting = {
     allowed: once(() => rewrites(checkpoints)),
-    waitsFor: waitingIn({ acceptedDeclaration }, categories),
+    waitsFor: waitingIn({ acceptedDeclaration, personalKeys }, categories, {
+      aggregates,
+      processes,
+    }),
     payload: async (plan, _, redacting) => {
       const opened = await plan.opened(open, undefined, redacting);
       const key = await createDisposableKey();
@@ -1756,7 +1787,7 @@ const rewritingIn = (
     among,
     identity,
   }),
-  waitsFor: waitingIn(transaction, categories),
+  waitsFor: waitingIn(transaction, categories, declared),
   payload: async (plan, event, redacting) => {
     // One in the clear is the walk's to seal, by every forgetting of the ledger still to be applied
     // again: under a key in force by then, none of those would reach it.
