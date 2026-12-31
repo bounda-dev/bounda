@@ -111,6 +111,55 @@ const project = async ({ event, table }: Wrote): Promise<void> => {
   });
 };
 
+interface Heard {
+  readonly event: {
+    readonly aggregateId: string;
+    readonly payload: { readonly cardId: string; readonly said: string };
+  };
+  readonly table: Cards;
+}
+
+// Writes in a personal column what an event says under no key of the person's.
+const hearing = ({
+  event: {
+    aggregateId: customerId,
+    payload: { cardId, said },
+  },
+  table,
+}: Heard): Promise<void> => table.upsert({ cardId, customerId, total: 10, address: said });
+
+// The adapter, and a way to run something once right after the store answers which keys several
+// persons hold.
+const interleaved = (adapter: Adapter) => {
+  let pending: (() => Promise<void>) | null = null;
+  const storage: Adapter = {
+    ...adapter,
+    createStorage: async () => {
+      const opened = await adapter.createStorage();
+      return {
+        ...opened,
+        personalKeys: {
+          ...opened.personalKeys,
+          listMany: async (persons) => {
+            const listed = await opened.personalKeys.listMany(persons);
+            const run = pending;
+            pending = null;
+            await run?.();
+            return listed;
+          },
+        },
+      };
+    },
+  };
+  return {
+    storage,
+    onceKeysAreRead: (run: () => Promise<void>): void => {
+      pending = run;
+    },
+    ran: (): boolean => pending === null,
+  };
+};
+
 const ordered = { field: "cardId", direction: "asc" } as const;
 
 const statement = (sql: (client: Client) => string | Promise<string>) => ({
@@ -151,8 +200,32 @@ const registryFor = (cards: string): Registry => {
               }),
             evolve: () => ({}),
           },
+          heard: {
+            payload: ({ z, notPersonal }: EventPayloadArgs) =>
+              z.object({ cardId: notPersonal(z.string()), said: notPersonal(z.string()) }),
+            evolve: () => ({}),
+          },
         },
         commands: {
+          hear: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({
+                  customerId: notPersonal(z.string()),
+                  cardId: notPersonal(z.string()),
+                  said: notPersonal(z.string()),
+                }),
+              handler: ({
+                command: {
+                  payload: { cardId, said },
+                },
+                events,
+              }: {
+                command: { payload: Readonly<Record<string, string>> };
+                events: Record<string, (payload: unknown) => unknown>;
+              }) => [events.heard?.({ cardId, said })],
+            },
+          },
           write: {
             module: {
               payload: ({ z, notPersonal }: CommandPayloadArgs) =>
@@ -202,7 +275,7 @@ const registryFor = (cards: string): Registry => {
           }),
         },
         projections: {
-          customer: { wrote: { project } },
+          customer: { wrote: { project }, heard: { project: hearing } },
           bounda: { personalDataForgotten: { project: async () => undefined } },
         },
         queries: {
@@ -383,6 +456,10 @@ const worldOf = async ({ storage, table }: KeptValuesTarget) => {
       await settled();
     },
     rebuild: () => app.rebuildReadModel("cards"),
+    hear: async (cardId: string, said: string) => {
+      await app.commands.hear?.({ customerId: "ana", cardId, said });
+      await settled();
+    },
     stop: () => app.stop(),
   };
 };
@@ -589,6 +666,53 @@ export const keptValuesContract: KeptValuesContractFunction = ({ create, sql = t
       await read();
       await world.settled();
       await read();
+    });
+
+    describe("a forgetting that commits once a batch has read the person's keys", () => {
+      const heardAmid = async (before: (world: World) => Promise<void>) => {
+        const target = await create();
+        const { storage, onceKeysAreRead, ran } = interleaved(target.storage);
+        const world = await worldOf({ ...target, storage });
+        stops.push(world.stop);
+        await before(world);
+        onceKeysAreRead(() => world.unsettled.forget());
+        await world.hear("heard", "rings twice");
+        expect(ran()).toBe(true);
+        return world;
+      };
+
+      const heard = async (world: World, basis?: Basis) =>
+        world.find({ where: { cardId: "heard" } }, basis);
+
+      it("keeps what the batch writes in the category, and a rebuild answers the same", async () => {
+        const world = await heardAmid((first) => first.write({ address: "old" }));
+        const read = async () => {
+          expect(await heard(world)).toEqual([]);
+          expect(await heard(world, "erasure-exemption")).toEqual([
+            { cardId: "heard", address: "rings twice" },
+          ]);
+        };
+        await read();
+        await world.rebuild();
+        await read();
+      });
+
+      it("keeps it for its own days, past those of what an earlier forgetting kept", async () => {
+        const world = await heardAmid(async (first) => {
+          await first.write({ address: "old" });
+          await first.forget();
+          await first.pass(400);
+          await first.write({ address: "new" }, { on: "c-2" });
+        });
+        await world.pass(6 * 365 - 100);
+        expect(await world.find({ where: { cardId: "c-1" } }, "erasure-exemption")).toEqual([
+          { cardId: "c-1" },
+        ]);
+        const kept = [{ cardId: "heard", address: "rings twice" }];
+        expect(await heard(world, "erasure-exemption")).toEqual(kept);
+        await world.rebuild();
+        expect(await heard(world, "erasure-exemption")).toEqual(kept);
+      });
     });
 
     // Ana's `kept` holds an email a forgetting kept and a phone given since; Bo's rows are all in
