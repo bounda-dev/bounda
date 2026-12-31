@@ -1766,7 +1766,7 @@ const rewritingIn = (
     const chosen = await chosenFor(
       opened.sealing,
       sealedBeforeIn(transaction, () => eventOwner(declared, event), recordAt(event)),
-      (category, before) => keys.event(plan.person, category, event.position, before),
+      (category, before) => keys.event(plan.person, category, event, before),
     );
     return opened.seal(keyOfChosen(chosen));
   },

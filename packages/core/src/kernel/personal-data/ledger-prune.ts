@@ -81,6 +81,7 @@ import {
 } from "./reconciled-reads.ts";
 import {
   type DatabaseStand,
+  type DueKeysOfArgs,
   dueKeysOf,
   FORGET_LEDGER_PAGE,
   heldSince,
@@ -93,6 +94,7 @@ import { redactionSeals } from "./redaction.ts";
 import { blockedRowOf } from "./redaction-parts.ts";
 import { isWithdrawal, refusalRowOf, withdrawn } from "./redaction-withdrawal.ts";
 import { createRenamedOrigins, type RenamedOriginsFunction } from "./renamed-origins.ts";
+import { walkFingerprint } from "./resealing.ts";
 import { restrictionDue } from "./restriction.ts";
 import { retentionDueOf } from "./retention.ts";
 import { withStoredMarks } from "./stored-marks.ts";
@@ -118,6 +120,8 @@ export interface ReconciliationRules {
   readonly categories: PersonalCategories;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  // The fingerprint of what the walk of this code goes through, `null` where it marks nothing.
+  readonly fingerprint?: ((aggregates: AggregatesRuntime) => string | null) | undefined;
   readonly batchSize: number;
   // The key a disclosure's port goes by now, across the renames the code declares.
   readonly addressOf: CurrentAddressFunction;
@@ -158,10 +162,12 @@ export const reconciliationRulesOf: ReconciliationRulesOfFunction = ({
     laws: config.runtime.personalData.laws,
     recorded,
   });
+  const processes = buildProcesses({ registry, aggregates, config });
   return {
     categories,
     aggregates,
-    processes: buildProcesses({ registry, aggregates, config }),
+    processes,
+    fingerprint: (marked) => walkFingerprint({ aggregates: marked, processes }),
     batchSize: config.runtime.dispatcher.batchSize,
     // No implementation is built: where a disclosure is held is all a prune reads of them.
     addressOf: currentAddress(
@@ -312,6 +318,18 @@ const renamedBy = (rules: ReconciliationRules): RenamedOriginsFunction => {
   return renamed;
 };
 
+const walks = new WeakMap<ReconciliationRules, Pick<DueKeysOfArgs, "marks" | "yetNamed">>();
+
+// What tells how far the walk of these rules went, and whose is what it has yet to name.
+const walkOf = (rules: ReconciliationRules): Pick<DueKeysOfArgs, "marks" | "yetNamed"> => {
+  const walk = walks.get(rules) ?? {
+    marks: rules.fingerprint?.(rules.aggregates) ?? undefined,
+    yetNamed: createYetNamed(rules),
+  };
+  walks.set(rules, walk);
+  return walk;
+};
+
 // Whether a reconciliation reading the entry now would apply anything of it, decided by the checks
 // each kind's is applied again with, whether or not the database holds it.
 export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now, ledger) => {
@@ -353,7 +371,7 @@ export const appliesNow: AppliesNowFunction = async (storage, entry, rules, now,
     batchSize: rules.batchSize,
     reaches: createReaches({ ...rules, retentionDue }),
     renamed: renamedBy(rules),
-    yetNamed: createYetNamed(rules),
+    ...walkOf(rules),
   });
   const keys = await due(storage);
   if (keys === null) return false;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { ScheduledCommand } from "../../adapter/storage/scheduler.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
@@ -35,10 +36,19 @@ const built = buildAggregates({
 
 const command = (personal: object | null) => ({
   aggregate: {},
-  command: { personal, schemaVersion: 2, upcasts: [(payload: object) => payload] },
+  command: {
+    personal,
+    schemaVersion: 2,
+    upcasts: [
+      ({ customer, ...rest }: { customer?: string }) => {
+        if (customer === "unread") throw new Error("unread");
+        return { ...rest, ...(customer !== undefined && { customerId: customer }) };
+      },
+    ],
+  },
 });
 
-const yetNamed = createYetNamed({
+const declared = {
   aggregates: {
     ...built,
     commandLineage: new Map([
@@ -48,21 +58,89 @@ const yetNamed = createYetNamed({
     ]),
   },
   processes: { byName: {} },
-} as unknown as PlacedValuesArgs);
+} as unknown as PlacedValuesArgs;
 
-describe("an event that names nobody yet", () => {
-  const isOf = (person: string, type: string, payload: unknown) =>
-    yetNamed.event(
-      { ...pendingEvent({ aggregateId: "o-1", version: 1, type, payload }), position: 1 },
-      person,
+const yetNamed = createYetNamed(declared);
+
+const ASKED = "2026-06-01T00:00:00.000Z";
+
+const stored = (position: number, of: Partial<StoredEvent> & Pick<StoredEvent, "type">) => ({
+  ...pendingEvent({ aggregateId: "o-1", version: 1, type: of.type, payload: of.payload }),
+  timestamp: "2026-06-02T00:00:00.000Z",
+  id: `e-${position}`,
+  position,
+  ...of,
+});
+
+const storeOf = (events: StoredEvent[]) => {
+  let read = 0;
+  return {
+    events,
+    read: () => read,
+    lastPosition: async () => events.at(-1)?.position ?? 0,
+    readAll: async ({ afterPosition, limit }: { afterPosition: number; limit: number }) => {
+      const page = events.filter(({ position }) => position > afterPosition).slice(0, limit);
+      read += page.length;
+      return page;
+    },
+  };
+};
+
+const placed = (customerId: string) => ({ customerId, note: "ring" });
+
+describe("whether an event that is or may be the person's was written since", () => {
+  const isSince = (person: string, of: Partial<StoredEvent> & Pick<StoredEvent, "type">) =>
+    createYetNamed(declared).isWrittenSince(storeOf([stored(1, of)]), person, ASKED, 10);
+
+  it("goes by whom it names, or whom its marks do, and not by one that marks nothing or names no one", async () => {
+    const event = { type: "OrderPlaced", payload: placed("c-1") };
+    expect(await isSince("c-1", event)).toBe(true);
+    expect(await isSince("c-2", event)).toBe(false);
+    expect(await isSince("c-1", { ...event, timestamp: ASKED })).toBe(false);
+    expect(await isSince("c-2", { ...event, person: "c-2" })).toBe(true);
+    expect(await isSince("c-1", { ...event, person: "c-2" })).toBe(false);
+    expect(await isSince("c-1", { type: "OrderPlaced", payload: { note: "ring" } })).toBe(false);
+    expect(await isSince("c-1", { type: "OrderPaid", payload: { total: 1 } })).toBe(false);
+  });
+
+  it("takes any that names nobody as anybody's where nothing tells what the code declares", async () => {
+    const store = storeOf([stored(1, { type: "OrderPaid", payload: { total: 1 } })]);
+    expect(await createYetNamed(null).isWrittenSince(store, "c-1", ASKED, 10)).toBe(true);
+  });
+
+  it("reads back to the first written before, each event once, and what was written meanwhile", async () => {
+    const before = "2026-05-01T00:00:00.000Z";
+    const store = storeOf(
+      Array.from({ length: 40 }, (_, at) =>
+        stored(at + 1, {
+          type: "OrderPlaced",
+          payload: placed(at === 22 ? "c-1" : "c-2"),
+          ...(at < 20 && { timestamp: before }),
+        }),
+      ),
     );
+    const yet = createYetNamed(declared);
+    expect(await yet.isWrittenSince(store, "c-1", ASKED, 5)).toBe(true);
+    expect(await yet.isWrittenSince(store, "c-3", ASKED, 5)).toBe(false);
+    expect(store.read()).toBeLessThan(40);
+    store.events.push(stored(41, { type: "OrderPlaced", payload: placed("c-3") }));
+    expect(await yet.isWrittenSince(store, "c-3", ASKED, 5)).toBe(true);
+  });
 
-  it("is of whom its marks name, and of nobody where it marks nothing or names no one", () => {
-    const placed = { customerId: "c-1", note: "ring" };
-    expect(isOf("c-1", "OrderPlaced", placed)).toBe(true);
-    expect(isOf("c-2", "OrderPlaced", placed)).toBe(false);
-    expect(isOf("c-1", "OrderPlaced", { note: "ring" })).toBe(false);
-    expect(isOf("c-1", "OrderPaid", { total: 1 })).toBe(false);
+  it("reads again a database that went back", async () => {
+    const store = storeOf([
+      stored(1, { type: "OrderPlaced", payload: placed("c-2") }),
+      stored(2, { type: "OrderPlaced", payload: placed("c-1") }),
+    ]);
+    const yet = createYetNamed(declared);
+    expect(await yet.isWrittenSince(store, "c-1", ASKED, 5)).toBe(true);
+    store.events.splice(1, 1, {
+      ...stored(2, { type: "OrderPlaced", payload: placed("c-2") }),
+      id: "other",
+    });
+    expect(await yet.isWrittenSince(store, "c-1", ASKED, 5)).toBe(false);
+    store.events.pop();
+    expect(await yet.isWrittenSince(store, "c-2", ASKED, 5)).toBe(true);
   });
 });
 
@@ -103,9 +181,14 @@ describe("a stored command that names nobody yet", () => {
     expect(isOf("c-1", "Remind", null)).toBe(false);
   });
 
-  it("may be anybody's in a shape this code does not read as its own, or of a command it does not know", () => {
+  it("is of whom it names in its current shape", () => {
+    expect(isOf("c-1", "Remind", { customer: "c-1", note: "ring" }, 1)).toBe(true);
+    expect(isOf("c-2", "Remind", { customer: "c-1", note: "ring" }, 1)).toBe(false);
+  });
+
+  it("may be anybody's where its upcasts throw, in a shape newer than this code's, or of a command it does not know", () => {
     const payload = { customerId: "c-1", note: "ring" };
-    expect(isOf("c-2", "Remind", payload, 1)).toBe(true);
+    expect(isOf("c-2", "Remind", { customer: "unread" }, 1)).toBe(true);
     expect(isOf("c-2", "Count", payload, 3)).toBe(true);
     expect(isOf("c-2", "Gone", payload)).toBe(true);
   });

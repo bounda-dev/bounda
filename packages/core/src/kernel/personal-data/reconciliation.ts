@@ -23,7 +23,6 @@ import {
   ForgetLedgerUnavailableError,
   ValidationError,
 } from "../../contracts/errors.ts";
-import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AccessOutcome } from "../../modules/audit.ts";
@@ -38,7 +37,7 @@ import { discloseAgain, disclosureHeld, forgottenSince } from "../recipients/aga
 import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
-import { RESTORE_COVERED, RESTORE_GENERATION } from "../shared/restores.ts";
+import { RESTORE_COVERED, RESTORE_GENERATION, RESTORES_FOUND } from "../shared/restores.ts";
 import { type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { isActivity, lastActivity } from "./activity.ts";
@@ -100,7 +99,7 @@ import type { RenamedOriginsFunction } from "./renamed-origins.ts";
 import { restrictAgain, restrictionDue } from "./restriction.ts";
 import { rowIsCurrent } from "./retention.ts";
 import { checkPersonId, transactRetrying } from "./transact.ts";
-import type { YetNamed } from "./yet-named.ts";
+import { createYetNamed, type YetNamed } from "./yet-named.ts";
 
 /**
  * The checkpoint row that keeps, in milliseconds, the time of the last ledger entry the database
@@ -606,25 +605,13 @@ const isWrittenSince = async (
   }: Pick<DueStores, "eventStore" | "scheduler" | "deadLetterStore">,
   person: string,
   asked: string,
-  { batchSize, yetNamed }: Pick<DueKeysOfArgs, "batchSize" | "yetNamed">,
+  { batchSize, yetNamed = createYetNamed(null) }: Pick<DueKeysOfArgs, "batchSize" | "yetNamed">,
 ): Promise<boolean> => {
-  for (let through = await eventStore.lastPosition(); through > 0; through -= batchSize) {
-    const events = await eventStore.readAll({
-      afterPosition: Math.max(through - batchSize, 0),
-      limit: batchSize,
-    });
-    const written = events.filter((event) => event.position <= through && isActivity(event));
-    if (written.length === 0) continue;
-    const since = written.filter(({ timestamp }) => timestamp > asked);
-    const isTheirs = (event: StoredEvent): boolean =>
-      event.person === null ? (yetNamed?.event(event, person) ?? true) : event.person === person;
-    if (since.some(isTheirs)) return true;
-    if (since.length < written.length) break;
-  }
+  if (await yetNamed.isWrittenSince(eventStore, person, asked, batchSize)) return true;
   const isSince = (
     type: string,
     { persons = [], ...command }: Pick<ScheduledCommand, "scheduledAt" | "persons">,
-    isYetTheirs: () => boolean = () => true,
+    isYetTheirs: () => boolean,
   ): boolean =>
     isScheduledSince(type, command, asked) &&
     (persons.length === 0 ? isYetTheirs() : persons.some((named) => named.person === person));
@@ -632,14 +619,12 @@ const isWrittenSince = async (
     (await someStored(
       (after) => scheduler.scan({ after, limit: batchSize }),
       ({ dedupeKey }) => dedupeKey,
-      (entry) =>
-        isSince(entry.command.type, entry, yetNamed && (() => yetNamed.scheduled(entry, person))),
+      (entry) => isSince(entry.command.type, entry, () => yetNamed.scheduled(entry, person)),
     )) ||
     someStored(
       (after) => deadLetterStore.scan({ after, limit: batchSize }),
       ({ id }) => id,
-      (letter) =>
-        isSince(letter.eventType, letter, yetNamed && (() => yetNamed.letter(letter, person))),
+      (letter) => isSince(letter.eventType, letter, () => yetNamed.letter(letter, person)),
     )
   );
 };
@@ -1787,7 +1772,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
   // may reach.
   const holdsUnsealed = async (): Promise<boolean> => {
     const marks = intentions.placing()?.marks;
-    if (marks === undefined || (await checkpointStore.get(RESTORE_GENERATION)) === 0) return false;
+    if (marks === undefined || (await checkpointStore.get(RESTORES_FOUND)) === 0) return false;
     return !walkedStores(await checkpointStore.list(), marks);
   };
 
@@ -2042,8 +2027,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
     // after the stream's copy of what it applied, still tells it, though nothing is left to apply.
     // One run reads every store, so an entry a copy of a store holds too is told once.
     const told = new Map<string, boolean>();
+    // Those the database had read before it read again for what the code marks now: they tell of no
+    // restore that was not told then.
+    const readBefore = new Set<string>();
     const tells = (entry: ForgetLedgerEntry): boolean =>
-      entry.committed !== false && since(entry, covered);
+      entry.committed !== false && since(entry, covered) && !readBefore.has(entry.eventId);
     const applied = (entry: ForgetLedgerEntry): void => {
       forgotten += 1;
       if (entry.committed === false) intended += 1;
@@ -2210,14 +2198,18 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
       // reads its events.
       let met = false;
       let from = 0;
+      let reread = 0;
       let row: string | null = null;
       if (own !== null) {
         const before = rowsRead.get(own);
         // A run under way as the database went back moved the copy's row past what it applied to the
         // database before: after a restore the row says nothing.
         const whole = before === undefined && (restoredSince || rowsStale);
-        if (whole) await unlessFrozen(() => checkpointStore.remove(own));
-        from = before ?? (whole || again ? 0 : await checkpointStore.get(own));
+        const stored = await checkpointStore.get(own);
+        if (again && before === undefined && !whole) reread = stored;
+        // An entry it leaves for later is read again from where it landed.
+        if (whole || reread > 0) await unlessFrozen(() => checkpointStore.remove(own));
+        from = before ?? (whole || again ? 0 : stored);
         rowsRead.set(own, from);
         row = before === undefined ? own : null;
       }
@@ -2243,6 +2235,7 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             pageReachedPast = ahead;
           }
           for (const entry of page) {
+            if (entry.landed <= reread) readBefore.add(entry.eventId);
             yield entry.landed;
             const time = Date.parse(entry.forgottenAt);
             if (isYoung(entry)) {
@@ -2316,7 +2309,11 @@ export const createForgetLedgerReconciliation: CreateForgetLedgerReconciliationF
             else {
               // An entry told late was committed again in this run: `lost` finds it held.
               toldLate(entry);
-              if (!toldBack.has(entry.eventId) && (await lost(entry, covered))) {
+              if (
+                !readBefore.has(entry.eventId) &&
+                !toldBack.has(entry.eventId) &&
+                (await lost(entry, covered))
+              ) {
                 pageTold.add(entry.eventId);
                 pageWentBack = true;
                 pageReachedPast = Math.max(pageReachedPast, entry.reached?.generation ?? 0);

@@ -1550,7 +1550,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const { key, discarded: gone } = await keys.event(
           person,
           category,
-          event.position,
+          event,
           await before({ ...one, category }),
         );
         chosen.set(one.field, { ...key, category });
@@ -1644,7 +1644,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         apart ??
         (record &&
           (await placing.put(record, (keys, category, before) =>
-            keys.event(person, category, event.position, before),
+            keys.event(person, category, event, before),
           )));
       if (placed === null) continue;
       const { aggregateType, aggregateId, type } = event;

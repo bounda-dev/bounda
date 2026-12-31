@@ -163,6 +163,12 @@ const event = (overrides: Partial<StoredEvent>): StoredEvent => ({
 });
 
 // Where an event keeps a field, naming `c-1` unless told otherwise.
+// Written before every forgetting of these tests.
+const eventAt = (position: number): Pick<StoredEvent, "position" | "timestamp"> => ({
+  position,
+  timestamp: "2000-01-01T00:00:00.000Z",
+});
+
 const inEvent = (field: string, overrides: Partial<StoredEvent> = {}): SealedAt =>
   eventPlaces({ storedStream: (type) => type }, event({ person: "c-1", ...overrides }))(field);
 
@@ -958,29 +964,33 @@ describe("createResealKeys", () => {
       },
     });
     const keys = createResealKeys({ transaction: storage, keys: counted });
-    expect((await keys.event("kept", "default", 1)).key.fingerprint).toBe(kept.fingerprint);
-    const fresh = await keys.event("new", "default", 1);
-    expect((await keys.event("new", "default", 2)).key).toBe(fresh.key);
+    expect((await keys.event("kept", "default", eventAt(1))).key.fingerprint).toBe(
+      kept.fingerprint,
+    );
+    const fresh = await keys.event("new", "default", eventAt(1));
+    expect((await keys.event("new", "default", eventAt(2))).key).toBe(fresh.key);
     expect(calls).toEqual(["get kept", "get new", "add new"]);
   });
 
   it("discards a key for what an event held of a person forgotten after it, and creates one otherwise", async () => {
     const { storage, keys, back } = await setup();
-    expect(await keys.event("gone", "default", 3)).toMatchObject({ discarded: true });
+    expect(await keys.event("gone", "default", eventAt(3))).toMatchObject({ discarded: true });
     expect(await storage.personalKeys.list("gone")).toEqual([]);
-    const again = await keys.event("gone", "default", 3);
-    expect(again.key).toBe((await keys.event("gone", "default", 1)).key);
-    expect(await keys.event("back", "default", 4)).toMatchObject({ discarded: true });
-    expect(await keys.event("back", "default", 6)).toMatchObject({
+    const again = await keys.event("gone", "default", eventAt(3));
+    expect(again.key).toBe((await keys.event("gone", "default", eventAt(1))).key);
+    expect(await keys.event("back", "default", eventAt(4))).toMatchObject({ discarded: true });
+    expect(await keys.event("back", "default", eventAt(6))).toMatchObject({
       discarded: false,
       key: { fingerprint: back.fingerprint },
     });
-    const fresh = await keys.event("new", "default", 1);
+    const fresh = await keys.event("new", "default", eventAt(1));
     expect(fresh.discarded).toBe(false);
     expect((await storage.personalKeys.get("new", "default"))?.fingerprint).toBe(
       fresh.key.fingerprint,
     );
-    expect((await keys.event("new", "default", 2)).key.fingerprint).toBe(fresh.key.fingerprint);
+    expect((await keys.event("new", "default", eventAt(2))).key.fingerprint).toBe(
+      fresh.key.fingerprint,
+    );
   });
 
   it("discards a key only for the categories a forgetting covered, and reads what it retained under the key it kept", async () => {
@@ -1005,16 +1015,16 @@ describe("createResealKeys", () => {
       ],
     });
     const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    expect(await keys.event("ana", "profile", 3)).toMatchObject({ discarded: true });
-    expect(await keys.event("ana", "default", 3)).toMatchObject({
+    expect(await keys.event("ana", "profile", eventAt(3))).toMatchObject({ discarded: true });
+    expect(await keys.event("ana", "default", eventAt(3))).toMatchObject({
       discarded: false,
       key: { fingerprint: held.fingerprint },
     });
-    expect(await keys.event("ana", "invoices", 3)).toMatchObject({
+    expect(await keys.event("ana", "invoices", eventAt(3))).toMatchObject({
       discarded: false,
       key: { fingerprint: invoices.fingerprint },
     });
-    expect(await keys.event("ana", "profile", 9)).toMatchObject({ discarded: false });
+    expect(await keys.event("ana", "profile", eventAt(9))).toMatchObject({ discarded: false });
     expect(await storage.personalKeys.get("ana", "profile")).not.toBeNull();
     expect(await keys.payload("ana", "invoices", "2026-01-01T00:00:00.000Z")).toMatchObject({
       discarded: true,
@@ -1072,16 +1082,32 @@ describe("createResealKeys", () => {
       fingerprints: [other.fingerprint, first.fingerprint],
     });
     await forget({ retained: ["invoices"], fingerprints: [second.fingerprint] });
-    expect(await reseal().event("bo", "invoices", at - 1)).toMatchObject({
+    expect(await reseal().event("bo", "invoices", eventAt(at - 1))).toMatchObject({
       discarded: false,
       key: { fingerprint: first.fingerprint, retained: true },
     });
-    expect(await reseal().event("bo", "invoices", at)).toMatchObject({
+    expect(await reseal().event("bo", "invoices", eventAt(at))).toMatchObject({
       discarded: false,
       key: { fingerprint: second.fingerprint, retained: true },
     });
     await storage.personalKeys.remove("bo", first.fingerprint);
-    expect(await reseal().event("bo", "invoices", at - 1)).toMatchObject({ discarded: true });
+    expect(await reseal().event("bo", "invoices", eventAt(at - 1))).toMatchObject({
+      discarded: true,
+    });
+  });
+
+  it("leaves what was written since a forgetting was asked for, applied again after it, but for what clocks apart may have", async () => {
+    const { forget, reseal } = await forgettings("io");
+    const asked = "2026-02-01T00:00:00.000Z";
+    const position = await forget({ categories: ["books"] }, asked);
+    const event = async (seconds: number) =>
+      (
+        await reseal().event("io", "books", {
+          position: position - 1,
+          timestamp: new Date(Date.parse(asked) + seconds * 1_000).toISOString(),
+        })
+      ).discarded;
+    expect([await event(-1), await event(60), await event(61)]).toEqual([true, true, false]);
   });
 
   it("reads what a forgetting retained under the key a reseal has replaced the one it names by", async () => {
@@ -1102,7 +1128,7 @@ describe("createResealKeys", () => {
     };
     const firstReplaced = await replace(first);
     const under = async (position: number) =>
-      (await reseal().event("ro", "invoices", position)).key;
+      (await reseal().event("ro", "invoices", eventAt(position))).key;
     expect(await under(at - 1)).toMatchObject({
       fingerprint: firstReplaced.fingerprint,
       retained: true,
@@ -1137,7 +1163,7 @@ describe("createResealKeys", () => {
       }),
     });
     for (const category of ["invoices", "profile", "invoices", "profile"]) {
-      expect(await keys.event("ro", category, at - 1)).toMatchObject({ discarded: false });
+      expect(await keys.event("ro", category, eventAt(at - 1))).toMatchObject({ discarded: false });
     }
     expect(asked).toEqual([[replacing.fingerprint]]);
   });
@@ -1149,7 +1175,7 @@ describe("createResealKeys", () => {
     await forget({ whole: true, retained: ["invoices"], fingerprints: ["gone"] });
     const later = await keep("invoices", "2026-02-01T00:00:00.000Z");
     await forget({ retained: ["invoices"], fingerprints: [later.fingerprint] });
-    expect(await reseal().event("jo", "invoices", at)).toMatchObject({
+    expect(await reseal().event("jo", "invoices", eventAt(at))).toMatchObject({
       discarded: false,
       key: { fingerprint: standing.fingerprint },
     });
@@ -1176,7 +1202,7 @@ describe("createResealKeys", () => {
         transaction: storage,
         keys: keysOver({ ...storage.personalKeys, list: async () => listed }),
       });
-      expect(await keys.event("ty", "invoices", 3)).toMatchObject({
+      expect(await keys.event("ty", "invoices", eventAt(3))).toMatchObject({
         discarded: false,
         key: { fingerprint: listed[1]?.key.fingerprint, retained: true },
       });
@@ -1197,12 +1223,12 @@ describe("createResealKeys", () => {
       const now = reseal();
       for (const acceptedAt of [LATER, null]) {
         const before = { from: [inForce.fingerprint], acceptedAt };
-        const event = await now.event("mo", "books", 1, before);
+        const event = await now.event("mo", "books", eventAt(1), before);
         expect(event).toMatchObject({ discarded: false });
         expect(event.key).not.toHaveProperty("retained", true);
         expect(await now.payload("mo", "books", null, before)).toEqual(event);
       }
-      const moved = await now.event("mo", "books", 1, {
+      const moved = await now.event("mo", "books", eventAt(1), {
         from: [kept.fingerprint],
         acceptedAt: LATER,
       });
@@ -1216,8 +1242,12 @@ describe("createResealKeys", () => {
       );
       // Another transaction finds the key made by this one.
       expect(
-        (await reseal().event("mo", "books", 1, { from: [kept.fingerprint], acceptedAt: LATER }))
-          .key.fingerprint,
+        (
+          await reseal().event("mo", "books", eventAt(1), {
+            from: [kept.fingerprint],
+            acceptedAt: LATER,
+          })
+        ).key.fingerprint,
       ).toBe(moved.key.fingerprint);
     });
 
@@ -1230,12 +1260,14 @@ describe("createResealKeys", () => {
       const at = await forget({ retained: ["books"], fingerprints: [books.fingerprint] });
       await forget({ categories: ["books"] });
       const before = { from, acceptedAt: EARLIER };
-      expect(await reseal().event("mo", "books", at - 1, before)).toMatchObject({
+      expect(await reseal().event("mo", "books", eventAt(at - 1), before)).toMatchObject({
         discarded: false,
         key: { fingerprint: books.fingerprint, retained: true },
       });
-      expect(await reseal().event("mo", "books", at, before)).toMatchObject({ discarded: true });
-      expect(await reseal().event("mo", "books", at + 1, before)).toMatchObject({
+      expect(await reseal().event("mo", "books", eventAt(at), before)).toMatchObject({
+        discarded: true,
+      });
+      expect(await reseal().event("mo", "books", eventAt(at + 1), before)).toMatchObject({
         discarded: false,
       });
       expect(await reseal().payload("mo", "books", LATER, before)).toMatchObject({
@@ -1260,7 +1292,7 @@ describe("createResealKeys", () => {
           fingerprints: names.map(() => kept.fingerprint),
         });
         expect(
-          await reseal().event("mo", "books", 1, {
+          await reseal().event("mo", "books", eventAt(1), {
             from: [kept.fingerprint],
             acceptedAt: EARLIER,
           }),
@@ -1295,7 +1327,7 @@ describe("createResealKeys", () => {
         const left = await keep("invoices");
         await forget({ reason: "requested", categories: ["books"], ...forgetting });
         const became = async (fingerprint: string) => {
-          const { key, discarded } = await reseal().event("mo", "books", 1, {
+          const { key, discarded } = await reseal().event("mo", "books", eventAt(1), {
             from: [fingerprint],
             acceptedAt: EARLIER,
             ...(ruling === undefined ? {} : { rule: ruling }),
@@ -1322,7 +1354,7 @@ describe("createResealKeys", () => {
         acceptedAt: EARLIER,
       };
       expect(
-        await reseal().event("mo", "books", 1, {
+        await reseal().event("mo", "books", eventAt(1), {
           from: [held.fingerprint],
           acceptedAt: EARLIER,
           rule,
@@ -1340,7 +1372,9 @@ describe("createResealKeys", () => {
         [first, last, inForce],
       ]) {
         const from = [...of.map(({ fingerprint }) => fingerprint), "gone"];
-        expect(await reseal().event("mo", "books", 1, { from, acceptedAt: null })).toMatchObject({
+        expect(
+          await reseal().event("mo", "books", eventAt(1), { from, acceptedAt: null }),
+        ).toMatchObject({
           discarded: false,
           key: { retained: true },
         });
@@ -1349,7 +1383,7 @@ describe("createResealKeys", () => {
         (await storage.personalKeys.list("mo")).filter(({ category }) => category === "books"),
       ).toMatchObject([{ lastActiveAt: "2026-01-15T00:00:00.000Z" }]);
       expect(
-        await reseal().event("mo", "books", 1, { from: ["gone"], acceptedAt: null }),
+        await reseal().event("mo", "books", eventAt(1), { from: ["gone"], acceptedAt: null }),
       ).toMatchObject({ discarded: true });
     });
   });
@@ -1361,14 +1395,18 @@ describe("createResealKeys", () => {
     const kept = await keep("invoices");
     const keeping = await forget({ retained: ["invoices"], fingerprints: [kept.fingerprint] });
     await forget({ categories: ["invoices"] });
-    expect(await reseal().event("di", "invoices", before)).toMatchObject({ discarded: true });
+    expect(await reseal().event("di", "invoices", eventAt(before))).toMatchObject({
+      discarded: true,
+    });
     for (const position of [destroying, keeping - 1]) {
-      expect(await reseal().event("di", "invoices", position)).toMatchObject({
+      expect(await reseal().event("di", "invoices", eventAt(position))).toMatchObject({
         discarded: false,
         key: { fingerprint: kept.fingerprint },
       });
     }
-    expect(await reseal().event("di", "invoices", keeping)).toMatchObject({ discarded: true });
+    expect(await reseal().event("di", "invoices", eventAt(keeping))).toMatchObject({
+      discarded: true,
+    });
     expect(await storage.personalKeys.get("di", "invoices")).toBeNull();
   });
 
@@ -1386,7 +1424,7 @@ describe("createResealKeys", () => {
       at: string | null,
       was?: (asked: string) => string | undefined,
     ) => [
-      (await reseal().event("eve", "invoices", position, undefined, was)).discarded,
+      (await reseal().event("eve", "invoices", eventAt(position), undefined, was)).discarded,
       (await reseal().payload("eve", "invoices", at, undefined, was)).discarded,
     ];
 
@@ -1418,7 +1456,7 @@ describe("createResealKeys", () => {
       const position = await forget({ retained: ["invoices"], fingerprints: [kept.fingerprint] });
       await forget({ categories: ["invoices"] });
       expect(
-        await reseal().event("eve", "invoices", position - 1, undefined, () => "invoices"),
+        await reseal().event("eve", "invoices", eventAt(position - 1), undefined, () => "invoices"),
       ).toMatchObject({ discarded: false, key: { fingerprint: kept.fingerprint } });
     });
 
@@ -1435,7 +1473,9 @@ describe("createResealKeys", () => {
         const position = await forget({ categories: ["invoices"] }, day(2));
         await forget({ retained: ["profile"] }, day(4));
         const before = waiting((asked) => [asked < day(3) ? "invoices" : "profile"]);
-        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+        expect(
+          await reseal().event("eve", "invoices", eventAt(position - 1), before),
+        ).toMatchObject({
           discarded: true,
         });
       });
@@ -1448,7 +1488,9 @@ describe("createResealKeys", () => {
           day(2),
         );
         const before = waiting(() => ["profile", "invoices"]);
-        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+        expect(
+          await reseal().event("eve", "invoices", eventAt(position - 1), before),
+        ).toMatchObject({
           discarded: true,
         });
       });
@@ -1462,7 +1504,9 @@ describe("createResealKeys", () => {
         );
         await forget({ retained: ["profile"], categories: ["profile"] }, day(3));
         const before = waiting(() => ["profile"]);
-        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+        expect(
+          await reseal().event("eve", "invoices", eventAt(position - 1), before),
+        ).toMatchObject({
           discarded: false,
           key: { fingerprint: kept.fingerprint, category: "profile" },
         });
@@ -1487,7 +1531,9 @@ describe("createResealKeys", () => {
           day(2),
         );
         const before = waiting(() => ["profile"]);
-        expect(await reseal().event("eve", "invoices", position - 1, before)).toMatchObject({
+        expect(
+          await reseal().event("eve", "invoices", eventAt(position - 1), before),
+        ).toMatchObject({
           discarded: false,
           key: { fingerprint: kept.fingerprint, category: "profile" },
         });
@@ -1506,8 +1552,8 @@ describe("createResealKeys", () => {
       ],
     });
     const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    expect(await keys.event("ana", "default", 3)).toMatchObject({ discarded: true });
-    expect(await keys.event("ana", "profile", 3)).toMatchObject({ discarded: true });
+    expect(await keys.event("ana", "default", eventAt(3))).toMatchObject({ discarded: true });
+    expect(await keys.event("ana", "profile", eventAt(3))).toMatchObject({ discarded: true });
     expect(await storage.personalKeys.list("ana")).toEqual([]);
   });
 
@@ -1567,7 +1613,7 @@ describe("createResealKeys", () => {
       events: [{ ...forgotten("old", 1), payload: null }],
     });
     const keys = createResealKeys({ transaction: storage, keys: keysOver(storage.personalKeys) });
-    expect(await keys.event("old", "profile", 3)).toMatchObject({ discarded: true });
+    expect(await keys.event("old", "profile", eventAt(3))).toMatchObject({ discarded: true });
     expect(await keys.errorText("old", "2026-01-01T00:00:00.000Z")).toMatchObject({
       discarded: true,
     });
@@ -2575,7 +2621,7 @@ describe("createResealKeys of a value moved past its days", () => {
       record = "e-1",
       told: Pick<SealedBefore, "fromLedger" | "field" | "made"> = {},
     ) =>
-      keys.event("ana", "census", 1, {
+      keys.event("ana", "census", eventAt(1), {
         ...told,
         record,
         from: from.map(({ fingerprint }) => fingerprint),
@@ -2633,7 +2679,7 @@ describe("createResealKeys of a value moved past its days", () => {
     const stays = await setup();
     const { offers } = stays;
     expect(
-      await stays.keys.event("ana", "offers", 1, {
+      await stays.keys.event("ana", "offers", eventAt(1), {
         from: [offers.fingerprint],
         acceptedAt: at(40),
         ruleOf: (name) => rules.get(name),
@@ -2831,7 +2877,7 @@ describe("createResealKeys of a value moved past its days", () => {
       from: readonly string[],
       { record = "e-1", field = address, into, ...told }: Partial<SealedBefore> = {},
     ) =>
-      keys.event("ana", category, 1, {
+      keys.event("ana", category, eventAt(1), {
         ...told,
         into: into ?? { field, record },
         from,
@@ -2972,7 +3018,7 @@ describe("createResealKeys of a value moved past its days", () => {
         due: async () => true,
       });
       for (const record of ended) {
-        await keys.event("ana", "census", 1, {
+        await keys.event("ana", "census", eventAt(1), {
           record,
           from: from.map(({ fingerprint }) => fingerprint),
           acceptedAt: at(40),
