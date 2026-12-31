@@ -546,6 +546,7 @@ describe("where the part of a split value was", () => {
     expect(was?.("contact", on(15))).toEqual({
       category: "invoices",
       rule: declared(null).categories.invoices,
+      since: on(10),
     });
   });
 

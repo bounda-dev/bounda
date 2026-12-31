@@ -225,20 +225,21 @@ export const wasIn: WasInFunction = (declaration, owner, { names, written }) => 
           0,
         );
     const origin = places[first];
-    const category = places
-      .slice(first + 1)
-      .reduce<string | undefined>(
-        (there, { categories }) =>
-          there === undefined || categories.includes(there)
-            ? there
-            : categories.length === 1
-              ? categories[0]
-              : undefined,
-        origin && (origin.categories.includes(from) ? from : markedIn(origin)),
-      );
+    let category = origin && (origin.categories.includes(from) ? from : markedIn(origin));
+    let since: string | undefined;
+    for (const { categories, acceptedAt } of places.slice(first + 1)) {
+      if (category === undefined) break;
+      if (categories.includes(category)) continue;
+      category = categories.length === 1 ? categories[0] : undefined;
+      since = acceptedAt;
+    }
     if (category === undefined) return undefined;
     const rule = acceptedOf(declaration, category);
-    return { category, ...(rule === undefined ? {} : { rule }) };
+    return {
+      category,
+      ...(rule === undefined ? {} : { rule }),
+      ...(since === undefined ? {} : { since }),
+    };
   };
 };
 

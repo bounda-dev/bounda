@@ -1545,6 +1545,16 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               }
             : followed;
         if (followed !== null && apart) keys.noteInstead(chosen.key.fingerprint);
+        // What ended for the field that takes it whole may go on for another it gives: the walk, which
+        // judges each, takes them apart from where it is.
+        if (
+          bringing &&
+          chosen.discarded &&
+          gives.some((one) => one.stored === stored && one.field !== field)
+        ) {
+          keys.noteInstead(under);
+          continue;
+        }
         const sealedIn = categoriesSealedIn(value.value);
         sealed[stored] = await sealCopy({
           key: chosen.key,
