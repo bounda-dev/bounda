@@ -616,3 +616,35 @@ describe("the fields a forget ledger holds of an accepted declaration", () => {
     );
   });
 });
+
+describe("sealedBeforeIn of a value in the clear", () => {
+  it("tells whether a field was marked in a category at a time, by what the database accepted until then", async () => {
+    const on = (day: number): string => `2026-03-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+    const place = (category: string, day: number) => ({
+      categories: [category],
+      acceptedAt: on(day),
+      fromLedger: true as const,
+    });
+    const before = await sealedBeforeIn(
+      {
+        acceptedDeclaration: {
+          get: async () => ({
+            categories: declared(null).categories,
+            fields: {
+              [FIELD]: { ...place("invoices", 20), before: [place("contact", 5)] },
+              "event:customer.Ordered:phone": place("offers", 10),
+            },
+          }),
+          put: async () => {},
+        },
+      },
+      () => "event:customer.Ordered",
+      { id: "e-1", written: on(1), position: 1 } as RecordAt,
+    )({ field: "address", category: "invoices", from: [] });
+    const marked = (category: string, days: readonly number[]) =>
+      days.map((day) => before?.wasMarked?.(category, on(day)));
+    expect(marked("contact", [4, 5, 19, 20])).toEqual([false, true, true, false]);
+    expect(marked("invoices", [19, 20, 21])).toEqual([false, true, true]);
+    expect(marked("offers", [9, 10])).toEqual([false, true]);
+  });
+});
