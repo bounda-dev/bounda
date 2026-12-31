@@ -644,6 +644,40 @@ const PINNED: readonly Pinned[] = [
     },
   },
   {
+    name: "a field split since the copy, half of it past its days and the other forgotten with the person",
+    history: history(
+      { a: "offers" },
+      backUp,
+      reshaped("split", 0, 0, null, "contact", null),
+      wait(8),
+      forget(),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since the copy, half of it past its days and the category of the other forgotten",
+    history: history(
+      { a: "offers" },
+      backUp,
+      reshaped("split", 0, 0, null, "contact", null),
+      wait(8),
+      forget("contact"),
+      restore(),
+    ),
+  },
+  {
+    name: "a field split since the copy, half of it past its days and the other kept past a forgetting",
+    history: history(
+      { a: "receipts", b: "receipts" },
+      wait(358),
+      backUp,
+      reshaped("split", 1, 1, null, null, "census"),
+      wait(60),
+      forget(),
+      restore(),
+    ),
+  },
+  {
     name: "a half of a field split since the copy, renamed after",
     history: {
       ...history(

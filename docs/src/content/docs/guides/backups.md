@@ -108,11 +108,15 @@ its database had moved them to. If newer code marks one of those fields in yet a
 before that, the copy judges the value by where the copy has it. It may then destroy a value the
 database held, or keep it for the days of another category.
 
-A field an [upcast](/guides/changing-events/) renamed or split since the backup is followed too. If
-one joined two fields in between, swapped their names, or gave a field the name another had, check
-what the copy holds of them before you put it in production. Check too an event whose fields changed
-while another change of the same event waited for you to
-[accept it](/personal-data/changing-the-declaration/).
+A field an [upcast](/guides/changing-events/) renamed or split since the backup is followed too, but
+not through every change. Check what the copy holds, before you put it in production, of:
+
+- two fields one joined or whose names it swapped, or a field it gave the name another had;
+- a field it split in two that you keep for different times;
+- an event whose fields changed more than once since the backup, or while another change of the same
+  event waited for you to [accept it](/personal-data/changing-the-declaration/).
+
+The copy may still hold there what its database had destroyed, or lack what it kept.
 
 ### SQLite
 
