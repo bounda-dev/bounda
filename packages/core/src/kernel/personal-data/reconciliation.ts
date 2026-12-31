@@ -38,7 +38,7 @@ import { currentAddress, type RecipientsRuntime } from "../recipients/build.ts";
 import { actedBy, startedBy } from "../shared/causation.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { RESTORE_COVERED, RESTORE_GENERATION, RESTORES_FOUND } from "../shared/restores.ts";
-import { type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
+import { acceptedFieldOf, type Keeping, keepingAgain, keepingOf } from "./accepted-declaration.ts";
 import { ledgerPruneRecorder, type RecordAccess } from "./access.ts";
 import { isActivity, lastActivity } from "./activity.ts";
 import { appliedEntryOf, entryAgain } from "./applied-record.ts";
@@ -328,32 +328,64 @@ interface EntryHeldHere extends ForgetAgainEntry {
   readonly origins?: readonly HeldOrigin[];
 }
 
+interface AsHeldHereFunction {
+  (args: {
+    readonly stores: DueStores;
+    readonly entry: ForgetAgainEntry;
+    readonly held: readonly HeldPersonalKey[];
+    readonly categories: PersonalCategories;
+    readonly batchSize: number;
+    readonly yetNamed: YetNamed | undefined;
+  }): Promise<EntryHeldHere>;
+}
+
 // The entry as this database holds what it names: beside the keys each value was under, the one this
-// database took it to for an entry in between, which keeps it here and no entry names.
-const asHeldHere = (
-  entry: ForgetAgainEntry,
-  held: readonly HeldPersonalKey[],
-  isNow: (former: string, field: string) => boolean,
-): EntryHeldHere => {
-  const { origins } = entry;
+// database took it to for an entry in between, which no entry names. One in force where the other
+// database had the value stands for the key it had there, while all it seals is what was taken to it:
+// the person gave nothing since the field was first accepted there, nor since they were forgotten,
+// which comes first where the ledger was never told when that database accepted it.
+const asHeldHere: AsHeldHereFunction = async ({ stores, entry, held, categories, ...reading }) => {
+  const { personId, origins, fingerprints, forgottenAt } = entry;
   if (origins === undefined) return entry;
-  const taken = origins.flatMap(({ category, field, from }) =>
-    held.flatMap((key): readonly HeldOrigin[] => {
+  const declaration = await stores.acceptedDeclaration.get();
+  const isNow = isNamedSince(declaration, categories);
+  const standing: string[] = [];
+  const taken: HeldOrigin[] = [];
+  for (const { category, field, from } of origins) {
+    for (const key of held) {
       const { fingerprint } = key.key;
       const kept = key.retainedSince;
-      if (kept === null || from.includes(fingerprint)) return [];
-      return (key.origins ?? []).flatMap((one) => {
+      if (from.includes(fingerprint)) continue;
+      for (const one of key.origins ?? []) {
         const shares = one.from.some((earlier) => earlier !== null && from.includes(earlier));
-        if (!shares || (one.field !== field && !isNow(field, one.field))) return [];
+        if (!shares || (one.field !== field && !isNow(field, one.field))) continue;
+        if (kept === null) {
+          const accepted = acceptedFieldOf(declaration, one.field);
+          const there = (accepted ? placesOf(accepted) : []).find(({ categories: at }) =>
+            at.includes(category),
+          );
+          if (key.category !== category || there === undefined || forgottenAt === undefined)
+            continue;
+          const [since = forgottenAt] = [there.acceptedAt, forgottenAt].toSorted();
+          if (await isWrittenSince(stores, personId, since, reading)) continue;
+          standing.push(fingerprint);
+          continue;
+        }
         const through =
           key.category === category ||
           from.some((other) => other !== null && !one.from.includes(other));
         const since = { category: key.category, kept, through };
-        return [{ category, field: one.field, from: [fingerprint], since }];
-      });
-    }),
-  );
-  return { ...entry, origins: [...origins, ...taken] };
+        taken.push({ category, field: one.field, from: [fingerprint], since });
+      }
+    }
+  }
+  return {
+    ...entry,
+    origins: [...origins, ...taken],
+    ...(fingerprints === undefined
+      ? {}
+      : { fingerprints: [...new Set([...fingerprints, ...standing])] }),
+  };
 };
 
 export interface DueKeysOfArgs {
@@ -816,11 +848,14 @@ export const dueKeysOf: DueKeysOfFunction =
   }) =>
   async (stores) => {
     const held = await stores.personalKeys.list(written.personId);
-    const entry = asHeldHere(
-      written,
+    const entry = await asHeldHere({
+      stores,
+      entry: written,
       held,
-      isNamedSince(await stores.acceptedDeclaration.get(), categories),
-    );
+      categories,
+      batchSize,
+      yetNamed,
+    });
     const { personId, eventId, reason, fingerprints, endedMoves = [] } = entry;
     const asked = eventId === undefined ? undefined : entry.forgottenAt;
     const keeping = await keepingAgain(stores, categories, asked === undefined ? {} : entry);
@@ -1120,16 +1155,21 @@ export const forgetAgain: ForgetAgainFunction = async ({
         if (covered === null) return null;
         if ((await untoldIn(transaction)).length > 0) return STALE_INTENTION;
         let scope = scopeOf(covered);
+        let named = fingerprints;
         if (complete) {
           const keysHere = await transaction.personalKeys.list(personId);
           const categoryOfKey = new Map(
             keysHere.map(({ key, category }) => [key.fingerprint, category]),
           );
-          const here = asHeldHere(
+          const here = await asHeldHere({
+            stores: transaction,
             entry,
-            keysHere,
-            isNamedSince(await transaction.acceptedDeclaration.get(), categories),
-          );
+            held: keysHere,
+            categories,
+            batchSize,
+            yetNamed: placing?.yetNamed,
+          });
+          named = here.fingerprints;
           const then = await keepingAgain(transaction, categories, entry);
           const elsewhere = await endsElsewhere({
             stores: transaction,
@@ -1147,7 +1187,7 @@ export const forgetAgain: ForgetAgainFunction = async ({
           placed = await placing?.asOf(transaction, {
             personId,
             asked: forgottenAt,
-            fingerprints,
+            fingerprints: here.fingerprints,
             endedMoves,
             origins: elsewhere.origins,
             keptFrom: elsewhere.keptFrom,
@@ -1184,11 +1224,11 @@ export const forgetAgain: ForgetAgainFunction = async ({
           clock,
           personId,
           intention:
-            fingerprints === undefined || placed === undefined
+            named === undefined || placed === undefined
               ? intention
               : {
                   ...intention,
-                  fingerprints: [...new Set([...fingerprints, ...placed.keys, ...standIns])],
+                  fingerprints: [...new Set([...named, ...placed.keys, ...standIns])],
                 },
           context: startedBy(correlationId, by),
           categories,

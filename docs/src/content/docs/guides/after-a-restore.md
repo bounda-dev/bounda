@@ -121,6 +121,8 @@ aggregate and before its handler runs. One answered again under its
     row a projection of `PersonalDataForgotten` removes.
   - Their fields are `null` in the export, in every event and dead letter and in the state of their
     processes. None of their values is in any row of the database.
+  - A few changes of a field since the backup, as one split in two, may leave a value of it: see
+    [what to check before you serve the copy](/guides/backups/#the-code-to-start-on).
   - Their scheduled commands never run, even when they fall due as the copy comes back.
 - **Forgotten before the copy: stays forgotten**, once, since the copy holds their forgetting.
 - **Forgotten in some categories alone: those go again, and no other.** What an [erasure
