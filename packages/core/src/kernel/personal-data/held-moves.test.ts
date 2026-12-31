@@ -14,6 +14,7 @@ import {
   addHeld,
   createHoldingOpen,
   type HeldMoves,
+  heldKeyOf,
   type RecordAt,
   rewriteWaitsFor,
   sealedBeforeIn,
@@ -646,5 +647,41 @@ describe("sealedBeforeIn of a value in the clear", () => {
     expect(marked("contact", [4, 5, 19, 20])).toEqual([false, true, true, false]);
     expect(marked("invoices", [19, 20, 21])).toEqual([false, true, true]);
     expect(marked("offers", [9, 10])).toEqual([false, true]);
+  });
+});
+
+describe("the key of a value a rotation has replaced", () => {
+  const keyed = (fingerprint: string, from?: string) => ({
+    category: "offers",
+    key: { fingerprint, key: "", kid: null },
+    createdAt: AT,
+    lastActiveAt: AT,
+    retainedSince: null,
+    ...(from === undefined
+      ? {}
+      : { origins: [{ category: "offers", field: FIELD, from: [from] }] }),
+  });
+  const keys = {
+    predecessors: async (_person: string, [of]: readonly string[]) =>
+      of === "shared-2" ? ["shared-1"] : [],
+  };
+
+  it("is the one in its place, while the one it was under before waits for its turn", async () => {
+    const shared = keyed("shared-2", "kept-1");
+    const kept = keyed("kept-1");
+    const keyOf = await heldKeyOf(keys, "c-1", [shared, kept]);
+    expect(keyOf("shared-1")).toBe(shared);
+    expect(keyOf("shared-2")).toBe(shared);
+    expect(keyOf("kept-1")).toBe(kept);
+    expect(keyOf("gone")).toBeUndefined();
+  });
+
+  it("asks nothing where no key says where its values were", async () => {
+    const keyOf = await heldKeyOf(
+      { predecessors: () => Promise.reject(new Error("asked")) },
+      "c-1",
+      [keyed("shared-2")],
+    );
+    expect(keyOf("shared-2")).toBeDefined();
   });
 });

@@ -148,6 +148,12 @@ reaches every field sealed for the person, one its type no longer marks included
 backup holds in an older shape is reached as [one stored in an older
 shape](#an-event-stored-in-an-older-shape).
 
+**It may wait, and the old value is readable until then.** A field split since the backup, in an
+event with a [move that waits](/personal-data/changing-the-declaration/), cannot be redacted without
+the one it was split from. The database had redacted it before the move, so only the copy waits. Look
+at `status().forgetLedger` before you serve the copy: `waiting` counts it. Accept the move with
+`bounda personal-data changes --apply` and the next reconciliation [redacts it](#a-redaction-applied-again).
+
 **Several redactions of the same event** are applied again each in its turn. While others are left to
 apply, the event stays in the shape it is stored in, so renaming a field after them leaves none
 naming a field the event no longer has. Where the first cannot be applied in that shape, they

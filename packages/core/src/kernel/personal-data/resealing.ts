@@ -896,7 +896,30 @@ export const createResealKeys: CreateResealKeysFunction = ({
       const since = (await forgettingsOf(person)).filter(written);
       if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
     }
-    const past = await endsWithItsKeys(person, category, held, before);
+    const lastActiveAt = (since: string): string =>
+      held.reduce(
+        (soonest, one) =>
+          one.lastActiveAt !== null && one.lastActiveAt < soonest ? one.lastActiveAt : soonest,
+        since,
+      );
+    // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
+    let keptThere: (KeptSource & { readonly category: string }) | undefined;
+    if (was !== undefined && !held.some(isKeptSource)) {
+      for (const one of await forgettingsOf(person)) {
+        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
+        if (there === undefined || there.category === opened.category) continue;
+        // One that found nothing there to keep would have kept it.
+        if (coverOf(one, there.category) === null) continue;
+        keptThere = {
+          ...opened,
+          category: there.category,
+          retainedSince: one.timestamp,
+          lastActiveAt: lastActiveAt(one.timestamp),
+        };
+        break;
+      }
+    }
+    const past = await endsWithItsKeys(person, category, keptThere ? [keptThere] : held, before);
     if (record !== undefined && acceptedAt !== null) {
       for (const key of held) {
         if (past) {
@@ -906,28 +929,8 @@ export const createResealKeys: CreateResealKeysFunction = ({
       }
     }
     if (past) return thrownAway(person);
-    if (was !== undefined && !held.some(isKeptSource)) {
-      // What a forgetting kept of it where it was goes on kept, though it is sealed with another.
-      const by = (await forgettingsOf(person)).find((one) => {
-        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
-        return (
-          there !== undefined &&
-          there.category !== opened.category &&
-          // One that found nothing there to keep would have kept it.
-          coverOf(one, there.category) !== null
-        );
-      });
-      if (by !== undefined) {
-        const lastActiveAt = held.reduce(
-          (soonest, one) =>
-            one.lastActiveAt !== null && one.lastActiveAt < soonest ? one.lastActiveAt : soonest,
-          by.timestamp,
-        );
-        return {
-          key: await keptAs(person, category, { retainedSince: by.timestamp, lastActiveAt }),
-          discarded: false,
-        };
-      }
+    if (keptThere !== undefined) {
+      return { key: await keptAs(person, category, keptThere), discarded: false };
     }
     const reaching =
       acceptedAt === null || held.every((one) => one.category === category)
@@ -953,13 +956,12 @@ export const createResealKeys: CreateResealKeysFunction = ({
     if (coverOf(by, category) === "retained") return retainedBy(person, category, by);
     if (ending.includes(by) || (await objectedTo(person, null, ending))) return thrownAway(person);
     // As that forgetting would have kept it, had the value been there.
-    const lastActiveAt = held.reduce(
-      (soonest, one) =>
-        one.lastActiveAt !== null && one.lastActiveAt < soonest ? one.lastActiveAt : soonest,
-      by.timestamp,
-    );
+    const { timestamp: since } = by;
     return {
-      key: await keptAs(person, category, { retainedSince: by.timestamp, lastActiveAt }),
+      key: await keptAs(person, category, {
+        retainedSince: since,
+        lastActiveAt: lastActiveAt(since),
+      }),
       discarded: false,
     };
   };

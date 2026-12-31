@@ -22,7 +22,8 @@ The person has wrong data corrected, and incomplete data completed.
 - Read models write over their copies, and those that projected the events reached are
   [rebuilt](#how-a-redaction-reaches-everything).
 - Every recipient that received data of a category redacted is told.
-- After a restore of an earlier copy, it is redacted again.
+- After a restore of an earlier copy, it is redacted again, once no [move of its
+  event](/personal-data/how-a-correction-works/#after-a-restore) waits for the operator.
 - `bounda redact <person> --from <file>` does it from a terminal, and
   [`expectRedacted`](/personal-data/testing/) checks in a test that the old value is readable
   nowhere.
