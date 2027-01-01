@@ -225,15 +225,11 @@ export const stateKeys: StateKeysFunction = ({
   ): Promise<SealedUnder | null> => {
     const waiting = await waitingFor(person, category, field);
     if (waiting !== undefined) {
-      const from = (waiting.from ?? []).filter((source) => source.category !== waiting.category);
-      const [own, ...sources] =
-        (await heldNow(person, [
-          { person, category: waiting.category, fingerprint: waiting.key.fingerprint },
-          ...from,
-        ])) ?? [];
-      if (own === undefined) return null;
-      held(person, own.key);
-      return { ...own, sources };
+      const { fingerprint } = waiting.key;
+      const now = await heldNow(person, [{ person, category: waiting.category, fingerprint }]);
+      if (now === null) return null;
+      for (const { key } of now) held(person, key);
+      return { key: await inForce(person, waiting.category), category: waiting.category };
     }
     const carried = readsIn(carrier, person);
     const theirs = readsIn(event, person);
@@ -293,7 +289,7 @@ export const stateKeys: StateKeysFunction = ({
   return async (person, category, field) => {
     const under = await underKey(person, category, field);
     if (under === null) return null;
-    const sources = under.sources ?? (await sourcesFor(person, category, field));
+    const sources = under.sources ?? (await sourcesFor(person, under.category, field));
     if (sources === null) return null;
     for (const { key } of sources) held(person, key);
     const value = (state as Readonly<Record<string, unknown>>)[field];
