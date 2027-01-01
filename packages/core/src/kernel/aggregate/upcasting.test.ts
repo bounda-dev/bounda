@@ -1361,7 +1361,7 @@ describe("an app over events stored with an older shape", () => {
         config: { storage: adapter, ports: defaultPorts(appRegistry) },
         name: "totals",
       }),
-    ).toMatchObject({ events: 3 });
+    ).toMatchObject({ events: 2, position: 3 });
   });
 
   it("reads them from its global stream as they were stored, even one from newer code", async () => {
