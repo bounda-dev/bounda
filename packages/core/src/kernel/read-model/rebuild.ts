@@ -745,13 +745,15 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           redactions: sealing.redactions,
           run: (keys, redacted) => {
             runs += 1;
+            // A larger one would be undone for each key it lacks, of many persons as it may be.
+            const taken = runs === 1 ? batch : batch.slice(0, batchSize);
             return rebuild.transact(async (transaction) => {
               began = performance.now();
               const giving = createGiving({ prefix: shadowGivenPrefix(name), aggregates });
               const projected = await projectBatch({
                 onGiven: giving.onGiven,
                 readModel,
-                events: batch,
+                events: taken,
                 transaction,
                 sealing: { layout, keys, indexer, redacted },
                 logger,

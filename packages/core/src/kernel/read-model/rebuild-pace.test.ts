@@ -75,6 +75,13 @@ describe("createRebuildPace", () => {
     const text = (length: number): string => "x".repeat(length - 2);
     expect(sizesOf(100, 4, (size) => batch(size, text(10_000)))).toEqual([100, 200, 400, 400]);
     expect(sizesOf(100, 2, (size) => batch(size, text(150_000)))).toEqual([100, 100]);
+    const fewLarge = (size: number): PacedBatch => ({
+      ...batch(size),
+      events: Array.from({ length: size }, (_, index) => ({
+        payload: index % 10 === 1 ? text(200_000) : 1,
+      })),
+    });
+    expect(sizesOf(100, 3, fewLarge)).toEqual([100, 199, 198]);
   });
 
   it("does not grow over payloads it cannot measure, and does over empty ones", () => {
