@@ -143,8 +143,15 @@ describe.each([
       {
         forgotten = true,
         at = 1,
+        orders = 1,
+        retried = true,
         ...reaction
-      }: Partial<Reaction> & { readonly forgotten?: boolean; readonly at?: number } = {},
+      }: Partial<Reaction> & {
+        readonly forgotten?: boolean;
+        readonly at?: number;
+        readonly orders?: number;
+        readonly retried?: boolean;
+      } = {},
     ) => {
       const clock = createFixedClock(new Date());
       const settle = async (): Promise<void> => {
@@ -169,15 +176,17 @@ describe.each([
       });
       cleanups.push(() => app.stop());
       const commands = app.commands as unknown as StepArgs["commands"];
-      await commands.order?.({ customerId: "c-1" });
+      for (let order = 0; order < orders; order += 1) await commands.order?.({ customerId: "c-1" });
       await settle();
+      const errors = (await app.deadLetters.list()).map(({ errorMessage }) => errorMessage);
+      if (!retried) return { runs, errors, exported: false };
       for (const { id } of await app.deadLetters.list()) await app.deadLetters.retry(id);
       await commands.move?.({ customerId: "c-1" });
       await settle();
       const letters = await app.deadLetters.list();
       expect(letters.filter(({ status }) => status !== "retried")).toEqual([]);
       const exported = JSON.stringify(await app.exportPersonalData("c-1"));
-      return { runs, exported: exported.includes("the address") };
+      return { runs, errors, exported: exported.includes("the address") };
     };
 
     const copies: Step = async ({ event, state }) => ({
@@ -189,7 +198,7 @@ describe.each([
     };
 
     it("runs it again on what is left, and holds nothing of what it had copied", async () => {
-      expect(await stepped(copies)).toEqual({
+      expect(await stepped(copies)).toMatchObject({
         runs: [
           ["the address", null],
           [null, null],
@@ -211,7 +220,7 @@ describe.each([
     });
 
     it("runs it once on each event when nobody is forgotten", async () => {
-      expect(await stepped(copies, { forgotten: false })).toEqual({
+      expect(await stepped(copies, { forgotten: false })).toMatchObject({
         runs: [
           ["the address", null],
           [null, "the address"],
@@ -247,6 +256,29 @@ describe.each([
         const { runs, exported } = await stepped(later, { by });
         expect(runs.slice(0, 2)).toEqual(LEFT);
         expect(exported).toBe(false);
+      }
+    });
+
+    it("gives no handler, in a later event of the same batch, what a forgetting already took", async () => {
+      for (const by of ["policy", "process"] as const) {
+        const { runs } = await stepped(copies, { by, orders: 2 });
+        expect(runs.filter(([address]) => address !== null)).toEqual([["the address", null]]);
+      }
+    });
+
+    it("leaves a dead letter that says why it failed when it failed on what is left", async () => {
+      const needing: Step = async (args) => {
+        const { address } = args.event.payload as Address;
+        if (address === null) throw new ValidationError("no address", []);
+        return tells(args);
+      };
+      for (const reaction of [
+        { by: "policy" },
+        { by: "policy", delay: "1m" },
+        { by: "process" },
+      ] as const) {
+        const { errors } = await stepped(needing, { ...reaction, retried: false });
+        expect(errors).toContain("no address");
       }
     });
 

@@ -116,7 +116,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
     event: StoredEvent,
     settings: ResolvedPoliciesConfig,
   ): Promise<ReactionOutcome> => {
-    const reading = eventReadings({ aggregates, event, read: storage.eventStore.readOne });
+    const reading = eventReadings({ aggregates, storage, event });
     return runAttempt({
       storage,
       key: { handler: policy.identity, eventId: event.id },
@@ -127,7 +127,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        const current = await reading();
+        const current = await reading.next();
         readOrThrow(current);
         if (policy.delayMs === null) {
           await executor.run({ policy, event: current, attempt, within: unit });
@@ -143,7 +143,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
         }
       },
       giveUp: (unit, error, attempts, errorType) =>
-        deadLetter(unit, policy, event, error, attempts, errorType),
+        deadLetter(unit, policy, reading.last(), error, attempts, errorType),
       gaveUp: (attempts, errorType, error) => gaveUp(policy, event, attempts, errorType, error),
       willRetry: (attempts, error) => {
         logger.warn("policy failed; will retry", {

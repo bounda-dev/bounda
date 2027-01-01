@@ -207,11 +207,11 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
         ),
       );
     }
-    const reading = eventReadings({ aggregates, event, read: storage.eventStore.readOne });
+    const reading = eventReadings({ aggregates, storage, event });
     await settled(letter, async (unit) =>
       policyExecutor.run({
         policy,
-        event: await reading(),
+        event: await reading.next(),
         attempt: letter.attempts + 1,
         retryId,
         actor,

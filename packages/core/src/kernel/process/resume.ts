@@ -2,6 +2,7 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AppStorage } from "../events/app-event-store.ts";
 import { eventReadings } from "../events/event-readings.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
 import { waitsUncounted } from "../shared/uncounted.ts";
@@ -41,6 +42,7 @@ export interface ResumeParked {
 
 export interface CreateResumeParkedArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  readonly storage: Pick<AppStorage, "eventStore" | "personalKeys">;
   readonly units: ProcessUnits;
   readonly failures: ProcessFailures;
   readonly handlers: ProcessHandlers;
@@ -73,6 +75,7 @@ const failedStep = (error: unknown): unknown => {
 
 export const createResumeParked: CreateResumeParkedFunction = ({
   aggregates,
+  storage,
   units,
   failures,
   handlers,
@@ -119,12 +122,12 @@ export const createResumeParked: CreateResumeParkedFunction = ({
     event: StoredEvent,
     letter: string | undefined,
   ): Promise<boolean> => {
-    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
+    const reading = eventReadings({ aggregates, storage, event });
     try {
       await units.commit(async (unit, within) => {
         const instance = await within.load(process, instanceId);
         if (!draining(instance, letter) || instance.parked[0]?.eventId !== event.id) return;
-        const state = await stateAfter(unit, process, instanceId, instance, await reading());
+        const state = await stateAfter(unit, process, instanceId, instance, await reading.next());
         await within.append(
           process,
           instanceId,
@@ -150,7 +153,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
         (current) =>
           failures.letterOf(
             process,
-            failures.subjectOf(process, event, { instanceId, instance: current }),
+            failures.subjectOf(process, reading.last(), { instanceId, instance: current }),
             cause,
             1,
             drainFailureType(cause),

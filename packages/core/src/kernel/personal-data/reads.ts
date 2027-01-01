@@ -69,21 +69,18 @@ export const readersOf: ReadersOfFunction = (error, also) =>
     ),
   ].sort(codePointOrder);
 
-export interface RefuseForgottenSinceFunction {
+export interface ForgottenSinceFunction {
   (args: {
     readonly keys: Pick<PersonalKeyStore, "listMany">;
     readonly reads: readonly KeyedPerson[];
-    // The stream what was decided on them is for, the one their forgetting is told in when none is.
-    readonly of?: Pick<AppendArgs, "aggregateType" | "aggregateId" | "expectedVersion"> | undefined;
-  }): Promise<void>;
+  }): Promise<string | undefined>;
 }
 
-// Throws `ForgottenSinceLoadError` for a person whose key read is gone, or kept by a forgetting
-// since any read found it in force, as an append that names them does. A key a reseal replaced
-// meanwhile still stands for the one that took its place.
-export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys, reads, of }) => {
+// A person whose key read is gone, or kept by a forgetting since any read found it in force. A key
+// a reseal replaced meanwhile still stands for the one that took its place.
+export const forgottenSince: ForgottenSinceFunction = async ({ keys, reads }) => {
   const keyed = reads.filter(({ fingerprint }) => fingerprint !== null);
-  if (keyed.length === 0) return;
+  if (keyed.length === 0) return undefined;
   const held = new Map(
     [...(await keys.listMany([...new Set(keyed.map(({ person }) => person))]))].flatMap(
       ([person, listed]) =>
@@ -93,13 +90,28 @@ export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys,
         ]),
     ),
   );
-  for (const read of keyed) {
+  return keyed.find((read) => {
     const kept = held.get(keyedPersonId(read));
-    if (kept === undefined || (kept && read.retained !== true)) {
-      throw new ForgottenSinceLoadError(
-        of ?? { aggregateType: BOUNDA_AGGREGATE, aggregateId: read.person, expectedVersion: 0 },
-        read.person,
-      );
-    }
-  }
+    return kept === undefined || (kept && read.retained !== true);
+  })?.person;
+};
+
+export interface RefuseForgottenSinceFunction {
+  (args: {
+    readonly keys: Pick<PersonalKeyStore, "listMany">;
+    readonly reads: readonly KeyedPerson[];
+    // The stream what was decided on them is for, the one their forgetting is told in when none is.
+    readonly of?: Pick<AppendArgs, "aggregateType" | "aggregateId" | "expectedVersion"> | undefined;
+  }): Promise<void>;
+}
+
+// Throws `ForgottenSinceLoadError` for whom `forgottenSince` names, as an append that names them
+// does.
+export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys, reads, of }) => {
+  const person = await forgottenSince({ keys, reads });
+  if (person === undefined) return;
+  throw new ForgottenSinceLoadError(
+    of ?? { aggregateType: BOUNDA_AGGREGATE, aggregateId: person, expectedVersion: 0 },
+    person,
+  );
 };
