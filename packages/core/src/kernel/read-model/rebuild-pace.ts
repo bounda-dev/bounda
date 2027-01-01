@@ -9,6 +9,9 @@ const MAX_TEXT = 4_000_000;
 // Measuring one payload in this many tells their size well enough, at no cost that shows.
 const SAMPLE = 10;
 
+// How many batches have to go well before one larger than what ran over is tried again.
+const CALM = 10;
+
 const textOf = (payload: unknown): number => {
   try {
     return JSON.stringify(payload)?.length ?? 0;
@@ -24,7 +27,7 @@ export interface PacedBatch {
   readonly done: number;
   // How many times it was projected: a person's key it turned out to need undoes it all.
   readonly runs: number;
-  // How long its transaction was open, the sealing of what went through `client.raw` included.
+  // How long its transaction was open, the wait for it left out and the sealing of what went through `client.raw` included.
   readonly ms: number;
 }
 
@@ -48,20 +51,28 @@ export interface CreateRebuildPaceFunction {
  * twice as many events would fit in the time a batch has: what does not fit is read again.
  */
 export const createRebuildPace: CreateRebuildPaceFunction = ({ batchSize, maxMs }) => {
-  let most = Math.max(batchSize, Math.min(batchSize * MAX_BATCHES_IN_ONE, MAX_EVENTS));
+  let ceiling = Math.max(batchSize, Math.min(batchSize * MAX_BATCHES_IN_ONE, MAX_EVENTS));
+  let most = ceiling;
+  let calm = 0;
   let size = batchSize;
   return {
     next: (left) => Math.max(batchSize, Math.min(size, Math.ceil(left))),
     took: ({ events, done, runs, ms }) => {
-      // The larger the batch, the more each such key undoes, and the next ones will lack some too.
-      if (runs > 1) most = batchSize;
-      // For good, or every other batch would grow past it again.
-      else if (done < events.length) most = Math.max(batchSize, done);
-      else if (ms > maxMs) most = Math.max(batchSize, Math.floor(done / 2));
-      const sampled = events.filter((_, index) => index % SAMPLE === 0);
-      const text = sampled.reduce((sum, { payload }) => sum + textOf(payload), 0) / sampled.length;
       // In a Durable Object the clock may stand still while it works, which says nothing of a batch.
       const fits = ms > 0 && ms * 2 <= maxMs;
+      // The larger the batch, the more each such key undoes, and the next ones will lack some too.
+      if (runs > 1) ceiling = batchSize;
+      if (done < events.length || ms > maxMs) {
+        // For a while, or every other batch would grow past it again.
+        most = Math.max(batchSize, done < events.length ? done : Math.floor(done / 2));
+        calm = 0;
+      } else if (fits) {
+        calm += 1;
+        if (calm % CALM === 0) most = Math.min(most * 2, ceiling);
+      }
+      most = Math.min(most, ceiling);
+      const sampled = events.filter((_, index) => index % SAMPLE === 0);
+      const text = sampled.reduce((sum, { payload }) => sum + textOf(payload), 0) / sampled.length;
       const room = Math.floor(MAX_TEXT / Math.max(text, 1));
       size = Math.max(batchSize, Math.min(fits ? size * 2 : size, most, room));
     },
