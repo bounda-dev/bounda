@@ -9,6 +9,12 @@ export {
 export type { CheckSqlAppendArgs, CheckSqlAppendFunction } from "./append-checks.ts";
 export { checkSqlAppend } from "./append-checks.ts";
 export type {
+  SqlTableBatch,
+  SqlTableBatchArgs,
+  WithBatchedTableFunction,
+} from "./batched-table.ts";
+export { withBatchedTable } from "./batched-table.ts";
+export type {
   CreateSqlCheckpointStoreArgs,
   CreateSqlCheckpointStoreFunction,
 } from "./checkpoint-store.ts";
