@@ -730,6 +730,18 @@ describe("createUnitOfWork", () => {
     expect(await storage.scheduler.list()).toEqual([]);
   });
 
+  it("commits a run that stored nothing of its own, though someone it read was forgotten", async () => {
+    const storage = await memory().createStorage();
+    const unit = createUnitOfWork({ storage });
+    unit.read([{ person: "c-1", fingerprint: "gone" }]);
+    const marked: string[] = [];
+    unit.atCommit(async () => {
+      marked.push("handled");
+    });
+    await unit.commit();
+    expect(marked).toEqual(["handled"]);
+  });
+
   it("commits what was read under a key a reseal replaced meanwhile", async () => {
     const storage = await memory().createStorage();
     const keys = keysOver(storage.personalKeys);
