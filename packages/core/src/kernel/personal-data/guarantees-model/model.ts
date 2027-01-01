@@ -649,7 +649,16 @@ const place = (draft: Draft, person: Person, at?: number): readonly number[] => 
   );
 };
 
+// Whether the days of something of the person are over.
+const isDue = (draft: Draft, person: Person): boolean =>
+  idle(draft, person) || draft.db.keys.some((key) => key.person === person && ended(draft, key));
+
+const isRestricted = ({ db }: Draft, person: Person): boolean =>
+  db.restrictions.some((one) => one.person === person);
+
 const converge = (draft: Draft): void => {
+  const freed = draft.db.held.filter((person) => !isRestricted(draft, person));
+  if (freed.some((person) => isDue(draft, person))) draft.defects.add("LIFT-AFTER-DAYS");
   while (sweep(draft)) {
     // One forgetting at a time, as each may end what another keeps.
   }
@@ -816,12 +825,20 @@ const remind = ({ db, now }: Draft): void => {
   }
 };
 
-// Runs, in order, the steps of the process a restriction held, once it is lifted.
+const isActive = ({ db, now }: Draft, person: Person): void => {
+  db.activity[person] = { last: now, forgotten: false };
+  for (const key of db.keys) {
+    if (key.person === person && key.keptBy === null) key.lastActive = now;
+  }
+};
+
+// Runs, in order, the steps of the process a restriction held, once it is lifted. Each is then an
+// activity of its person.
 const release = (draft: Draft): void => {
   const { db } = draft;
   for (const person of db.held.splice(0)) {
-    if (db.restrictions.some((one) => one.person === person)) db.held.push(person);
-    else follow(draft, person, null);
+    if (isRestricted(draft, person)) db.held.push(person);
+    else if (follow(draft, person, null)) isActive(draft, person);
   }
 };
 
@@ -845,15 +862,16 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
 
 // A step of the process, at an invoice with its tax id or at a visit. It writes back what it was
 // handed as it was, kept or in force, and nothing of what it was not. One whose state opens what a
-// restriction holds waits for it to be lifted: at a visit alone, as an invoice is refused before.
+// restriction holds waits for it to be lifted, and so do those after it: at a visit alone, as an
+// invoice is refused before. Says whether it ran.
 const follow = (
   draft: Draft,
   person: Person,
   invoice: { readonly taxId: string; readonly email: string } | null,
-): void => {
+): boolean => {
   const { db, declared } = draft;
   const before = db.follows[person];
-  if (before === undefined && invoice === null) return;
+  if (before === undefined && invoice === null) return false;
   const handed = (copied: Copied | null = null): Copied | null => {
     if (copied === null) return null;
     const under = [copied.under, ...(copied.from === null ? [] : [copied.from])];
@@ -867,9 +885,12 @@ const follow = (
   const [first, last, email] = [handed(before?.first), handed(before?.last), handed(before?.email)];
   const read = [first, last, email].filter((copied) => copied !== null);
   const opened = read.flatMap(({ under, from }) => [keyOf(draft, under), keyOf(draft, from)]);
-  if (opened.some((key) => key !== undefined && restricted(draft, person, key.category))) {
+  if (
+    db.held.includes(person) ||
+    opened.some((key) => key !== undefined && restricted(draft, person, key.category))
+  ) {
     db.held.push(person);
-    return;
+    return false;
   }
   draft.handed = [...draft.handed, ...read.map(({ text }) => text)];
   const own = (text: string, from: number | null): Copied => ({
@@ -888,6 +909,7 @@ const follow = (
         };
   db.follows[person] = after;
   db.followed.push(...[after.first, after.last, after.email].filter((copied) => copied !== null));
+  return true;
 };
 
 const write = (draft: Draft, step: Write, written: Written): void => {

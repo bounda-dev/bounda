@@ -1146,6 +1146,29 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "a step a process held counts as activity of its person once it runs",
+    steps: [
+      by("invoice"),
+      { do: "restrict", who: "ana", only: "contact" },
+      { do: "redact", who: "ana", nth: 2 },
+      by("visit"),
+      wait(1),
+      { do: "lift", who: "ana" },
+    ],
+  },
+  {
+    name: "a process follows nothing of someone past a visit it holds, until the restriction is lifted",
+    steps: [
+      by("invoice"),
+      { do: "restrict", who: "ana", only: "contact" },
+      { do: "redact", who: "ana", nth: 2 },
+      by("visit"),
+      forget(["contact"]),
+      by("visit"),
+      { do: "lift", who: "ana" },
+    ],
+  },
+  {
     name: "a copy restored has no retention to end of a category its data only went through",
     adapters: ["sqlite"],
     steps: [
@@ -1236,6 +1259,18 @@ const DEFECTS: readonly PinnedDefect[] = [
     adapters: ["sqlite"],
     declaration: { ...FIRST, idle: "3y" },
     steps: [by("visit"), { do: "backUp" }, forget(), { do: "restore" }],
+  },
+  {
+    defect: "LIFT-AFTER-DAYS",
+    name: "what was past its days as a restriction is lifted goes, though a process waited for it",
+    steps: [
+      by("invoice"),
+      { do: "restrict", who: "ana", only: "contact" },
+      { do: "redact", who: "ana", nth: 2 },
+      by("visit"),
+      wait(400),
+      { do: "lift", who: "ana" },
+    ],
   },
 ];
 

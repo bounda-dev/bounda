@@ -157,7 +157,7 @@ const changesOf = (steps: readonly CopyStep[]): readonly Change[] =>
 const apart = async (history: History, remedies: readonly Remedy[] = []) => {
   const found = await differences(history, remedies);
   for (const one of found) {
-    if (!(await isKeptUnasked(history, one))) return { left: one, excused: null };
+    if (!(await isKeptUnasked(history, one, remedies))) return { left: one, excused: null };
   }
   return { left: null, excused: found[0] ?? null };
 };
@@ -1837,9 +1837,52 @@ describe.runIf(env("REPLAY") === undefined)("a value kept unasked", () => {
       forget("invoices"),
       restore(),
     );
-    const held = "Ordered b: the a in contact";
-    const difference = { step: 4, who: "c-1", why: "", database: [`${held}, kept`], copy: [held] };
-    expect(await isKeptUnasked(waiting, difference as Difference)).toBe(false);
+    expect(await isKeptUnasked(waiting, unlike(4, "Ordered b: the a in contact"))).toBe(false);
+  });
+
+  const unlike = (step: number, held: string): Difference => ({
+    step,
+    who: "c-1",
+    why: "",
+    database: [`${held}, kept`],
+    copy: [held],
+  });
+
+  it("is not where nothing tells whether a forgetting reached it, as of a field yet to mark", async () => {
+    const unmarked = history(
+      { a: null, b: "invoices" },
+      backUp,
+      forget("invoices"),
+      to("invoices"),
+      restore(),
+    );
+    expect(await isKeptUnasked(unmarked, unlike(4, "Ordered a: the a in invoices"))).toBe(false);
+  });
+
+  it("is not where a forgetting reached what two fields were before they joined", async () => {
+    const joined = history(
+      { a: "invoices", b: "invoices" },
+      backUp,
+      forget("invoices"),
+      { reshape: { kind: "join", field: 0, other: 0 } },
+      restore(),
+    );
+    const held = "Ordered a: the a, the b in invoices";
+    expect(await isKeptUnasked(joined, unlike(4, held))).toBe(false);
+  });
+
+  it("is not where a forgetting reached it only once the operator had accepted its move", async () => {
+    const accepting = history(
+      { a: "invoices" },
+      backUp,
+      to("receipts"),
+      restore(),
+      to("contact"),
+      forget("receipts"),
+      to("receipts"),
+    );
+    const difference = unlike(6, "Ordered a: the a in receipts");
+    expect(await isKeptUnasked(accepting, difference, ["accepting at once"])).toBe(false);
   });
 
   it("is not where the copy loses it, shows more or holds it elsewhere", async () => {

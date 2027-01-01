@@ -406,6 +406,7 @@ const textOf = (held: string): string => named(held).slice(named(held).indexOf("
 export const isKeptUnasked = async (
   { steps, ...rest }: History,
   { step, who, database, copy }: Difference,
+  remedies: readonly Remedy[] = [],
 ): Promise<boolean> => {
   const [mine, theirs] = [new Set(database), new Set(copy)];
   const kept = database.filter((held) => !theirs.has(held));
@@ -420,15 +421,18 @@ export const isKeptUnasked = async (
   for (const [at, one] of steps.slice(0, step + 1).entries()) {
     if ("changes" in one) code = one.changes.reduce(changed, code);
     if (one.do !== "forget" || one.who !== who) continue;
-    // Seen once restored alone, and here nothing is: it goes on as it was.
     const before = steps.slice(0, at);
     const nth = before.filter(({ do: what }) => what === "backUp").length;
-    const until: readonly CopyStep[] = [
-      ...before,
-      { do: "backUp" },
-      { do: "restore", nth, changes: [] },
-    ];
-    const seen = await play({ history: { ...rest, steps: until }, restores: false });
+    const isSeen = undoneBy(before).copies.size > 0;
+    // What is held is seen since the first restore alone: without one yet, it starts again as it was.
+    const seen = await play({
+      history: {
+        ...rest,
+        steps: isSeen ? before : [...before, { do: "backUp" }, { do: "restore", nth, changes: [] }],
+      },
+      restores: false,
+      remedies: isSeen ? remedies : [],
+    });
     // A forgetting reaches too what waits to move to where the code marks it.
     const marks = [
       ...Object.entries(code.fields),
@@ -436,18 +440,23 @@ export const isKeptUnasked = async (
       ["address", code.noting] as const,
     ];
     const marked = marks.flatMap(([field, category]) => (category === one.only ? [field] : []));
-    const reached = (seen.at(-1)?.holds[who] ?? []).filter(
-      (held) =>
+    const held = seen.at(-1)?.holds[who] ?? [];
+    const reached = held.filter(
+      (each) =>
         one.only === null ||
-        placed(held).endsWith(` in ${one.only}`) ||
-        marked.includes(fieldOf(held)),
+        placed(each).endsWith(` in ${one.only}`) ||
+        marked.includes(fieldOf(each)),
     );
-    // Once the code gives its fields other names, any that held the same may have been it.
+    // Once the code gives its fields other names, any that held the same may have been it, or a part
+    // of it where two were joined.
     const renames = steps
       .slice(at, step + 1)
       .some((since) => "changes" in since && since.changes.some(({ reshape }) => reshape));
-    const isOf = renames ? textOf : named;
-    if (reached.some((held) => kept.some((value) => isOf(held) === isOf(value)))) return false;
+    const isOf = (value: string, each: string): boolean =>
+      renames ? textOf(value).includes(textOf(each)) : named(value) === named(each);
+    if (reached.some((each) => kept.some((value) => isOf(value, each)))) return false;
+    // What the code marks nowhere yet is not among what is held, and a forgetting may reach it later.
+    if (Object.values(code.fields).includes(null)) return false;
   }
   return true;
 };
