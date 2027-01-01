@@ -2,9 +2,12 @@ import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import { deferWrites } from "../../adapter/deferred-writes.ts";
 import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
 import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
+import type { ReadOneArgs } from "../../adapter/storage/event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
+import type { StoredEvent } from "../../contracts/event.ts";
 import { noteReads, refuseForgottenSince } from "../personal-data/reads.ts";
+import { RedactedSinceReadError, refuseRedactedSince } from "../personal-data/redacted-since.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { asError } from "../shared/retry.ts";
 
@@ -22,6 +25,7 @@ export type UnitStores = Pick<
   | "afterCommit"
   | "read"
   | "reads"
+  | "given"
   | "standing"
 >;
 
@@ -74,15 +78,28 @@ export interface UnitOfWork
    */
   read(persons: readonly KeyedPerson[]): void;
   /**
+   * Records the events whose personal data the work is to give a handler: a commit that stores
+   * events, commands for later or answers is refused, as on a stream that moved, once a field of
+   * one of them was redacted since. What a redaction leaves behind of a commit right beside it, the
+   * worker clears.
+   */
+  given(events: readonly GivenEvent[]): void;
+  /**
    * Refuses a run about to give a handler what the work read, which may be long after it was read:
-   * throws `ForgottenBeforeRunError`, on which `commitAttempt` runs the work again, once one of
-   * them was forgotten since.
+   * throws `ChangedBeforeRunError`, on which `commitAttempt` runs the work again, once one of the
+   * persons it read was forgotten since, or a field of an event `given` names was redacted.
    */
   standing(): Promise<void>;
   /**
    * Everything `read` recorded.
    */
   reads(): readonly KeyedPerson[];
+}
+
+// An event as it was handed out, and the stream it is stored in.
+export interface GivenEvent {
+  readonly event: StoredEvent;
+  readonly stream: Pick<ReadOneArgs, "aggregateType" | "aggregateId">;
 }
 
 export interface CreateUnitOfWorkArgs {
@@ -100,6 +117,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
   const atCommit: ((transaction: StorageTransaction) => Promise<void>)[] = [];
   const committed: (() => unknown)[] = [];
   const read: KeyedPerson[] = [];
+  const given: GivenEvent[] = [];
   // Whether it stores what its run decided besides events: a command for later, or an answer.
   let keeps = false;
   const keeping =
@@ -141,6 +159,9 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
             of: batches[0],
           });
         };
+        if (batches.length > 0 || keeps) {
+          await refuseRedactedSince({ eventStore: storage.eventStore, given });
+        }
         // Before a step tells the forget ledger what a run about to be refused asked for.
         if (beforeCommit.length > 0) await standing(storage);
         for (const step of beforeCommit) await step(storage);
@@ -172,11 +193,19 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
     read: (persons) => {
       read.push(...persons);
     },
+    given: (events) => {
+      given.push(...events);
+    },
     standing: async () => {
       try {
-        await refuseForgottenSince({ keys: storage.personalKeys, reads: read });
+        await Promise.all([
+          refuseForgottenSince({ keys: storage.personalKeys, reads: read }),
+          refuseRedactedSince({ eventStore: storage.eventStore, given }),
+        ]);
       } catch (error) {
-        if (error instanceof ForgottenSinceLoadError) throw new ForgottenBeforeRunError(error);
+        if (error instanceof ForgottenSinceLoadError || error instanceof RedactedSinceReadError) {
+          throw new ChangedBeforeRunError(error);
+        }
         throw error;
       }
     },
@@ -185,11 +214,11 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
 };
 
 /**
- * Thrown by `standing`: what the handler was to be given is of someone forgotten since it was read.
+ * Thrown by `standing`: what the handler was to be given was forgotten or redacted since it was read.
  * A conflict, as the commit's refusal is, and no failure of the handler, which never ran.
  */
-export class ForgottenBeforeRunError extends ConcurrencyError {
-  constructor({ streamId, expectedVersion, actualVersion, message }: ForgottenSinceLoadError) {
+export class ChangedBeforeRunError extends ConcurrencyError {
+  constructor({ streamId, expectedVersion, actualVersion, message }: ConcurrencyError) {
     super({ streamId, expectedVersion, actualVersion });
     this.message = message;
   }
@@ -247,7 +276,7 @@ export const commitAttempt: CommitAttemptFunction = async ({
     } catch (thrown) {
       // Once at least, whatever the retries: the handler has not run, and given up here it never
       // would.
-      if (thrown instanceof ForgottenBeforeRunError && refused < Math.max(concurrencyRetries, 1)) {
+      if (thrown instanceof ChangedBeforeRunError && refused < Math.max(concurrencyRetries, 1)) {
         refused += 1;
         continue;
       }

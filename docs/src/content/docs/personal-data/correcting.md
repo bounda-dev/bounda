@@ -85,7 +85,10 @@ The field reads `null` from then on, as a forgotten one does. The types say so a
 | The export | `null`. It names the field in the event's `redacted`, and lists the person's `redactions` |
 | A query | `null` in place of the old value, once the read model has projected the redaction |
 
-So does every copy of the database restored from then on. The forget ledger [redacts
+When `redact` comes while the handler of a policy or a process is running on the old value, what that
+run was to store is dropped, and the handler runs again with the same `idempotencyKey`, given `null`.
+
+The field reads `null` in every copy of the database restored from then on. The forget ledger [redacts
 again](/personal-data/how-a-correction-works/#after-a-restore) a backup taken before the redaction.
 Only while a [change of the declaration](/personal-data/changing-the-declaration/) waits for you can
 that one still show the old value: accept the change and it is redacted.

@@ -8,7 +8,7 @@ import { noteReads } from "../personal-data/reads.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
 import { asError } from "../shared/retry.ts";
 import { waitsUncounted } from "../shared/uncounted.ts";
-import { ForgottenBeforeRunError, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
+import { ChangedBeforeRunError, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
 import { type Deadline, reachedKey } from "./deadlines.ts";
@@ -69,7 +69,7 @@ class StepFailed extends Error {
 // and so is a run refused before its handler. The cause carries what the step read: it is what the
 // letter is sealed for.
 const stepError = (thrown: unknown, unit: UnitOfWork): unknown => {
-  if (waitsUncounted(thrown) || thrown instanceof ForgottenBeforeRunError) return thrown;
+  if (waitsUncounted(thrown) || thrown instanceof ChangedBeforeRunError) return thrown;
   const error = asError(thrown);
   noteReads(error, unit.reads());
   return new StepFailed(error);

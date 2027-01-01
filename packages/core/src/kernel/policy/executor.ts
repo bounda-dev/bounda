@@ -3,6 +3,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { createReactionCommands } from "../command/reaction-commands.ts";
@@ -103,6 +104,15 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
     // What a forgetting kept reads as `null` to a policy that declares no basis for it.
     const event = policy.restricted === null ? withoutRetained(delivered) : delivered;
     within.read(openedUnder(event));
+    within.given([
+      {
+        event,
+        stream: {
+          aggregateType: storedAggregateType(aggregates, event.aggregateType),
+          aggregateId: event.aggregateId,
+        },
+      },
+    ]);
     // The runtime's own events name no person and carry ids alone: telling those the data went to
     // of a restriction or a forgetting is what a policy on them is for.
     const person = personTouchedByEvent({ aggregates, event });
