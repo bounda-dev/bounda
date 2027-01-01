@@ -121,8 +121,9 @@ aggregate and before its handler runs. One answered again under its
     row a projection of `PersonalDataForgotten` removes.
   - Their fields are `null` in the export, in every event and dead letter and in the state of their
     processes. None of their values is in any row of the database.
-  - A few changes of a field since the backup, as one split in two, may leave a value of it: see
-    [what to check before you serve the copy](/guides/backups/#the-code-to-start-on).
+  - A few changes of a field since the backup, as one split in two, may leave a value of it, or lose
+    one that was kept: see [what to check before you serve the
+    copy](/guides/backups/#the-code-to-start-on).
   - Their scheduled commands never run, even when they fall due as the copy comes back.
 - **Forgotten before the copy: stays forgotten**, once, since the copy holds their forgetting.
 - **Forgotten in some categories alone: those go again, and no other.** What an [erasure
@@ -131,7 +132,7 @@ aggregate and before its handler runs. One answered again under its
   what it did: the ledger holds [which categories it forgot and which it
   kept](/personal-data/ledger-entries/#the-fields-of-an-entry). What a
   [retention](/personal-data/retention/) destroyed is judged by the one accepted then. A category you
-  made last longer since brings nothing back.
+  made last longer since brings nothing back. The same few changes of a field are the exception.
 - **Restricted or lifted after the copy: [restricted](/personal-data/restricting/) or lifted
   again.** Each change is committed once more with its id and time, whatever the clocks of the
   instances that made them. Their rows leave the queries, their commands are refused, and a lift
