@@ -20,7 +20,7 @@ import {
   walkedPast,
 } from "./accepted-declaration.ts";
 import type { PersonalCategories } from "./categories.ts";
-import { besideIn } from "./copied-fields.ts";
+import { besideIn, firstMarked, tookApart } from "./copied-fields.ts";
 import { categoriesSealedIn, categoryOf, isSealed, type SealedValue } from "./crypto.ts";
 import { latestOf } from "./declaration-ledger.ts";
 import { endedCommandId } from "./ended-moves.ts";
@@ -216,6 +216,14 @@ export const wasIn: WasInFunction = (declaration, owner, { names, written }) => 
   if (through === null) return undefined;
   const all = placesOf(through);
   const shared = all.some(({ renamed }) => renamed !== undefined && written < renamed);
+  // Whether the database had sealed it on its own by then.
+  const isApart = (asked: string): boolean =>
+    tookApart({
+      declaration,
+      owner,
+      marks: [firstMarked(declaration, `${owner}:${names.at(-1)}`)],
+      during: ({ acceptedAt }) => acceptedAt <= asked,
+    });
   return (from, asked) => {
     const places = all.filter(({ acceptedAt }) => acceptedAt <= asked);
     const first = shared
@@ -237,6 +245,7 @@ export const wasIn: WasInFunction = (declaration, owner, { names, written }) => 
     const rule = acceptedOf(declaration, category);
     return {
       category,
+      ...(origin?.categories.includes(from) === true && !isApart(asked) ? { fromHere: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ...(since === undefined ? {} : { since }),
     };

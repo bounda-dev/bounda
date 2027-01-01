@@ -577,7 +577,7 @@ describe("where the part of a split value was", () => {
       },
       ["address"],
     );
-    expect(was?.("books", on(5))).toEqual({ category: "books" });
+    expect(was?.("books", on(5))).toEqual({ category: "books", fromHere: true });
     expect(was?.("elsewhere", on(5))).toBeUndefined();
   });
 
