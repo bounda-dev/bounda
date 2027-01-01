@@ -142,8 +142,7 @@ export interface RebuildReadModelResult {
    */
   readonly events: number;
   /**
-   * The position the shadow table got to. Once `done`, where the read
-   * model's checkpoint stands.
+   * The position the shadow table got to. Once `done`, where the read model's checkpoint stands.
    */
   readonly position: number;
   /**
