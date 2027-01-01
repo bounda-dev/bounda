@@ -92,6 +92,7 @@ import {
   shadowGivenPrefix,
 } from "./given-to-others.ts";
 import { unsealedAmong } from "./projected-events.ts";
+import { createRebuildPace } from "./rebuild-pace.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
@@ -188,28 +189,6 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;
-
-// A rebuild reads more at once than `dispatcher.batchSize`, which keeps a live pass short: nobody
-// waits for its table, and each batch costs the same few statements however much it holds.
-const BATCHES_IN_ONE = 5;
-
-// Past it a batch gains nothing, and every event of one is in memory at once.
-const MAX_REBUILD_BATCH = 1_000;
-
-export interface RebuildBatchSizeArgs {
-  // `dispatcher.batchSize`.
-  readonly batchSize: number;
-  // What `maxEvents` has left, which one batch of `batchSize` may go past, as it says.
-  readonly left: number;
-}
-
-export interface RebuildBatchSizeFunction {
-  (args: RebuildBatchSizeArgs): number;
-}
-
-// How many events a rebuild reads at once.
-export const rebuildBatchSize: RebuildBatchSizeFunction = ({ batchSize, left }) =>
-  Math.max(batchSize, Math.min(batchSize * BATCHES_IN_ONE, MAX_REBUILD_BATCH, left));
 
 export interface RebuildMarkFunction {
   (name: string): string;
@@ -671,6 +650,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     }
     const { batchSize } = config.runtime.dispatcher;
     let { position } = rebuild;
+    const pace = createRebuildPace({ batchSize });
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
     try {
@@ -747,19 +727,21 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         }
         const { events: batch, unreadable } = await eventStore.readReadable({
           afterPosition: position,
-          limit: rebuildBatchSize({ batchSize, left: budget - events }),
+          limit: pace.next(budget - events),
         });
         if (batch.length === 0) {
           if (unreadable !== undefined) throw unreadable.error;
           break;
         }
         early = Math.max(early, await earlyAmong(batch));
+        let runs = 0;
         const done = await withKeys({
           keys: sealing.keys,
           events: batch,
           redactions: sealing.redactions,
-          run: (keys, redacted) =>
-            rebuild.transact(async (transaction) => {
+          run: (keys, redacted) => {
+            runs += 1;
+            return rebuild.transact(async (transaction) => {
               const giving = createGiving({ prefix: shadowGivenPrefix(name), aggregates });
               const projected = await projectBatch({
                 onGiven: giving.onGiven,
@@ -783,8 +765,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                 (batch[projected - 1] as StoredEvent).position,
               );
               return projected;
-            }),
+            });
+          },
         });
+        pace.took({ events: batch, done, runs });
         events += done;
         position = (batch[done - 1] as StoredEvent).position;
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
