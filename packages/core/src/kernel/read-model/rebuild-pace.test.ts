@@ -48,17 +48,27 @@ describe("createRebuildPace", () => {
     expect(sizesOf(100, 2, of(0))).toEqual([100, 100]);
   });
 
-  it("halves for good a batch that ran over its time whole", () => {
+  it("halves a batch that ran over its time whole", () => {
     const ms = [10, 10, 251];
     expect(sizesOf(100, 5, (size, index) => ({ ...batch(size), ms: ms[index] ?? 10 }))).toEqual([
       100, 200, 400, 200, 200,
     ]);
   });
 
+  it("tries a larger one again once ten batches went well", () => {
+    const sizes = sizesOf(100, 25, (size, index) => ({
+      ...batch(size),
+      ms: index === 0 ? 251 : 10,
+    }));
+    expect(sizes.slice(0, 11)).toEqual(Array.from({ length: 11 }, () => 100));
+    expect(sizes.slice(11, 21)).toEqual(Array.from({ length: 10 }, () => 200));
+    expect(sizes.slice(21)).toEqual([400, 400, 400, 400]);
+  });
+
   it("stays at batchSize once a batch was projected again for a key it lacked", () => {
     expect(
-      sizesOf(100, 5, (size, index) => ({ ...batch(size), runs: index === 2 ? 2 : 1 })),
-    ).toEqual([100, 200, 400, 100, 100]);
+      sizesOf(100, 25, (size, index) => ({ ...batch(size), runs: index === 2 ? 2 : 1 })),
+    ).toEqual([100, 200, 400, ...Array.from({ length: 22 }, () => 100)]);
   });
 
   it("reads no more large events at once than memory has room for", () => {

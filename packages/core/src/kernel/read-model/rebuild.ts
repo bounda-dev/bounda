@@ -745,8 +745,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           redactions: sealing.redactions,
           run: (keys, redacted) => {
             runs += 1;
-            began = performance.now();
             return rebuild.transact(async (transaction) => {
+              began = performance.now();
               const giving = createGiving({ prefix: shadowGivenPrefix(name), aggregates });
               const projected = await projectBatch({
                 onGiven: giving.onGiven,

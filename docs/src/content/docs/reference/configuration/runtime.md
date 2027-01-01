@@ -127,7 +127,8 @@ It counts only with an adapter that pushes notifications: PostgreSQL's and `memo
 
 How many events each subscriber reads per pass. Default `100`. A [rebuild](/guides/rebuilding/)
 starts there and reads up to five times as many at once while its batches fit well within
-`projectionBatchTime`.
+`projectionBatchTime`. In a Durable Object, whose clock may stand still while it works, it may stay
+at `batchSize`.
 
 ### `dispatcher.projectionBatchTime`
 
