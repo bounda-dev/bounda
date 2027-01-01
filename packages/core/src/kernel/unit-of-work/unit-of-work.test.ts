@@ -750,11 +750,15 @@ describe("createUnitOfWork", () => {
     );
     const given: number[] = [];
     let runs = 0;
+    let renewed = 0;
     const attempt = (forgottenIn: number, concurrencyRetries = 1): Promise<void> => {
       runs = 0;
       return commitAttempt({
         storage,
         concurrencyRetries,
+        beforeRerun: async () => {
+          renewed += 1;
+        },
         work: async (unit) => {
           runs += 1;
           unit.read([{ person: "c-1", fingerprint: runs > forgottenIn ? fingerprint : "gone" }]);
@@ -767,6 +771,7 @@ describe("createUnitOfWork", () => {
     await attempt(1);
     await attempt(1, 0);
     expect(given).toEqual([1, 2, 2]);
+    expect(renewed).toBe(2);
     const error = await attempt(2).catch((thrown: unknown) => thrown);
     expect(error).toBeInstanceOf(ConcurrencyError);
     expect(error).toMatchObject({ message: expect.stringContaining("c-1 was forgotten") });
@@ -783,7 +788,9 @@ describe("createUnitOfWork", () => {
       storage: { ...storage, personalKeys: { ...storage.personalKeys, listMany: down } },
     });
     unit.read([{ person: "c-1", fingerprint: "any" }]);
-    await expect(unit.standing()).rejects.toThrow("store is down");
+    const error = await unit.standing().catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({ message: "store is down" });
+    expect(error).not.toBeInstanceOf(ConcurrencyError);
   });
 
   it("commits what was read under a key a reseal replaced meanwhile", async () => {
