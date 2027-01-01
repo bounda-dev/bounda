@@ -6,9 +6,6 @@ const MAX_EVENTS = 1_000;
 // In characters of the events' payloads: a Durable Object has little memory.
 const MAX_TEXT = 4_000_000;
 
-// Measuring one payload in this many tells their size well enough, at no cost that shows.
-const SAMPLE = 10;
-
 // How many batches have to go well before one larger than what ran over is tried again.
 const CALM = 10;
 
@@ -71,8 +68,7 @@ export const createRebuildPace: CreateRebuildPaceFunction = ({ batchSize, maxMs 
         if (calm % CALM === 0) most = Math.min(most * 2, ceiling);
       }
       most = Math.min(most, ceiling);
-      const sampled = events.filter((_, index) => index % SAMPLE === 0);
-      const text = sampled.reduce((sum, { payload }) => sum + textOf(payload), 0) / sampled.length;
+      const text = events.reduce((sum, { payload }) => sum + textOf(payload), 0) / events.length;
       const room = Math.floor(MAX_TEXT / Math.max(text, 1));
       size = Math.max(batchSize, Math.min(fits ? size * 2 : size, most, room));
     },
