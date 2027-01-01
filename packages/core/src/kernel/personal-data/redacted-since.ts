@@ -1,7 +1,7 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
-import { askingStored } from "../aggregate/unread.ts";
+import { askingStored, unreadOf } from "../aggregate/unread.ts";
 import { redactedSince } from "./event-store.ts";
 
 // Thrown for an event read before a redaction of it: the work is done again on what is left.
@@ -30,6 +30,8 @@ export interface RefuseRedactedSinceFunction {
 // stored tells.
 export const refuseRedactedSince: RefuseRedactedSinceFunction = async ({ eventStore, given }) => {
   for (const { event, stream } of given) {
+    // No handler is given one this code could not read: the run fails on that, as it would.
+    if (unreadOf(event) !== undefined) continue;
     const stored = await eventStore.readOne(askingStored({ ...stream, eventId: event.id }));
     if (stored !== null && redactedSince(event, stored)) throw new RedactedSinceReadError(event);
   }
