@@ -772,9 +772,22 @@ const placedIn = async (
       const joined = fields.some(
         (other) => other.field === field && other.stored !== stored && isSealed(held[other.stored]),
       );
-      // What the database took of another field the same value gives says nothing of this one.
+      // What the database took of another field the same value gives says nothing of this one, nor
+      // what it took under a name that one has taken over since, and this one has not. Of one
+      // kept that goes now where the law keeps too it does: nothing would tell the walk it had ended.
+      const isKept = keyOf?.(value.$personal.key)?.retainedSince != null;
       const itsOwn = (name: string): boolean =>
-        name === field || !fields.some((other) => other.stored === stored && other.field === name);
+        name === field ||
+        !fields.some(
+          (other) =>
+            other.stored === stored &&
+            other.field !== field &&
+            (other.field === name ||
+              (other.names?.includes(name) === true &&
+                tookName(other.field) &&
+                !tookName(field) &&
+                !(isKept && exempts?.(fieldCategory(marks, other.field)) !== false))),
+        );
       const [taken] = joined
         ? []
         : takenTo(theirs, history, value, [...through, field].filter(itsOwn)).map(
@@ -900,6 +913,10 @@ const placedIn = async (
       given.find(({ field, stored }) => field === stored) ??
       given.find(({ field }) => tookName(field));
     if (own === undefined || !leaves(own) || wentWithAnother(own, given)) return undefined;
+    // The walk judges each from where it finds the value: with all of it where this one goes, what a
+    // forgetting did to another would be lost, or what it did to this one done to all.
+    const done = doneBefore.get(own);
+    if (done !== "kept" && given.some((one) => doneBefore.get(one) !== done)) return undefined;
     const from = categoryOf(own.value);
     const marked = splitAt(own, given);
     if (own.into === from || marked.length === 0 || (at === undefined && isApart(marked))) {
@@ -1453,7 +1470,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         keyOf,
         heldIn: (category) => listed.some((key) => key.category === category),
         whole: bringing,
-        forgettings: bringing ? undefined : forgettings,
+        forgettings,
         parted: again?.parted,
         gives,
         sparing,
