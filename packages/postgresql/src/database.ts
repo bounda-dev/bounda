@@ -10,8 +10,10 @@ export interface CreatePostgresqlDatabaseFunction {
 }
 
 const executorOf = (target: Sql | TransactionSql): SqlExecutor => ({
+  // Under way once called: the driver would otherwise wait for the `await`, and a statement the app
+  // sends next through `client.raw` could go before it.
   run: async (statement, params) => {
-    await target.unsafe(statement, params as ParameterOrJSON<never>[]);
+    await target.unsafe(statement, params as ParameterOrJSON<never>[]).execute();
   },
   all: async (statement, params) =>
     (await target.unsafe(statement, params as ParameterOrJSON<never>[])) as unknown as Record<
