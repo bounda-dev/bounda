@@ -415,6 +415,88 @@ describe("withBatchedTable", () => {
     expect(recording.statements).toEqual([]);
   });
 
+  it("reads once a row that is not there, and one it was asked for twice", async () => {
+    const recording = open(fields);
+    await directly(recording).upsert({ id: "a", total: 1 });
+    recording.statements.length = 0;
+    await inBatch(recording, async ({ table }) => {
+      for (let time = 0; time < 3; time += 1) {
+        expect(await table.findOne({ id: "a" })).toEqual({ id: "a", total: 1 });
+        expect(await table.findOne({ id: "b" })).toBeNull();
+      }
+      await table.update({ id: "a" }, { name: "x" });
+      expect(await table.findOne({ id: "a" })).toEqual({ id: "a", name: "x", total: 1 });
+    });
+    expect(recording.statements).toEqual(["SELECT", "SELECT", "UPDATE"]);
+  });
+
+  it("does not keep a row it read while the batch wrote it", async () => {
+    const recording = open(fields);
+    await directly(recording).upsert({ id: "a", total: 1 });
+    await inBatch(recording, async ({ table }) => {
+      const [before] = await Promise.all([
+        table.findOne({ id: "a" }),
+        table.update({ total: 1 }, { total: 2 }),
+      ]);
+      expect(before).toEqual({ id: "a", total: 1 });
+      expect(await table.findOne({ id: "a" })).toEqual({ id: "a", total: 2 });
+    });
+    await inBatch(recording, async ({ table }) => {
+      await Promise.all([table.findOne({ id: "a" }), table.upsert({ id: "a", total: 3 })]);
+      expect(await table.findOne({ id: "a" })).toEqual({ id: "a", total: 3 });
+    });
+    expect(await everyRow(recording)).toEqual([{ id: "a", total: 3 }]);
+  });
+
+  it("keeps no row it read past the text it has room for", async () => {
+    const recording = open(fields);
+    const tags = ["x".repeat(600_000)];
+    await directly(recording).upsert({ id: "a", total: 1, tags });
+    await directly(recording).upsert({ id: "b", total: 1, tags });
+    recording.statements.length = 0;
+    await inBatch(recording, async ({ table }) => {
+      for (const id of ["a", "b", "a", "b"]) await table.findOne({ id });
+    });
+    expect(recording.statements).toEqual(["SELECT", "SELECT", "SELECT"]);
+  });
+
+  it.each([
+    ["a number", f.number().primaryKey(), 1, []],
+    ["a date", f.date().primaryKey(), new Date(0), ["INSERT"]],
+  ])("holds the rows of a table whose key is %s, or does not", async (_, id, key, statements) => {
+    const keyed = { id, total: f.number() };
+    const recording = open(keyed);
+    await withBatchedTable<{ id: unknown; total: number }, void>(
+      { readModel: "rows", table: "rows", fields: keyed, dialect: sqliteDialect, tx: recording.tx },
+      async ({ table }) => {
+        await table.upsert({ id: key, total: 1 });
+        expect(recording.statements).toEqual(statements);
+        expect(await table.findOne({ id: key })).toEqual({ id: key, total: 1 });
+      },
+    );
+  });
+
+  it("answers from what it holds on PostgreSQL too, where no column is JSON", async () => {
+    const statements: string[] = [];
+    const tx: SqlTransaction = {
+      raw: null,
+      run: async (sql) => void statements.push(sql),
+      all: async (sql) => {
+        statements.push(sql);
+        return [];
+      },
+    };
+    const plain = { id: f.string().primaryKey(), total: f.number() };
+    await withBatchedTable<{ id: string; total: number }, void>(
+      { readModel: "rows", table: "rows", fields: plain, dialect: postgresqlDialect, tx },
+      async ({ table }) => {
+        await table.upsert({ id: "a", total: 1 });
+        expect(await table.findOne({ id: "a" })).toEqual({ id: "a", total: 1 });
+        expect(statements).toEqual([]);
+      },
+    );
+  });
+
   it("fails every call once PostgreSQL refused a statement of its transaction", async () => {
     const refused = new Error("null value in column");
     const tx: SqlTransaction = {
