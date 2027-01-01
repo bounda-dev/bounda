@@ -24,6 +24,8 @@ export interface PacedBatch {
   readonly done: number;
   // How many times it was projected: a person's key it turned out to need undoes it all.
   readonly runs: number;
+  // How long its transaction was open, the sealing of what went through `client.raw` included.
+  readonly ms: number;
 }
 
 export interface RebuildPace {
@@ -33,31 +35,35 @@ export interface RebuildPace {
 }
 
 export interface CreateRebuildPaceFunction {
-  (args: { readonly batchSize: number }): RebuildPace;
+  (args: {
+    readonly batchSize: number;
+    // `dispatcher.projectionBatchTime`.
+    readonly maxMs: number;
+  }): RebuildPace;
 }
 
 /**
  * How many events a rebuild reads at once. Nobody waits for its table, and a batch costs the same
- * few statements however much it holds, so it goes from `dispatcher.batchSize` up while its batches
- * go through whole, and back when one does not: what a batch leaves is read again.
+ * few statements however much it holds, so it goes from `dispatcher.batchSize` up for as long as
+ * twice as many events would fit in the time a batch has: what does not fit is read again.
  */
-export const createRebuildPace: CreateRebuildPaceFunction = ({ batchSize }) => {
-  const most = Math.max(batchSize, Math.min(batchSize * MAX_BATCHES_IN_ONE, MAX_EVENTS));
+export const createRebuildPace: CreateRebuildPaceFunction = ({ batchSize, maxMs }) => {
+  let most = Math.max(batchSize, Math.min(batchSize * MAX_BATCHES_IN_ONE, MAX_EVENTS));
   let size = batchSize;
-  let grows = true;
   return {
     next: (left) => Math.max(batchSize, Math.min(size, Math.ceil(left))),
-    took: ({ events, done, runs }) => {
+    took: ({ events, done, runs, ms }) => {
       // The larger the batch, the more each such key undoes, and the next ones will lack some too.
-      if (runs > 1) grows = false;
-      if (!grows) {
-        size = batchSize;
-        return;
-      }
+      if (runs > 1) most = batchSize;
+      // For good, or every other batch would grow past it again.
+      else if (done < events.length) most = Math.max(batchSize, done);
+      else if (ms > maxMs) most = Math.max(batchSize, Math.floor(done / 2));
       const sampled = events.filter((_, index) => index % SAMPLE === 0);
       const text = sampled.reduce((sum, { payload }) => sum + textOf(payload), 0) / sampled.length;
-      const wanted = done < events.length ? done : size * 2;
-      size = Math.max(batchSize, Math.min(wanted, most, Math.floor(MAX_TEXT / Math.max(text, 1))));
+      // In a Durable Object the clock may stand still while it works, which says nothing of a batch.
+      const fits = ms > 0 && ms * 2 <= maxMs;
+      const room = Math.floor(MAX_TEXT / Math.max(text, 1));
+      size = Math.max(batchSize, Math.min(fits ? size * 2 : size, most, room));
     },
   };
 };

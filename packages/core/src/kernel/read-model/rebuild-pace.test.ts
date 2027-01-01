@@ -7,6 +7,7 @@ const batch = (size: number, payload: unknown = { total: 1 }): PacedBatch => ({
   events: Array.from({ length: size }, () => ({ payload })),
   done: size,
   runs: 1,
+  ms: 10,
 });
 
 // The sizes it asks for, one batch after another, each as `of` says it went.
@@ -15,7 +16,7 @@ const sizesOf = (
   batches: number,
   of: (size: number, index: number) => PacedBatch = (size) => batch(size),
 ): readonly number[] => {
-  const pace = createRebuildPace({ batchSize });
+  const pace = createRebuildPace({ batchSize, maxMs: 250 });
   return Array.from({ length: batches }, (_, index) => {
     const size = pace.next(ALL);
     pace.took(of(size, index));
@@ -34,10 +35,24 @@ describe("createRebuildPace", () => {
   });
 
   it("goes back to what a batch had time for, and never under batchSize", () => {
-    const done = [100, 200, 250, 40];
+    const done = [100, 200, 250, 250, 40];
     expect(
-      sizesOf(100, 5, (size, index) => ({ ...batch(size), done: done[index] ?? size })),
-    ).toEqual([100, 200, 400, 250, 100]);
+      sizesOf(100, 7, (size, index) => ({ ...batch(size), done: done[index] ?? size })),
+    ).toEqual([100, 200, 400, 250, 250, 100, 100]);
+  });
+
+  it("grows only while twice as many events would fit in the time a batch has", () => {
+    const of = (each: number) => (size: number) => ({ ...batch(size), ms: size * each });
+    expect(sizesOf(100, 4, of(0.625))).toEqual([100, 200, 400, 400]);
+    expect(sizesOf(100, 3, of(0.626))).toEqual([100, 200, 200]);
+    expect(sizesOf(100, 2, of(0))).toEqual([100, 100]);
+  });
+
+  it("halves for good a batch that ran over its time whole", () => {
+    const ms = [10, 10, 251];
+    expect(sizesOf(100, 5, (size, index) => ({ ...batch(size), ms: ms[index] ?? 10 }))).toEqual([
+      100, 200, 400, 200, 200,
+    ]);
   });
 
   it("stays at batchSize once a batch was projected again for a key it lacked", () => {
@@ -63,7 +78,7 @@ describe("createRebuildPace", () => {
   });
 
   it("asks for whole events, and for no more than are left past a batchSize", () => {
-    const pace = createRebuildPace({ batchSize: 10 });
+    const pace = createRebuildPace({ batchSize: 10, maxMs: 250 });
     pace.took(batch(10));
     pace.took(batch(20));
     expect([pace.next(ALL), pace.next(25), pace.next(12.5), pace.next(0.5)]).toEqual([

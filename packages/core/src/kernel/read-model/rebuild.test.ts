@@ -142,8 +142,8 @@ const setUp = async (adapter: Adapter = memory()) => {
   const config = {
     storage: adapter,
     ports: { order: { notifier: "memory" } },
-    runtime: { dispatcher: { batchSize: 1 } },
-  };
+    runtime: { dispatcher: { batchSize: 1, projectionBatchTime: "1m" } },
+  } as const;
   const app = await createApp({ registry, config, logger });
   const storage = await adapter.createStorage();
   const table = (
