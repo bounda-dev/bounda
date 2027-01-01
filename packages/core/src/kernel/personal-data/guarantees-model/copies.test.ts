@@ -5,9 +5,11 @@ import {
   type Change,
   type CopyStep,
   type Difference,
+  differences,
   differs,
   givingNoNameTwice,
   type History,
+  isKeptUnasked,
   type Remedy,
   type Reshape,
   undoneBy,
@@ -150,8 +152,18 @@ const historyOf = (length: number): fc.Arbitrary<History> =>
 const changesOf = (steps: readonly CopyStep[]): readonly Change[] =>
   steps.flatMap((step) => ("changes" in step ? step.changes : []));
 
+// What sets the copy apart, by whether it is known for what it is, whatever brought it. The rest of
+// the history goes on being compared.
+const apart = async (history: History, remedies: readonly Remedy[] = []) => {
+  const found = await differences(history, remedies);
+  for (const one of found) {
+    if (!(await isKeptUnasked(history, one, remedies))) return { left: one, excused: null };
+  }
+  return { left: null, excused: found[0] ?? null };
+};
+
 const endsRight = async (history: History, remedies: readonly Remedy[] = []): Promise<boolean> =>
-  (await differs(history, remedies)) === null;
+  (await apart(history, remedies)).left === null;
 
 const REMEDIES: readonly (readonly Remedy[])[] = [
   ["accepting at once"],
@@ -367,9 +379,9 @@ interface Told {
 // What sets the copy apart from its database, `null` for nothing.
 const told = async (history: History): Promise<Told | null> => {
   try {
-    const difference = await differs(history);
-    if (difference === null) return null;
-    return { known: await knownBy(history, difference), why: difference.why };
+    const { left, excused } = await apart(history);
+    if (left !== null) return { known: await knownBy(history, left), why: left.why };
+    return excused && { known: "forgetting nothing of a value kept unasked", why: excused.why };
   } catch (error) {
     const why = error instanceof Error ? (error.stack ?? error.message) : String(error);
     return { known: null, why };
@@ -1683,6 +1695,19 @@ describe.runIf(env("REPLAY") === undefined)("a history pinned", () => {
   });
 });
 
+const KEPT_UNASKED: Pinned = {
+  name: "a value no forgetting reached, once another the law kept moved through its category",
+  history: history(
+    { a: "invoices", b: "archive" },
+    forget("archive"),
+    backUp,
+    to(null, "invoices"),
+    accept,
+    to(null, "archive", "invoices"),
+    restore(),
+  ),
+};
+
 // Not fixed yet: once one is, its test here fails.
 const DEFECTS: readonly Pinned[] = [
   {
@@ -1773,6 +1798,7 @@ const DEFECTS: readonly Pinned[] = [
       ],
     },
   },
+  KEPT_UNASKED,
   {
     name: "a value left whole with one that waits, which its database had moved alone",
     history: history(
@@ -1783,6 +1809,97 @@ const DEFECTS: readonly Pinned[] = [
     ),
   },
 ];
+
+describe.runIf(env("REPLAY") === undefined)("a value kept unasked", () => {
+  const { history: unasked } = KEPT_UNASKED;
+  const found = async (): Promise<Difference> => (await differs(unasked)) as Difference;
+  const isKnown = async (by: Partial<Difference>, steps = unasked.steps): Promise<boolean> =>
+    isKeptUnasked({ ...unasked, steps }, { ...(await found()), ...by });
+
+  it("is known for what it is", async () => {
+    expect(await isKnown({})).toBe(true);
+    expect((await told(unasked))?.known).toBe("forgetting nothing of a value kept unasked");
+  });
+
+  it.each(["invoices", null] as const)(
+    "is not where a forgetting of %s reached it",
+    async (only) => {
+      const [first, ...rest] = unasked.steps;
+      expect(await isKnown({}, [first as CopyStep, forget(only), ...rest.slice(1)])).toBe(false);
+    },
+  );
+
+  it("is not where a forgetting reached it on its way, by where the code marks it", async () => {
+    const waiting = history(
+      { a: "contact" },
+      backUp,
+      reshaped("split", 0, 0, "offers", "invoices"),
+      forget("invoices"),
+      restore(),
+    );
+    expect(await isKeptUnasked(waiting, unlike(4, "Ordered b: the a in contact"))).toBe(false);
+  });
+
+  const unlike = (step: number, held: string): Difference => ({
+    step,
+    who: "c-1",
+    why: "",
+    database: [`${held}, kept`],
+    copy: [held],
+  });
+
+  it("is not where nothing tells whether a forgetting reached it, as of a field yet to mark", async () => {
+    const unmarked = history(
+      { a: null, b: "invoices" },
+      backUp,
+      forget("invoices"),
+      to("invoices"),
+      restore(),
+    );
+    expect(await isKeptUnasked(unmarked, unlike(4, "Ordered a: the a in invoices"))).toBe(false);
+  });
+
+  it("is not where a forgetting reached what two fields were before they joined", async () => {
+    const joined = history(
+      { a: "invoices", b: "invoices" },
+      backUp,
+      forget("invoices"),
+      { reshape: { kind: "join", field: 0, other: 0 } },
+      restore(),
+    );
+    const held = "Ordered a: the a, the b in invoices";
+    expect(await isKeptUnasked(joined, unlike(4, held))).toBe(false);
+  });
+
+  it("is not where a forgetting reached it only once the operator had accepted its move", async () => {
+    const accepting = history(
+      { a: "invoices" },
+      backUp,
+      to("receipts"),
+      restore(),
+      to("contact"),
+      forget("receipts"),
+      to("receipts"),
+    );
+    const difference = unlike(6, "Ordered a: the a in receipts");
+    expect(await isKeptUnasked(accepting, difference, ["accepting at once"])).toBe(false);
+  });
+
+  it("is not where the copy loses it, shows more or holds it elsewhere", async () => {
+    const { copy, database } = await found();
+    const [one = "", ...others] = copy.filter((held) => !database.includes(held));
+    const same = copy.filter((held) => held !== one);
+    expect(others).toEqual([]);
+    expect(await isKnown({ copy: same })).toBe(false);
+    expect(await isKnown({ copy: [...copy, "Ordered c: the c in contact"] })).toBe(false);
+    expect(await isKnown({ copy: [...same, one.replace("invoices", "contact")] })).toBe(false);
+  });
+
+  it("is not where it is the copy that keeps it", async () => {
+    const { copy, database } = await found();
+    expect(await isKnown({ copy: database, database: copy })).toBe(false);
+  });
+});
 
 describe.runIf(env("REPLAY") === undefined)("a defect known", () => {
   it.fails.each(DEFECTS)("$name", async ({ history: pinned }) => {

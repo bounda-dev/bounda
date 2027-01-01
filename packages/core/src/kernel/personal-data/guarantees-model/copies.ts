@@ -350,25 +350,28 @@ export const play = async ({
 };
 
 export interface Difference {
+  // The step it is seen after, and of whom.
+  readonly step: number;
+  readonly who: Customer;
   readonly database: readonly string[];
   readonly copy: readonly string[];
   readonly why: string;
 }
 
 /**
- * Where the copy first holds other than its database, `null` for nowhere.
+ * Everywhere the copy holds other than its database, the first first.
  */
-export const differs = async (
+export const differences = async (
   history: History,
   remedies: readonly Remedy[] = [],
-): Promise<Difference | null> => {
+): Promise<readonly Difference[]> => {
   const databases = await play({ history, restores: false, remedies });
   const copies = await play({ history, restores: true, remedies });
-  for (const [at, one] of databases.entries()) {
+  return databases.flatMap((one, at) => {
     const other = copies[at] as Seen;
-    for (const who of CUSTOMERS) {
+    return CUSTOMERS.flatMap((who): readonly Difference[] => {
       const [database, copy] = [one.holds[who], other.holds[who]];
-      if (database.join() === copy.join()) continue;
+      if (database.join() === copy.join()) return [];
       const said = (held: readonly string[], asks: readonly string[]) =>
         `holds of ${who} ${held.join("; ") || "nothing"}, and asks ${asks.join(", ") || "nothing"}`;
       const why = [
@@ -376,8 +379,84 @@ export const differs = async (
         `the database ${said(database, one.asks)}`,
         `the copy ${said(copy, other.asks)}`,
       ].join("\n");
-      return { database, copy, why };
-    }
+      return [{ step: one.step, who, database, copy, why }];
+    });
+  });
+};
+
+/**
+ * Where the copy first holds other than its database, `null` for nowhere.
+ */
+export const differs = async (
+  history: History,
+  remedies: readonly Remedy[] = [],
+): Promise<Difference | null> => (await differences(history, remedies))[0] ?? null;
+
+const KEPT = ", kept";
+const placed = (held: string): string => (held.endsWith(KEPT) ? held.slice(0, -KEPT.length) : held);
+const named = (held: string): string => held.slice(0, held.lastIndexOf(" in "));
+const fieldOf = (held: string): string => named(held).split(": ")[0]?.split(" ").at(-1) ?? "";
+const textOf = (held: string): string => named(held).slice(named(held).indexOf(": ") + 2);
+
+/**
+ * Whether all that sets the two apart is a value both hold in the same place, which the database has
+ * as kept past a forgetting and the copy in force, and no forgetting reached: known and not fixed, it
+ * loses and shows nothing. The database alone says where a value was at each forgetting.
+ */
+export const isKeptUnasked = async (
+  { steps, ...rest }: History,
+  { step, who, database, copy }: Difference,
+  remedies: readonly Remedy[] = [],
+): Promise<boolean> => {
+  const [mine, theirs] = [new Set(database), new Set(copy)];
+  const kept = database.filter((held) => !theirs.has(held));
+  const inForce = copy.filter((held) => !mine.has(held));
+  if (
+    kept.length !== inForce.length ||
+    !kept.every((held) => held.endsWith(KEPT) && inForce.includes(placed(held)))
+  ) {
+    return false;
   }
-  return null;
+  let code: Code = { ...rest, fields: rest.first, upcasts: [] };
+  for (const [at, one] of steps.slice(0, step + 1).entries()) {
+    if ("changes" in one) code = one.changes.reduce(changed, code);
+    if (one.do !== "forget" || one.who !== who) continue;
+    const before = steps.slice(0, at);
+    const nth = before.filter(({ do: what }) => what === "backUp").length;
+    const isSeen = undoneBy(before).copies.size > 0;
+    // What is held is seen since the first restore alone: without one yet, it starts again as it was.
+    const seen = await play({
+      history: {
+        ...rest,
+        steps: isSeen ? before : [...before, { do: "backUp" }, { do: "restore", nth, changes: [] }],
+      },
+      restores: false,
+      remedies: isSeen ? remedies : [],
+    });
+    // A forgetting reaches too what waits to move to where the code marks it.
+    const marks = [
+      ...Object.entries(code.fields),
+      ["address", code.reminding] as const,
+      ["address", code.noting] as const,
+    ];
+    const marked = marks.flatMap(([field, category]) => (category === one.only ? [field] : []));
+    const held = seen.at(-1)?.holds[who] ?? [];
+    const reached = held.filter(
+      (each) =>
+        one.only === null ||
+        placed(each).endsWith(` in ${one.only}`) ||
+        marked.includes(fieldOf(each)),
+    );
+    // Once the code gives its fields other names, any that held the same may have been it, or a part
+    // of it where two were joined.
+    const renames = steps
+      .slice(at, step + 1)
+      .some((since) => "changes" in since && since.changes.some(({ reshape }) => reshape));
+    const isOf = (value: string, each: string): boolean =>
+      renames ? textOf(value).includes(textOf(each)) : named(value) === named(each);
+    if (reached.some((each) => kept.some((value) => isOf(value, each)))) return false;
+    // What the code marks nowhere yet is not among what is held, and a forgetting may reach it later.
+    if (Object.values(code.fields).includes(null)) return false;
+  }
+  return true;
 };

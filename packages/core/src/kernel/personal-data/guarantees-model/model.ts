@@ -70,6 +70,7 @@ export const initial = (declared: Declaration, now: number): State =>
         histories: {},
         follows: {},
         followed: [],
+        held: [],
         accepted: null,
         applied: 0,
       },
@@ -648,7 +649,16 @@ const place = (draft: Draft, person: Person, at?: number): readonly number[] => 
   );
 };
 
+// Whether the days of something of the person are over.
+const isDue = (draft: Draft, person: Person): boolean =>
+  idle(draft, person) || draft.db.keys.some((key) => key.person === person && ended(draft, key));
+
+const isRestricted = ({ db }: Draft, person: Person): boolean =>
+  db.restrictions.some((one) => one.person === person);
+
 const converge = (draft: Draft): void => {
+  const freed = draft.db.held.filter((person) => !isRestricted(draft, person));
+  if (freed.some((person) => isDue(draft, person))) draft.defects.add("LIFT-AFTER-DAYS");
   while (sweep(draft)) {
     // One forgetting at a time, as each may end what another keeps.
   }
@@ -715,8 +725,11 @@ const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): voi
   );
 };
 
-const reconcile = (draft: Draft): void => {
+// `moved`: whether the code marks the address elsewhere since, which the copy has yet to walk.
+const reconcile = (draft: Draft, moved: boolean): void => {
   const { db, ledger } = draft;
+  // Who an earlier forgetting left something by law that the copy never held.
+  const unheld = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
@@ -731,6 +744,17 @@ const reconcile = (draft: Draft): void => {
         if (reason !== "retention") {
           if (only === null && keys.length === 0 && db.activity[person].last !== null) {
             draft.defects.add("NOTHING-HELD");
+          }
+          if (moved && only === null && keys.length === 0 && unheld.has(person)) {
+            draft.defects.add("NOTHING-HELD");
+          }
+          if (
+            retained.some(
+              (category) =>
+                !db.keys.some((key) => key.person === person && key.category === category),
+            )
+          ) {
+            unheld.add(person);
           }
           if (covers(draft, asked).length > 0 || reached()) {
             forgetAgain(draft, asked);
@@ -766,6 +790,24 @@ const reconcile = (draft: Draft): void => {
   db.applied = ledger.length;
 };
 
+const isMovedFrom = (accepted: Accepted | null, address: Category | null): boolean =>
+  (accepted?.address?.at(-1) ?? null) !== address;
+
+// Where the address moves, the app forgets again whoever the copy held nothing of, which is an
+// event: what an empty copy accepts from then on waits for the operator, as in its database. Not
+// who was given a command since.
+const forgetUnheld = ({ db, ledger }: Draft): void => {
+  const unheld = ledger.some(
+    (entry) =>
+      entry.kind === "forgetting" &&
+      entry.reason !== "retention" &&
+      entry.only === null &&
+      entry.keys.length === 0 &&
+      !db.reminders.some(({ person }) => person === entry.person),
+  );
+  if (db.order === 0 && unheld) db.order = 1;
+};
+
 // A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is
 // asked again of the one that replaces it, of where the address was and where it would have been.
 const replaced = (draft: Draft, address: Category): Held => {
@@ -775,16 +817,30 @@ const replaced = (draft: Draft, address: Category): Held => {
   const { address: next, rules, ruled, ruledBefore: before } = draft.db.accepted as Accepted;
   draft.db.accepted = { ...was, rules, ruled, ruledBefore: before };
   draft.ledgerAccepted = draft.db.accepted;
+  if (isMovedFrom(was, address)) forgetUnheld(draft);
   const places = next ?? [];
   return new Map([...heldIn(was.address ?? [], places), ...heldIn(places)]);
 };
 
+// Whether anything the database holds is under the key.
+const sealsSome = (db: Database, { id }: Key): boolean =>
+  db.values.some((value) => [value.under, value.copiedUnder, value.copiedFrom].includes(id)) ||
+  db.followed.some(({ under, from }) => under === id || from === id) ||
+  db.reminders.some(({ values }) => values.some(({ under }) => under === id)) ||
+  Object.values(db.histories).some((history) => history?.under === id);
+
 const start = (draft: Draft, held?: Held, over?: Category): void => {
-  const since = draft.db.accepted?.since;
+  const { nextId, db } = draft;
+  const since = db.accepted?.since;
+  const behind = db.applied < draft.ledger.length;
+  const moved = isMovedFrom(db.accepted, draft.declared.address);
   settle(draft, held, over);
-  reconcile(draft);
-  if (since !== undefined) bring(draft, draft.db.values, since);
+  if (moved) forgetUnheld(draft);
+  reconcile(draft, moved);
+  if (since !== undefined) bring(draft, db.values, since);
   converge(draft);
+  // The app takes each value straight to where it ends, so nothing keeps a key it only went through.
+  if (behind) db.keys = db.keys.filter((key) => key.id < nextId || sealsSome(db, key));
 };
 
 /**
@@ -804,6 +860,23 @@ const remind = ({ db, now }: Draft): void => {
   }
 };
 
+const isActive = ({ db, now }: Draft, person: Person): void => {
+  db.activity[person] = { last: now, forgotten: false };
+  for (const key of db.keys) {
+    if (key.person === person && key.keptBy === null) key.lastActive = now;
+  }
+};
+
+// Runs, in order, the steps of the process a restriction held, once it is lifted. Each is then an
+// activity of its person.
+const release = (draft: Draft): void => {
+  const { db } = draft;
+  for (const person of db.held.splice(0)) {
+    if (isRestricted(draft, person)) db.held.push(person);
+    else if (follow(draft, person, null)) isActive(draft, person);
+  }
+};
+
 const stepping = (state: State, now: number, work: (draft: Draft) => void): After => {
   const draft: Draft = {
     ...structuredClone(state),
@@ -814,6 +887,7 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
   draft.handed = [];
   remind(draft);
   work(draft);
+  release(draft);
   if (draft.redacted) rebuildHistories(draft);
   // Those a copy restored has yet to run.
   remind(draft);
@@ -822,15 +896,17 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
 };
 
 // A step of the process, at an invoice with its tax id or at a visit. It writes back what it was
-// handed as it was, kept or in force, and nothing of what it was not.
+// handed as it was, kept or in force, and nothing of what it was not. One whose state opens what a
+// restriction holds waits for it to be lifted, and so do those after it: at a visit alone, as an
+// invoice is refused before. Says whether it ran.
 const follow = (
   draft: Draft,
   person: Person,
   invoice: { readonly taxId: string; readonly email: string } | null,
-): void => {
+): boolean => {
   const { db, declared } = draft;
   const before = db.follows[person];
-  if (before === undefined && invoice === null) return;
+  if (before === undefined && invoice === null) return false;
   const handed = (copied: Copied | null = null): Copied | null => {
     if (copied === null) return null;
     const under = [copied.under, ...(copied.from === null ? [] : [copied.from])];
@@ -842,7 +918,16 @@ const follow = (
       : null;
   };
   const [first, last, email] = [handed(before?.first), handed(before?.last), handed(before?.email)];
-  draft.handed = [first, last, email].flatMap((copied) => (copied === null ? [] : [copied.text]));
+  const read = [first, last, email].filter((copied) => copied !== null);
+  const opened = read.flatMap(({ under, from }) => [keyOf(draft, under), keyOf(draft, from)]);
+  if (
+    db.held.includes(person) ||
+    opened.some((key) => key !== undefined && restricted(draft, person, key.category))
+  ) {
+    db.held.push(person);
+    return false;
+  }
+  draft.handed = [...draft.handed, ...read.map(({ text }) => text)];
   const own = (text: string, from: number | null): Copied => ({
     text,
     person,
@@ -859,6 +944,7 @@ const follow = (
         };
   db.follows[person] = after;
   db.followed.push(...[after.first, after.last, after.email].filter((copied) => copied !== null));
+  return true;
 };
 
 const write = (draft: Draft, step: Write, written: Written): void => {
