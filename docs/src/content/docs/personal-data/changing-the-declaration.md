@@ -200,7 +200,8 @@ declared to keep less than the database accepted; nothing is destroyed for it un
 - **Until you accept it, the values stay where they were.** The walk leaves the address sealed in
   `invoices`, which lets it go only once `contact` would too: the retention waits for the later end,
   and a forgetting keeps what either exempts. What `contact` holds of its own follows `contact`
-  alone, as do the values written since under the new marks.
+  alone, as do the values written since under the new marks. A process that copies the address into
+  its state meanwhile keeps it in `invoices` too, if its own field moves with it.
 - **A field you mark meanwhile does not wait with them.** An event stored in an older shape stays in
   it while a value of it waits, and what it holds in the clear of a field you just marked is sealed
   there, in that field's category, so a forgetting reaches it at once. One an upcast joins to the

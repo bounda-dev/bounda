@@ -7,6 +7,7 @@ import { type HandBuiltRegistry, stamped } from "../../testing/stamped.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { gdpr } from "../laws/gdpr.ts";
+import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { createPersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import {
   choosePorts,
@@ -33,6 +34,7 @@ const setUp = async () => {
     clock: createFixedClock(),
   });
   const storage = appStorage({
+    categories: buildPersonalCategories({ module: undefined, retention: null }),
     stored: storedTypesOf([]),
     storage: written,
     aggregates: buildAggregates({ registry: { aggregates: {}, readModels: {} }, ports: {} }),
@@ -139,6 +141,7 @@ describe("appStorage", () => {
       });
     }
     const storage = appStorage({
+      categories: buildPersonalCategories({ module: undefined, retention: null }),
       stored: storedTypesOf(await written.eventStore.types()),
       storage: written,
       aggregates: buildAggregates({ registry, ports: choosePorts(registry, config) }),
