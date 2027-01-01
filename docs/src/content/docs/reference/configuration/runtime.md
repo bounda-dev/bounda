@@ -125,7 +125,8 @@ It counts only with an adapter that pushes notifications: PostgreSQL's and `memo
 
 ### `dispatcher.batchSize`
 
-How many events each subscriber reads per pass. Default `100`.
+How many events each subscriber reads per pass. Default `100`. A [rebuild](/guides/rebuilding/), whose
+table nobody waits for, reads five times as many at once, up to 1,000 or your `batchSize` if it is more.
 
 ### `dispatcher.projectionBatchTime`
 

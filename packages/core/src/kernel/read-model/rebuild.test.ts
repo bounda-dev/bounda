@@ -35,6 +35,7 @@ import {
 } from "../test-support.ts";
 import {
   pendingRebuilds,
+  rebuildBatchSize,
   rebuildProgressOf,
   rebuildReadModel,
   rebuildReadModelWith,
@@ -315,13 +316,13 @@ describe("rebuildReadModel", () => {
     ]);
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(3);
     expect((await app.getLag()).maxLag).toBe(0);
-    expect(entries.filter((entry) => entry.level === "debug")).toEqual(
-      [1, 2, 3].map((position) => ({
+    expect(entries.filter((entry) => entry.level === "debug")).toEqual([
+      {
         level: "debug",
         message: "read model rebuild progressed",
-        fields: { readModel: "orderSummary", position, events: position },
-      })),
-    );
+        fields: { readModel: "orderSummary", position: 3, events: 3 },
+      },
+    ]);
     expect(entries).toContainEqual({
       level: "info",
       message: "read model rebuilt",
@@ -329,6 +330,41 @@ describe("rebuildReadModel", () => {
     });
     await app.stop();
   });
+
+  it("reads several of the dispatcher's batches at once, and no further than maxEvents", async () => {
+    mode = "ok";
+    const { app, entries } = await setUp();
+    for (const order of [1, 2, 3, 4, 5, 6, 7]) {
+      await app.commands.placeOrder({ orderId: `o-${order}`, total: order });
+    }
+    const batches = (): readonly unknown[] =>
+      entries
+        .splice(0)
+        .filter(({ message }) => message === "read model rebuild progressed")
+        .map(({ fields }) => fields?.position);
+    await app.rebuildReadModel("orderSummary");
+    expect(batches()).toEqual([5, 7]);
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 6 })).toEqual({
+      events: 6,
+      position: 6,
+      done: false,
+    });
+    expect(batches()).toEqual([5, 6]);
+    await app.stop();
+  });
+
+  it.each([
+    { batchSize: 100, left: Number.POSITIVE_INFINITY, size: 500 },
+    { batchSize: 300, left: Number.POSITIVE_INFINITY, size: 1_000 },
+    { batchSize: 2_000, left: Number.POSITIVE_INFINITY, size: 2_000 },
+    { batchSize: 100, left: 250, size: 250 },
+    { batchSize: 100, left: 1, size: 100 },
+  ])(
+    "reads $size events at once with a batchSize of $batchSize and $left left",
+    ({ size, ...args }) => {
+      expect(rebuildBatchSize(args)).toBe(size);
+    },
+  );
 
   it("names who runs it in its log lines, through as or its own argument, and refuses an actor as would", async () => {
     mode = "ok";
@@ -1322,8 +1358,8 @@ describe("rebuildReadModel", () => {
   it("stops a rebuild another one took over, which carries on from where it got", async () => {
     mode = "ok";
     const { app, rows } = await setUp();
-    await app.commands.placeOrder({ orderId: "o-1", total: 10 });
-    await app.commands.placeOrder({ orderId: "o-2", total: 20 });
+    const orders = [1, 2, 3, 4, 5, 6].map((order) => ({ orderId: `o-${order}`, total: order }));
+    for (const order of orders) await app.commands.placeOrder(order);
     await app.runUntilIdle();
     let release = (): void => {};
     const gate = new Promise<void>((resolve) => {
@@ -1344,11 +1380,8 @@ describe("rebuildReadModel", () => {
     const second = app.rebuildReadModel("orderSummary");
     release();
     await expect(first).rejects.toBeInstanceOf(RebuildSupersededError);
-    expect(await second).toEqual({ events: 1, position: 2, done: true });
-    expect(await rows()).toEqual([
-      { orderId: "o-1", total: 10 },
-      { orderId: "o-2", total: 20 },
-    ]);
+    expect(await second).toEqual({ events: 1, position: 6, done: true });
+    expect(await rows()).toEqual(orders);
     expect(await app.pendingRebuilds()).toEqual([]);
     await app.stop();
   });

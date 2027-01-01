@@ -189,6 +189,28 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;
 
+// A rebuild reads more at once than `dispatcher.batchSize`, which keeps a live pass short: nobody
+// waits for its table, and each batch costs the same few statements however much it holds.
+const BATCHES_IN_ONE = 5;
+
+// Past it a batch gains nothing, and every event of one is in memory at once.
+const MAX_REBUILD_BATCH = 1_000;
+
+export interface RebuildBatchSizeArgs {
+  // `dispatcher.batchSize`.
+  readonly batchSize: number;
+  // What `maxEvents` has left, which one batch of `batchSize` may go past, as it says.
+  readonly left: number;
+}
+
+export interface RebuildBatchSizeFunction {
+  (args: RebuildBatchSizeArgs): number;
+}
+
+// How many events a rebuild reads at once.
+export const rebuildBatchSize: RebuildBatchSizeFunction = ({ batchSize, left }) =>
+  Math.max(batchSize, Math.min(batchSize * BATCHES_IN_ONE, MAX_REBUILD_BATCH, left));
+
 export interface RebuildMarkFunction {
   (name: string): string;
 }
@@ -725,7 +747,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         }
         const { events: batch, unreadable } = await eventStore.readReadable({
           afterPosition: position,
-          limit: batchSize,
+          limit: rebuildBatchSize({ batchSize, left: budget - events }),
         });
         if (batch.length === 0) {
           if (unreadable !== undefined) throw unreadable.error;
