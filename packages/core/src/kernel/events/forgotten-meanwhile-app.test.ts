@@ -159,11 +159,13 @@ describe.each([
         at = 1,
         sent = ["order"],
         until,
+        redacts = false,
         ...reaction
       }: Partial<Reaction> & {
         readonly forgotten?: boolean;
         readonly at?: number;
         readonly sent?: readonly string[];
+        readonly redacts?: boolean;
         readonly until?: "delivered" | "retried";
       } = {},
     ) => {
@@ -173,11 +175,26 @@ describe.each([
         clock.advance(HOUR);
         await app.runUntilIdle();
       };
+      // Every address the person's events and their process's state hold.
+      const redacted = async (): Promise<void> => {
+        const { events } = await app.exportPersonalData("c-1");
+        await app.redact("c-1", {
+          events: events
+            .filter((event) => JSON.stringify(event).includes("the address"))
+            .map(({ id, type, aggregateType, aggregateId }) => ({
+              id,
+              type,
+              aggregateType,
+              aggregateId,
+              fields: ["address"],
+            })),
+        } as never);
+      };
       const runs: (string | null)[][] = [];
       const handler: Step = async (args) => {
         const { address } = args.event.payload as Address;
         runs.push([address ?? null, args.state?.address ?? null]);
-        if (forgotten && runs.length === at) await app.forget("c-1");
+        if (forgotten && runs.length === at) await (redacts ? redacted() : app.forget("c-1"));
         return step(args);
       };
       const app = await createApp({
@@ -283,6 +300,21 @@ describe.each([
         const { runs } = await stepped(copies, { by, sent: ["order", "order"] });
         expect(runs.filter(([address]) => address !== null)).toEqual([["the address", null]]);
       }
+    });
+
+    it("gives no handler, and stores nothing of, what a redaction took from an event or a state read before", async () => {
+      for (const by of ["policy", "process"] as const) {
+        const { runs } = await stepped(copies, { by, redacts: true, sent: ["order", "order"] });
+        expect(runs.filter(([address]) => address !== null)).toEqual([["the address", null]]);
+        expect(runs.slice(1).filter(([, held]) => held !== null)).toEqual([]);
+      }
+      const { runs, exported } = await stepped(copies, { redacts: true, at: 2 });
+      expect(runs).toEqual([
+        ["the address", null],
+        [null, "the address"],
+        [null, null],
+      ]);
+      expect(exported).toBe(false);
     });
 
     it("leaves a dead letter that says why it failed when it failed on what is left", async () => {

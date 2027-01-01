@@ -8,6 +8,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { createReactionCommands, type ReactionCommands } from "../command/reaction-commands.ts";
@@ -31,10 +32,15 @@ import { withTimeout } from "../shared/timeout.ts";
 import { withPorts } from "../shared/with-ports.ts";
 import { concernsSomeone, type WorkVouch } from "../shared/work-vouch.ts";
 import { ATTRIBUTES, actorAttribute, type TracerFunction, traced } from "../telemetry.ts";
-import type { UnitStores } from "../unit-of-work/unit-of-work.ts";
+import type { GivenEvent, UnitStores } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import { afterFrom, type Deadline } from "./deadlines.ts";
-import { carriedState, instancePersonOf, type ProcessInstance } from "./lifecycle.ts";
+import {
+  carriedState,
+  instancePersonOf,
+  type ProcessInstance,
+  processAggregateType,
+} from "./lifecycle.ts";
 import { handlerOf } from "./routes.ts";
 import { type DecidedOn, decided } from "./state-keys.ts";
 
@@ -150,10 +156,18 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
   const restrictedStep = async <Result>(
     process: ProcessRuntime,
     actor: string | undefined,
-    reads: { readonly opened: readonly KeyedPerson[]; readonly touches: readonly string[] },
+    {
+      given,
+      ...reads
+    }: {
+      readonly opened: readonly KeyedPerson[];
+      readonly touches: readonly string[];
+      readonly given: readonly GivenEvent[];
+    },
     within: UnitStores,
     step: (letThrough: Set<string>) => Promise<Result>,
   ): Promise<Result> => {
+    if (concernsSomeone(reads)) within.given(given);
     const basis = process.restricted;
     // The restricted persons `basis` let the step read, its ports' answers included.
     const letThrough = new Set(
@@ -311,6 +325,16 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
         {
           opened: [...openedUnder(event), ...instance.persons],
           touches: [statePerson, eventPerson].filter((person) => person !== null),
+          given: [
+            {
+              event,
+              stream: {
+                aggregateType: storedAggregateType(aggregates, event.aggregateType),
+                aggregateId: event.aggregateId,
+              },
+            },
+            ...stateOf(process, instanceId, instance),
+          ],
         },
         within,
         async (letThrough) => {
@@ -379,6 +403,7 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     const reads = {
       opened: instance.persons,
       touches: statePerson === null ? [] : [statePerson],
+      given: stateOf(process, instanceId, instance),
     };
     const atDeadline = { carrier: instance.carrier, event: null };
     const handler = process.deadlineHandlers[due.field];
@@ -450,6 +475,21 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
 
 // A field left `undefined` keeps its value instead of falling back to its default. What is not an
 // object goes on as returned, for `validState` to refuse.
+// The event the state a handler is given was read from.
+const stateOf = (
+  process: ProcessRuntime,
+  instanceId: string,
+  { carrier }: ProcessInstance,
+): readonly GivenEvent[] =>
+  carrier === null
+    ? []
+    : [
+        {
+          event: carrier,
+          stream: { aggregateType: processAggregateType(process.name), aggregateId: instanceId },
+        },
+      ];
+
 const merged = (state: object, returned: unknown): unknown =>
   returned === undefined ? state : isRecord(returned) ? mergeFields(state, returned) : returned;
 

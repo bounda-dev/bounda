@@ -3,6 +3,7 @@ import type { Clock } from "../../contracts/clock.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { IdGenerator } from "../../contracts/ids.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { createReactionCommands } from "../command/reaction-commands.ts";
@@ -108,6 +109,17 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
     const person = personTouchedByEvent({ aggregates, event });
     // The restricted persons `basis` let the run read, its ports' answers included.
     const reads = { opened: openedUnder(event), touches: person === null ? [] : [person] };
+    if (concernsSomeone(reads)) {
+      within.given([
+        {
+          event,
+          stream: {
+            aggregateType: storedAggregateType(aggregates, event.aggregateType),
+            aggregateId: event.aggregateId,
+          },
+        },
+      ]);
+    }
     const letThrough = new Set(
       await refuseRestrictedRead({
         persons: within.persons,

@@ -33,6 +33,7 @@ import {
   openedFieldsOf,
   openedUnder,
   redactedIn,
+  redactedSince,
   retainedHidden,
   sealedCategoriesIn,
   withoutRetained,
@@ -668,6 +669,23 @@ describe("withPersonalData", () => {
     expect(redactedIn(hidden)).toEqual(["name"]);
     const [direct] = await sealing.readAll({ afterPosition: 0, limit: 1 });
     expect(redactedIn(withoutRetained(direct as StoredEvent))).toEqual(["name"]);
+
+    // None of it is new since any of them was read, and all of it is since the other was.
+    const [held] = await storage.eventStore.readAll({ afterPosition: 0, limit: 1 });
+    for (const read of [
+      redacted,
+      opened,
+      kept,
+      hidden,
+      direct,
+      withoutRetained(direct as StoredEvent),
+    ]) {
+      expect(redactedSince(read as StoredEvent, held as StoredEvent)).toBe(false);
+    }
+    expect(redactedSince(whole as StoredEvent, held as StoredEvent)).toBe(true);
+    expect(redactedSince(whole as StoredEvent, { ...(held as StoredEvent), payload: null })).toBe(
+      false,
+    );
   });
 
   it("tells whom and under which category each field of an event it hands out was sealed, through an upcast and with what a forgetting kept hidden", async () => {

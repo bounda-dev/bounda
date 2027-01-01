@@ -55,6 +55,22 @@ export interface KeepsUnreadFunction {
 
 export const keepsUnread: KeepsUnreadFunction = (args) => Reflect.get(args, KEEP_UNREAD) === true;
 
+const AS_STORED: unique symbol = Symbol("bounda.asStored");
+
+export interface AskingStoredFunction {
+  (args: ReadOneArgs): ReadOneArgs;
+}
+
+// A read of one event as the store holds it, neither opened nor upcast: for what its envelopes tell
+// without a key, which a transaction must not wait for.
+export const askingStored: AskingStoredFunction = (args) => ({ ...args, [AS_STORED]: true });
+
+export interface AsksStoredFunction {
+  (args: ReadOneArgs): boolean;
+}
+
+export const asksStored: AsksStoredFunction = (args) => Reflect.get(args, AS_STORED) === true;
+
 export interface ReadOrThrowFunction {
   (event: StoredEvent): void;
 }

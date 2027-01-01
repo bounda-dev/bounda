@@ -5,7 +5,7 @@ import { SealedElsewhereError, ValidationError } from "../../contracts/errors.ts
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { holderOf } from "../aggregate/stored-types.ts";
-import { keepsUnread, markUnread } from "../aggregate/unread.ts";
+import { asksStored, keepsUnread, markUnread } from "../aggregate/unread.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 import { processOfStream } from "../process/lifecycle.ts";
 import { stateKeys } from "../process/state-keys.ts";
@@ -96,6 +96,27 @@ export interface RedactedInFunction {
  * None for an event this store did not hand out.
  */
 export const redactedIn: RedactedInFunction = (event) => sealedForGood.get(event) ?? [];
+
+// The same of the event as it was stored, by the names it had there, which no upcast changes.
+const sealedAsStored = new WeakMap<StoredEvent, readonly string[]>();
+
+export interface RedactedSinceFunction {
+  (read: StoredEvent, stored: StoredEvent): boolean;
+}
+
+/**
+ * Whether `stored`, the event as the store holds it now, has a field a redaction sealed for good
+ * that it did not when `read` was read.
+ */
+export const redactedSince: RedactedSinceFunction = (read, { aggregateType, payload }) => {
+  const holder = processOfStream(aggregateType) === null ? payload : lifecycleStateOf(payload);
+  if (!isRecord(holder)) return false;
+  const known = sealedAsStored.get(read) ?? [];
+  return Object.entries(holder).some(
+    ([field, value]) =>
+      isSealed(value) && value.$personal.redacted === true && !known.includes(field),
+  );
+};
 
 /**
  * A field an event held sealed, as its envelope names it: whose key opens it, and the category of
@@ -387,11 +408,14 @@ export const carryOpening: CarryOpeningFunction = ({
   const fed = tell === undefined ? (envelopes.get(from) ?? {}) : toldOnce(tell);
   openings.set(to, openedUnder(from));
   sealedForGood.set(to, redacted);
+  const stored = sealedAsStored.get(from) ?? [];
+  sealedAsStored.set(to, stored);
   envelopes.set(to, fed);
   if (marks) marked.set(to, marks);
   if (hidden !== undefined) {
     if (marks) marked.set(hidden, marks);
     sealedForGood.set(hidden, redacted);
+    sealedAsStored.set(hidden, stored);
     envelopes.set(hidden, fed);
     openings.set(
       hidden,
@@ -597,6 +621,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
     const result = { ...event, payload: placed(fields) };
     openings.set(result, [...read.values()]);
     sealedForGood.set(result, redacted);
+    sealedAsStored.set(result, redacted);
     envelopes.set(result, sealed);
     const marks = marksOf(event);
     if (marks !== null) marked.set(result, marks);
@@ -606,6 +631,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
         payload: placed({ ...fields, ...Object.fromEntries(kept.map((field) => [field, null])) }),
       };
       sealedForGood.set(hidden, redacted);
+      sealedAsStored.set(hidden, redacted);
       envelopes.set(hidden, sealed);
       if (marks !== null) marked.set(hidden, marks);
       openings.set(
@@ -742,6 +768,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
       return { ...loaded, events, opened: [...opened.values()] };
     },
     readOne: async (args) => {
+      if (asksStored(args)) return eventStore.readOne(args);
       const position = await fence();
       const event = await eventStore.readOne(args);
       if (event === null) return null;
