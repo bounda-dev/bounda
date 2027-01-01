@@ -40,7 +40,7 @@ interface Reading {
   readonly kept: boolean;
 }
 
-interface Sight extends Readonly<Record<Half, Reading | null>> {
+export interface Sight extends Readonly<Record<Half, Reading | null>> {
   readonly waits: boolean;
 }
 
@@ -155,7 +155,8 @@ interface Parted {
   readonly known: boolean;
 }
 
-const parting = (
+// Where the two part first, each read after every step since the split.
+export const parting = (
   { first, steps }: HalfHistory,
   split: readonly Sight[],
   apart: readonly Sight[],
@@ -258,7 +259,7 @@ export const everyHistory = (): readonly HalfHistory[] => {
         if (x !== a || y !== b) pairs.set(`${x} ${y}`, deploying(x, y));
       }
     }
-    if (first !== a || first !== b) pairs.set(`${first} ${first}`, deploying(first, first));
+    pairs.set(`${first} ${first}`, deploying(first, first));
     return [[], ...[...pairs.values()].map((step) => [step])];
   };
   const histories: HalfHistory[] = [];

@@ -1,7 +1,14 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Category } from "../moves.test-support.ts";
-import { everyHistory, type HalfHistory, type HalfStep, unlike } from "./halves.ts";
+import {
+  everyHistory,
+  type HalfHistory,
+  type HalfStep,
+  parting,
+  type Sight,
+  unlike,
+} from "./halves.ts";
 import { env, foundBy, limitsOf, report, SEARCHES, SEED, TIMEOUT_MS } from "./search.ts";
 
 // A field split in two ends as two fields stored apart from the first: `halves.ts` says how the two
@@ -87,6 +94,16 @@ const PINNED: readonly { readonly name: string; readonly history: HalfHistory }[
     ),
   },
   {
+    name: "a second move of the new half takes it from where it still is, and a forgetting there ends it",
+    history: history(
+      "contact",
+      to("offers", "invoices"),
+      to("offers", "offers"),
+      forget("contact"),
+      accept,
+    ),
+  },
+  {
     name: "the new half outlives the days of the first",
     history: history("contact", to("offers", "invoices")),
   },
@@ -96,13 +113,95 @@ const PINNED: readonly { readonly name: string; readonly history: HalfHistory }[
   },
   {
     name: "and a forgetting of the person, kept by its own law",
-    history: history("contact", to("offers", "receipts"), forget()),
+    history: history("contact", to("offers", "receipts"), forget(), accept),
   },
   {
     name: "and one where the law kept the first too",
     history: history("receipts", to("contact", "invoices"), forget()),
   },
 ];
+
+// What is read after a step: `receipts` in force, `receipts!` kept, `null` gone.
+const sight = (a: string | null, b: string | null, waits = false): Sight => {
+  const reading = (said: string | null) =>
+    said === null ? null : { category: said.replace("!", ""), kept: said.endsWith("!") };
+  return { a: reading(a), b: reading(b), waits };
+};
+
+describe.runIf(env("REPLAY") === undefined)("the comparison of a split", () => {
+  const split = to("offers", "receipts");
+  const comparing = (first: Category, steps: readonly HalfStep[], ours: Sight, theirs: Sight) => {
+    const same = sight("offers", "receipts");
+    const sights = steps.slice(steps.indexOf(split)).slice(1);
+    return parting(
+      { first, steps },
+      [...sights.map(() => same), ours],
+      [...sights.map(() => same), theirs],
+    );
+  };
+  const both = sight("offers", "receipts");
+
+  it("finds nothing where both are read alike", () => {
+    expect(comparing("contact", [split], both, both)).toBeNull();
+  });
+
+  it.each([
+    ["a half gone", sight("offers", null), both],
+    ["a half elsewhere", sight("offers", "contact"), both],
+    ["a half that outlives its end", both, sight("offers", null)],
+    ["what was kept in force", both, sight("offers", "receipts!")],
+    [
+      "what was kept in force while the first waits",
+      sight("contact", "contact", true),
+      sight("contact!", "contact!", true),
+    ],
+  ])("finds %s", (_what, ours, theirs) => {
+    expect(comparing("contact", [split], ours, theirs)).toMatchObject({ at: 0, known: false });
+  });
+
+  it("says what each half was after which step", () => {
+    expect(comparing("contact", [split, wait(1)], sight("offers", null), both)?.why).toBe(
+      "after step 2, b is gone; stored apart, in receipts, in force",
+    );
+  });
+
+  it("lets a half be elsewhere while the first waits", () => {
+    const whole = sight("contact", "contact", true);
+    expect(comparing("contact", [split], whole, sight("contact", "receipts", true))).toBeNull();
+  });
+
+  it("lets a forgetting of its own category reach the new half", () => {
+    const steps = [split, forget("receipts")];
+    expect(comparing("invoices", steps, sight("offers", null), both)).toBeNull();
+    expect(comparing("invoices", steps, sight("offers", "receipts!"), both)).toBeNull();
+    expect(comparing("invoices", steps, sight(null, "receipts"), both)).not.toBeNull();
+  });
+
+  it("lets the new half outlive one of the first on consent, and never the first", () => {
+    const steps = [split, forget("contact")];
+    expect(comparing("contact", steps, both, sight("offers", null))).toBeNull();
+    expect(comparing("contact", steps, both, sight(null, "receipts"))).not.toBeNull();
+    expect(
+      comparing("invoices", [split, forget("invoices")], both, sight("offers", null)),
+    ).not.toBeNull();
+  });
+
+  it("lets a half go that neither category keeps, while the first waits", () => {
+    const waiting = sight("contact!", "contact", true);
+    expect(
+      comparing("contact", [split, wait(40)], sight(null, "contact", true), waiting),
+    ).toBeNull();
+    expect(
+      comparing("contact", [split, wait(1)], sight(null, "contact", true), waiting),
+    ).not.toBeNull();
+  });
+
+  it("knows a value nobody forgot that ends as kept, once something was forgotten", () => {
+    const kept = sight("offers", "receipts!");
+    expect(comparing("contact", [split, forget()], kept, both)).toMatchObject({ known: true });
+    expect(comparing("contact", [split], kept, both)).toMatchObject({ known: false });
+  });
+});
 
 // Short enough that a pull request draws the same few.
 const RUNS = 24;
