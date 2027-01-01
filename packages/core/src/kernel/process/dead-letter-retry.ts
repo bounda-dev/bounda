@@ -10,6 +10,7 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import { isRetiredProcess } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import type { AppStorage } from "../events/app-event-store.ts";
 import { eventReadings } from "../events/event-readings.ts";
 import { actedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -110,6 +111,7 @@ export interface AbandonProcessArgs {
 export interface CreateProcessRetryArgs {
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
+  readonly storage: Pick<AppStorage, "eventStore">;
   readonly units: ProcessUnits;
   readonly handlers: ProcessHandlers;
   readonly schedule: DeadlineSchedule;
@@ -155,6 +157,7 @@ const registered = (
 export const createProcessRetry: CreateProcessRetryFunction = ({
   aggregates,
   processes,
+  storage,
   units,
   handlers,
   schedule,
@@ -198,7 +201,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     }
     if (instance.status === "failed" && !failedHere) throw failedOnAnotherStep(process, instanceId);
     let settled = false;
-    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
+    const reading = eventReadings({ aggregates, storage, event });
     await units.commit(async (unit, within) => {
       settled = false;
       const current = await within.load(process, instanceId);
@@ -225,7 +228,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
         } else {
           state = await handlers.runEventHandler({
             process,
-            event: await reading(),
+            event: await reading.next(),
             instanceId,
             instance: current,
             attempt: 1,

@@ -742,6 +742,57 @@ describe("createUnitOfWork", () => {
     expect(marked).toEqual(["handled"]);
   });
 
+  it("runs the work again when it is to give a handler what was forgotten since it was read, as many times as allowed and once at least, then lets the conflict through", async () => {
+    const storage = await memory().createStorage();
+    const { fingerprint } = await keysOver(storage.personalKeys).create(
+      "c-1",
+      DEFAULT_PERSONAL_CATEGORY,
+    );
+    const given: number[] = [];
+    let runs = 0;
+    let renewed = 0;
+    const attempt = (forgottenIn: number, concurrencyRetries = 1): Promise<void> => {
+      runs = 0;
+      return commitAttempt({
+        storage,
+        concurrencyRetries,
+        beforeRerun: async () => {
+          renewed += 1;
+        },
+        work: async (unit) => {
+          runs += 1;
+          unit.read([{ person: "c-1", fingerprint: runs > forgottenIn ? fingerprint : "gone" }]);
+          await unit.standing();
+          given.push(runs);
+        },
+      });
+    };
+    await attempt(0);
+    await attempt(1);
+    await attempt(1, 0);
+    expect(given).toEqual([1, 2, 2]);
+    expect(renewed).toBe(2);
+    const error = await attempt(2).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConcurrencyError);
+    expect(error).toMatchObject({ message: expect.stringContaining("c-1 was forgotten") });
+    expect(runs).toBe(2);
+    expect(given).toEqual([1, 2, 2]);
+  });
+
+  it("throws what the store fails with as it checks what a handler is to be given", async () => {
+    const storage = await memory().createStorage();
+    const down = async (): Promise<never> => {
+      throw new Error("store is down");
+    };
+    const unit = createUnitOfWork({
+      storage: { ...storage, personalKeys: { ...storage.personalKeys, listMany: down } },
+    });
+    unit.read([{ person: "c-1", fingerprint: "any" }]);
+    const error = await unit.standing().catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({ message: "store is down" });
+    expect(error).not.toBeInstanceOf(ConcurrencyError);
+  });
+
   it("commits what was read under a key a reseal replaced meanwhile", async () => {
     const storage = await memory().createStorage();
     const keys = keysOver(storage.personalKeys);

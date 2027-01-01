@@ -1,6 +1,7 @@
 import type { Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import { deferWrites } from "../../adapter/deferred-writes.ts";
 import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
+import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import { noteReads, refuseForgottenSince } from "../personal-data/reads.ts";
@@ -21,6 +22,7 @@ export type UnitStores = Pick<
   | "afterCommit"
   | "read"
   | "reads"
+  | "standing"
 >;
 
 // What a step before the commit reads of the store.
@@ -71,6 +73,12 @@ export interface UnitOfWork
    * a stream that moved, once one of them was forgotten since.
    */
   read(persons: readonly KeyedPerson[]): void;
+  /**
+   * Refuses a run about to give a handler what the work read, which may be long after it was read:
+   * throws `ForgottenBeforeRunError`, on which `commitAttempt` runs the work again, once one of
+   * them was forgotten since.
+   */
+  standing(): Promise<void>;
   /**
    * Everything `read` recorded.
    */
@@ -164,9 +172,28 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
     read: (persons) => {
       read.push(...persons);
     },
+    standing: async () => {
+      try {
+        await refuseForgottenSince({ keys: storage.personalKeys, reads: read });
+      } catch (error) {
+        if (error instanceof ForgottenSinceLoadError) throw new ForgottenBeforeRunError(error);
+        throw error;
+      }
+    },
     reads: () => read,
   };
 };
+
+/**
+ * Thrown by `standing`: what the handler was to be given is of someone forgotten since it was read.
+ * A conflict, as the commit's refusal is, and no failure of the handler, which never ran.
+ */
+export class ForgottenBeforeRunError extends ConcurrencyError {
+  constructor({ streamId, expectedVersion, actualVersion, message }: ForgottenSinceLoadError) {
+    super({ streamId, expectedVersion, actualVersion });
+    this.message = message;
+  }
+}
 
 /**
  * Thrown by `commitAttempt` for a commit that failed for a reason other than a conflict: the
@@ -200,7 +227,8 @@ export interface CommitAttemptFunction {
  * Runs `work` on a fresh unit of work and commits it. A commit that finds a stream moved runs the
  * work again on another fresh unit, up to `concurrencyRetries` times, then lets the
  * `ConcurrencyError` through. What the work throws carries what it read, for `readUnder`, a value
- * that is no error wrapped in a `ThrownValue` to carry it. A commit refused because a person its
+ * that is no error wrapped in a `ThrownValue` to carry it. Work refused by `standing` runs again as
+ * well. A commit refused because a person its
  * events touch was restricted meanwhile, or whose writes met what newer code wrote, throws that as
  * the work itself would have; any other failure of the commit is thrown as `CommitFailed`.
  */
@@ -210,12 +238,19 @@ export const commitAttempt: CommitAttemptFunction = async ({
   work,
   beforeRerun,
 }) => {
-  for (let race = 0; ; race += 1) {
-    if (race > 0) await beforeRerun?.();
+  let refused = 0;
+  for (let race = 0; ; ) {
+    if (race + refused > 0) await beforeRerun?.();
     const unit = createUnitOfWork({ storage });
     try {
       await work(unit);
     } catch (thrown) {
+      // Once at least, whatever the retries: the handler has not run, and given up here it never
+      // would.
+      if (thrown instanceof ForgottenBeforeRunError && refused < Math.max(concurrencyRetries, 1)) {
+        refused += 1;
+        continue;
+      }
       const error = asError(thrown);
       noteReads(error, unit.reads());
       throw error;
@@ -227,6 +262,7 @@ export const commitAttempt: CommitAttemptFunction = async ({
       if (error instanceof ProcessingRestrictedError || metNewerCode(error)) throw error;
       if (!(error instanceof ConcurrencyError)) throw new CommitFailed(error);
       if (race >= concurrencyRetries) throw error;
+      race += 1;
     }
   }
 };

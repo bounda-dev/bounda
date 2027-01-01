@@ -216,7 +216,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
-    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
+    const reading = eventReadings({ aggregates, storage, event });
     let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,
@@ -228,15 +228,17 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        parked = (await step(unit, process, await reading(), instanceId, attempt)) === "parked";
+        parked =
+          (await step(unit, process, await reading.next(), instanceId, attempt)) === "parked";
       },
       giveUp: async (unit, error, attempts, errorType) => {
         // A give-up commits no park, whatever a run that rolled back staged.
         parked = false;
-        letter = await failFor(unit, process, event, instanceId, (instance) =>
+        const given = reading.last();
+        letter = await failFor(unit, process, given, instanceId, (instance) =>
           failures.letterOf(
             process,
-            failures.subjectOf(process, event, { instanceId, instance }),
+            failures.subjectOf(process, given, { instanceId, instance }),
             error,
             attempts,
             errorType,

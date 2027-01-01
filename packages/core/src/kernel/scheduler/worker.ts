@@ -33,7 +33,7 @@ import type { RestrictedRetries } from "../dead-letters/restricted.ts";
 import type { DeadLetterRetention } from "../dead-letters/retention.ts";
 import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
-import { eventReadings } from "../events/event-readings.ts";
+import { type EventReading, eventReadings } from "../events/event-readings.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import type { CategoryNames } from "../personal-data/categories.ts";
@@ -764,18 +764,19 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
 
   // Resolves to whether the entry is a lift whose read of the forget ledger ran out of time.
   const execute = async (entry: ClaimedCommand): Promise<boolean> => {
-    // Read once, so a give-up names the person the handler read, whatever a forget did since.
-    let event: StoredEvent | undefined;
+    // A give-up names the person the handler was given, whatever a forget did since.
+    let reading: EventReading | undefined;
     try {
-      if (delayedPolicies.isDelayedPolicy(entry)) event = await delayedPolicies.eventOf(entry);
+      const event = delayedPolicies.isDelayedPolicy(entry)
+        ? await delayedPolicies.eventOf(entry)
+        : undefined;
       // Settled before the run stages anything, so a run that schedules or cancels its own key in
       // the unit does not make the claim look lost; a lift, which commits on its own, leaves it.
-      const reading =
-        event && eventReadings({ aggregates, event, read: storage.eventStore.readOne });
+      reading = event && eventReadings({ aggregates, storage, event });
       await settled(entry, async (unit) => {
         if (isDeadline(entry)) await deferToItsTime(entry, unit);
         else await unit.scheduler.complete(entry);
-        await run(entry, unit, await reading?.());
+        await run(entry, unit, await reading?.next());
       });
       return false;
     } catch (error) {
@@ -839,7 +840,7 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
         error,
         attempts,
         kind === "terminal" ? "terminal" : "retriable_exhausted",
-        event,
+        reading?.last(),
       );
       return false;
     }

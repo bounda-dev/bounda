@@ -117,6 +117,8 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
       }),
     );
     if (concernsSomeone(reads)) await vouch?.work();
+    // Last of all, so that nothing is waited for between this and the handler.
+    await within.standing();
     const idempotencyKey = deriveIdempotencyKey({
       kind: "policy",
       handler: policy.identity,
