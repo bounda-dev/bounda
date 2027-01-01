@@ -49,6 +49,24 @@ import { memory } from "./index.ts";
 const storage = async () => memory().createStorage();
 
 describe("memory adapter", () => {
+  it("reads nothing of what the reader of the global stream passes by, nor past where it stops", async () => {
+    const { eventStore } = await memory().createStorage();
+    for (const [index, type] of ["Placed", "Paid", "Paid", "Placed", "Placed"].entries()) {
+      const aggregateId = `${index}`;
+      await eventStore.append({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId, version: 1, type })],
+      });
+    }
+    const skip = { kinds: [{ aggregateType: "order", type: "Paid" }], through: 4 };
+    const read = async (limit: number) =>
+      (await eventStore.readAll({ afterPosition: 0, limit, skip })).map(({ position }) => position);
+    expect(await read(10)).toEqual([1, 4]);
+    expect(await read(1)).toEqual([1]);
+  });
+
   eventStoreContract({ create: storage });
   personalDataExportContract({ create: async () => memory() });
   tenantExportContract({ create: async () => memory() });

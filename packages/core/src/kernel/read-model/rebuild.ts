@@ -2,6 +2,7 @@ import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts"
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { ReadAllArgs, SkippedEvents } from "../../adapter/storage/event-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { checkConfigNames } from "../../config/names.ts";
@@ -91,7 +92,7 @@ import {
   shadowGivenKnownMark,
   shadowGivenPrefix,
 } from "./given-to-others.ts";
-import { unsealedAmong } from "./projected-events.ts";
+import { kindsPassedBy, unsealedAmong } from "./projected-events.ts";
 import { createRebuildPace } from "./rebuild-pace.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
@@ -135,7 +136,8 @@ export interface RebuildReadModelArgs {
 
 export interface RebuildReadModelResult {
   /**
-   * How many events this call read from the stream.
+   * How many events this call went through, those the read model has no use for left out where the
+   * store can skip them.
    */
   readonly events: number;
   /**
@@ -189,6 +191,10 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;
+
+// How much of the stream one read may go through for the events the read model takes: a store that
+// runs in the app's own process answers nothing else meanwhile.
+const MAX_PASSED_BY = 10_000;
 
 export interface RebuildMarkFunction {
   (name: string): string;
@@ -701,13 +707,17 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       if (early !== 0 && (await sealedUpTo(early))) throw new StaleShadow();
       // An event in the clear past which the walk went says no more of it later, unless the walk
       // sealed it since it was read.
-      const earlyAmong = async (batch: readonly StoredEvent[]): Promise<number> => {
+      const earlyAmong = async (
+        batch: readonly StoredEvent[],
+        skipping: Pick<ReadAllArgs, "skip">,
+      ): Promise<number> => {
         const unsealed = unsealedAmong(batch, readModel, aggregates);
         const last = unsealed.at(-1) ?? 0;
         if (last === 0 || !(await sealedUpTo(last))) return last;
         const again = await eventStore.readReadable({
           afterPosition: (batch[0] as StoredEvent).position - 1,
           limit: batch.length,
+          ...skipping,
         });
         const still = unsealedAmong(again.events, readModel, aggregates);
         return unsealed.findLast((position) => !still.includes(position)) ?? 0;
@@ -717,6 +727,8 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         if (leftBehind({ readModel, settled, from, aggregates }) !== null) throw new StaleShadow();
       };
       await stale();
+      let end = 0;
+      let kinds: SkippedEvents["kinds"] = [];
       for (;;) {
         if (events >= budget) {
           await rebuild.pause();
@@ -728,15 +740,26 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           });
           return { events, position, done: false };
         }
+        if (position >= end) {
+          end = await eventStore.lastPosition();
+          if (position >= end) break;
+          // After the end, so it holds the kind of every event up to there.
+          kinds = kindsPassedBy({ types: await eventStore.types(), readModel, aggregates });
+        }
+        const limit = pace.next(budget - events);
+        const through = Math.min(end, position + MAX_PASSED_BY);
+        const skipping = kinds.length === 0 ? {} : { skip: { kinds, through } };
         const { events: batch, unreadable } = await eventStore.readReadable({
           afterPosition: position,
-          limit: pace.next(budget - events),
+          limit,
+          ...skipping,
         });
         if (batch.length === 0) {
           if (unreadable !== undefined) throw unreadable.error;
-          break;
+          position = through;
+          continue;
         }
-        early = Math.max(early, await earlyAmong(batch));
+        early = Math.max(early, await earlyAmong(batch, skipping));
         let runs = 0;
         let began = 0;
         const done = await withKeys({
@@ -776,6 +799,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         pace.took({ events: batch, done, runs, ms: performance.now() - began });
         events += done;
         position = (batch[done - 1] as StoredEvent).position;
+        // It read all there was up to there, and passed the rest by.
+        if (done === batch.length && done < limit && unreadable === undefined) {
+          position = Math.max(position, through);
+        }
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
       }
       await stale();

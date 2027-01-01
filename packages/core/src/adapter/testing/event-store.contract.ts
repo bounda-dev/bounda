@@ -568,6 +568,41 @@ export const eventStoreContract: EventStoreContractFunction = ({ create, concurr
       expect(await store.lastPosition()).toBe(4);
     });
 
+    it("leaves out of a page of the global stream nothing but what the reader passes by", async () => {
+      const kinds = [
+        ["order", "OrderPlaced"],
+        ["order", "OrderPaid"],
+        ["invoice", "OrderPaid"],
+        ["order", "OrderPaid"],
+        ["order", "OrderPlaced"],
+      ] as const;
+      for (const [index, [aggregateType, type]] of kinds.entries()) {
+        const aggregateId = `${index}`;
+        await store.append({
+          aggregateType,
+          aggregateId,
+          expectedVersion: 0,
+          events: [pendingEvent({ aggregateType, aggregateId, version: 1, type })],
+        });
+      }
+      const skip = {
+        kinds: [
+          { aggregateType: "order", type: "OrderPaid" },
+          { aggregateType: "invoice", type: "OrderPlaced" },
+        ],
+        through: 4,
+      };
+      // A store may read as if it were not told what to skip.
+      const needed = async (afterPosition: number, limit: number) =>
+        (await store.readAll({ afterPosition, limit, skip }))
+          .filter(({ aggregateType, type }) => aggregateType !== "order" || type !== "OrderPaid")
+          .map(({ position }) => position)
+          .filter((position) => position <= skip.through);
+      expect(await needed(0, 10)).toEqual([1, 3]);
+      expect(await needed(0, 1)).toEqual([1]);
+      expect(await needed(3, 10)).toEqual([]);
+    });
+
     // A subscriber rests on a page shorter than `limit` with nothing for it, so a short page must
     // mean the head was reached, whatever holes a failed append left in the positions.
     it("fills a page of the global stream to its limit while events follow, across a failed append", async () => {

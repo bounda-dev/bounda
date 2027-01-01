@@ -186,12 +186,22 @@ export const createSqliteEventStore: CreateSqliteEventStoreFunction = ({
       );
       return row === undefined ? null : toStoredEvent(row);
     },
-    readAll: async ({ afterPosition, limit }) =>
+    readAll: async ({ afterPosition, limit, skip }) =>
       (
-        await db.all(
-          `SELECT ${COLUMNS} FROM ${table} WHERE "position" > ? ORDER BY "position" LIMIT ?`,
-          [afterPosition, limit],
-        )
+        await (skip === undefined
+          ? db.all(
+              `SELECT ${COLUMNS} FROM ${table} WHERE "position" > ? ORDER BY "position" LIMIT ?`,
+              [afterPosition, limit],
+            )
+          : db.all(
+              `SELECT ${COLUMNS} FROM ${table} WHERE "position" > ? AND "position" <= ? AND ("aggregate_type", "type") NOT IN (SELECT json_extract("value", '$[0]'), json_extract("value", '$[1]') FROM json_each(?)) ORDER BY "position" LIMIT ?`,
+              [
+                afterPosition,
+                skip.through,
+                JSON.stringify(skip.kinds.map(({ aggregateType, type }) => [aggregateType, type])),
+                limit,
+              ],
+            ))
       ).map(toStoredEvent),
     readByPerson: async ({ person, afterPosition, limit }) =>
       (

@@ -222,12 +222,22 @@ export const createPostgresqlEventStore: CreatePostgresqlEventStoreFunction = ({
       );
       return row === undefined ? null : toStoredEvent(row);
     },
-    readAll: async ({ afterPosition, limit }) =>
+    readAll: async ({ afterPosition, limit, skip }) =>
       (
-        await db.all(
-          `SELECT ${COLUMNS} FROM ${table} WHERE "position" > $1 ORDER BY "position" LIMIT $2`,
-          [afterPosition, limit],
-        )
+        await (skip === undefined
+          ? db.all(
+              `SELECT ${COLUMNS} FROM ${table} WHERE "position" > $1 ORDER BY "position" LIMIT $2`,
+              [afterPosition, limit],
+            )
+          : db.all(
+              `SELECT ${COLUMNS} FROM ${table} WHERE "position" > $1 AND "position" <= $3 AND ("aggregate_type", "type") NOT IN (SELECT "kind"->>0, "kind"->>1 FROM jsonb_array_elements($4::text::jsonb) AS "kind") ORDER BY "position" LIMIT $2`,
+              [
+                afterPosition,
+                limit,
+                skip.through,
+                JSON.stringify(skip.kinds.map(({ aggregateType, type }) => [aggregateType, type])),
+              ],
+            ))
       ).map(toStoredEvent),
     readByPerson: async ({ person, afterPosition, limit }) =>
       (

@@ -109,6 +109,7 @@ export type {
   RecordSealedArgs,
   ResealedEvent,
   ResealedFrom,
+  SkippedEvents,
   StoredEventType,
   StoredEventTypeMarks,
 } from "./storage/event-store.ts";
