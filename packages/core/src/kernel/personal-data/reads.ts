@@ -1,5 +1,11 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
+import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
+import type { AppendArgs } from "../../adapter/storage/event-store.ts";
+import {
+  type HeldPersonalKey,
+  type KeyedPerson,
+  keyedPersonId,
+} from "../../adapter/storage/personal-key-store.ts";
 
 // What the failed run read, by the error it failed with: the error is what reaches whoever files
 // its dead letter, after the unit of work that read is gone.
@@ -61,3 +67,43 @@ export const readersOf: ReadersOfFunction = (error, also) =>
         .map(({ person }) => person),
     ),
   ].sort(codePointOrder);
+
+export interface AsFirstReadFunction {
+  (reads: readonly KeyedPerson[]): readonly KeyedPerson[];
+}
+
+// Each key once, as in force where any read found it so: what was decided on it then is refused once
+// a forgetting kept it, though another read of the work came after that.
+export const asFirstRead: AsFirstReadFunction = (reads) => {
+  const inForceLast = [
+    ...reads.filter(({ retained }) => retained === true),
+    ...reads.filter(({ retained }) => retained !== true),
+  ];
+  return [...new Map(inForceLast.map((held) => [keyedPersonId(held), held])).values()];
+};
+
+export interface RefuseForgottenSinceFunction {
+  (args: {
+    readonly keys: {
+      find(
+        person: string,
+        fingerprint: string,
+      ): Promise<Pick<HeldPersonalKey, "retainedSince"> | null>;
+    };
+    readonly reads: readonly KeyedPerson[];
+    // The stream what was decided on them is for.
+    readonly of: Pick<AppendArgs, "aggregateType" | "aggregateId" | "expectedVersion">;
+  }): Promise<void>;
+}
+
+// Throws `ForgottenSinceLoadError` for a person whose key read is gone, or kept by a forgetting
+// since it was read in force, as an append that names them does.
+export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys, reads, of }) => {
+  for (const { person, fingerprint, retained } of reads) {
+    if (fingerprint === null) continue;
+    const found = await keys.find(person, fingerprint);
+    if (found === null || (found.retainedSince !== null && retained !== true)) {
+      throw new ForgottenSinceLoadError(of, person);
+    }
+  }
+};

@@ -13,6 +13,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { CommandPipeline } from "../command/pipeline.ts";
 import { letterCommandOf, type StoredCommands, upcastCommand } from "../command/stored-commands.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import { movedInCommand } from "../personal-data/command-shapes.ts";
 import { openCommandPayload } from "../personal-data/commands.ts";
 import { commandPlaces } from "../personal-data/places.ts";
@@ -206,10 +207,11 @@ export const createDeadLetterRetry: CreateDeadLetterRetryFunction = ({
         ),
       );
     }
-    await settled(letter, (unit) =>
+    const reading = eventReadings({ aggregates, event, read: storage.eventStore.readOne });
+    await settled(letter, async (unit) =>
       policyExecutor.run({
         policy,
-        event,
+        event: await reading(),
         attempt: letter.attempts + 1,
         retryId,
         actor,

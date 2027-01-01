@@ -3,7 +3,7 @@ import { deferWrites } from "../../adapter/deferred-writes.ts";
 import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
-import { noteReads } from "../personal-data/reads.ts";
+import { asFirstRead, noteReads } from "../personal-data/reads.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { asError } from "../shared/retry.ts";
 
@@ -66,8 +66,9 @@ export interface UnitOfWork
    */
   afterCommit(callback: () => unknown): void;
   /**
-   * Records whose personal data the work read, and under which key, so a failure of it is sealed
-   * under no other.
+   * Records whose personal data the work read, and under which key: a failure of it is sealed
+   * under no other, and a commit that appends events is refused, as on a stream that moved, once
+   * one of them was forgotten since.
    */
   read(persons: readonly KeyedPerson[]): void;
   /**
@@ -114,7 +115,12 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
       ) {
         for (const step of beforeCommit) await step(storage);
         await storage.transact(async (transaction) => {
-          for (const batch of batches) await transaction.eventStore.append(batch);
+          for (const batch of batches) {
+            await transaction.eventStore.append({
+              ...batch,
+              persons: asFirstRead([...batch.persons, ...read]),
+            });
+          }
           if (reseals.length > 0) await transaction.eventStore.reseal(reseals);
           for (const marks of markings) await transaction.eventStore.recordMarks(marks);
           for (const sealed of sealings) await transaction.eventStore.recordSealed(sealed);

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter, Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
+import {
+  DEFAULT_PERSONAL_CATEGORY,
+  type KeyedPerson,
+} from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { RetryConfig } from "../../config/types.ts";
 import {
@@ -19,8 +24,10 @@ import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness
 import { asError, errorDetails, errorIdentity, ThrownValue, thrownValue } from "../shared/retry.ts";
 import {
   breakNextCommit,
+  keysOver,
   type OrderProcessConfigArgs,
   orderAggregateEntry,
+  removeKeys,
 } from "../test-support.ts";
 import {
   CommitFailed,
@@ -660,6 +667,40 @@ describe("createUnitOfWork", () => {
       expect(thrown).toBe(met);
     }
     expect(await storage.scheduler.list()).toEqual([]);
+  });
+
+  it("commits events only while every key its work read holds, one read in force at any time in force", async () => {
+    const storage = await memory().createStorage();
+    const keys = keysOver(storage.personalKeys);
+    const { fingerprint } = await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const inForce = { person: "c-1", fingerprint };
+    const kept = { ...inForce, retained: true } as const;
+    let appended = 0;
+    const commitHavingRead = async (...reads: readonly KeyedPerson[]): Promise<void> => {
+      const unit = createUnitOfWork({ storage });
+      unit.read(reads);
+      const aggregateId = `read-${appended}`;
+      appended += 1;
+      await unit.eventStore.append({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId, version: 1, id: aggregateId })],
+      });
+      await unit.commit();
+    };
+    await commitHavingRead(inForce);
+    const since = new Date(0).toISOString();
+    await storage.personalKeys.retain("c-1", fingerprint, { since, lastActiveAt: since });
+    await commitHavingRead(kept);
+    for (const reads of [[inForce], [inForce, kept], [kept, inForce]]) {
+      await expect(commitHavingRead(...reads)).rejects.toThrow(ForgottenSinceLoadError);
+    }
+    await removeKeys(storage.personalKeys, "c-1");
+    await expect(commitHavingRead(kept)).rejects.toThrow(ForgottenSinceLoadError);
+    const idle = createUnitOfWork({ storage });
+    idle.read([inForce]);
+    await idle.commit();
   });
 
   it("notes on what the work throws whose data it read, adding to what was noted on it before", async () => {

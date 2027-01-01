@@ -1,4 +1,3 @@
-import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
 import type { AppendArgs, EventStore, PendingEvent } from "../../adapter/storage/event-store.ts";
 import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
 import { SealedElsewhereError, ValidationError } from "../../contracts/errors.ts";
@@ -29,6 +28,7 @@ import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
 import { lifecycleStateOf, sealLifecycleEvent } from "./process-state.ts";
+import { refuseForgottenSince } from "./reads.ts";
 import { opensRequested } from "./refusal.ts";
 import { type CopySource, openCopy } from "./sealed-copy.ts";
 import type { FieldPlaces } from "./sealed-place.ts";
@@ -450,14 +450,8 @@ export const withPersonalData: WithPersonalDataFunction = ({
   // was forgotten after the load: no key is created for what was decided on their old data, which
   // an append outside a transaction would leave behind.
   const checkReads = async (args: AppendArgs, person: string): Promise<void> => {
-    if (args.persons === undefined) return;
-    for (const { fingerprint, retained } of args.persons.filter((held) => held.person === person)) {
-      if (fingerprint === null) continue;
-      const found = await keys.find(person, fingerprint);
-      if (found === null || (found.retainedSince !== null && retained !== true)) {
-        throw new ForgottenSinceLoadError(args, person);
-      }
-    }
+    const reads = (args.persons ?? []).filter((held) => held.person === person);
+    await refuseForgottenSince({ keys, reads, of: args });
   };
 
   const keyInForce = async (person: string, category: string): Promise<PersonalKey> =>

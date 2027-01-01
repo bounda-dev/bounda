@@ -8,13 +8,13 @@ import type { Logger } from "../../contracts/logger.ts";
 import { storedAggregateType } from "../aggregate/lineage.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { readOrThrow } from "../aggregate/unread.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import { causedBy } from "../shared/causation.ts";
 import type { ReactionOutcome } from "../shared/in-order.ts";
 import type { PendingRetries } from "../shared/pending-retries.ts";
 import { runAttempt } from "../shared/reaction-attempt.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
-import { eventReadings } from "./event-readings.ts";
 import type { ProcessFailures } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -216,7 +216,7 @@ export const createEventDelivery: CreateEventDeliveryFunction = ({
     instanceId: string,
   ): Promise<ReactionOutcome> => {
     let parked = false;
-    const reading = eventReadings({ aggregates, live: units.live, event });
+    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
     let letter: NewDeadLetter;
     const outcome = await runAttempt({
       storage,

@@ -10,13 +10,13 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { CausationContext } from "../../contracts/metadata.ts";
 import { isRetiredProcess } from "../aggregate/build-aggregates.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import { actedBy } from "../shared/causation.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { ProcessesRuntime, ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
 import { PROCESS_DEADLINE_COMMAND, reachedKey } from "./deadlines.ts";
 import type { DeadlineTarget } from "./deliver-deadline.ts";
-import { eventReadings } from "./event-readings.ts";
 import { blockedOn } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -198,7 +198,7 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
     }
     if (instance.status === "failed" && !failedHere) throw failedOnAnotherStep(process, instanceId);
     let settled = false;
-    const reading = eventReadings({ aggregates, live: units.live, event });
+    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
     await units.commit(async (unit, within) => {
       settled = false;
       const current = await within.load(process, instanceId);
@@ -311,7 +311,6 @@ export const createProcessRetry: CreateProcessRetryFunction = ({
         : await units.live
             .parkedEvent({
               eventId: letter.eventId,
-              eventType: letter.eventType,
               aggregateType: letter.aggregateType,
               aggregateId: letter.aggregateId,
             })
