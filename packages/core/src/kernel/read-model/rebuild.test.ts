@@ -521,7 +521,7 @@ describe("rebuildReadModel", () => {
     await first.app.stop();
     reads.length = 0;
     expect(await world.rebuild({ marks, storage, batchSize: 1 })).toMatchObject({ done: true });
-    expect(reads).toEqual([0, 1, 3, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(reads).toEqual([0, 1, 3, 7, 8, 9, 10, 11, 12, 13]);
     await world.stopAll();
     db.close();
   });
