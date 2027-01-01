@@ -238,13 +238,19 @@ export const commitAttempt: CommitAttemptFunction = async ({
   work,
   beforeRerun,
 }) => {
-  for (let race = 0; ; race += 1) {
-    if (race > 0) await beforeRerun?.();
+  let refused = 0;
+  for (let race = 0; ; ) {
+    if (race + refused > 0) await beforeRerun?.();
     const unit = createUnitOfWork({ storage });
     try {
       await work(unit);
     } catch (thrown) {
-      if (thrown instanceof ForgottenBeforeRunError && race < concurrencyRetries) continue;
+      // Once at least, whatever the retries: the handler has not run, and given up here it never
+      // would.
+      if (thrown instanceof ForgottenBeforeRunError && refused < Math.max(concurrencyRetries, 1)) {
+        refused += 1;
+        continue;
+      }
       const error = asError(thrown);
       noteReads(error, unit.reads());
       throw error;
@@ -256,6 +262,7 @@ export const commitAttempt: CommitAttemptFunction = async ({
       if (error instanceof ProcessingRestrictedError || metNewerCode(error)) throw error;
       if (!(error instanceof ConcurrencyError)) throw new CommitFailed(error);
       if (race >= concurrencyRetries) throw error;
+      race += 1;
     }
   }
 };

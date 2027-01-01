@@ -742,7 +742,7 @@ describe("createUnitOfWork", () => {
     expect(marked).toEqual(["handled"]);
   });
 
-  it("runs the work again when it is to give a handler what was forgotten since it was read, as many times as allowed, then lets the conflict through", async () => {
+  it("runs the work again when it is to give a handler what was forgotten since it was read, as many times as allowed and once at least, then lets the conflict through", async () => {
     const storage = await memory().createStorage();
     const { fingerprint } = await keysOver(storage.personalKeys).create(
       "c-1",
@@ -750,11 +750,11 @@ describe("createUnitOfWork", () => {
     );
     const given: number[] = [];
     let runs = 0;
-    const attempt = (forgottenIn: number): Promise<void> => {
+    const attempt = (forgottenIn: number, concurrencyRetries = 1): Promise<void> => {
       runs = 0;
       return commitAttempt({
         storage,
-        concurrencyRetries: 1,
+        concurrencyRetries,
         work: async (unit) => {
           runs += 1;
           unit.read([{ person: "c-1", fingerprint: runs > forgottenIn ? fingerprint : "gone" }]);
@@ -765,12 +765,13 @@ describe("createUnitOfWork", () => {
     };
     await attempt(0);
     await attempt(1);
-    expect(given).toEqual([1, 2]);
+    await attempt(1, 0);
+    expect(given).toEqual([1, 2, 2]);
     const error = await attempt(2).catch((thrown: unknown) => thrown);
     expect(error).toBeInstanceOf(ConcurrencyError);
     expect(error).toMatchObject({ message: expect.stringContaining("c-1 was forgotten") });
     expect(runs).toBe(2);
-    expect(given).toEqual([1, 2]);
+    expect(given).toEqual([1, 2, 2]);
   });
 
   it("throws what the store fails with as it checks what a handler is to be given", async () => {
