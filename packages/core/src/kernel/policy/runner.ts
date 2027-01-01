@@ -8,6 +8,7 @@ import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import { readOrThrow } from "../aggregate/unread.ts";
 import type { Subscriber } from "../dispatch/dispatcher.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import { sealError } from "../personal-data/errors.ts";
 import { openedUnder } from "../personal-data/event-store.ts";
 import { personOfEvent } from "../personal-data/persons.ts";
@@ -114,8 +115,9 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
     policy: PolicyRuntime,
     event: StoredEvent,
     settings: ResolvedPoliciesConfig,
-  ): Promise<ReactionOutcome> =>
-    runAttempt({
+  ): Promise<ReactionOutcome> => {
+    const reading = eventReadings({ aggregates, event, read: storage.eventStore.readOne });
+    return runAttempt({
       storage,
       key: { handler: policy.identity, eventId: event.id },
       retry: settings.retry,
@@ -125,9 +127,10 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
       clock,
       pendingRetries,
       run: async (unit, attempt) => {
-        readOrThrow(event);
+        const current = await reading();
+        readOrThrow(current);
         if (policy.delayMs === null) {
-          await executor.run({ policy, event, attempt, within: unit });
+          await executor.run({ policy, event: current, attempt, within: unit });
         } else {
           await scheduleDelayedPolicy({
             scheduler: unit.scheduler,
@@ -151,6 +154,7 @@ export const createPolicySubscriber: CreatePolicySubscriberFunction = ({
         });
       },
     });
+  };
 
   return {
     name: POLICIES_SUBSCRIBER,

@@ -40,7 +40,7 @@ export interface ProcessInstances {
    * Whether `error` is another write to the instance's stream getting there first.
    */
   lostRace(process: ProcessRuntime, instanceId: string, error: unknown): boolean;
-  parkedEvent(parked: ParkedEvent): Promise<StoredEvent>;
+  parkedEvent(parked: Omit<ParkedEvent, "eventType">): Promise<StoredEvent>;
 }
 
 export interface CreateProcessInstancesArgs {
@@ -156,7 +156,7 @@ export const createProcessInstances: CreateProcessInstancesFunction = ({
     eventId,
     aggregateType,
     aggregateId,
-  }: ParkedEvent): Promise<StoredEvent> => {
+  }: Omit<ParkedEvent, "eventType">): Promise<StoredEvent> => {
     const event = await eventStore.readOne({ aggregateType, aggregateId, eventId });
     if (event === null) {
       throw runtimeText(

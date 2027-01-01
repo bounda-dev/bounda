@@ -1,5 +1,12 @@
 import { codePointOrder } from "../../adapter/sql/order.ts";
-import { type KeyedPerson, keyedPersonId } from "../../adapter/storage/personal-key-store.ts";
+import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
+import type { AppendArgs } from "../../adapter/storage/event-store.ts";
+import {
+  type KeyedPerson,
+  keyedPersonId,
+  type PersonalKeyStore,
+} from "../../adapter/storage/personal-key-store.ts";
+import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 
 // What the failed run read, by the error it failed with: the error is what reaches whoever files
 // its dead letter, after the unit of work that read is gone.
@@ -61,3 +68,38 @@ export const readersOf: ReadersOfFunction = (error, also) =>
         .map(({ person }) => person),
     ),
   ].sort(codePointOrder);
+
+export interface RefuseForgottenSinceFunction {
+  (args: {
+    readonly keys: Pick<PersonalKeyStore, "listMany">;
+    readonly reads: readonly KeyedPerson[];
+    // The stream what was decided on them is for, the one their forgetting is told in when none is.
+    readonly of?: Pick<AppendArgs, "aggregateType" | "aggregateId" | "expectedVersion"> | undefined;
+  }): Promise<void>;
+}
+
+// Throws `ForgottenSinceLoadError` for a person whose key read is gone, or kept by a forgetting
+// since any read found it in force, as an append that names them does. A key a reseal replaced
+// meanwhile still stands for the one that took its place.
+export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys, reads, of }) => {
+  const keyed = reads.filter(({ fingerprint }) => fingerprint !== null);
+  if (keyed.length === 0) return;
+  const held = new Map(
+    [...(await keys.listMany([...new Set(keyed.map(({ person }) => person))]))].flatMap(
+      ([person, listed]) =>
+        listed.map(({ key: { fingerprint }, retainedSince }): [string, boolean] => [
+          keyedPersonId({ person, fingerprint }),
+          retainedSince !== null,
+        ]),
+    ),
+  );
+  for (const read of keyed) {
+    const kept = held.get(keyedPersonId(read));
+    if (kept === undefined || (kept && read.retained !== true)) {
+      throw new ForgottenSinceLoadError(
+        of ?? { aggregateType: BOUNDA_AGGREGATE, aggregateId: read.person, expectedVersion: 0 },
+        read.person,
+      );
+    }
+  }
+};

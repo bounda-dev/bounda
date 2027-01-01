@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Adapter, Storage, StorageTransaction } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
+import { ForgottenSinceLoadError } from "../../adapter/storage/append-checks.ts";
+import {
+  DEFAULT_PERSONAL_CATEGORY,
+  type KeyedPerson,
+} from "../../adapter/storage/personal-key-store.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import type { RetryConfig } from "../../config/types.ts";
 import {
@@ -19,8 +24,10 @@ import { createReactiveHarness, type ReactiveHarness } from "../reactive-harness
 import { asError, errorDetails, errorIdentity, ThrownValue, thrownValue } from "../shared/retry.ts";
 import {
   breakNextCommit,
+  keysOver,
   type OrderProcessConfigArgs,
   orderAggregateEntry,
+  removeKeys,
 } from "../test-support.ts";
 import {
   CommitFailed,
@@ -660,6 +667,99 @@ describe("createUnitOfWork", () => {
       expect(thrown).toBe(met);
     }
     expect(await storage.scheduler.list()).toEqual([]);
+  });
+
+  it("commits events only while every key its work read holds, one read in force at any time in force", async () => {
+    const storage = await memory().createStorage();
+    const keys = keysOver(storage.personalKeys);
+    const { fingerprint } = await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const inForce = { person: "c-1", fingerprint };
+    const kept = { ...inForce, retained: true } as const;
+    let appended = 0;
+    const commitHavingRead = async (...reads: readonly KeyedPerson[]): Promise<void> => {
+      const unit = createUnitOfWork({ storage });
+      unit.read(reads);
+      const aggregateId = `read-${appended}`;
+      appended += 1;
+      await unit.eventStore.append({
+        aggregateType: "order",
+        aggregateId,
+        expectedVersion: 0,
+        events: [pendingEvent({ aggregateId, version: 1, id: aggregateId })],
+      });
+      await unit.commit();
+    };
+    await commitHavingRead(inForce);
+    const since = new Date(0).toISOString();
+    await storage.personalKeys.retain("c-1", fingerprint, { since, lastActiveAt: since });
+    await commitHavingRead(kept);
+    for (const reads of [[inForce], [inForce, kept], [kept, inForce]]) {
+      await expect(commitHavingRead(...reads)).rejects.toThrow(ForgottenSinceLoadError);
+    }
+    await removeKeys(storage.personalKeys, "c-1");
+    await expect(commitHavingRead(kept)).rejects.toThrow(ForgottenSinceLoadError);
+    const idle = createUnitOfWork({ storage });
+    idle.read([inForce]);
+    await idle.commit();
+  });
+
+  it("commits a command for later only while every key its work read holds, up to the transaction that stores it", async () => {
+    const storage = await memory().createStorage();
+    const keys = keysOver(storage.personalKeys);
+    const { fingerprint } = await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const scheduling = async (beside: () => Promise<unknown>): Promise<UnitOfWork> => {
+      const unit = createUnitOfWork({ storage });
+      unit.read([
+        { person: "c-1", fingerprint },
+        { person: "c-2", fingerprint: null },
+      ]);
+      await unit.scheduler.schedule(entry("command:later"));
+      unit.beforeCommit(async () => {
+        ran.push("step");
+        await beside();
+      });
+      return unit;
+    };
+    const ran: string[] = [];
+    const forgetting = await scheduling(() => removeKeys(storage.personalKeys, "c-1"));
+    await expect(forgetting.commit()).rejects.toThrow(ForgottenSinceLoadError);
+    const late = await scheduling(async () => undefined);
+    await expect(late.commit()).rejects.toThrow("Person c-1 was forgotten");
+    // The second was refused before it told anyone what its run asked for.
+    expect(ran).toEqual(["step"]);
+    expect(await storage.scheduler.list()).toEqual([]);
+  });
+
+  it("commits a run that stored nothing of its own, though someone it read was forgotten", async () => {
+    const storage = await memory().createStorage();
+    const unit = createUnitOfWork({ storage });
+    unit.read([{ person: "c-1", fingerprint: "gone" }]);
+    const marked: string[] = [];
+    unit.atCommit(async () => {
+      marked.push("handled");
+    });
+    await unit.commit();
+    expect(marked).toEqual(["handled"]);
+  });
+
+  it("commits what was read under a key a reseal replaced meanwhile", async () => {
+    const storage = await memory().createStorage();
+    const keys = keysOver(storage.personalKeys);
+    await keys.create("c-1", DEFAULT_PERSONAL_CATEGORY);
+    const from = await storage.personalKeys.get("c-1", DEFAULT_PERSONAL_CATEGORY);
+    if (from === null) throw new Error("c-1 holds no key");
+    const unit = createUnitOfWork({ storage });
+    unit.read([{ person: "c-1", fingerprint: from.fingerprint }]);
+    await unit.scheduler.schedule(entry("command:later"));
+    await storage.transact(({ personalKeys }) =>
+      personalKeys.supersede("c-1", from, {
+        ...from,
+        fingerprint: "its-successor",
+        at: new Date(0).toISOString(),
+      }),
+    );
+    await unit.commit();
+    expect(await storage.scheduler.list()).toHaveLength(1);
   });
 
   it("notes on what the work throws whose data it read, adding to what was noted on it before", async () => {
