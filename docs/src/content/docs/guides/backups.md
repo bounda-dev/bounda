@@ -113,6 +113,7 @@ not through every change. Check what the copy holds, before you put it in produc
 
 - two fields one joined or whose names it swapped, or a field it gave the name another had;
 - a field it split in two that you keep for different times;
+- a field it split in two, when one of the two was then renamed or moved to another category;
 - an event whose fields changed more than once since the backup, or while another change of the same
   event waited for you to [accept it](/personal-data/changing-the-declaration/).
 
