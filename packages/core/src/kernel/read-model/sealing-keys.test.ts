@@ -979,6 +979,7 @@ describe("a ring's reads", () => {
         },
         predecessors: async () => [],
         forgettingsOf: async () => new Map(),
+        keptAsMuch: async () => () => true,
       },
       fetching: false,
     });
@@ -990,4 +991,28 @@ describe("a ring's reads", () => {
     expect(await ring.categoryOf("ana", "other")).toBeNull();
     expect(await ring.categoryOf("cy", inForce.fingerprint)).toBeNull();
   });
+
+  it.each([true, false])(
+    "reads what each category keeps once, fetching on its own: %s",
+    async (fetching) => {
+      let reads = 0;
+      const ring = createSealingKeyRing({
+        keys: {
+          ...eachPerson(() => []),
+          keptAsMuch: async () => {
+            reads += 1;
+            return (from, into) => from === "contact" && into === "invoices";
+          },
+        },
+        fetching,
+      });
+      if (!fetching) {
+        await expect(ring.keptAsMuch("contact", "invoices")).rejects.toThrow("was not fetched yet");
+        await ring.fetchKeeping();
+      }
+      expect(await ring.keptAsMuch("contact", "invoices")).toBe(true);
+      expect(await ring.keptAsMuch("invoices", "contact")).toBe(false);
+      expect(reads).toBe(1);
+    },
+  );
 });

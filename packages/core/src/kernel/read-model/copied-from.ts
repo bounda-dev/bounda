@@ -105,7 +105,7 @@ const needlesIn = (of: Met): readonly Needle[] => {
 };
 
 export interface CopiedFromArgs {
-  readonly keys: Pick<SealingKeys, "forOpen">;
+  readonly keys: Pick<SealingKeys, "forOpen" | "keptAsMuch">;
   readonly handlings: readonly Handling[];
   readonly event: StoredEvent | null;
   // Whom the row names.
@@ -208,8 +208,10 @@ const textsIn = (all: readonly Met[]): readonly string[] =>
 //
 // And the row's person, for each other category of theirs the value is of: the column's keeps it
 // no longer than that one does, as the event that gave it would not. What they give in the column's
-// category too is of that one, a field on its way there included; and what the event gives in
-// another is of that one, whatever a row read held alike.
+// category too is of that one, a field on its way there included, unless a forgetting kept what it
+// holds or the column's category keeps less: that move may wait for the operator, and what it holds
+// goes with the category it is still in. And what the event gives in another is of that one,
+// whatever a row read held alike.
 export const copiedFrom: CopiedFromFunction = async ({
   keys,
   handlings,
@@ -228,10 +230,16 @@ export const copiedFrom: CopiedFromFunction = async ({
   const isMoved = (source: Source): boolean =>
     source.person === person && source.category !== category;
   const isOfOthers = (of: Met): boolean => of.person !== person || fromOf(of).some(isTheirs);
+  const arriving = new Set<Met>();
+  for (const of of given) {
+    const { declared, key } = of;
+    if (of.person !== person || declared !== category || of.category === category) continue;
+    if (!key.retained && (await keys.keptAsMuch(of.category, category))) arriving.add(of);
+  }
   const isGivenHere = (of: Met): boolean =>
     of.person === person &&
     fromOf(of).length === 0 &&
-    (of.category === category || ("declared" in of && of.declared === category));
+    (of.category === category || arriving.has(of));
 
   const theirs = heldIn({
     value,

@@ -1611,6 +1611,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       layouts: Object.values(readModels.byName).map(({ layout }) => layout),
       keys: storage.personalKeys,
       eventStore: storage.eventStore,
+      acceptedDeclaration: storage.acceptedDeclaration,
+      categories: personalCategories,
       databaseKey,
       scheduler: written.scheduler,
     });

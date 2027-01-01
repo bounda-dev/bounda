@@ -283,11 +283,34 @@ const deploy = (change: Partial<Declaration>, over?: Category): Step => ({
   change,
   ...(over && { over }),
 });
+const REBUILD: Step = { do: "rebuild", readModel: "entries" };
 const wait = (days: number): Step => ({ do: "wait", days });
 
 // Each reaches a promise by the shortest way: what a change that broke it would fail first, and
 // what Stryker runs.
 const PINNED: readonly Pinned[] = [
+  {
+    name: "keeps out of sight what a forgetting kept of a field whose move waits, rebuilt since",
+    steps: [by("invoice"), deploy({ address: "contact" }), forget(["records"]), REBUILD],
+  },
+  {
+    name: "keeps it so where the forgetting came before the move",
+    steps: [by("invoice"), forget(["records"]), deploy({ address: "contact" }), REBUILD],
+  },
+  {
+    name: "keeps it so rebuilt before the forgetting, and once the move is accepted",
+    steps: [
+      by("invoice"),
+      deploy({ address: "contact" }),
+      REBUILD,
+      forget(["records"]),
+      { do: "accept" },
+    ],
+  },
+  {
+    name: "ends with an objection what was rebuilt while its move waited",
+    steps: [by("invoice"), deploy({ address: "contact" }), REBUILD, forget(["records"], true)],
+  },
   {
     name: "forgets what a snapshot holds",
     steps: [by("invoice"), by("invoice"), forget(), by("invoice")],

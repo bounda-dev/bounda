@@ -16,7 +16,7 @@ import type { CopySource } from "../personal-data/sealed-copy.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
 import { copiedFrom, type HeldSource, type Source } from "../read-model/copied-from.ts";
 import { sealingKeySource } from "../read-model/sealing.ts";
-import { createSealingKeyRing } from "../read-model/sealing-keys.ts";
+import { createSealingKeyRing, type SealingKeySource } from "../read-model/sealing-keys.ts";
 import { givenAgain, writtenKey } from "../read-model/written-key.ts";
 import { sameValueText } from "../shared/value-search.ts";
 
@@ -107,7 +107,11 @@ export const stateKeys: StateKeysFunction = ({
   onHeld,
 }) => {
   const { carrier, event } = decisions.get(state) ?? { carrier: null, event: null };
-  const source = sealingKeySource({ keys, eventStore });
+  const source: SealingKeySource = {
+    ...sealingKeySource({ keys, eventStore }),
+    // What the state is sealed again in tells every category it was ever in.
+    keptAsMuch: async () => () => true,
+  };
   const ring = createSealingKeyRing({ keys: source, fetching: true });
   // What a field on its way to the category holds is of it already, but for what stays kept.
   const carriedFor = (person: string, category: string): readonly OpenedField[] =>

@@ -49,6 +49,8 @@ export interface SealingKeys {
   kept(person: string, category: string): Promise<boolean>;
   // The category of the person's key of that fingerprint, `null` once it is gone.
   categoryOf(person: string, fingerprint: string): Promise<string | null>;
+  // As `SealingKeySource` tells it.
+  readonly keptAsMuch: (from: string, into: string) => Promise<boolean>;
 }
 
 // Thrown by a ring of keys asked for a person it has not fetched: the read model's transaction is
@@ -161,12 +163,20 @@ export interface SealingKeySource
   extends Pick<PersonalKeys, "heldAllOf" | "discarded" | "predecessors"> {
   // Each person's forgettings, oldest first; a person never forgotten may be left out.
   forgettingsOf(persons: readonly string[]): Promise<ReadonlyMap<string, readonly Forgetting[]>>;
+  // Whether what a category holds would be kept as much in another, as the database accepted them.
+  keptAsMuch(): Promise<KeptAsMuchFunction>;
+}
+
+export interface KeptAsMuchFunction {
+  (from: string, into: string): boolean;
 }
 
 export interface SealingKeyRing extends SealingKeys {
   // Fetches every key of these persons the ring does not hold yet, with those a reseal superseded:
   // a value it has not sealed again yet opens under the old key.
   fetch(persons: Iterable<string>): Promise<void>;
+  // Fetches what `keptAsMuch` answers by.
+  fetchKeeping(): Promise<void>;
 }
 
 export interface CreateSealingKeyRingArgs {
@@ -191,6 +201,10 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   // The persons and categories `fetchReplaced` has answered for.
   const answered = new Set<string>();
   let disposable: Promise<PersonalKey> | null = null;
+  let keeping: KeptAsMuchFunction | null = null;
+  const fetchKeeping = async (): Promise<void> => {
+    keeping ??= await keys.keptAsMuch();
+  };
   // One key no store keeps per person the ring writes for without a key of their own.
   const discarded = new Map<string, Promise<PersonalKey>>();
   const discardedOf = (person: string): Promise<PersonalKey> => {
@@ -355,6 +369,12 @@ export const createSealingKeyRing: CreateSealingKeyRingFunction = ({ keys, fetch
   };
   return {
     fetch,
+    fetchKeeping,
+    keptAsMuch: async (from, into) => {
+      if (fetching) await fetchKeeping();
+      if (keeping === null) throw new Error("What each category keeps was not fetched yet");
+      return keeping(from, into);
+    },
     forWrite,
     forCopy,
     inPlaceOf: async (person, reads) =>
