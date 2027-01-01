@@ -445,6 +445,19 @@ describe("rebuildReadModel", () => {
       [20_001, 20_003],
     ]);
     expect(await rows()).toHaveLength(2);
+
+    // A slice ends though it projects nothing, and the next goes on from where it got.
+    const slices: unknown[] = [];
+    for (let done = false; !done; ) {
+      const slice = await app.rebuildReadModel("orderSummary", { maxEvents: 90 });
+      slices.push([slice.events, slice.position]);
+      done = slice.done;
+    }
+    expect(slices).toEqual([
+      [1, 10_001],
+      [0, 20_001],
+      [1, 20_003],
+    ]);
     await app.stop();
   });
 
