@@ -228,7 +228,9 @@ export const stateKeys: StateKeysFunction = ({
       const { fingerprint } = waiting.key;
       const now = await heldNow(person, [{ person, category: waiting.category, fingerprint }]);
       if (now === null) return null;
-      for (const { key } of now) held(person, key);
+      // As it was read: one a forgetting kept as the step ran has the append refused.
+      for (const { key } of now) onHeld({ person, fingerprint: heldFingerprint(key) });
+      if (now.some(({ key }) => key.retained)) return null;
       return { key: await inForce(person, waiting.category), category: waiting.category };
     }
     const carried = readsIn(carrier, person);

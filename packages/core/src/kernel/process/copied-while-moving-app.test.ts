@@ -3,7 +3,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { memory } from "../../memory/index.ts";
 import { deployment, type Shape } from "../personal-data/moves.test-support.ts";
 
-type Does = "deploy" | "step" | "forget" | "accept" | "wait";
+type Does = "deploy" | "step" | "forgotten as it steps" | "forget" | "accept" | "wait";
 
 const ADAPTERS = [
   ["memory", () => memory()],
@@ -17,8 +17,12 @@ describe.each(ADAPTERS)("a process that copied a field whose move waits, on %s",
     const adapter = adapterOf();
     const deploy = deployment();
     const told: (string | null)[] = [];
+    let meanwhile = async (): Promise<unknown> => undefined;
     const following = {
-      holding: (held: string | null) => told.push(held),
+      holding: async (held: string | null) => {
+        told.push(held);
+        await meanwhile();
+      },
       notingFor: "900d",
     } as const;
     let now = await deploy(adapter, {
@@ -29,6 +33,13 @@ describe.each(ADAPTERS)("a process that copied a field whose move waits, on %s",
     await now.order();
     for (const step of steps) {
       if (step === "step") await now.app.runUntilIdle();
+      if (step === "forgotten as it steps") {
+        meanwhile = () => {
+          meanwhile = async () => undefined;
+          return now.forget("c-1", "invoices");
+        };
+        await now.app.runUntilIdle();
+      }
       if (step === "forget") await now.forget("c-1", "invoices");
       if (step === "wait") await now.pass(45);
       if (step === "accept") {
@@ -60,6 +71,7 @@ describe.each(ADAPTERS)("a process that copied a field whose move waits, on %s",
     async ({ before }) => {
       expect(await handed(before, ["deploy", "step", "forget"])).toBeNull();
       expect(await handed(before, ["deploy", "forget", "step"])).toBeNull();
+      expect(await handed(before, ["deploy", "forgotten as it steps"])).toBeNull();
     },
   );
 

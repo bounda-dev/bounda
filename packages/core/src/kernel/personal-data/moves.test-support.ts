@@ -63,7 +63,7 @@ export interface Shape {
   readonly notingOf?: Pick<Shape, "fields" | "upcast">;
   // Has it keep the address of the first order it was given instead, told at each order what its
   // state held until then.
-  readonly holding?: (held: string | null) => void;
+  readonly holding?: (held: string | null) => void | Promise<void>;
   // How long that process lasts, the default of the runtime when it is left out.
   readonly notingFor?: `${number}d`;
   // The one an obligation of law keeps through a forgetting the person asks for.
@@ -247,7 +247,7 @@ export const registryOf = ({
                   handlers: {
                     customer: {
                       ordered: {
-                        handler: ({
+                        handler: async ({
                           event,
                           state,
                         }: {
@@ -255,7 +255,7 @@ export const registryOf = ({
                           state: Partial<Copy>;
                         }) => {
                           if (holding === undefined) return { address: "the addr" };
-                          holding(state.address ?? null);
+                          await holding(state.address ?? null);
                           const given = event.payload as Partial<Copy>;
                           return { address: state.address ?? given.address };
                         },

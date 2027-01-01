@@ -299,6 +299,17 @@ describe("stateKeys", () => {
     );
   });
 
+  it("has the append refused once a forgetting kept what waits as the step ran", async () => {
+    const world = await setUp();
+    const { sealedUnder, told, inForce } = world;
+    const carrier = await world.read(await world.hold({ first: "T-1" }, NOTHING));
+    await world.forget({ kept: ["invoices"] });
+    const on = { carrier, event: null };
+    expect(await sealedUnder(on, "mail", "T-1", "contact", "contact")).toBeNull();
+    expect(told).toEqual([{ person: "ana", fingerprint: expect.any(String) }]);
+    expect(await inForce()).toEqual([]);
+  });
+
   it("tells what each that waits was copied from, until the person gives it again", async () => {
     const world = await setUp();
     const { sealedUnder, told, categoriesOf } = world;
