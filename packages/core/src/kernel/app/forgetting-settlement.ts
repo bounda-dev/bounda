@@ -19,6 +19,7 @@ import {
   ledgerPruneRecorder,
   type RecordAccess,
 } from "../personal-data/access.ts";
+import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { physicalStoreOf } from "../personal-data/forget-ledger.ts";
 import { createForgottenLedger } from "../personal-data/forgotten-ledger.ts";
 import { settleTenantForgetting } from "../personal-data/forgotten-tenant.ts";
@@ -219,6 +220,11 @@ export const createForgettingSettlement: CreateForgettingSettlementFunction = ({
         storage: writtenForgottenRaw,
         aggregates,
         processes: processDefinitions,
+        categories: buildPersonalCategories({
+          module: registry.personalData,
+          retention: config.runtime.personalData.retention,
+          laws: config.runtime.personalData.laws,
+        }),
         stored,
         wrapping,
         fenced,

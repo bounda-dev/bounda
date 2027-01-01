@@ -29,6 +29,7 @@ import {
   leftWaiting,
   rulesOver,
   waitingMovesOf,
+  waitsIn,
   walkedPast,
 } from "./accepted-declaration.ts";
 import { type LastActivityArgs, lastActivity } from "./activity.ts";
@@ -354,10 +355,6 @@ const fieldsOfValues = async ({
 interface CoversValueFunction {
   (value: SealedValue, category: string): boolean;
 }
-
-// Whether the move of the field out of the category waits for its operator.
-const waitsIn = (declaration: AcceptedDeclaration | null, id: string, category: string): boolean =>
-  acceptedFieldOf(declaration, id)?.categories.slice(0, -1).includes(category) ?? false;
 
 interface PlacedInArgs {
   readonly declaration: AcceptedDeclaration | null;

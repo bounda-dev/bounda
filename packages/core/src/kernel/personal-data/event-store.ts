@@ -23,6 +23,8 @@ import {
   seal,
 } from "./crypto.ts";
 import { stampFence } from "./fences.ts";
+import { eventOwner } from "./field-categories.ts";
+import type { FieldMovesTold } from "./field-moves-told.ts";
 import { fieldCategory, type PersonalMarks, personNamedBy } from "./marks.ts";
 import { type MovedValue, movedAmong, sealedInOf } from "./moved-values.ts";
 import { eventPlaces } from "./places.ts";
@@ -40,6 +42,11 @@ export interface WithPersonalDataArgs {
    */
   readonly processes: Pick<ProcessesRuntime, "byName">;
   readonly keys: PersonalKeys;
+  /**
+   * For the states that copy a field on its way to another category: left out by a store that only
+   * reads, or that no process writes to.
+   */
+  readonly moves?: FieldMovesTold;
   /**
    * For an app whose ports tell recipients: each read takes the head of the stream first, and
    * what it opens carries it, so a disclosure of it can tell whether the person's stream moved
@@ -433,6 +440,7 @@ export const withPersonalData: WithPersonalDataFunction = ({
   aggregates,
   processes,
   keys,
+  moves = { keptAsMuch: async () => () => true, waits: async () => false },
   fenced = false,
 }) => {
   const marksOf = (event: Pick<StoredEvent, "aggregateType" | "type">): PersonalMarks | null =>
@@ -473,12 +481,22 @@ export const withPersonalData: WithPersonalDataFunction = ({
     });
     const marks = processes.byName[process]?.personal ?? null;
     if (marks === null) return event;
+    const owner = eventOwner({ aggregates, processes }, event);
     const sealed = await sealLifecycleEvent({
       process,
       marks,
       event,
       places: eventPlaces(aggregates, event),
-      key: stateKeys({ state, marks, keys, eventStore, inForce: key, onHeld }),
+      key: stateKeys({
+        state,
+        marks,
+        keys,
+        eventStore,
+        keptAsMuch: moves.keptAsMuch,
+        waits: (field, category) => moves.waits(`${owner}:${field}`, category),
+        inForce: key,
+        onHeld,
+      }),
     });
     if (sealed.person !== null) touched.add(sealed.person);
     return sealed;
