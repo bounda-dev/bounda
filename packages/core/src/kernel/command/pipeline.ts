@@ -54,7 +54,6 @@ import { createEarlierAnswers, type EarlierAnswers } from "../personal-data/earl
 import { hidingRetained } from "../personal-data/event-store.ts";
 import type { MovedValue } from "../personal-data/moved-values.ts";
 import { personOfCommand } from "../personal-data/persons.ts";
-import { asFirstRead, refuseForgottenSince } from "../personal-data/reads.ts";
 import { refuseRestricted, refuseRestrictedRead } from "../personal-data/refusal.ts";
 import { readReturned } from "../personal-data/returned.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
@@ -831,15 +830,6 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
           keys: storage.personalKeys,
           moved,
         });
-        // No append may check what its run read, and the key it is sealed under may have been made
-        // since: one sealed before a forgetting is under a key no one holds.
-        within?.beforeCommit(({ personalKeys }) =>
-          refuseForgottenSince({
-            keys: personalKeys,
-            reads: asFirstRead(within.reads()),
-            of: { aggregateType: aggregate.name, aggregateId, expectedVersion: 0 },
-          }),
-        );
         if (idempotency === undefined) return schedule(stores.scheduler, delay, sealed);
         const scheduling = async (
           transaction: DispatchStores,
