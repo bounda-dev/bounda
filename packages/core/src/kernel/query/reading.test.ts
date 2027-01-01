@@ -56,6 +56,8 @@ const keysOf = (
     kept: async (person) => retained.includes(person),
     categoryOf: async (person, fingerprint) =>
       (await keyOf(person)).fingerprint === fingerprint ? "default" : null,
+    keptAsMuch: async () => true,
+    fetchKeeping: async () => {},
   };
 };
 

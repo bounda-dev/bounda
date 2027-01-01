@@ -4,6 +4,7 @@ import { silentLogger } from "../../contracts/logger.ts";
 import { memory } from "../../memory/index.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
 import type { DatabaseIndexer } from "../personal-data/blind-index.ts";
+import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { createDisposableKey, type PersonalKey, seal, unseal } from "../personal-data/crypto.ts";
 import { rowPlaces } from "../personal-data/places.ts";
 import { eachPerson } from "../test-support.ts";
@@ -69,6 +70,7 @@ const keysOf = (retained: readonly string[] = [], gone: readonly string[] = []):
       kept: async (person) => retained.includes(person),
       categoryOf: async (person, fingerprint) =>
         (await keyOf(person)).fingerprint === fingerprint ? "default" : null,
+      keptAsMuch: async () => true,
     },
   };
 };
@@ -482,6 +484,8 @@ describe("settleReadModels", () => {
         layouts: [layout],
         keys: eachPerson(() => []),
         eventStore: { loadMany: async () => new Map() },
+        acceptedDeclaration: { get: () => Promise.reject(new Error("not asked")) },
+        categories: buildPersonalCategories({ module: undefined, retention: null }),
         databaseKey,
         scheduler,
       });

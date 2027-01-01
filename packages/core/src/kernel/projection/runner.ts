@@ -22,7 +22,7 @@ import {
   PartialBatchError,
 } from "../dispatch/delivery.ts";
 import type { BlindIndexer, DatabaseIndexer } from "../personal-data/blind-index.ts";
-import { openedUnder } from "../personal-data/event-store.ts";
+import { openedFieldsOf, openedUnder } from "../personal-data/event-store.ts";
 import { noteReads } from "../personal-data/reads.ts";
 import type { ProjectionRuntime, ReadModelRuntime } from "../read-model/build-read-models.ts";
 import { createGiving, givenKnownMark, givenPrefix } from "../read-model/given-to-others.ts";
@@ -350,6 +350,12 @@ export interface WithKeysArgs<T> {
   readonly run: (keys: SealingKeys, redacted: RedactedValues) => Promise<T>;
 }
 
+// Whether a field of the event is marked in another category than the one it was opened under.
+const holdsOnItsWay = (event: StoredEvent): boolean =>
+  openedFieldsOf(event).some(
+    ({ category, declared }) => declared !== null && declared !== category,
+  );
+
 export interface WithKeysFunction {
   <T>(args: WithKeysArgs<T>): Promise<T>;
 }
@@ -362,6 +368,7 @@ export interface WithKeysFunction {
 export const withKeys: WithKeysFunction = async ({ keys, events, redactions, run }) => {
   const ring = createSealingKeyRing({ keys, fetching: false });
   await ring.fetch(batchPersons(events));
+  if (events.some(holdsOnItsWay)) await ring.fetchKeeping();
   const redacted = new Map<string, readonly SealedValue[]>();
   for (const event of events.filter(isRedaction)) {
     redacted.set(event.id, await redactions(event.id));

@@ -68,7 +68,7 @@ const from = async (
   event: StoredEvent | null = null,
 ): Promise<readonly string[]> => {
   const sources = await copiedFrom({
-    keys: { forOpen: async (_, fingerprint) => keyOf(fingerprint) },
+    keys: { forOpen: async (_, fingerprint) => keyOf(fingerprint), keptAsMuch: async () => true },
     handlings: [{ event, reads }],
     event,
     person: "bo",
@@ -226,20 +226,34 @@ describe("copiedFrom, of the row's person in another category", () => {
     ]);
   });
 
-  it("takes for the column's a field on its way to its category", async () => {
-    const marks = { person: null, fields: ["address"], categories: {} } satisfies PersonalMarks;
-    const event = eventOf({ address: "Lima" }, { address: "bo books" }, marks);
-    expect(openedFieldsOf(event)[0]?.declared).toBe("default");
-    const sources = await copiedFrom({
-      keys: { forOpen: async (_, fingerprint) => keyOf(fingerprint) },
-      handlings: [],
-      event,
-      person: "bo",
-      category: "default",
-      value: "Lima",
-    });
-    expect(sources).toEqual([]);
-  });
+  it.each([
+    { asMuch: true, sources: [] },
+    { asMuch: false, sources: ["bo bo-books"] },
+  ])(
+    "takes for the column's a field on its way there where it is kept as much: $asMuch",
+    async ({ asMuch, sources }) => {
+      const marks = { person: null, fields: ["address"], categories: {} } satisfies PersonalMarks;
+      const event = eventOf({ address: "Lima" }, { address: "bo books" }, marks);
+      expect(openedFieldsOf(event)[0]).toMatchObject({ declared: "default" });
+      const asked: string[][] = [];
+      const found = await copiedFrom({
+        keys: {
+          forOpen: async (_, fingerprint) => keyOf(fingerprint),
+          keptAsMuch: async (...between) => {
+            asked.push(between);
+            return asMuch;
+          },
+        },
+        handlings: [],
+        event,
+        person: "bo",
+        category: "default",
+        value: "Lima",
+      });
+      expect(found.map(({ person, fingerprint }) => `${person} ${fingerprint}`)).toEqual(sources);
+      expect(asked).toEqual([["books", "default"]]);
+    },
+  );
 
   it("goes by what the event gives over what a row read held alike", async () => {
     const event = eventOf({ address: "Lima" }, { address: "bo orders" });
@@ -263,7 +277,7 @@ describe("copiedFrom, of the row's person in another category", () => {
     const ofGone = inBooks("Lima", { category: null, whoseOnly: true });
     for (const one of [read("bo", "Lima", { from: [gone] }), ofGone]) {
       const sources = await copiedFrom({
-        keys: { forOpen: async () => null },
+        keys: { forOpen: async () => null, keptAsMuch: async () => true },
         handlings: [{ event: null, reads: [one] }],
         event: null,
         person: "bo",

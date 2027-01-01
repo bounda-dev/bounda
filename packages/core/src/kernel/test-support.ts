@@ -980,6 +980,7 @@ export const keylessSealing: SealingSource = {
     discarded: () => createDisposableKey(),
     predecessors: async () => [],
     forgettingsOf: async () => new Map(),
+    keptAsMuch: async () => () => true,
   },
   indexer: null,
   redactions: async () => [],
@@ -995,8 +996,10 @@ export interface SealingKeysOfFunction {
 /**
  * What read models seal with on a storage: its keys and the forgettings its events hold.
  */
-export const sealingKeysOf: SealingKeysOfFunction = ({ personalKeys, eventStore }) =>
-  sealingKeySource({ keys: personalKeys, eventStore });
+export const sealingKeysOf: SealingKeysOfFunction = ({ personalKeys, eventStore }) => ({
+  ...sealingKeySource({ keys: personalKeys, eventStore }),
+  keptAsMuch: async () => () => true,
+});
 
 export interface EachPersonFunction {
   (
@@ -1018,6 +1021,7 @@ export const eachPerson: EachPersonFunction = (keysOf, forgettingsOf = () => [])
     ),
   discarded: () => createDisposableKey(),
   predecessors: async () => [],
+  keptAsMuch: async () => () => true,
 });
 
 export interface ReadPartFunction {

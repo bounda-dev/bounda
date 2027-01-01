@@ -138,10 +138,17 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     strict: true,
   });
   const readModels = await buildReadModels({ registry, config, logger });
+  const personalCategories = buildPersonalCategories({
+    module: registry.personalData,
+    retention: config.runtime.personalData.retention,
+    laws: config.runtime.personalData.laws,
+  });
   const sealing = await openReadModelSealing({
     layouts: Object.values(readModels.byName).map(({ layout }) => layout),
     keys: storage.personalKeys,
     eventStore: storage.eventStore,
+    acceptedDeclaration: storage.acceptedDeclaration,
+    categories: personalCategories,
     databaseKey: await openDatabaseKey({
       store: storage.indexKeys,
       wrapping: testWrapping(clock),
@@ -170,11 +177,6 @@ export const createReactiveHarness: CreateReactiveHarnessFunction = async ({
     marks: marksFingerprint({ aggregates, processes: processDefinitions }),
   });
   const policies = buildPolicies({ registry, aggregates });
-  const personalCategories = buildPersonalCategories({
-    module: registry.personalData,
-    retention: config.runtime.personalData.retention,
-    laws: config.runtime.personalData.laws,
-  });
   const recipients = buildRecipients({ registry, categories: personalCategories, ports });
   const intentions = createForgetIntentions({
     ledger: null,

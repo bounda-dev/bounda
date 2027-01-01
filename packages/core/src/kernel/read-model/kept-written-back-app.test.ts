@@ -634,6 +634,58 @@ it.each(
   },
 );
 
+// The walk that moves what the events hold to their new category has yet to run, or waits.
+describe.each(
+  adapters.flatMap(([name, adapterOf]) =>
+    (["contracts", "invoices"] as const).map((from) => ({
+      name,
+      adapterOf,
+      from,
+      to: from === "contracts" ? "invoices" : "contracts",
+    })),
+  ),
+)(
+  "a read model rebuilt as its values are to move from $from to $to, $name",
+  ({ adapterOf, from, to }) => {
+    const project = into(({ address }) => ({ address }));
+    const ordered = async (then: (world: Awaited<ReturnType<typeof setUp>>) => Promise<void>) => {
+      const adapter = adapterOf();
+      const first = await setUp(adapter, project, {
+        clear: false,
+        addressIn: from,
+        contractIn: to,
+      });
+      await first.order("r-1", OLD);
+      await then(first);
+      await first.app.stop();
+      const next = await setUp(adapter, project, { clear: false, addressIn: to, contractIn: to });
+      await next.app.rebuildReadModel("homes");
+      return next;
+    };
+    const shown = async (world: Awaited<ReturnType<typeof setUp>>) => {
+      const { open, kept } = await world.read();
+      return [open, kept].map((rows) => rows.map(({ address }) => address));
+    };
+
+    it("restricts what a forgetting had kept, before they move and after", async () => {
+      const next = await ordered((first) => first.forget(from));
+      expect(await shown(next)).toEqual([[undefined], [OLD]]);
+      await next.app.runUntilIdle();
+      expect(await shown(next)).toEqual([[undefined], [OLD]]);
+    });
+
+    it("shows what nobody forgot, for as long as the column's category keeps it", async () => {
+      const next = await ordered(async () => {});
+      expect(await shown(next)).toEqual([[OLD], [OLD]]);
+      await next.pass(1);
+      await next.pass(400);
+      await next.pass(1);
+      const left = to === "invoices" ? OLD : undefined;
+      expect(await shown(next)).toEqual([[left], [left]]);
+    });
+  },
+);
+
 // Filled again under the category the columns are in now, the rows tell nothing of the one they left.
 it.each(
   adapters.flatMap(([name, adapterOf]) => [

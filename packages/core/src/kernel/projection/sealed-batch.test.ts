@@ -124,6 +124,7 @@ describe("projectBatch with sealed fields", () => {
       forOpen: async () => null,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     await storage.table.upsert({ customerId: "ana", email: "x", email__key: "f-1" });
     await storage.transact({
@@ -186,6 +187,7 @@ describe("projectBatch with sealed fields", () => {
       forOpen: async () => null,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     for (const [viewFields, takes, expected] of [
       [fields, true, ["unsettled"]],
@@ -233,6 +235,7 @@ describe("projectBatch with a raw write", () => {
       forOpen: keyOf,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     type Rows = Pick<typeof storage.table, "findOne" | "upsert">;
     let first = true;
@@ -283,6 +286,7 @@ describe("projectBatch with a raw write", () => {
       forOpen: keyOf,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     await storage.table.upsert({ customerId: "ana", phone: "555-0101" });
     await storage.transact({
@@ -326,6 +330,7 @@ describe("projectBatch with a raw write", () => {
       forOpen: keyOf,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     const ana = (await keyOf("ana")).fingerprint;
     await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: ana });
@@ -399,6 +404,7 @@ describe("projectBatch with a raw write", () => {
       forOpen: keyOf,
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     const from = `${ana.fingerprint} "ana"`;
     await storage.table.insert({
@@ -457,6 +463,7 @@ describe("projectBatch with a raw write", () => {
       forOpen: async (person: string) => (person === "bo" ? bo : null),
       kept: async () => false,
       categoryOf: async () => null,
+      keptAsMuch: async () => true,
     };
     await storage.table.upsert({ customerId: "ana", phone: "555-0101", phone__key: "f-1" });
     const outcome = await storage.transact({
@@ -716,6 +723,7 @@ describe("the keys of a batch", () => {
           forOpen: async () => null,
           kept: async () => false,
           categoryOf: () => Promise.reject(new KeysMissingError(["bo"])),
+          keptAsMuch: async () => true,
         },
         indexer: null,
       },
@@ -739,6 +747,7 @@ describe("the keys of a batch", () => {
           return new Map();
         },
         forgettingsOf: async () => new Map(),
+        keptAsMuch: () => Promise.reject(new Error("not asked")),
       },
       events: [],
       run: async (keys) => {

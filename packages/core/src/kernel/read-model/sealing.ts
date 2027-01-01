@@ -1,12 +1,15 @@
 import type { Adapter, ReadModelTransaction } from "../../adapter/adapter.ts";
 import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
+import type { AcceptedDeclarationStore } from "../../adapter/storage/accepted-declaration-store.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { Scheduler } from "../../adapter/storage/scheduler.ts";
 import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
+import { keepsAsMuch } from "../personal-data/accepted-declaration.ts";
 import type { DatabaseKey } from "../personal-data/blind-index.ts";
+import type { PersonalCategories } from "../personal-data/categories.ts";
 import { forgettingsAmong } from "../personal-data/forgettings.ts";
 import { type RedactionScrubPayload, redactionScrubKey } from "../personal-data/redaction.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
@@ -27,6 +30,9 @@ import {
 import { tableIndexer } from "./table-indexer.ts";
 
 export interface OpenReadModelSealingArgs extends SealingKeySourceArgs {
+  // What the database accepted each category to keep, and what the code declares.
+  readonly acceptedDeclaration: Pick<AcceptedDeclarationStore, "get">;
+  readonly categories: PersonalCategories;
   readonly layouts: readonly SealedLayout[];
   /**
    * `null` in an app without keys.
@@ -46,7 +52,7 @@ export interface SealingKeySourceArgs {
 }
 
 export interface SealingKeySourceFunction {
-  (args: SealingKeySourceArgs): SealingKeySource;
+  (args: SealingKeySourceArgs): Omit<SealingKeySource, "keptAsMuch">;
 }
 
 export const sealingKeySource: SealingKeySourceFunction = ({ keys, eventStore }) => ({
@@ -100,10 +106,18 @@ export const openReadModelSealing: OpenReadModelSealingFunction = async ({
   layouts,
   keys,
   eventStore,
+  acceptedDeclaration,
+  categories,
   databaseKey,
   scheduler,
 }) => ({
-  keys: sealingKeySource({ keys, eventStore }),
+  keys: {
+    ...sealingKeySource({ keys, eventStore }),
+    keptAsMuch: async () => {
+      const declaration = await acceptedDeclaration.get();
+      return (from, into) => keepsAsMuch({ declaration, categories, from, into });
+    },
+  },
   indexer: layouts.some(({ indexed }) => indexed) ? indexerOf(databaseKey) : null,
   redactions: async (eventId) => {
     const entry = await scheduler.get(redactionScrubKey(eventId));

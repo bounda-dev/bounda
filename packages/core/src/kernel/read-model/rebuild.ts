@@ -602,6 +602,12 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       layouts: [layout],
       keys: personalKeys,
       eventStore,
+      acceptedDeclaration: storage.acceptedDeclaration,
+      categories: buildPersonalCategories({
+        module: registry.personalData,
+        retention: config.runtime.personalData.retention,
+        laws: config.runtime.personalData.laws,
+      }),
       databaseKey: layout.indexed
         ? await openDatabaseKey({ store: storage.indexKeys, wrapping, clock: systemClock })
         : null,

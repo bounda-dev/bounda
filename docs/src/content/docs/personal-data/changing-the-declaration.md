@@ -247,8 +247,11 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   name.
 - **A read model's column does not move with the field.** It is sealed in the category the read
   model marks it in, which a forgetting goes by while the move waits, and a rebuild projects it again
-  from the event. One in another category than the field [goes with the one the field
-  left](/personal-data/read-models/#copied-from-another-category) until then, so rebuild it once the
+  from the event. What it copies of a value yet to move goes with the category that value is still in
+  too, so what a forgetting kept there stays
+  [restricted](/personal-data/read-models/#what-a-forgetting-kept). One in another category than the
+  field [goes with the one the field left](/personal-data/read-models/#copied-from-another-category)
+  likewise. In both cases, rebuild it once the
   field has moved.
 
 A category a deploy adds is one the previous code does not know while the deploy rolls across
