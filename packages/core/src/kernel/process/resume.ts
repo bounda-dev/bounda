@@ -2,13 +2,13 @@ import type { NewDeadLetter } from "../../adapter/storage/dead-letter-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
 import { waitsUncounted } from "../shared/uncounted.ts";
 import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
 import { type Deadline, reachedKey } from "./deadlines.ts";
-import { eventReadings } from "./event-readings.ts";
 import { blockedOn, deadlineSubject, drainFailureType, type ProcessFailures } from "./failures.ts";
 import type { ProcessHandlers } from "./handlers.ts";
 import {
@@ -119,7 +119,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
     event: StoredEvent,
     letter: string | undefined,
   ): Promise<boolean> => {
-    const reading = eventReadings({ aggregates, live: units.live, event });
+    const reading = eventReadings({ aggregates, event, read: units.live.parkedEvent });
     try {
       await units.commit(async (unit, within) => {
         const instance = await within.load(process, instanceId);

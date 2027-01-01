@@ -33,6 +33,7 @@ import type { RestrictedRetries } from "../dead-letters/restricted.ts";
 import type { DeadLetterRetention } from "../dead-letters/retention.ts";
 import type { SubscriberFailureRetention } from "../dispatch/failure-retention.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
+import { eventReadings } from "../events/event-readings.ts";
 import type { RecordAccess } from "../personal-data/access.ts";
 import type { PersonalDataBackfill } from "../personal-data/backfill.ts";
 import type { CategoryNames } from "../personal-data/categories.ts";
@@ -769,10 +770,12 @@ export const createScheduledCommandWorker: CreateScheduledCommandWorkerFunction 
       if (delayedPolicies.isDelayedPolicy(entry)) event = await delayedPolicies.eventOf(entry);
       // Settled before the run stages anything, so a run that schedules or cancels its own key in
       // the unit does not make the claim look lost; a lift, which commits on its own, leaves it.
+      const reading =
+        event && eventReadings({ aggregates, event, read: storage.eventStore.readOne });
       await settled(entry, async (unit) => {
         if (isDeadline(entry)) await deferToItsTime(entry, unit);
         else await unit.scheduler.complete(entry);
-        await run(entry, unit, event);
+        await run(entry, unit, await reading?.());
       });
       return false;
     } catch (error) {

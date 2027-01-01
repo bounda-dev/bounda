@@ -3,7 +3,7 @@ import { deferWrites } from "../../adapter/deferred-writes.ts";
 import { createStagedEventStore } from "../../adapter/staged-event-store.ts";
 import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
-import { noteReads } from "../personal-data/reads.ts";
+import { noteReads, refuseForgottenSince } from "../personal-data/reads.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { asError } from "../shared/retry.ts";
 
@@ -66,8 +66,9 @@ export interface UnitOfWork
    */
   afterCommit(callback: () => unknown): void;
   /**
-   * Records whose personal data the work read, and under which key, so a failure of it is sealed
-   * under no other.
+   * Records whose personal data the work read, and under which key: a failure of it is sealed
+   * under no other, and a commit that stores events, commands for later or answers is refused, as on
+   * a stream that moved, once one of them was forgotten since.
    */
   read(persons: readonly KeyedPerson[]): void;
   /**
@@ -91,9 +92,19 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
   const atCommit: ((transaction: StorageTransaction) => Promise<void>)[] = [];
   const committed: (() => unknown)[] = [];
   const read: KeyedPerson[] = [];
+  // Whether it stores what its run decided besides events: a command for later, or an answer.
+  let keeps = false;
+  const keeping =
+    <Args extends unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
+    (...args: Args): Promise<Result> => {
+      keeps = true;
+      return write(...args);
+    };
   return {
     eventStore: staged,
     ...stores,
+    scheduler: { ...stores.scheduler, schedule: keeping(stores.scheduler.schedule) },
+    idempotencyStore: { ...stores.idempotencyStore, put: keeping(stores.idempotencyStore.put) },
     // Read as the store holds it: a restriction is never staged, as nothing a reaction writes
     // changes who is restricted.
     persons: storage.persons,
@@ -112,9 +123,25 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
         pending() ||
         atCommit.length > 0
       ) {
+        const standing = async ({
+          personalKeys,
+        }: Pick<StorageTransaction, "personalKeys">): Promise<void> => {
+          if (batches.length === 0 && !keeps) return;
+          await refuseForgottenSince({
+            keys: personalKeys,
+            reads: read,
+            of: batches[0],
+          });
+        };
+        // Before a step tells the forget ledger what a run about to be refused asked for.
+        if (beforeCommit.length > 0) await standing(storage);
         for (const step of beforeCommit) await step(storage);
         await storage.transact(async (transaction) => {
-          for (const batch of batches) await transaction.eventStore.append(batch);
+          // No forgetting commits between this and what the transaction writes.
+          await standing(transaction);
+          for (const batch of batches) {
+            await transaction.eventStore.append(batch);
+          }
           if (reseals.length > 0) await transaction.eventStore.reseal(reseals);
           for (const marks of markings) await transaction.eventStore.recordMarks(marks);
           for (const sealed of sealings) await transaction.eventStore.recordSealed(sealed);

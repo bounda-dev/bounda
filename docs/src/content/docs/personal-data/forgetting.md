@@ -74,6 +74,11 @@ a key no one holds: it is dropped when it comes due, unrun, and the worker logs 
 dropped: its person was forgotten`. The [dead letters](/guides/dead-letters/) list shows a
 scheduled command's payload with its fields opened.
 
+A policy or a process whose handler is running on an event of theirs when `forget` comes stores
+nothing of that run: neither the process's state, nor what its commands produced, nor a command it
+delayed. The handler runs again, with the same `idempotencyKey`, on the event as the forgetting left
+it: with the fields forgotten as `null`.
+
 A [snapshot](/concepts/long-streams/#snapshots) holds the state with the person's fields opened,
 sealed under the [database's key](/personal-data/keys/#three-keys-deep) alone, so the same transaction removes every
 snapshot whose state carried a field of theirs under a key that goes or is kept; each one names the
