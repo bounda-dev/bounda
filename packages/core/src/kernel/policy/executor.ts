@@ -104,20 +104,22 @@ export const createPolicyExecutor: CreatePolicyExecutorFunction = ({
     // What a forgetting kept reads as `null` to a policy that declares no basis for it.
     const event = policy.restricted === null ? withoutRetained(delivered) : delivered;
     within.read(openedUnder(event));
-    within.given([
-      {
-        event,
-        stream: {
-          aggregateType: storedAggregateType(aggregates, event.aggregateType),
-          aggregateId: event.aggregateId,
-        },
-      },
-    ]);
     // The runtime's own events name no person and carry ids alone: telling those the data went to
     // of a restriction or a forgetting is what a policy on them is for.
     const person = personTouchedByEvent({ aggregates, event });
     // The restricted persons `basis` let the run read, its ports' answers included.
     const reads = { opened: openedUnder(event), touches: person === null ? [] : [person] };
+    if (concernsSomeone(reads)) {
+      within.given([
+        {
+          event,
+          stream: {
+            aggregateType: storedAggregateType(aggregates, event.aggregateType),
+            aggregateId: event.aggregateId,
+          },
+        },
+      ]);
+    }
     const letThrough = new Set(
       await refuseRestrictedRead({
         persons: within.persons,

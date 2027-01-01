@@ -156,10 +156,18 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
   const restrictedStep = async <Result>(
     process: ProcessRuntime,
     actor: string | undefined,
-    reads: { readonly opened: readonly KeyedPerson[]; readonly touches: readonly string[] },
+    {
+      given,
+      ...reads
+    }: {
+      readonly opened: readonly KeyedPerson[];
+      readonly touches: readonly string[];
+      readonly given: readonly GivenEvent[];
+    },
     within: UnitStores,
     step: (letThrough: Set<string>) => Promise<Result>,
   ): Promise<Result> => {
+    if (concernsSomeone(reads)) within.given(given);
     const basis = process.restricted;
     // The restricted persons `basis` let the step read, its ports' answers included.
     const letThrough = new Set(
@@ -297,16 +305,6 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     const event = process.restricted === null ? withoutRetained(delivered) : delivered;
     within.read(openedUnder(event));
     within.read(instance.persons);
-    within.given([
-      {
-        event,
-        stream: {
-          aggregateType: storedAggregateType(aggregates, event.aggregateType),
-          aggregateId: event.aggregateId,
-        },
-      },
-      ...stateOf(process, instanceId, instance),
-    ]);
     const idempotencyKey = deriveIdempotencyKey({
       kind: "process",
       handler: process.identity,
@@ -327,6 +325,16 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
         {
           opened: [...openedUnder(event), ...instance.persons],
           touches: [statePerson, eventPerson].filter((person) => person !== null),
+          given: [
+            {
+              event,
+              stream: {
+                aggregateType: storedAggregateType(aggregates, event.aggregateType),
+                aggregateId: event.aggregateId,
+              },
+            },
+            ...stateOf(process, instanceId, instance),
+          ],
         },
         within,
         async (letThrough) => {
@@ -391,11 +399,11 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
     within,
   }: RunDeadlineHandlerArgs): Promise<DeadlineRun> => {
     within.read(instance.persons);
-    within.given(stateOf(process, instanceId, instance));
     const statePerson = instancePersonOf(process, instanceId, instance);
     const reads = {
       opened: instance.persons,
       touches: statePerson === null ? [] : [statePerson],
+      given: stateOf(process, instanceId, instance),
     };
     const atDeadline = { carrier: instance.carrier, event: null };
     const handler = process.deadlineHandlers[due.field];

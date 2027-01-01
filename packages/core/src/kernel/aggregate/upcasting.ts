@@ -24,7 +24,7 @@ import {
   stateHistoryOf,
   withHolder,
 } from "./stored-types.ts";
-import { keepingUnread, keepsUnread, markUnread, unreadOf } from "./unread.ts";
+import { asksStored, keepingUnread, keepsUnread, markUnread, unreadOf } from "./unread.ts";
 
 export interface UpcastPayloadFunction {
   <Context = UpcastContext>(
@@ -344,7 +344,7 @@ const guarded = ({
     },
     readOne: async (args) => {
       const event = await eventStore.readOne(args);
-      return event === null ? null : readable(event, keepsUnread(args));
+      return event === null || asksStored(args) ? event : readable(event, keepsUnread(args));
     },
     readAll: async (args) => everyReadable(await eventStore.readAll(args)),
     readByPerson: async (args) => {

@@ -80,8 +80,7 @@ export interface UnitOfWork
   /**
    * Records the events whose personal data the work is to give a handler: a commit that stores
    * events, commands for later or answers is refused, as on a stream that moved, once a field of
-   * one of them was redacted since. What a redaction leaves behind of a commit right beside it, the
-   * worker clears.
+   * one of them was redacted since.
    */
   given(events: readonly GivenEvent[]): void;
   /**
@@ -151,22 +150,21 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
       ) {
         const standing = async ({
           personalKeys,
-        }: Pick<StorageTransaction, "personalKeys">): Promise<void> => {
+          eventStore,
+        }: Pick<StorageTransaction, "personalKeys" | "eventStore">): Promise<void> => {
           if (batches.length === 0 && !keeps) return;
           await refuseForgottenSince({
             keys: personalKeys,
             reads: read,
             of: batches[0],
           });
+          await refuseRedactedSince({ eventStore, given });
         };
-        if (batches.length > 0 || keeps) {
-          await refuseRedactedSince({ eventStore: storage.eventStore, given });
-        }
         // Before a step tells the forget ledger what a run about to be refused asked for.
         if (beforeCommit.length > 0) await standing(storage);
         for (const step of beforeCommit) await step(storage);
         await storage.transact(async (transaction) => {
-          // No forgetting commits between this and what the transaction writes.
+          // No forgetting or redaction commits between this and what the transaction writes.
           await standing(transaction);
           for (const batch of batches) {
             await transaction.eventStore.append(batch);
@@ -203,7 +201,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
           refuseRedactedSince({ eventStore: storage.eventStore, given }),
         ]);
       } catch (error) {
-        if (error instanceof ForgottenSinceLoadError || error instanceof RedactedSinceReadError) {
+        if (isOvertaken(error)) {
           throw new ChangedBeforeRunError(error);
         }
         throw error;
@@ -212,6 +210,10 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
     reads: () => read,
   };
 };
+
+// Of a run whose data was forgotten or redacted since it was read.
+const isOvertaken = (error: unknown): error is ConcurrencyError =>
+  error instanceof ForgottenSinceLoadError || error instanceof RedactedSinceReadError;
 
 /**
  * Thrown by `standing`: what the handler was to be given was forgotten or redacted since it was read.
@@ -256,8 +258,9 @@ export interface CommitAttemptFunction {
  * Runs `work` on a fresh unit of work and commits it. A commit that finds a stream moved runs the
  * work again on another fresh unit, up to `concurrencyRetries` times, then lets the
  * `ConcurrencyError` through. What the work throws carries what it read, for `readUnder`, a value
- * that is no error wrapped in a `ThrownValue` to carry it. Work refused by `standing` runs again as
- * well. A commit refused because a person its
+ * that is no error wrapped in a `ThrownValue` to carry it. Work refused, before its handler or at its
+ * commit, because what it read was forgotten or redacted since runs again as many times, and once at
+ * least. A commit refused because a person its
  * events touch was restricted meanwhile, or whose writes met what newer code wrote, throws that as
  * the work itself would have; any other failure of the commit is thrown as `CommitFailed`.
  */
@@ -267,17 +270,16 @@ export const commitAttempt: CommitAttemptFunction = async ({
   work,
   beforeRerun,
 }) => {
-  let refused = 0;
-  for (let race = 0; ; ) {
-    if (race + refused > 0) await beforeRerun?.();
+  // Once at least, whatever the retries: given up as it was read, it never runs on what is left.
+  let refusals = Math.max(concurrencyRetries, 1);
+  for (let race = 0, rerun = false; ; rerun = true) {
+    if (rerun) await beforeRerun?.();
     const unit = createUnitOfWork({ storage });
     try {
       await work(unit);
     } catch (thrown) {
-      // Once at least, whatever the retries: the handler has not run, and given up here it never
-      // would.
-      if (thrown instanceof ChangedBeforeRunError && refused < Math.max(concurrencyRetries, 1)) {
-        refused += 1;
+      if (thrown instanceof ChangedBeforeRunError && refusals > 0) {
+        refusals -= 1;
         continue;
       }
       const error = asError(thrown);
@@ -290,6 +292,11 @@ export const commitAttempt: CommitAttemptFunction = async ({
     } catch (error) {
       if (error instanceof ProcessingRestrictedError || metNewerCode(error)) throw error;
       if (!(error instanceof ConcurrencyError)) throw new CommitFailed(error);
+      if (isOvertaken(error)) {
+        if (refusals === 0) throw error;
+        refusals -= 1;
+        continue;
+      }
       if (race >= concurrencyRetries) throw error;
       race += 1;
     }

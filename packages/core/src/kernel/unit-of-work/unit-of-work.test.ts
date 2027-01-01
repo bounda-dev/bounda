@@ -779,6 +779,33 @@ describe("createUnitOfWork", () => {
     expect(given).toEqual([1, 2, 2]);
   });
 
+  it("runs the work again once at least when its commit finds forgotten what it read, whatever the retries", async () => {
+    const storage = await memory().createStorage();
+    const { fingerprint } = await keysOver(storage.personalKeys).create(
+      "c-1",
+      DEFAULT_PERSONAL_CATEGORY,
+    );
+    let runs = 0;
+    const attempt = (forgottenIn: number): Promise<void> => {
+      runs = 0;
+      return commitAttempt({
+        storage,
+        concurrencyRetries: 0,
+        work: async (unit) => {
+          runs += 1;
+          unit.read([{ person: "c-1", fingerprint: runs > forgottenIn ? fingerprint : "gone" }]);
+          await unit.scheduler.schedule(entry("command:later"));
+        },
+      });
+    };
+    await expect(attempt(2)).rejects.toThrow(ForgottenSinceLoadError);
+    expect(runs).toBe(2);
+    expect(await storage.scheduler.list()).toEqual([]);
+    await attempt(1);
+    expect(runs).toBe(2);
+    expect(await storage.scheduler.list()).toHaveLength(1);
+  });
+
   it("throws what the store fails with as it checks what a handler is to be given", async () => {
     const storage = await memory().createStorage();
     const down = async (): Promise<never> => {

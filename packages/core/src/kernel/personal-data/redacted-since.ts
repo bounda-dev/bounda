@@ -1,8 +1,8 @@
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
 import { type StoredEvent, streamId } from "../../contracts/event.ts";
-import { keepingUnread } from "../aggregate/unread.ts";
-import { openedUnder, redactedIn } from "./event-store.ts";
+import { askingStored } from "../aggregate/unread.ts";
+import { redactedSince } from "./event-store.ts";
 
 // Thrown for an event read before a redaction of it: the work is done again on what is left.
 export class RedactedSinceReadError extends ConcurrencyError {
@@ -26,17 +26,11 @@ export interface RefuseRedactedSinceFunction {
   }): Promise<void>;
 }
 
-// A redaction seals a field in place and leaves the person's keys, so nothing but the event tells.
-// One that opened nothing had nothing left to redact.
+// A redaction seals a field in place and leaves the person's keys, so nothing but the event as it is
+// stored tells.
 export const refuseRedactedSince: RefuseRedactedSinceFunction = async ({ eventStore, given }) => {
-  await Promise.all(
-    given.map(async ({ event, stream }) => {
-      if (openedUnder(event).length === 0) return;
-      const now = await eventStore.readOne(keepingUnread({ ...stream, eventId: event.id }));
-      if (now === null) return;
-      const known = new Set(redactedIn(event));
-      if (redactedIn(now).some((field) => !known.has(field)))
-        throw new RedactedSinceReadError(event);
-    }),
-  );
+  for (const { event, stream } of given) {
+    const stored = await eventStore.readOne(askingStored({ ...stream, eventId: event.id }));
+    if (stored !== null && redactedSince(event, stored)) throw new RedactedSinceReadError(event);
+  }
 };
