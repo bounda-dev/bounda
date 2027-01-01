@@ -95,6 +95,7 @@ import {
   planUpcastReseal,
   type ResealKeys,
   type SealedBefore,
+  stoodThrough,
 } from "./resealing.ts";
 import { sealCopy } from "./sealed-copy.ts";
 import { unlessElsewhere } from "./sealed-place.ts";
@@ -835,7 +836,11 @@ const placedIn = async (
         (accepted !== null && accepted < at
           ? { category: into, ...(rule === undefined ? {} : { rule }) }
           : undefined);
-      return [one, doneWhereItWas(had, categoryOf(value), earlier)];
+      const isKept = keyOf?.(value.$personal.key)?.retainedSince != null;
+      const since = isKept
+        ? earlier.filter((by) => !stoodThrough(had, categoryOf(value), by))
+        : earlier;
+      return [one, doneWhereItWas(had, categoryOf(value), since)];
     }),
   );
   // For one applied again, by the keys too: the person holds none where the field was, nor the one
@@ -937,6 +942,24 @@ const placedIn = async (
     const spared = lasting.filter((one) => !sparing(one.value, one.into) && !wasEnded(one));
     // Of what one applied again reached, only what it kept can have been where it says so.
     const kept = at === undefined ? [] : lasting.filter(({ into }) => keeps?.(into) === true);
+    // None of those it leaves would have taken it from here unasked: it waits here, kept with the rest.
+    const { value: stored } = given[0] as PlacedValue;
+    const stood = at === undefined && !placing ? categoryOf(stored) : wasIn;
+    if (
+      given.length > 1 &&
+      stood !== undefined &&
+      keeps?.(stood) === true &&
+      sparing(stored, stood) &&
+      given.some((one) => one.into === stood || !one.own) &&
+      !lasting.some(
+        (one) =>
+          one.into !== stood &&
+          (spared.includes(one) || keeps(one.into)) &&
+          keepsAsMuch({ declaration, categories, from: stood, into: one.into }),
+      )
+    ) {
+      return left === undefined ? [] : [left];
+    }
     // Kept for what the law says alone, it would end for the others: the walk keeps it so again.
     const active = spared.filter((one) => doneBefore.get(one) !== "kept");
     const among = [active, spared, kept, lasting].find((some) => some.length > 0) ?? given;

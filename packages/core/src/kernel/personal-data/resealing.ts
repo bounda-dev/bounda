@@ -316,7 +316,12 @@ export interface SealedBefore {
     from: string,
     asked: string,
   ) =>
-    | { readonly category: string; readonly rule?: AcceptedCategory; readonly since?: string }
+    | {
+        readonly category: string;
+        readonly rule?: AcceptedCategory;
+        readonly since?: string;
+        readonly fromHere?: true;
+      }
     | undefined;
 }
 
@@ -499,6 +504,15 @@ const spared = (
   forgetting: Pick<Forgetting, "payload" | "timestamp">,
 ): boolean =>
   rule !== undefined && rule.acceptedAt <= forgetting.timestamp && survives(rule, forgetting);
+
+// Whether the forgetting kept the value where it began, for the law and whichever field it gives: it
+// ended nothing of it, which had never left for where its field was by then.
+export const stoodThrough = (
+  was: NonNullable<SealedBefore["was"]>,
+  from: string,
+  forgetting: Forgetting,
+): boolean =>
+  coverOf(forgetting, from) === "retained" && was(from, forgetting.timestamp)?.fromHere === true;
 
 export interface DoneWhereItWasFunction {
   (
@@ -929,8 +943,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
     // Forgotten since it was opened, outside this transaction.
     if (opened === undefined) return thrownAway(person);
     const { was } = before;
+    const stood = (one: Forgetting): boolean =>
+      was !== undefined && isKeptSource(opened) && stoodThrough(was, opened.category, one);
     if (was !== undefined) {
-      const since = (await forgettingsOf(person)).filter(written);
+      const since = (await forgettingsOf(person)).filter((one) => written(one) && !stood(one));
       if (doneWhereItWas(was, opened.category, since) === "forgot") return thrownAway(person);
     }
     const lastActiveAt = (since: string): string =>
@@ -943,7 +959,7 @@ export const createResealKeys: CreateResealKeysFunction = ({
     let keptThere: (KeptSource & { readonly category: string }) | undefined;
     if (was !== undefined) {
       for (const one of await forgettingsOf(person)) {
-        const there = written(one) ? was(opened.category, one.timestamp) : undefined;
+        const there = written(one) && !stood(one) ? was(opened.category, one.timestamp) : undefined;
         if (there === undefined || there.category === opened.category) continue;
         // One that found nothing there to keep would have kept it.
         if (coverOf(one, there.category) === null) continue;
