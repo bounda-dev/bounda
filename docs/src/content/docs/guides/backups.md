@@ -110,20 +110,26 @@ database held, or keep it for the days of another category.
 
 A field an [upcast](/guides/changing-events/) renamed or split since the backup, or that you
 [marked personal](/personal-data/marking-later/) since, is followed too, but not through every
-change. Check what the copy holds, before you put it in production, of:
+change. Before you restore, copy the database you are about to replace, if it can still be read. Then
+check what the restored one holds, before you put it in production, above all of:
 
 - two fields one joined or whose names it swapped, or a field it gave the name another had;
 - a field it split in two that you keep for different times;
 - a field it split in two, when one of the two was then renamed or moved to another category;
 - a field you marked personal since, when you then moved or renamed it, retired its event, or kept its
   category for less;
+- a field that left a category you have declared since to keep longer;
 - an event whose fields changed more than once since the backup, or while another change of the same
   event waited for you to [accept it](/personal-data/changing-the-declaration/).
 
-The copy may still hold there what its database had destroyed, or lack what it kept. Keep the old
-database, if you still can read it, until you have checked: what the copy lacks is only there. To end
-what should be gone, [forget](/personal-data/forgetting/) its category for the person: where the law
-keeps that category, the value stays, read by no query without a basis.
+The copy may still hold there what its database had destroyed, or lack what it kept.
+
+- **What should be gone** goes with [`redact`](/personal-data/correcting/), which takes that field of
+  that event alone. [`forget`](/personal-data/forgetting/) takes everything of the person in the
+  category.
+- **What the copy lacks** is only in the database it replaced. Bounda does not bring it over: write it
+  again with a command of your app. To read the old one with an app, give that app [a forget ledger of
+  its own](#trying-a-backup-beside-production).
 
 ### SQLite
 
