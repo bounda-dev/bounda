@@ -126,7 +126,9 @@ worker walks the stream again, opens each value sealed under a category its fiel
 and seals it under the right one. A value takes what happened to it along: in force, it stays in
 force, whatever was forgotten of the new category before the field was in it; kept by a forgetting,
 it stays kept, read only by a query that [names a basis](/personal-data/read-models/#what-a-forgetting-kept), and its
-retention goes on from when the person was last active.
+retention goes on from when the person was last active. Move a field straight to where it ends: if
+it goes through another category and back, what that one holds in force of the person may end as kept
+too.
 
 A value whose retention had already ended in its old category when the database took the field in
 the new one does not start the new one's: the worker destroys it as it gets to it, rather than
@@ -158,12 +160,17 @@ a dead letter holds, and those an event in an older shape holds under a name an
 [upcast](/guides/changing-events/) changes, too. A value an upcast makes several fields of goes to
 the category that keeps it most of those the forgetting, or the retention that ended, does not
 reach, so what one of them is kept for outlives the others, for consent as for law: with `contact`
-forgotten, the field marked in `offers` lives on there. What the law keeps where the value is stays
+forgotten, the field marked in `offers` lives on there. The value may still be lost with one field
+though another keeps it, if you forget the person, or move a field again, before the worker has
+sealed each apart: accept what waits and let it catch up first. What the law keeps where the value is stays
 there, kept, when none of its fields goes to a category that keeps it as much. The fields the
 forgetting does reach read as forgotten once the worker seals each in its own category, and one
 whose move waits for you waits on. While any of them waits, the event keeps the whole value there,
 so a field that was forgotten, or whose own retention ended, can still be read until you accept the
-move, or until that category's retention ends: 6 years, if an invoice keeps the other. One the
+move, or until that category's retention ends: 6 years, if an invoice keeps the other. One whose own
+retention ended while it waited may be read after you accept too, for as long as its new category
+keeps it: [forget](/personal-data/forgetting/) that category for the person if it has to go, which
+leaves it kept, and read by no query without a basis, where the law asks for the category. One the
 [forget ledger](/personal-data/forget-ledger/) applies again after a restore goes by where the field
 was when it was asked for, under the name it had then: what it destroyed before the move is
 destroyed again, and what had moved by then stays. A field renamed to a name another value had in an
@@ -211,7 +218,9 @@ declared to keep less than the database accepted; nothing is destroyed for it un
   `invoices` to `books`, and then to `contact`, it waits for what is still in `invoices` too, and
   lists one change for each. A category stops counting once a walk begun after the field left it
   reaches the end, with no event left in an older shape for another move that waits. A copy restored
-  from before both moves ends up where the database did: it first takes each value, those of
+  from before both moves, and started [on the code its database
+  ran](/guides/backups/#the-code-to-start-on), ends up where the database did, but for the fields
+  that page tells you to check: it first takes each value, those of
   scheduled commands and dead letters included, where the worker had brought it by then, as the
   forget ledger tells, and asks what the database asked, so what you had accepted is not asked again.
   So does a copy taken while the worker was still at a move it finished since.

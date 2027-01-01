@@ -40,7 +40,7 @@ your app marks as personal, by their names in the code. Those say nothing of any
 | `restriction`, `redaction`, `disclosure` | What the entry records when it is not a forgetting, [below](#the-kinds-of-entry) |
 | `committed` | `false` on an intention, until its commit is copied. Missing on an entry that committed |
 | `waitsForLift` | `true` on the intention of a forgetting a policy or a process asked for, which [waits for a restriction](/personal-data/forget-ledger/#when-a-commit-never-happens). Missing on any other |
-| `outcome` | On a forgetting that committed, the categories it forgot (`forgotten`), and those it left something kept of (`retained`). A restored copy does the same again, whatever the declaration says by then: what it kept stays kept, though its retention is shorter now, until the database ended it or the days it had then are over. Missing on an intention, and on an entry from before it was recorded |
+| `outcome` | On a forgetting that committed, the categories it forgot (`forgotten`), and those it left something kept of (`retained`). A restored copy does the same again, whatever the declaration says by then: what it kept stays kept, though its retention is shorter now, until the database ended it or the days it had then are over, but for [a few fields changed since](/guides/backups/#the-code-to-start-on). Missing on an intention, and on an entry from before it was recorded |
 | `reached` | On an intention, where the database stood when it was written: the `position` of its newest event and its restore `generation` |
 | `appliedAgain` | On an entry that stands for another, [that one's id and time](#an-entry-that-stands-for-another) |
 | `endedMoves` | On a forgetting whose keys sealed values [a move of their field had ended](#what-a-move-had-ended): each of those moves, and what held the values |
@@ -133,7 +133,9 @@ values of its keys had been, in `origins`:
 A database restored from such a backup does to those values what the forgetting did, whatever
 category the code marks the field in by then: it destroys them, or keeps them when the entry's
 `outcome` says the category was kept. The rest of what the same key seals there stays. An entry
-without `origins` reaches them only where the marks the database accepted tell they went.
+without `origins` reaches them only where the marks the database accepted tell they went. A few
+fields that changed again since may end otherwise: [check them](/guides/backups/#the-code-to-start-on)
+before you serve the copy.
 
 - **Only the database that accepted the move names it**, as with `endedMoves`.
 - **For what the retention ended**, the restored database goes by its own days too: a person active

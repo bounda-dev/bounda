@@ -108,16 +108,22 @@ its database had moved them to. If newer code marks one of those fields in yet a
 before that, the copy judges the value by where the copy has it. It may then destroy a value the
 database held, or keep it for the days of another category.
 
-A field an [upcast](/guides/changing-events/) renamed or split since the backup is followed too, but
-not through every change. Check what the copy holds, before you put it in production, of:
+A field an [upcast](/guides/changing-events/) renamed or split since the backup, or that you
+[marked personal](/personal-data/marking-later/) since, is followed too, but not through every
+change. Check what the copy holds, before you put it in production, of:
 
 - two fields one joined or whose names it swapped, or a field it gave the name another had;
 - a field it split in two that you keep for different times;
 - a field it split in two, when one of the two was then renamed or moved to another category;
+- a field you marked personal since, when you then moved or renamed it, retired its event, or kept its
+  category for less;
 - an event whose fields changed more than once since the backup, or while another change of the same
   event waited for you to [accept it](/personal-data/changing-the-declaration/).
 
-The copy may still hold there what its database had destroyed, or lack what it kept.
+The copy may still hold there what its database had destroyed, or lack what it kept. Keep the old
+database, if you still can read it, until you have checked: what the copy lacks is only there. To end
+what should be gone, [forget](/personal-data/forgetting/) its category for the person: where the law
+keeps that category, the value stays, read by no query without a basis.
 
 ### SQLite
 
