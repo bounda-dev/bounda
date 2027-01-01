@@ -61,6 +61,9 @@ export interface Shape {
   readonly noting?: Category | null;
   // The fields such a process keeps instead, and what turns the state it held before into those.
   readonly notingOf?: Pick<Shape, "fields" | "upcast">;
+  // Has it keep the address of the first order it was given instead, told at each order what its
+  // state held until then.
+  readonly holding?: (held: string | null) => void | Promise<void>;
   // How long that process lasts, the default of the runtime when it is left out.
   readonly notingFor?: `${number}d`;
   // The one an obligation of law keeps through a forgetting the person asks for.
@@ -123,6 +126,7 @@ export const registryOf = ({
   remindingOf,
   noting,
   notingOf,
+  holding,
   notingFor,
   exempt,
 }: Shape): Registry =>
@@ -241,7 +245,22 @@ export const registryOf = ({
                       ),
                   },
                   handlers: {
-                    customer: { ordered: { handler: () => ({ address: "the addr" }) } },
+                    customer: {
+                      ordered: {
+                        handler: async ({
+                          event,
+                          state,
+                        }: {
+                          event: StoredEvent;
+                          state: Partial<Copy>;
+                        }) => {
+                          if (holding === undefined) return { address: "the addr" };
+                          await holding(state.address ?? null);
+                          const given = event.payload as Partial<Copy>;
+                          return { address: state.address ?? given.address };
+                        },
+                      },
+                    },
                   },
                   ...(notingOf?.upcast === undefined
                     ? {}

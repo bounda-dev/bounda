@@ -3,6 +3,7 @@ import {
   type DropReadModelArgs,
   type ReadModelRebuild,
   type ReadModelStorage,
+  type ReadModelTransaction,
   rebuildFencing,
   unsourcedMark,
 } from "@bounda-dev/core/adapter";
@@ -32,6 +33,7 @@ import {
   storageTableNameFor,
   swapTableStatements,
   tableNameFor,
+  withBatchedTable,
   withBatchedWrites,
 } from "@bounda-dev/core/adapter/sql";
 import type { Sql } from "postgres";
@@ -417,35 +419,33 @@ export const rebuildPostgresqlReadModel: RebuildPostgresqlReadModelFunction = as
       raw: sql,
     }),
     checkpointStore: checkpointsIn(db),
-    transact: (work) =>
+    transact: <T>(work: (transaction: ReadModelTransaction<Row>) => Promise<T>) =>
       db.write(async (tx) => {
         await fenced(tx);
-        return work({
-          table: shadowTable(tx),
-          client: createSqlReadClient<Row, unknown>({
-            readModel: name,
-            fields,
-            dialect: postgresqlDialect,
-            executor: tx,
-            raw: tx.raw,
-          }),
-          checkpointStore: checkpointsIn(tx),
-          restrictedPersons: createSqlRestrictedPersonsStore({
-            db: tx,
-            table: restrictedPersons,
-            positions: restrictedPositions,
-            dialect: postgresqlDialect,
-          }),
-          unsettled: (args) =>
-            selectUnsettled({
-              ...args,
-              readModel: name,
-              table: shadow,
-              fields,
-              dialect: postgresqlDialect,
-              executor: tx,
-            }) as Promise<readonly Row[]>,
-        });
+        return withBatchedTable<Row, T>(
+          { readModel: name, table: shadow, fields, dialect: postgresqlDialect, tx },
+          ({ table: batched, client, executor }) =>
+            work({
+              table: batched,
+              client,
+              checkpointStore: checkpointsIn(tx),
+              restrictedPersons: createSqlRestrictedPersonsStore({
+                db: tx,
+                table: restrictedPersons,
+                positions: restrictedPositions,
+                dialect: postgresqlDialect,
+              }),
+              unsettled: (args) =>
+                selectUnsettled({
+                  ...args,
+                  readModel: name,
+                  table: shadow,
+                  fields,
+                  dialect: postgresqlDialect,
+                  executor,
+                }) as Promise<readonly Row[]>,
+            }),
+        );
       }),
     commit: async ({ subscriber, position, marks = {} }) => {
       try {

@@ -57,6 +57,7 @@ const FOLLOWING = processAggregateType("customer.following");
 // Events and states as the store hands them out, and the key each field of a state decided on them
 // goes under, told by its category and by the order its forgetting kept it.
 const setUp = async () => {
+  const moves = { keptAsMuch: async () => () => true, waits: async () => false };
   const storage = await memory().createStorage();
   const keys = keysOver(storage.personalKeys);
   // Runs once, between the sealing of the next append and its write.
@@ -75,6 +76,7 @@ const setUp = async () => {
     aggregates: buildAggregates({ registry, ports: {} }),
     processes,
     keys,
+    moves,
   });
   const append = async (
     aggregateType: string,
@@ -100,12 +102,15 @@ const setUp = async () => {
     ) as StoredEvent;
   const names = new Map<string, string>();
   const told: KeyedPerson[] = [];
+  const sealing: string[] = [];
   const inForce = async () =>
     (await storage.personalKeys.list("ana")).flatMap(({ category, key, retainedSince }) =>
       retainedSince === null ? [{ category, fingerprint: key.fingerprint }] : [],
     );
   return {
     told,
+    // The categories new data of a step was sealed in, which a restriction beside it refuses.
+    sealing,
     read,
     give: (payload: object, person = "ana") => append("customer", person, "Given", payload),
     // What a step decided to hold.
@@ -134,14 +139,25 @@ const setUp = async () => {
       field: string,
       value: unknown,
       category = "invoices",
+      // What its `first` and `last` are marked in now, as what they held waits where it was.
+      waiting?: string,
     ): Promise<string | null> => {
       const state = { [field]: value };
       const under = await stateKeys({
         state: on === null ? state : decided(state, on),
-        marks,
+        marks:
+          waiting === undefined
+            ? marks
+            : { ...marks, categories: { ...marks.categories, first: waiting, last: waiting } },
         keys,
         eventStore,
-        inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
+        ...(waiting === undefined
+          ? moves
+          : { keptAsMuch: async () => () => false, waits: async () => true }),
+        inForce: async (person, of) => {
+          sealing.push(of);
+          return (await keys.held(person, of)) ?? keys.create(person, of);
+        },
         onHeld: (one) => told.push(one),
       })("ana", category, field);
       if (under === null) return null;
@@ -161,11 +177,17 @@ const setUp = async () => {
         marks: { ...marks, categories: { ...marks.categories, ...moved } },
         keys,
         eventStore,
+        ...moves,
         inForce: async (person, of) => (await keys.held(person, of)) ?? keys.create(person, of),
         onHeld: () => undefined,
       })("ana", "contact", field);
       return under?.sealedIn ?? [];
     },
+    categoriesOf: async (persons: readonly KeyedPerson[]) =>
+      (await inForce())
+        .filter((held) => persons.some(({ fingerprint }) => fingerprint === held.fingerprint))
+        .map(({ category }) => category)
+        .sort(),
     inForce: async () => (await inForce()).map(({ category }) => category).sort(),
     endRetentionBeforeNextWrite: () => {
       meanwhile = () =>
@@ -256,6 +278,69 @@ describe("stateKeys", () => {
       "invoices",
       "contact",
     ]);
+  });
+
+  it("leaves what waits to move where it is, and a copy of it there, told as held", async () => {
+    const world = await setUp();
+    const { sealedUnder, told, sealing } = world;
+    const carrier = await world.read(await world.hold({ first: "T-1" }, NOTHING));
+    const on = { carrier, event: null };
+    for (const field of ["first", "mail"]) {
+      told.length = 0;
+      sealing.length = 0;
+      expect(await sealedUnder(on, field, "T-1", "contact", "contact")).toBe("invoices in force");
+      expect(told).toEqual([{ person: "ana", fingerprint: expect.any(String) }]);
+      expect(sealing).toEqual(["invoices"]);
+      expect(await sealedUnder(on, field, "T-2", "contact", "contact")).toBe("contact in force");
+    }
+    const event = await given(world, { mail: "T-1" });
+    expect(await sealedUnder({ carrier, event }, "mail", "T-1", "contact", "contact")).toBe(
+      "contact in force",
+    );
+  });
+
+  it("has the append refused once a forgetting kept what waits as the step ran", async () => {
+    const world = await setUp();
+    const { sealedUnder, told, inForce } = world;
+    const carrier = await world.read(await world.hold({ first: "T-1" }, NOTHING));
+    await world.forget({ kept: ["invoices"] });
+    const on = { carrier, event: null };
+    expect(await sealedUnder(on, "mail", "T-1", "contact", "contact")).toBeNull();
+    expect(told).toEqual([{ person: "ana", fingerprint: expect.any(String) }]);
+    expect(await inForce()).toEqual([]);
+  });
+
+  it("tells what each that waits was copied from, until the person gives it again", async () => {
+    const world = await setUp();
+    const { sealedUnder, told, categoriesOf } = world;
+    const offered = await given(world, { offer: "T-1" });
+    const one = await world.hold({ first: "T-1" }, { carrier: null, event: offered });
+    const mailed = {
+      carrier: await world.read(one),
+      event: await given(world, { mail: "T-1" }),
+    };
+    const both = await world.hold({ first: "T-1", last: "T-1" }, mailed);
+    const carrier = await world.read(both);
+    const from = async (field: string, event: StoredEvent | null) => {
+      told.length = 0;
+      const on = { carrier, event };
+      expect(await sealedUnder(on, field, "T-1", "contact", "contact")).toBe("invoices in force");
+      return categoriesOf(told);
+    };
+    expect(await from("first", null)).toEqual(["invoices", "offers"]);
+    expect(await from("last", null)).toEqual(["contact", "invoices"]);
+    expect(await from("first", await given(world, { taxId: "T-1" }))).toEqual(["invoices"]);
+  });
+
+  it("copies what a forgetting kept of it as any other kept value", async () => {
+    const world = await setUp();
+    const held = await world.hold({ first: "Spain", mail: "a@x" }, NOTHING);
+    await world.forget({ kept: ["invoices"], forgot: ["contact"] });
+    const on = { carrier: await world.read(held), event: null };
+    expect(await world.sealedUnder(on, "first", "Spain", "contact", "contact")).toBe(
+      "invoices kept 1",
+    );
+    expect(await world.sealedUnder(on, "mail", "Spain", "contact", "contact")).toBeNull();
   });
 
   it("leaves kept what a step left as it was, whatever else the event says the same of", async () => {

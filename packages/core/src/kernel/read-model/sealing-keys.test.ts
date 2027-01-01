@@ -8,6 +8,7 @@ import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { storedTypesOf } from "../aggregate/stored-types.ts";
 import { appStorage } from "../events/app-event-store.ts";
+import { buildPersonalCategories } from "../personal-data/categories.ts";
 import { createDisposableKey, type PersonalKey, seal } from "../personal-data/crypto.ts";
 import type { Forgetting } from "../personal-data/forgettings.ts";
 import { eventPlaces } from "../personal-data/places.ts";
@@ -117,6 +118,7 @@ describe("the key an event opened under", () => {
 
   it("writes a value of the event's person under the key the event was opened under, even with a key in force, and another person's under theirs", async () => {
     const storage = appStorage({
+      categories: buildPersonalCategories({ module: undefined, retention: null }),
       stored: storedTypesOf([]),
       storage: await memory().createStorage(),
       aggregates: buildAggregates({ registry, ports: {} }),
@@ -203,6 +205,7 @@ describe("the key an event opened under", () => {
     } as unknown as Registry;
     const stores = await memory().createStorage();
     const storage = appStorage({
+      categories: buildPersonalCategories({ module: undefined, retention: null }),
       stored: storedTypesOf([]),
       storage: stores,
       aggregates: buildAggregates({ registry: read, ports: {} }),

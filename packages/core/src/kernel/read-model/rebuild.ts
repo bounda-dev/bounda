@@ -573,10 +573,16 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     });
     const aggregates = withStreamNames(lineage.aggregates, streams);
     const storage = withLineage({ storage: opened, names: streams });
+    const categories = buildPersonalCategories({
+      module: registry.personalData,
+      retention: config.runtime.personalData.retention,
+      laws: config.runtime.personalData.laws,
+    });
     const { eventStore, personalKeys } = appStorage({
       storage,
       aggregates,
       processes: { byName: {} },
+      categories,
       wrapping,
       stored:
         "stored" in args
@@ -604,11 +610,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       keys: personalKeys,
       eventStore,
       acceptedDeclaration: storage.acceptedDeclaration,
-      categories: buildPersonalCategories({
-        module: registry.personalData,
-        retention: config.runtime.personalData.retention,
-        laws: config.runtime.personalData.laws,
-      }),
+      categories,
       databaseKey: layout.indexed
         ? await openDatabaseKey({ store: storage.indexKeys, wrapping, clock: systemClock })
         : null,
