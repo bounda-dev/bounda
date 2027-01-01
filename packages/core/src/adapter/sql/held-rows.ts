@@ -7,8 +7,15 @@ import { upsertClause } from "./sql-table.ts";
 
 // What the batch knows of the row under a primary key, its values encoded, in the columns' order.
 export type HeldRow =
-  // The whole row, `written` when the table does not have it so yet.
-  | { readonly kind: "row"; readonly values: readonly unknown[]; readonly written: boolean }
+  // Takes the place of whatever the table has there.
+  | { readonly kind: "row"; readonly values: readonly unknown[] }
+  // The table's own row, as read, with the columns changed since: the rest are never written back,
+  // since what the app's SQL stored in them may hold more than a read gives.
+  | {
+      readonly kind: "known";
+      readonly values: readonly unknown[];
+      readonly changed: ReadonlySet<ColumnDefinition>;
+    }
   // Goes in only if the table has no row there.
   | { readonly kind: "insert"; readonly values: readonly unknown[] }
   | { readonly kind: "patch"; readonly values: ReadonlyMap<ColumnDefinition, unknown> }
@@ -25,6 +32,12 @@ const MAX_ROWS_BY_KEY = 100;
 // PostgreSQL refuses a B-tree entry over a third of a page, which no text this long reaches.
 const MAX_INDEXED_LENGTH = 500;
 
+export interface PlainValue {
+  readonly value: unknown;
+  // Its characters, for text and JSON.
+  readonly size: number;
+}
+
 const NUL = "\u0000";
 
 // Text either engine refuses, or stores as other text.
@@ -33,42 +46,49 @@ const isStorable = (text: string): boolean => !text.includes(NUL) && text.isWell
 // `jsonb` holds neither, and `JSON.stringify` writes both as escapes.
 const UNSTORABLE_ESCAPE = /\\u(?:0000|d[89a-f])/;
 
-const storableJson = (value: unknown): { readonly json: unknown } | null => {
+const storableJson = (value: unknown): PlainValue | null => {
   const text: string | undefined = JSON.stringify(value);
-  return text === undefined || UNSTORABLE_ESCAPE.test(text) ? null : { json: JSON.parse(text) };
+  // JSON's own `null`, as `NaN` is written, is a value in the column, not the lack of one.
+  return text === undefined || text === "null" || UNSTORABLE_ESCAPE.test(text)
+    ? null
+    : { value: JSON.parse(text), size: text.length };
 };
 
 const MAX_YEAR = 9_999;
 
 export interface PlainValueFunction {
-  (column: ColumnDefinition, value: unknown): { readonly value: unknown } | null;
+  (column: ColumnDefinition, value: unknown): PlainValue | null;
 }
 
 // A copy of the value, when the engine is sure to take it and to give it back equal; `null` for any
 // other, which is written at once instead: what it fails with is then the failure of the projection
 // that wrote it, and what it reads as is what the engine says.
 export const plainValue: PlainValueFunction = (column, value) => {
-  if (value === undefined || value === null) return column.nullable ? { value: null } : null;
+  if (value === undefined || value === null)
+    return column.nullable ? { value: null, size: 0 } : null;
+  const inTree =
+    (column.primaryKey || column.indexed || column.unique) && column.indexMethod === undefined;
+  const indexable = (size: number): boolean => !inTree || size <= MAX_INDEXED_LENGTH;
   switch (column.type) {
-    case "string": {
-      if (typeof value !== "string" || !isStorable(value)) return null;
-      const inTree =
-        (column.primaryKey || column.indexed || column.unique) && column.indexMethod === undefined;
-      return inTree && value.length > MAX_INDEXED_LENGTH ? null : { value };
-    }
+    case "string":
+      return typeof value === "string" && indexable(value.length) && isStorable(value)
+        ? { value, size: value.length }
+        : null;
     case "number":
       // Zero has no sign once stored.
-      return typeof value === "number" && Number.isFinite(value) ? { value: value + 0 } : null;
+      return typeof value === "number" && Number.isFinite(value)
+        ? { value: value + 0, size: 0 }
+        : null;
     case "boolean":
-      return typeof value === "boolean" ? { value } : null;
+      return typeof value === "boolean" ? { value, size: 0 } : null;
     case "date": {
       if (!(value instanceof Date)) return null;
       const year = value.getUTCFullYear();
-      return year >= 1 && year <= MAX_YEAR ? { value: new Date(value) } : null;
+      return year >= 1 && year <= MAX_YEAR ? { value: new Date(value), size: 0 } : null;
     }
     case "json": {
       const copy = storableJson(value);
-      return copy === null ? null : { value: copy.json };
+      return copy !== null && indexable(copy.size) ? copy : null;
     }
   }
 };
@@ -153,17 +173,41 @@ export const heldRowsStatements: HeldRowsStatementsFunction = ({
     string,
     { readonly changed: readonly ColumnDefinition[]; readonly rows: unknown[][] }
   >();
+  const patch = (
+    key: unknown,
+    changed: readonly ColumnDefinition[],
+    valueFor: (column: ColumnDefinition) => unknown,
+  ): void => {
+    if (changed.length === 0) return;
+    const id = changed.map((column) => column.name).join();
+    const same = patches.get(id) ?? { changed, rows: [] };
+    same.rows.push([key, ...changed.map(valueFor)]);
+    patches.set(id, same);
+  };
   for (const [key, entry] of held) {
-    if (entry.kind === "insert") inserts.push(entry.values);
-    else if (entry.kind === "patch") {
-      const changed = columns.filter((column) => entry.values.has(column));
-      const id = changed.map((column) => column.name).join();
-      const same = patches.get(id) ?? { changed, rows: [] };
-      same.rows.push([key, ...changed.map((column) => entry.values.get(column))]);
-      patches.set(id, same);
-    } else if (entry.written) {
-      if (entry.kind === "row") rows.push(entry.values);
-      else gone.push([key]);
+    switch (entry.kind) {
+      case "row":
+        rows.push(entry.values);
+        break;
+      case "insert":
+        inserts.push(entry.values);
+        break;
+      case "known":
+        patch(
+          key,
+          columns.filter((column) => entry.changed.has(column)),
+          (column) => entry.values[columns.indexOf(column)],
+        );
+        break;
+      case "patch":
+        patch(
+          key,
+          columns.filter((column) => entry.values.has(column)),
+          (column) => entry.values.get(column),
+        );
+        break;
+      case "gone":
+        if (entry.written) gone.push([key]);
     }
   }
   return [

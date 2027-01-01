@@ -352,6 +352,95 @@ describe("withBatchedTable", () => {
     expect(bound).toEqual([300, 200, 100, 100, 50]);
   });
 
+  it("writes of a row it read only what changed, so what the app's own SQL stored stays", async () => {
+    const recording = open(fields);
+    recording.db.exec(`INSERT INTO "rows" ("id", "total", "at") VALUES ('a', 1, '2027-01-01')`);
+    await inBatch(recording, async ({ table }) => {
+      await table.findOne({ id: "a" });
+      await table.update({ id: "a" }, { total: 2 });
+      await table.update({ id: "a" }, { name: "x" });
+      expect(await table.findOne({ id: "a" })).toEqual({
+        id: "a",
+        name: "x",
+        total: 2,
+        at: new Date("2027-01-01"),
+      });
+    });
+    expect(recording.db.prepare('SELECT "total", "name", "at" FROM "rows"').get()).toEqual({
+      total: 2,
+      name: "x",
+      at: "2027-01-01",
+    });
+  });
+
+  it("holds no more text than it has room for", async () => {
+    const recording = open(fields);
+    await inBatch(recording, async ({ table }) => {
+      const tags = ["x".repeat(400_000)];
+      await table.upsert({ id: "a", total: 1, tags });
+      await table.update({ id: "b" }, { tags });
+      expect(recording.statements).toEqual([]);
+      await table.insert({ id: "c", total: 1, tags });
+      expect(recording.statements).toEqual(["INSERT", "INSERT", "UPDATE"]);
+      await table.upsert({ id: "d", total: 1, tags });
+      expect(recording.statements).toHaveLength(3);
+    });
+  });
+
+  it("hands a call made once the work has ended to the driver, and keeps none of it", async () => {
+    for (const fails of [false, true]) {
+      const recording = open(fields);
+      let table: Table<Row> | undefined;
+      const batch = inBatch(recording, async (given) => {
+        table = given.table;
+        if (fails) throw new Error("of the projection");
+      });
+      await batch.catch(() => undefined);
+      await table?.upsert({ id: "late", total: 1 });
+      expect(recording.statements).toEqual(["INSERT"]);
+    }
+  });
+
+  it("fails every call once PostgreSQL refused a statement of its transaction", async () => {
+    const refused = new Error("null value in column");
+    const tx: SqlTransaction = {
+      raw: null,
+      run: async () => {
+        throw refused;
+      },
+      all: async () => [],
+    };
+    await expect(
+      withBatchedTable<Row, void>(
+        { readModel: "rows", table: "rows", fields, dialect: postgresqlDialect, tx },
+        async ({ table }) => {
+          await expect(table.upsert({ id: "a" } as Row)).rejects.toBe(refused);
+          await expect(table.upsert({ id: "b", total: 1 })).rejects.toBe(refused);
+        },
+      ),
+    ).rejects.toBe(refused);
+  });
+
+  it("writes at once an indexed value too long for an index of PostgreSQL", async () => {
+    const statements: string[] = [];
+    const tx: SqlTransaction = {
+      raw: null,
+      run: async (sql) => void statements.push(sql),
+      all: async () => [],
+    };
+    const indexed = { id: f.string().primaryKey(), tags: f.json<readonly string[]>().index() };
+    await withBatchedTable<{ id: string; tags: readonly string[] }, void>(
+      { readModel: "rows", table: "rows", fields: indexed, dialect: postgresqlDialect, tx },
+      async ({ table }) => {
+        await table.upsert({ id: "a", tags: ["x"] });
+        await table.upsert({ id: "x".repeat(501), tags: [] });
+        expect(statements).toHaveLength(2);
+        await table.upsert({ id: "b", tags: ["x".repeat(600)] });
+        expect(statements).toHaveLength(3);
+      },
+    );
+  });
+
   // A linear congruential generator, so a failure names the seed that repeats it.
   const random = (seed: number) => {
     let state = seed;
@@ -365,7 +454,7 @@ describe("withBatchedTable", () => {
     id: ["a", "b", "c", "d", "\ud800", "e\u0000f"],
     name: ["x", "", "\ud800", "x\u0000y", "é".repeat(600), undefined, null],
     total: [0, -0, 1.5, 1e300, Number.NaN, null, undefined],
-    tags: [[], ["x"], ["\u0000"], undefined, null],
+    tags: [[], ["x"], ["\u0000"], Number.NaN, new Date(Number.NaN), undefined, null],
     at: [new Date(0), new Date("2027-01-01T00:00:00.001Z"), new Date(Number.NaN), undefined, null],
     open: [true, false, undefined, null],
   };
@@ -375,7 +464,7 @@ describe("withBatchedTable", () => {
       const next = random(seed);
       const pick = <Value>(values: readonly Value[]): Value => values[next(values.length)] as Value;
       // Mostly what the table takes, so the batch has something to hold.
-      const valueFor = (field: keyof Row): unknown => pick(VALUES[field].slice(0, next(4) + 1));
+      const valueFor = (field: keyof Row): unknown => pick(VALUES[field].slice(0, next(6) + 1));
       const some = (): Partial<Row> =>
         Object.fromEntries(
           (["name", "total", "tags", "at", "open"] as const)

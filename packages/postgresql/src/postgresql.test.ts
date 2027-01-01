@@ -1235,6 +1235,24 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     },
   );
 
+  it("answers a read made with a write after it, neither awaited, as the rows were before", async () => {
+    const adapter = fresh();
+    const model = await openReadModel(adapter, "orderSummary", contractFields);
+    const order = { orderId: "1", customerId: "c-1", status: "placed", total: 1 };
+    await model.table.upsert(order);
+    await model.transact({
+      subscriber: "projection:orderSummary",
+      wait: true,
+      work: async ({ table }) => {
+        const [before] = await Promise.all([
+          table.findOne({ orderId: "1" }),
+          table.upsert({ ...order, total: 2 }),
+        ]);
+        expect(before).toEqual(order);
+      },
+    });
+  });
+
   it("keeps every table in the configured schema", async () => {
     const schema = `s_${run}`;
     const adapter = fresh({ schema });
