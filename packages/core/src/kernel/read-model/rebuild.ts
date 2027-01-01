@@ -92,6 +92,7 @@ import {
   shadowGivenPrefix,
 } from "./given-to-others.ts";
 import { unsealedAmong } from "./projected-events.ts";
+import { createRebuildPace } from "./rebuild-pace.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
 import { layoutDigest, settledMark } from "./sealed-settle.ts";
@@ -651,6 +652,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     }
     const { batchSize } = config.runtime.dispatcher;
     let { position } = rebuild;
+    const pace = createRebuildPace({
+      batchSize,
+      maxMs: config.runtime.dispatcher.projectionBatchTimeMs,
+    });
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
     try {
@@ -727,24 +732,30 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         }
         const { events: batch, unreadable } = await eventStore.readReadable({
           afterPosition: position,
-          limit: batchSize,
+          limit: pace.next(budget - events),
         });
         if (batch.length === 0) {
           if (unreadable !== undefined) throw unreadable.error;
           break;
         }
         early = Math.max(early, await earlyAmong(batch));
+        let runs = 0;
+        let began = 0;
         const done = await withKeys({
           keys: sealing.keys,
           events: batch,
           redactions: sealing.redactions,
-          run: (keys, redacted) =>
-            rebuild.transact(async (transaction) => {
+          run: (keys, redacted) => {
+            runs += 1;
+            // A larger one would be undone for each key it lacks, of many persons as it may be.
+            const taken = runs === 1 ? batch : batch.slice(0, batchSize);
+            return rebuild.transact(async (transaction) => {
+              began = performance.now();
               const giving = createGiving({ prefix: shadowGivenPrefix(name), aggregates });
               const projected = await projectBatch({
                 onGiven: giving.onGiven,
                 readModel,
-                events: batch,
+                events: taken,
                 transaction,
                 sealing: { layout, keys, indexer, redacted },
                 logger,
@@ -763,8 +774,10 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
                 (batch[projected - 1] as StoredEvent).position,
               );
               return projected;
-            }),
+            });
+          },
         });
+        pace.took({ events: batch, done, runs, ms: performance.now() - began });
         events += done;
         position = (batch[done - 1] as StoredEvent).position;
         logger.debug("read model rebuild progressed", { readModel: name, position, events });

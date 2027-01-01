@@ -7,6 +7,7 @@ import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
 import type { Table } from "../../adapter/storage/table.ts";
 import type { TenantKeyStore } from "../../adapter/storage/tenant-key-store.ts";
+import { type Marks, markedLaterWorld } from "../../adapter/testing/marked-later.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import {
   RebuildSupersededError,
@@ -142,8 +143,8 @@ const setUp = async (adapter: Adapter = memory()) => {
   const config = {
     storage: adapter,
     ports: { order: { notifier: "memory" } },
-    runtime: { dispatcher: { batchSize: 1 } },
-  };
+    runtime: { dispatcher: { batchSize: 1, projectionBatchTime: "1m" } },
+  } as const;
   const app = await createApp({ registry, config, logger });
   const storage = await adapter.createStorage();
   const table = (
@@ -316,7 +317,7 @@ describe("rebuildReadModel", () => {
     expect(await storage.checkpointStore.get(SUBSCRIBER)).toBe(3);
     expect((await app.getLag()).maxLag).toBe(0);
     expect(entries.filter((entry) => entry.level === "debug")).toEqual(
-      [1, 2, 3].map((position) => ({
+      [1, 3].map((position) => ({
         level: "debug",
         message: "read model rebuild progressed",
         fields: { readModel: "orderSummary", position, events: position },
@@ -328,6 +329,61 @@ describe("rebuildReadModel", () => {
       fields: { readModel: "orderSummary", events: 3, position: 3 },
     });
     await app.stop();
+  });
+
+  it("reads more events at once as batches go through, and no further than maxEvents", async () => {
+    mode = "ok";
+    const { app, entries } = await setUp();
+    for (const order of [1, 2, 3, 4, 5, 6, 7]) {
+      await app.commands.placeOrder({ orderId: `o-${order}`, total: order });
+    }
+    const batches = (): readonly unknown[] =>
+      entries
+        .splice(0)
+        .filter(({ message }) => message === "read model rebuild progressed")
+        .map(({ fields }) => fields?.position);
+    await app.rebuildReadModel("orderSummary");
+    expect(batches()).toEqual([1, 3, 7]);
+    expect(await app.rebuildReadModel("orderSummary", { maxEvents: 6 })).toEqual({
+      events: 6,
+      position: 6,
+      done: false,
+    });
+    expect(batches()).toEqual([1, 3, 6]);
+    await app.stop();
+  });
+
+  it("projects few events at a time where it lacks the keys of persons they do not name", async () => {
+    const { adapter, db } = createNodeSqliteAdapter();
+    const reads: number[] = [];
+    const storage: Adapter = {
+      ...adapter,
+      createStorage: async () => {
+        const opened = await adapter.createStorage();
+        return {
+          ...opened,
+          eventStore: {
+            ...opened.eventStore,
+            readAll: (range) => {
+              reads.push(range.afterPosition);
+              return opened.eventStore.readAll(range);
+            },
+          },
+        };
+      },
+    };
+    const world = markedLaterWorld(adapter);
+    const marks: Marks = { name: "sealed", referrer: "sealed" };
+    const first = await world.deploy({ marks });
+    const referrers = ["a", "b", "c", "d", "e", "f", "g"];
+    for (const referrer of referrers) await first.register(referrer, "nobody");
+    for (const referrer of referrers) await first.register(`of-${referrer}`, referrer);
+    await first.app.stop();
+    reads.length = 0;
+    expect(await world.rebuild({ marks, storage, batchSize: 1 })).toMatchObject({ done: true });
+    expect(reads).toEqual([0, 1, 3, 7, 8, 9, 10, 11, 12, 13, 14]);
+    await world.stopAll();
+    db.close();
   });
 
   it("names who runs it in its log lines, through as or its own argument, and refuses an actor as would", async () => {
