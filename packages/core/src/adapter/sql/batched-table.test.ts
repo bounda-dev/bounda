@@ -388,17 +388,31 @@ describe("withBatchedTable", () => {
   });
 
   it("hands a call made once the work has ended to the driver, and keeps none of it", async () => {
-    for (const fails of [false, true]) {
-      const recording = open(fields);
-      let table: Table<Row> | undefined;
-      const batch = inBatch(recording, async (given) => {
-        table = given.table;
-        if (fails) throw new Error("of the projection");
-      });
-      await batch.catch(() => undefined);
-      await table?.upsert({ id: "late", total: 1 });
-      expect(recording.statements).toEqual(["INSERT"]);
-    }
+    const recording = open(fields);
+    let table: Table<Row> | undefined;
+    await inBatch(recording, async (given) => {
+      table = given.table;
+    });
+    await table?.upsert({ id: "late", total: 1 });
+    expect(recording.statements).toEqual(["INSERT"]);
+  });
+
+  it("writes nothing of a work that failed, whatever is called after", async () => {
+    const recording = open(fields);
+    const failed = new Error("of the projection");
+    let late: Parameters<Parameters<typeof inBatch>[1]>[0] | undefined;
+    await expect(
+      inBatch(recording, async (given) => {
+        late = given;
+        await given.table.upsert({ id: "held", total: 1 });
+        throw failed;
+      }),
+    ).rejects.toBe(failed);
+    await expect(late?.table.upsert({ id: "late", total: 1 })).rejects.toBe(failed);
+    await expect(late?.table.findOne({ id: "held" })).rejects.toBe(failed);
+    await expect(late?.executor.all("SELECT 1", [])).rejects.toBe(failed);
+    expect(late?.client.raw).toBeDefined();
+    expect(recording.statements).toEqual([]);
   });
 
   it("fails every call once PostgreSQL refused a statement of its transaction", async () => {

@@ -289,8 +289,13 @@ export const withBatchedTable: WithBatchedTableFunction = async <Row extends obj
   let result: T;
   try {
     result = await work(batch);
+  } catch (error) {
+    // The transaction rolls back. A call still under way would write what is held outside of it,
+    // and the batch may run again over those rows.
+    failure ??= { error };
+    held = new Map();
+    throw error;
   } finally {
-    // A call the work did not wait for goes to the driver, which says the transaction has ended.
     holding = false;
   }
   await send().catch(() => undefined);
