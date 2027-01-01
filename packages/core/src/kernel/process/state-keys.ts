@@ -109,7 +109,7 @@ export const stateKeys: StateKeysFunction = ({
   const { carrier, event } = decisions.get(state) ?? { carrier: null, event: null };
   const source: SealingKeySource = {
     ...sealingKeySource({ keys, eventStore }),
-    // What the state is sealed again in tells every category it was ever in.
+    // A field on its way to the category counts as of it already, as in `carriedFor`.
     keptAsMuch: async () => () => true,
   };
   const ring = createSealingKeyRing({ keys: source, fetching: true });

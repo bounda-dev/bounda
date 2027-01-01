@@ -222,7 +222,8 @@ export const copiedFrom: CopiedFromFunction = async ({
 }) => {
   const events = new Set([event, ...handlings.map((one) => one.event)]);
   const reads = handlings.flatMap((one) => one.reads);
-  const given = [...events].flatMap((of) => (of === null ? [] : openedFieldsOf(of)));
+  const byGiver = [...events].map((of) => (of === null ? [] : openedFieldsOf(of)));
+  const given = byGiver.flat();
   const met: readonly Met[] = [...reads, ...given];
   const leaves = leavesIn(value);
 
@@ -251,12 +252,19 @@ export const copiedFrom: CopiedFromFunction = async ({
 
   const moved = (of: Met): boolean => !isGivenHere(of) && sourcesOf(of).some(isMoved);
   const byEvent = given.filter(moved);
+  // What an upcast made of several values, one of elsewhere among them, is not given here alone.
+  const joined = new Set<Met>(
+    byGiver.flatMap((fields) => {
+      const elsewhere = new Set(fields.filter(moved).map(({ field }) => field));
+      return fields.filter(({ field }) => elsewhere.has(field));
+    }),
+  );
   const again = new Set(byEvent.map((of) => sameValueText(of.value)));
   const ofPerson = heldIn({
     value,
     leaves,
     others: [...byEvent, ...reads.filter((of) => moved(of) && !again.has(sameValueText(of.value)))],
-    own: () => textsIn(met.filter((of) => isGivenHere(of) && !isUnsure(of))),
+    own: () => textsIn(met.filter((of) => isGivenHere(of) && !isUnsure(of) && !joined.has(of))),
   }).flatMap((of) => sourcesOf(of).filter(isMoved));
 
   const sources = new Map(
