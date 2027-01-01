@@ -270,7 +270,8 @@ export type Defect =
   // the law left gives none.
   | "OBJECTION-AFTER-LEAVING"
   // Someone forgotten who had nothing sealed is forgotten again in a copy whose walk is not over, and
-  // in another is not: their retention, of nothing, is counted there or is not.
+  // in another is not: their retention, of nothing, is counted there or is not. The same of someone
+  // forgotten again once the law kept something of theirs the copy never held, as the address moved.
   | "NOTHING-HELD"
   // A step of the process that waited for a restriction runs before the retention, once it is lifted,
   // and counts as activity of the person: what was past its days by then is kept for as long again.

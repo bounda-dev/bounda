@@ -725,8 +725,11 @@ const forgetAgain = (draft: Draft, asked: Forget & { readonly at: number }): voi
   );
 };
 
-const reconcile = (draft: Draft): void => {
+// `moved`: whether the code marks the address elsewhere since, which the copy has yet to walk.
+const reconcile = (draft: Draft, moved: boolean): void => {
   const { db, ledger } = draft;
+  // Who an earlier forgetting left something by law that the copy never held.
+  const unheld = new Set<Person>();
   for (const entry of ledger.slice(db.applied)) {
     switch (entry.kind) {
       case "forgetting": {
@@ -741,6 +744,17 @@ const reconcile = (draft: Draft): void => {
         if (reason !== "retention") {
           if (only === null && keys.length === 0 && db.activity[person].last !== null) {
             draft.defects.add("NOTHING-HELD");
+          }
+          if (moved && only === null && keys.length === 0 && unheld.has(person)) {
+            draft.defects.add("NOTHING-HELD");
+          }
+          if (
+            retained.some(
+              (category) =>
+                !db.keys.some((key) => key.person === person && key.category === category),
+            )
+          ) {
+            unheld.add(person);
           }
           if (covers(draft, asked).length > 0 || reached()) {
             forgetAgain(draft, asked);
@@ -800,8 +814,9 @@ const start = (draft: Draft, held?: Held, over?: Category): void => {
   const { nextId, db } = draft;
   const since = db.accepted?.since;
   const behind = db.applied < draft.ledger.length;
+  const moved = db.accepted?.address?.at(-1) !== draft.declared.address;
   settle(draft, held, over);
-  reconcile(draft);
+  reconcile(draft, moved);
   if (since !== undefined) bring(draft, db.values, since);
   converge(draft);
   // The app takes each value straight to where it ends, so nothing keeps a key it only went through.

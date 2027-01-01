@@ -1261,6 +1261,46 @@ const DEFECTS: readonly PinnedDefect[] = [
     steps: [by("visit"), { do: "backUp" }, forget(), { do: "restore" }],
   },
   {
+    defect: "NOTHING-HELD",
+    name: "a copy keeps nothing of someone it never held, forgotten twice as the address moved",
+    adapters: ["sqlite"],
+    steps: [
+      { do: "backUp" },
+      { do: "remind", who: "ana" },
+      forget(),
+      deploy({ address: "invoices" }),
+      forget(),
+      { do: "restore" },
+    ],
+  },
+  {
+    defect: "NOTHING-HELD",
+    name: "a copy keeps nothing of what it never held of someone it knows, forgotten twice as the address moved",
+    adapters: ["sqlite"],
+    steps: [
+      by("greet"),
+      { do: "backUp" },
+      { do: "remind", who: "ana" },
+      forget(),
+      deploy({ address: "invoices" }),
+      forget(),
+      { do: "restore" },
+    ],
+  },
+  {
+    defect: "NOTHING-HELD",
+    name: "a copy keeps nothing of someone it never held, forgotten in part and then whole as the address moved",
+    adapters: ["sqlite"],
+    steps: [
+      { do: "backUp" },
+      { do: "remind", who: "ana" },
+      forget(["contact", "invoices"]),
+      deploy({ address: "contact" }),
+      forget(),
+      { do: "restore" },
+    ],
+  },
+  {
     defect: "LIFT-AFTER-DAYS",
     name: "what was past its days as a restriction is lifted goes, though a process waited for it",
     steps: [
