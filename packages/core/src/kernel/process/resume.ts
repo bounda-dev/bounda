@@ -4,9 +4,11 @@ import type { Logger } from "../../contracts/logger.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
 import type { AppStorage } from "../events/app-event-store.ts";
 import { eventReadings } from "../events/event-readings.ts";
+import { noteReads } from "../personal-data/reads.ts";
 import { actedBy, causedBy } from "../shared/causation.ts";
+import { asError } from "../shared/retry.ts";
 import { waitsUncounted } from "../shared/uncounted.ts";
-import type { UnitOfWork } from "../unit-of-work/unit-of-work.ts";
+import { ForgottenBeforeRunError, type UnitOfWork } from "../unit-of-work/unit-of-work.ts";
 import type { ProcessRuntime } from "./build-processes.ts";
 import type { DeadlineStep } from "./deadline-step.ts";
 import { type Deadline, reachedKey } from "./deadlines.ts";
@@ -42,7 +44,7 @@ export interface ResumeParked {
 
 export interface CreateResumeParkedArgs {
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
-  readonly storage: Pick<AppStorage, "eventStore" | "personalKeys">;
+  readonly storage: Pick<AppStorage, "eventStore">;
   readonly units: ProcessUnits;
   readonly failures: ProcessFailures;
   readonly handlers: ProcessHandlers;
@@ -63,9 +65,15 @@ class StepFailed extends Error {
 }
 
 // What a drained step's handler threw, as the step throws it: work that waits for newer code, or for
-// a restored database to be reconciled, fails no step, as on delivery, so it is thrown on as it is.
-const stepError = (error: unknown): unknown =>
-  waitsUncounted(error) ? error : new StepFailed(error);
+// a restored database to be reconciled, fails no step, as on delivery, so it is thrown on as it is,
+// and so is a run refused before its handler. The cause carries what the step read: it is what the
+// letter is sealed for.
+const stepError = (thrown: unknown, unit: UnitOfWork): unknown => {
+  if (waitsUncounted(thrown) || thrown instanceof ForgottenBeforeRunError) return thrown;
+  const error = asError(thrown);
+  noteReads(error, unit.reads());
+  return new StepFailed(error);
+};
 
 // What a drained step's handler threw; any other error, the commit's, is thrown on as it is.
 const failedStep = (error: unknown): unknown => {
@@ -185,7 +193,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
       if (!completesOn(process, event)) letThrough(process, instanceId, event, logger);
       return state;
     } catch (error) {
-      throw stepError(error);
+      throw stepError(error, unit);
     }
   };
 
@@ -209,7 +217,7 @@ export const createResumeParked: CreateResumeParkedFunction = ({
             context: deadlineContext(process, instanceId, instance, due),
           });
         } catch (error) {
-          throw stepError(error);
+          throw stepError(error, unit);
         }
         await schedule.stage(unit, process, instanceId);
       });

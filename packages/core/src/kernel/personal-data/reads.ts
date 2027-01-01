@@ -69,33 +69,6 @@ export const readersOf: ReadersOfFunction = (error, also) =>
     ),
   ].sort(codePointOrder);
 
-export interface ForgottenSinceFunction {
-  (args: {
-    readonly keys: Pick<PersonalKeyStore, "listMany">;
-    readonly reads: readonly KeyedPerson[];
-  }): Promise<string | undefined>;
-}
-
-// A person whose key read is gone, or kept by a forgetting since any read found it in force. A key
-// a reseal replaced meanwhile still stands for the one that took its place.
-export const forgottenSince: ForgottenSinceFunction = async ({ keys, reads }) => {
-  const keyed = reads.filter(({ fingerprint }) => fingerprint !== null);
-  if (keyed.length === 0) return undefined;
-  const held = new Map(
-    [...(await keys.listMany([...new Set(keyed.map(({ person }) => person))]))].flatMap(
-      ([person, listed]) =>
-        listed.map(({ key: { fingerprint }, retainedSince }): [string, boolean] => [
-          keyedPersonId({ person, fingerprint }),
-          retainedSince !== null,
-        ]),
-    ),
-  );
-  return keyed.find((read) => {
-    const kept = held.get(keyedPersonId(read));
-    return kept === undefined || (kept && read.retained !== true);
-  })?.person;
-};
-
 export interface RefuseForgottenSinceFunction {
   (args: {
     readonly keys: Pick<PersonalKeyStore, "listMany">;
@@ -105,13 +78,28 @@ export interface RefuseForgottenSinceFunction {
   }): Promise<void>;
 }
 
-// Throws `ForgottenSinceLoadError` for whom `forgottenSince` names, as an append that names them
-// does.
+// Throws `ForgottenSinceLoadError` for a person whose key read is gone, or kept by a forgetting
+// since any read found it in force, as an append that names them does. A key a reseal replaced
+// meanwhile still stands for the one that took its place.
 export const refuseForgottenSince: RefuseForgottenSinceFunction = async ({ keys, reads, of }) => {
-  const person = await forgottenSince({ keys, reads });
-  if (person === undefined) return;
-  throw new ForgottenSinceLoadError(
-    of ?? { aggregateType: BOUNDA_AGGREGATE, aggregateId: person, expectedVersion: 0 },
-    person,
+  const keyed = reads.filter(({ fingerprint }) => fingerprint !== null);
+  if (keyed.length === 0) return;
+  const held = new Map(
+    [...(await keys.listMany([...new Set(keyed.map(({ person }) => person))]))].flatMap(
+      ([person, listed]) =>
+        listed.map(({ key: { fingerprint }, retainedSince }): [string, boolean] => [
+          keyedPersonId({ person, fingerprint }),
+          retainedSince !== null,
+        ]),
+    ),
   );
+  for (const read of keyed) {
+    const kept = held.get(keyedPersonId(read));
+    if (kept === undefined || (kept && read.retained !== true)) {
+      throw new ForgottenSinceLoadError(
+        of ?? { aggregateType: BOUNDA_AGGREGATE, aggregateId: read.person, expectedVersion: 0 },
+        read.person,
+      );
+    }
+  }
 };

@@ -22,7 +22,7 @@ interface StepArgs {
 }
 
 type Step = (args: StepArgs) => Promise<Partial<Address> | undefined>;
-type Events = Record<"ordered" | "moved" | "noted", (payload: object) => NewEvent>;
+type Events = Record<"ordered" | "moved" | "called" | "noted", (payload: object) => NewEvent>;
 
 const addressed = ({ z, personal }: Pick<EventPayloadArgs, "z" | "personal">) =>
   personal(z.string(), { category: "contact" as never }).nullable();
@@ -45,6 +45,7 @@ const registryOf = (step: Step, { by, holds = true, delay }: Reaction): Registry
         events: {
           ordered: { payload: giving, evolve: () => ({}) },
           moved: { payload: giving, evolve: () => ({}) },
+          called: { payload: ({ z }: EventPayloadArgs) => z.object({}), evolve: () => ({}) },
         },
         commands: {
           order: {
@@ -61,6 +62,13 @@ const registryOf = (step: Step, { by, holds = true, delay }: Reaction): Registry
               payload: ({ z, notPersonal }: CommandPayloadArgs) =>
                 z.object({ customerId: notPersonal(z.string()) }),
               handler: ({ events }: { events: Events }) => [events.moved({ address: null })],
+            },
+          },
+          call: {
+            module: {
+              payload: ({ z, notPersonal }: CommandPayloadArgs) =>
+                z.object({ customerId: notPersonal(z.string()) }),
+              handler: ({ events }: { events: Events }) => [events.called({})],
             },
           },
         },
@@ -88,7 +96,13 @@ const registryOf = (step: Step, { by, holds = true, delay }: Reaction): Registry
                     state: (args: EventPayloadArgs) =>
                       args.z.object(holds ? { address: addressed(args).default(null) } : {}),
                   },
-                  handlers: { customer: { ordered: { handler: step }, moved: { handler: step } } },
+                  handlers: {
+                    customer: {
+                      ordered: { handler: step },
+                      moved: { handler: step },
+                      called: { handler: step },
+                    },
+                  },
                 },
               },
       },
@@ -143,14 +157,14 @@ describe.each([
       {
         forgotten = true,
         at = 1,
-        orders = 1,
-        retried = true,
+        sent = ["order"],
+        until,
         ...reaction
       }: Partial<Reaction> & {
         readonly forgotten?: boolean;
         readonly at?: number;
-        readonly orders?: number;
-        readonly retried?: boolean;
+        readonly sent?: readonly string[];
+        readonly until?: "delivered" | "retried";
       } = {},
     ) => {
       const clock = createFixedClock(new Date());
@@ -162,7 +176,7 @@ describe.each([
       const runs: (string | null)[][] = [];
       const handler: Step = async (args) => {
         const { address } = args.event.payload as Address;
-        runs.push([address, args.state?.address ?? null]);
+        runs.push([address ?? null, args.state?.address ?? null]);
         if (forgotten && runs.length === at) await app.forget("c-1");
         return step(args);
       };
@@ -176,11 +190,16 @@ describe.each([
       });
       cleanups.push(() => app.stop());
       const commands = app.commands as unknown as StepArgs["commands"];
-      for (let order = 0; order < orders; order += 1) await commands.order?.({ customerId: "c-1" });
+      for (const command of sent) await commands[command]?.({ customerId: "c-1" });
       await settle();
-      const errors = (await app.deadLetters.list()).map(({ errorMessage }) => errorMessage);
-      if (!retried) return { runs, errors, exported: false };
+      const errorsLeft = async () =>
+        (await app.deadLetters.list())
+          .filter(({ status }) => status !== "retried")
+          .map(({ errorMessage }) => errorMessage);
+      const errors = await errorsLeft();
+      if (until === "delivered") return { runs, errors, exported: false };
       for (const { id } of await app.deadLetters.list()) await app.deadLetters.retry(id);
+      if (until === "retried") return { runs, errors: await errorsLeft(), exported: false };
       await commands.move?.({ customerId: "c-1" });
       await settle();
       const letters = await app.deadLetters.list();
@@ -261,7 +280,7 @@ describe.each([
 
     it("gives no handler, in a later event of the same batch, what a forgetting already took", async () => {
       for (const by of ["policy", "process"] as const) {
-        const { runs } = await stepped(copies, { by, orders: 2 });
+        const { runs } = await stepped(copies, { by, sent: ["order", "order"] });
         expect(runs.filter(([address]) => address !== null)).toEqual([["the address", null]]);
       }
     });
@@ -277,9 +296,26 @@ describe.each([
         { by: "policy", delay: "1m" },
         { by: "process" },
       ] as const) {
-        const { errors } = await stepped(needing, { ...reaction, retried: false });
+        const { errors } = await stepped(needing, { ...reaction, until: "delivered" });
         expect(errors).toContain("no address");
       }
+    });
+
+    it("leaves no dead letter that gives away what a step read, when it failed as it was drained", async () => {
+      let run = 0;
+      const quoting: Step = async (args) => {
+        run += 1;
+        if (run === 1) throw new ValidationError("not yet", []);
+        if (run === 3) throw new ValidationError(`no van goes to ${args.state?.address}`, []);
+        return copies(args);
+      };
+      const { runs, errors } = await stepped(quoting, {
+        sent: ["order", "call"],
+        at: 3,
+        until: "retried",
+      });
+      expect(runs[2]).toEqual([null, "the address"]);
+      expect(errors).toEqual([null]);
     });
 
     it("runs a policy's dead letter again on what is left when it is retried", async () => {

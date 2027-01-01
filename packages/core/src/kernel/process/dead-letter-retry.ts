@@ -111,7 +111,7 @@ export interface AbandonProcessArgs {
 export interface CreateProcessRetryArgs {
   readonly aggregates: AggregatesRuntime;
   readonly processes: ProcessesRuntime;
-  readonly storage: Pick<AppStorage, "eventStore" | "personalKeys">;
+  readonly storage: Pick<AppStorage, "eventStore">;
   readonly units: ProcessUnits;
   readonly handlers: ProcessHandlers;
   readonly schedule: DeadlineSchedule;

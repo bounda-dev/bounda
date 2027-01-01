@@ -165,6 +165,8 @@ export const createProcessHandlers: CreateProcessHandlersFunction = ({
       }),
     );
     if (concernsSomeone(reads)) await vouch?.work();
+    // Last of all, so that nothing is waited for between this and the handler.
+    await within.standing();
     if (basis === null) return step(letThrough);
     return recorded(
       async (outcome, error) => {
