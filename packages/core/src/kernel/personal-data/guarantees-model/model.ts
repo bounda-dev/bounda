@@ -790,6 +790,22 @@ const reconcile = (draft: Draft, moved: boolean): void => {
   db.applied = ledger.length;
 };
 
+const isMovedFrom = (accepted: Accepted | null, address: Category | null): boolean =>
+  accepted?.address?.at(-1) !== address;
+
+// Where the address moves, the app forgets again whoever the copy held nothing of, which is an
+// event: what an empty copy accepts from then on waits for the operator, as in its database.
+const forgetUnheld = ({ db, ledger }: Draft): void => {
+  const unheld = ledger.some(
+    (entry) =>
+      entry.kind === "forgetting" &&
+      entry.reason !== "retention" &&
+      entry.only === null &&
+      entry.keys.length === 0,
+  );
+  if (db.order === 0 && unheld) db.order = 1;
+};
+
 // A deploy replaced before it did any of its work: it moved nothing, and what it found to ask is
 // asked again of the one that replaces it, of where the address was and where it would have been.
 const replaced = (draft: Draft, address: Category): Held => {
@@ -799,6 +815,7 @@ const replaced = (draft: Draft, address: Category): Held => {
   const { address: next, rules, ruled, ruledBefore: before } = draft.db.accepted as Accepted;
   draft.db.accepted = { ...was, rules, ruled, ruledBefore: before };
   draft.ledgerAccepted = draft.db.accepted;
+  if (isMovedFrom(was, address)) forgetUnheld(draft);
   const places = next ?? [];
   return new Map([...heldIn(was.address ?? [], places), ...heldIn(places)]);
 };
@@ -814,8 +831,9 @@ const start = (draft: Draft, held?: Held, over?: Category): void => {
   const { nextId, db } = draft;
   const since = db.accepted?.since;
   const behind = db.applied < draft.ledger.length;
-  const moved = db.accepted?.address?.at(-1) !== draft.declared.address;
+  const moved = isMovedFrom(db.accepted, draft.declared.address);
   settle(draft, held, over);
+  if (moved) forgetUnheld(draft);
   reconcile(draft, moved);
   if (since !== undefined) bring(draft, db.values, since);
   converge(draft);

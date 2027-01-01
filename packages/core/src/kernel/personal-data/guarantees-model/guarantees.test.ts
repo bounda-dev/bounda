@@ -1183,6 +1183,29 @@ const PINNED: readonly Pinned[] = [
       { do: "restore" },
     ],
   },
+  {
+    name: "asks before an empty copy keeps less, once it forgets again who it held nothing of",
+    adapters: ["sqlite"],
+    steps: [
+      { do: "backUp" },
+      forget(),
+      { do: "restore" },
+      deploy({ idle: "3y" }, "invoices"),
+      by("file"),
+    ],
+  },
+  {
+    name: "asks it too where the address moved in a deploy before",
+    adapters: ["sqlite"],
+    steps: [
+      { do: "backUp" },
+      forget(),
+      { do: "restore" },
+      deploy({ address: "contact" }),
+      deploy({ idle: "3y" }),
+      by("file"),
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {
