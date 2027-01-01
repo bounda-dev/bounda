@@ -1195,6 +1195,25 @@ const PINNED: readonly Pinned[] = [
     ],
   },
   {
+    name: "takes at once what an empty copy keeps less, where who was forgotten was given a command",
+    adapters: ["sqlite"],
+    steps: [
+      { do: "backUp" },
+      forget(),
+      { do: "restore" },
+      by("greet"),
+      deploy({ address: "contact" }),
+      deploy({ idle: "3y" }),
+      by("file"),
+    ],
+  },
+  {
+    name: "takes at once what an empty copy keeps less, with an address never marked",
+    adapters: ["sqlite"],
+    declaration: { ...FIRST, address: null },
+    steps: [{ do: "backUp" }, forget(), { do: "restore" }, deploy({ idle: "3y" }), by("file")],
+  },
+  {
     name: "asks it too where the address moved in a deploy before",
     adapters: ["sqlite"],
     steps: [

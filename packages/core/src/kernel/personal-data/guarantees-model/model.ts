@@ -791,17 +791,19 @@ const reconcile = (draft: Draft, moved: boolean): void => {
 };
 
 const isMovedFrom = (accepted: Accepted | null, address: Category | null): boolean =>
-  accepted?.address?.at(-1) !== address;
+  (accepted?.address?.at(-1) ?? null) !== address;
 
 // Where the address moves, the app forgets again whoever the copy held nothing of, which is an
-// event: what an empty copy accepts from then on waits for the operator, as in its database.
+// event: what an empty copy accepts from then on waits for the operator, as in its database. Not
+// who was given a command since.
 const forgetUnheld = ({ db, ledger }: Draft): void => {
   const unheld = ledger.some(
     (entry) =>
       entry.kind === "forgetting" &&
       entry.reason !== "retention" &&
       entry.only === null &&
-      entry.keys.length === 0,
+      entry.keys.length === 0 &&
+      !db.reminders.some(({ person }) => person === entry.person),
   );
   if (db.order === 0 && unheld) db.order = 1;
 };
