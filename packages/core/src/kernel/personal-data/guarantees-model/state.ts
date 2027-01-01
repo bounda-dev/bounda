@@ -230,6 +230,8 @@ export interface Database {
   // The state of the process by customer, and what every step of it wrote, which stays stored.
   follows: Partial<Record<Person, Followed>>;
   followed: Copied[];
+  // Whose visits the process has yet to follow, one by one: its state held what a restriction holds.
+  held: Person[];
   accepted: Accepted | null;
   // How many of the ledger's entries it holds.
   applied: number;

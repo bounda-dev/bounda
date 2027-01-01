@@ -1133,6 +1133,33 @@ const PINNED: readonly Pinned[] = [
       { do: "restore" },
     ],
   },
+  {
+    name: "a process waits to follow a visit while its state holds what is restricted, and is handed it once lifted",
+    steps: [
+      by("invoice"),
+      { do: "restrict", who: "ana", only: "contact" },
+      { do: "redact", who: "ana", nth: 2 },
+      by("visit"),
+      by("visit"),
+      { do: "lift", who: "ana" },
+      by("visit"),
+    ],
+  },
+  {
+    name: "a copy restored has no retention to end of a category its data only went through",
+    adapters: ["sqlite"],
+    steps: [
+      by("invoice"),
+      { do: "backUp" },
+      { do: "deploy", change: { idle: "3y" } },
+      { do: "accept" },
+      { do: "deploy", change: { address: "contracts" } },
+      { do: "near", side: "after", nth: 1 },
+      { do: "deploy", change: { address: "contact" } },
+      { do: "accept" },
+      { do: "restore" },
+    ],
+  },
 ];
 
 describe.skipIf(env("REPLAY") !== undefined)("a sequence pinned", () => {

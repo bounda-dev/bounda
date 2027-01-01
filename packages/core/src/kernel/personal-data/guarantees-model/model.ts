@@ -70,6 +70,7 @@ export const initial = (declared: Declaration, now: number): State =>
         histories: {},
         follows: {},
         followed: [],
+        held: [],
         accepted: null,
         applied: 0,
       },
@@ -779,12 +780,23 @@ const replaced = (draft: Draft, address: Category): Held => {
   return new Map([...heldIn(was.address ?? [], places), ...heldIn(places)]);
 };
 
+// Whether anything the database holds is under the key.
+const sealsSome = (db: Database, { id }: Key): boolean =>
+  db.values.some((value) => [value.under, value.copiedUnder, value.copiedFrom].includes(id)) ||
+  db.followed.some(({ under, from }) => under === id || from === id) ||
+  db.reminders.some(({ values }) => values.some(({ under }) => under === id)) ||
+  Object.values(db.histories).some((history) => history?.under === id);
+
 const start = (draft: Draft, held?: Held, over?: Category): void => {
-  const since = draft.db.accepted?.since;
+  const { nextId, db } = draft;
+  const since = db.accepted?.since;
+  const behind = db.applied < draft.ledger.length;
   settle(draft, held, over);
   reconcile(draft);
-  if (since !== undefined) bring(draft, draft.db.values, since);
+  if (since !== undefined) bring(draft, db.values, since);
   converge(draft);
+  // The app takes each value straight to where it ends, so nothing keeps a key it only went through.
+  if (behind) db.keys = db.keys.filter((key) => key.id < nextId || sealsSome(db, key));
 };
 
 /**
@@ -804,6 +816,15 @@ const remind = ({ db, now }: Draft): void => {
   }
 };
 
+// Runs, in order, the steps of the process a restriction held, once it is lifted.
+const release = (draft: Draft): void => {
+  const { db } = draft;
+  for (const person of db.held.splice(0)) {
+    if (db.restrictions.some((one) => one.person === person)) db.held.push(person);
+    else follow(draft, person, null);
+  }
+};
+
 const stepping = (state: State, now: number, work: (draft: Draft) => void): After => {
   const draft: Draft = {
     ...structuredClone(state),
@@ -814,6 +835,7 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
   draft.handed = [];
   remind(draft);
   work(draft);
+  release(draft);
   if (draft.redacted) rebuildHistories(draft);
   // Those a copy restored has yet to run.
   remind(draft);
@@ -822,7 +844,8 @@ const stepping = (state: State, now: number, work: (draft: Draft) => void): Afte
 };
 
 // A step of the process, at an invoice with its tax id or at a visit. It writes back what it was
-// handed as it was, kept or in force, and nothing of what it was not.
+// handed as it was, kept or in force, and nothing of what it was not. One whose state opens what a
+// restriction holds waits for it to be lifted: at a visit alone, as an invoice is refused before.
 const follow = (
   draft: Draft,
   person: Person,
@@ -842,7 +865,13 @@ const follow = (
       : null;
   };
   const [first, last, email] = [handed(before?.first), handed(before?.last), handed(before?.email)];
-  draft.handed = [first, last, email].flatMap((copied) => (copied === null ? [] : [copied.text]));
+  const read = [first, last, email].filter((copied) => copied !== null);
+  const opened = read.flatMap(({ under, from }) => [keyOf(draft, under), keyOf(draft, from)]);
+  if (opened.some((key) => key !== undefined && restricted(draft, person, key.category))) {
+    db.held.push(person);
+    return;
+  }
+  draft.handed = [...draft.handed, ...read.map(({ text }) => text)];
   const own = (text: string, from: number | null): Copied => ({
     text,
     person,
