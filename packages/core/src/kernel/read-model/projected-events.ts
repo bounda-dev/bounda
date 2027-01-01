@@ -1,3 +1,4 @@
+import type { SkippedEvents, StoredEventType } from "../../adapter/storage/event-store.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import type { AggregatesRuntime } from "../aggregate/runtime.ts";
@@ -43,3 +44,36 @@ export const unsealedAmong: UnsealedAmongFunction = (
               0 && holdsUnsealed(aggregates, event),
         )
         .map(({ position }) => position);
+
+export interface KindsPassedByFunction {
+  (args: {
+    // What the store's catalogue holds.
+    readonly types: readonly StoredEventType[];
+    readonly readModel: Pick<ReadModelRuntime, "projectionsByEvent">;
+    readonly aggregates: Pick<AggregatesRuntime, "byName">;
+  }): SkippedEvents["kinds"];
+}
+
+// The kinds of event the read model has no use for, so a rebuild need not read them: those of the
+// app that none of its projections takes. Not the runtime's own, since a forgetting or a redaction
+// reaches every read model, nor one newer code wrote any event of, which has to stop the rebuild.
+export const kindsPassedBy: KindsPassedByFunction = ({ types, readModel, aggregates }) => {
+  const passes = ({ aggregateType, type, schemaVersion }: StoredEventType): boolean => {
+    const aggregate =
+      aggregateType === BOUNDA_AGGREGATE ? undefined : aggregates.byName[aggregateType];
+    const current = aggregate?.lineage.get(type)?.type ?? type;
+    const runtime = aggregate?.eventsByType[current];
+    return (
+      runtime !== undefined &&
+      schemaVersion <= runtime.schemaVersion &&
+      (readModel.projectionsByEvent[qualifiedEventType(aggregateType, current)]?.length ?? 0) === 0
+    );
+  };
+  const keyOf = ({ aggregateType, type }: StoredEventType): string =>
+    qualifiedEventType(aggregateType, type);
+  const needed = new Set(types.filter((kind) => !passes(kind)).map(keyOf));
+  const passed = new Map(
+    types.filter((kind) => !needed.has(keyOf(kind))).map((kind) => [keyOf(kind), kind]),
+  );
+  return [...passed.values()].map(({ aggregateType, type }) => ({ aggregateType, type }));
+};

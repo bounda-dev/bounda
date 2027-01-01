@@ -196,7 +196,12 @@ const lineageEventStore = (
       const event = await eventStore.readOne(stored(args));
       return event === null ? null : current(event);
     },
-    readAll: async (args) => (await eventStore.readAll(args)).map(current),
+    readAll: async ({ skip, ...args }) =>
+      (
+        await eventStore.readAll(
+          skip === undefined ? args : { ...args, skip: { ...skip, kinds: skip.kinds.map(stored) } },
+        )
+      ).map(current),
     readByPerson: async (args) => (await eventStore.readByPerson(args)).map(current),
     firstPositions: (persons) => eventStore.firstPositions(persons),
     loadMany: async (args) =>

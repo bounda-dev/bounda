@@ -73,16 +73,33 @@ export interface LoadResult {
   readonly opened?: readonly KeyedPerson[];
 }
 
+/**
+ * Events the reader of `readAll` passes by: those of `kinds`, by the names they are stored under.
+ */
+export interface SkippedEvents {
+  readonly kinds: readonly Pick<StoredEventType, "aggregateType" | "type">[];
+  /**
+   * How far to look for events of other kinds: the read returns none past this position, so it
+   * never goes through more of the stream than that however few there are.
+   */
+  readonly through: number;
+}
+
 export interface ReadAllArgs {
   readonly afterPosition: number;
   readonly limit: number;
+  /**
+   * Given, the store may leave those events out and stop at `through`, which spares it reading
+   * them. A hint: a store that reads as if it were not there is right too, only slower.
+   */
+  readonly skip?: SkippedEvents;
 }
 
 /**
  * What `readByPerson` reads: the events of `person` past `afterPosition`, at most `limit`, in
  * position order.
  */
-export interface ReadByPersonArgs extends ReadAllArgs {
+export interface ReadByPersonArgs extends Omit<ReadAllArgs, "skip"> {
   readonly person: string;
 }
 

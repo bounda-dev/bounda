@@ -19,19 +19,17 @@ export interface MeasureFunction {
 
 export const measure: MeasureFunction = async ({ config, env, readModel, events, answers }) => {
   const rebuild = () => rebuildReadModel({ registry, config, env, name: readModel });
-  let start = performance.now();
-  let result = await rebuild();
-  // A run stopped halfway left a rebuild under way, which this one resumed: that is not a whole one.
-  if (result.done && result.events < events && result.position >= events) {
-    start = performance.now();
-    result = await rebuild();
-  }
-  const seconds = (performance.now() - start) / 1000;
-  if (!result.done || result.events !== events) {
-    throw new Error(`The rebuild of ${readModel} read ${result.events} events of ${events}`);
-  }
   const app = await createApp({ registry, config, env });
   try {
+    // A run stopped halfway left a rebuild under way, which the next one resumes: that is no whole
+    // one to time.
+    if ((await app.pendingRebuilds()).includes(readModel)) await rebuild();
+    const start = performance.now();
+    const result = await rebuild();
+    const seconds = (performance.now() - start) / 1000;
+    if (!result.done || result.position !== events) {
+      throw new Error(`The rebuild of ${readModel} got to ${result.position} of ${events} events`);
+    }
     const answer = await {
       orderSummary: app.queries.checkOrderSummary,
       orderRecipients: app.queries.checkOrderRecipients,
@@ -43,8 +41,8 @@ export const measure: MeasureFunction = async ({ config, env, readModel, events,
         `${readModel} answers ${JSON.stringify(answer)} after its rebuild, not ${JSON.stringify(answers[readModel])}`,
       );
     }
+    return seconds;
   } finally {
     await app.stop();
   }
-  return seconds;
 };

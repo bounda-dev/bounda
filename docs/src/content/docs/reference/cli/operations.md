@@ -131,11 +131,13 @@ bounda rebuild orderSummary --root ./apps/shop --config bounda.config.ts --regis
 ```
 
 ```
-rebuilt read model "orderSummary": 48213 events, checkpoint at position 48213
+rebuilt read model "orderSummary": 31870 events, checkpoint at position 48213
 ```
 
 - The projections run into a fresh table, which takes the live table's place once it has caught up.
   Queries read the live one until then.
+- It reads only the events of the types the read model projects, and those Bounda writes of its own,
+  such as a forgetting; the checkpoint still ends where the stream does.
 - It rebuilds the read model of one [tenant](/reference/cli/shared/#which-tenant).
 - It starts no app, so it runs while the forget ledger is down.
 - An interrupted rebuild resumes where it stopped, and a second one started meanwhile takes over.

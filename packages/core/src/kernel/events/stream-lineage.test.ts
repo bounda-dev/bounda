@@ -175,6 +175,8 @@ describe("withLineage", () => {
         ({ aggregateType }) => aggregateType,
       ),
     ).toEqual(["purchase", "purchase"]);
+    const skip = { kinds: [{ aggregateType: "purchase", type: "OrderPlaced" }], through: 10 };
+    expect(await storage.eventStore.readAll({ afterPosition: 0, limit: 10, skip })).toEqual([]);
     expect(
       (await storage.eventStore.types()).map(
         ({ aggregateType, type }) => `${aggregateType}.${type}`,

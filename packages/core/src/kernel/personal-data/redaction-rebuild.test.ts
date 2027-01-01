@@ -596,7 +596,8 @@ describe.each(adapters)("redact, rebuilding what was derived, %s", (_, adapterOf
     const slices = rebuilt("notes");
     expect(slices.at(-1)?.message).toBe("read model rebuilt");
     const events = slices.reduce((sum, { fields }) => sum + Number(fields?.events ?? 0), 0);
-    expect(events).toBe((await app.events.read({ limit: 1_000 })).length);
+    // Every one but the registration, which it has no use for.
+    expect(events).toBe((await app.events.read({ limit: 1_000 })).length - 1);
     await expectRedacted(app, "ana", { values: [reversed("ana@old.example")] });
   });
 

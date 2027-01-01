@@ -2,6 +2,7 @@ import { type Adapter, isAdapter, type Storage } from "../../adapter/adapter.ts"
 import type { AdapterDefinition } from "../../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../../adapter/rebuild-fencing.ts";
 import type { Checkpoint, CheckpointStore } from "../../adapter/storage/checkpoint-store.ts";
+import type { ReadAllArgs, SkippedEvents } from "../../adapter/storage/event-store.ts";
 import type { PendingRecipientDeclaration } from "../../adapter/storage/tenant-key-store.ts";
 import { unsourcedMark } from "../../adapter/unsourced-rows.ts";
 import { checkConfigNames } from "../../config/names.ts";
@@ -91,7 +92,7 @@ import {
   shadowGivenKnownMark,
   shadowGivenPrefix,
 } from "./given-to-others.ts";
-import { unsealedAmong } from "./projected-events.ts";
+import { kindsPassedBy, unsealedAmong } from "./projected-events.ts";
 import { createRebuildPace } from "./rebuild-pace.ts";
 import { freshMark, sealRows, sealsUnder, setSeals } from "./seal-marks.ts";
 import { sealedLayoutOf } from "./sealed-rows.ts";
@@ -123,7 +124,8 @@ export interface RebuildReadModelArgs {
   /**
    * Project at most about this many events, a batch more at most, then pause: the shadow table
    * and the position it reached are kept, and the next call for the same read model resumes from
-   * there. Without it the rebuild runs to the end in one call.
+   * there. Events the store leaves out, for the read model has no use for them, count a hundred as
+   * one. Without it the rebuild runs to the end in one call.
    */
   readonly maxEvents?: number;
   /**
@@ -135,12 +137,12 @@ export interface RebuildReadModelArgs {
 
 export interface RebuildReadModelResult {
   /**
-   * How many events this call read from the stream.
+   * How many events this call went through, those the read model has no use for left out where the
+   * store can skip them.
    */
   readonly events: number;
   /**
-   * The position of the last event projected into the shadow table. Once `done`, where the read
-   * model's checkpoint stands.
+   * The position the shadow table got to. Once `done`, where the read model's checkpoint stands.
    */
   readonly position: number;
   /**
@@ -189,6 +191,14 @@ export const rebuildProgressOf: RebuildProgressOfFunction = (subscriber) =>
 // redaction projects: enough to make each slice's setup worth it, few enough to end well within
 // the claim the worker holds on the redaction's entry.
 export const REDACTION_REBUILD_BATCHES = 10;
+
+// How much of the stream one read may go through for the events the read model takes: a store that
+// runs in the app's own process answers nothing else meanwhile.
+const MAX_PASSED_BY = 10_000;
+
+// Going past this many events costs about what projecting one does, which is how `maxEvents`, that
+// keeps a slice short, counts them.
+const PASSED_BY_AS_ONE = 100;
 
 export interface RebuildMarkFunction {
   (name: string): string;
@@ -658,6 +668,7 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
     });
     const budget = maxEvents ?? Number.POSITIVE_INFINITY;
     let events = 0;
+    let passed = 0;
     try {
       if (!rebuild.resumed && (await needed?.()) === false) {
         await rebuild.abort();
@@ -703,13 +714,17 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
       if (early !== 0 && (await sealedUpTo(early))) throw new StaleShadow();
       // An event in the clear past which the walk went says no more of it later, unless the walk
       // sealed it since it was read.
-      const earlyAmong = async (batch: readonly StoredEvent[]): Promise<number> => {
+      const earlyAmong = async (
+        batch: readonly StoredEvent[],
+        skipping: Pick<ReadAllArgs, "skip">,
+      ): Promise<number> => {
         const unsealed = unsealedAmong(batch, readModel, aggregates);
         const last = unsealed.at(-1) ?? 0;
         if (last === 0 || !(await sealedUpTo(last))) return last;
         const again = await eventStore.readReadable({
           afterPosition: (batch[0] as StoredEvent).position - 1,
           limit: batch.length,
+          ...skipping,
         });
         const still = unsealedAmong(again.events, readModel, aggregates);
         return unsealed.findLast((position) => !still.includes(position)) ?? 0;
@@ -719,8 +734,11 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         if (leftBehind({ readModel, settled, from, aggregates }) !== null) throw new StaleShadow();
       };
       await stale();
+      let end = 0;
+      let kinds: SkippedEvents["kinds"] = [];
       for (;;) {
-        if (events >= budget) {
+        const spent = events + Math.floor(passed / PASSED_BY_AS_ONE);
+        if (spent >= budget) {
           await rebuild.pause();
           logger.info("read model rebuild paused", {
             readModel: name,
@@ -730,15 +748,36 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
           });
           return { events, position, done: false };
         }
+        if (position >= end) {
+          end = await eventStore.lastPosition();
+          if (position >= end) break;
+          // After the end, so it holds the kind of every event up to there.
+          kinds = kindsPassedBy({ types: await eventStore.types(), readModel, aggregates });
+        }
+        const limit = pace.next(budget - spent);
+        const through = Math.min(end, position + MAX_PASSED_BY);
+        const skipping = kinds.length === 0 ? {} : { skip: { kinds, through } };
         const { events: batch, unreadable } = await eventStore.readReadable({
           afterPosition: position,
-          limit: pace.next(budget - events),
+          limit,
+          ...skipping,
         });
         if (batch.length === 0) {
           if (unreadable !== undefined) throw unreadable.error;
-          break;
+          // Kept as the progress of a batch is: a rebuild that stops here goes on from there, and
+          // one that goes on is seen to.
+          await rebuild.transact(({ checkpointStore }) => checkpointStore.set(progress, through));
+          passed += through - position;
+          position = through;
+          continue;
         }
-        early = Math.max(early, await earlyAmong(batch));
+        early = Math.max(early, await earlyAmong(batch, skipping));
+        // A short read is all there was up to `through`, and the rest of it passed by.
+        const whole = batch.length < limit && unreadable === undefined;
+        const reached = (projected: number): number => {
+          const last = (batch[projected - 1] as StoredEvent).position;
+          return whole && projected === batch.length ? Math.max(last, through) : last;
+        };
         let runs = 0;
         let began = 0;
         const done = await withKeys({
@@ -769,17 +808,15 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
               });
               if (early !== 0) await transaction.checkpointStore.set(earlyMark(name), early);
               await giving.note(transaction.checkpointStore);
-              await transaction.checkpointStore.set(
-                progress,
-                (batch[projected - 1] as StoredEvent).position,
-              );
+              await transaction.checkpointStore.set(progress, reached(projected));
               return projected;
             });
           },
         });
         pace.took({ events: batch, done, runs, ms: performance.now() - began });
         events += done;
-        position = (batch[done - 1] as StoredEvent).position;
+        passed += reached(done) - position - done;
+        position = reached(done);
         logger.debug("read model rebuild progressed", { readModel: name, position, events });
       }
       await stale();
@@ -791,8 +828,9 @@ export const rebuildReadModelWith: RebuildReadModelWithFunction = async (args) =
         own === undefined || own === config.storage || position === 0
           ? undefined
           : (
-              (await eventStore.readReadable({ afterPosition: position - 1, limit: 1 }))
-                .events[0] as StoredEvent
+              (
+                await storage.eventStore.readAll({ afterPosition: position - 1, limit: 1 })
+              )[0] as StoredEvent
             ).id;
       const rows = await rebuild.checkpointStore.list();
       const held = sealsUnder(rows, sealedFromPrefix(name));

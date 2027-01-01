@@ -390,11 +390,16 @@ export const createMemoryEventStore: CreateMemoryEventStoreFunction = ({
         ?.find((event) => event.id === eventId);
       return kept === undefined ? null : restore(kept);
     },
-    readAll: async ({ afterPosition, limit }) => {
+    readAll: async ({ afterPosition, limit, skip }) => {
       const events: StoredEvent[] = [];
-      for (let at = afterPosition + 1; at <= watermark && events.length < limit; at += 1) {
+      const end = Math.min(watermark, skip?.through ?? watermark);
+      const skipped = (kept: Kept): boolean =>
+        skip?.kinds.some(
+          ({ aggregateType, type }) => aggregateType === kept.aggregateType && type === kept.type,
+        ) ?? false;
+      for (let at = afterPosition + 1; at <= end && events.length < limit; at += 1) {
         const kept = log.get(at);
-        if (kept !== undefined) events.push(restore(kept));
+        if (kept !== undefined && !skipped(kept)) events.push(restore(kept));
       }
       return events;
     },
