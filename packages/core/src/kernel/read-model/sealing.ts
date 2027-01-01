@@ -7,9 +7,9 @@ import type { SealedElsewhereError } from "../../contracts/errors.ts";
 import { ConfigurationError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
-import { keepsAsMuch } from "../personal-data/accepted-declaration.ts";
 import type { DatabaseKey } from "../personal-data/blind-index.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
+import { fieldMovesTold } from "../personal-data/field-moves-told.ts";
 import { forgettingsAmong } from "../personal-data/forgettings.ts";
 import { type RedactionScrubPayload, redactionScrubKey } from "../personal-data/redaction.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
@@ -113,10 +113,7 @@ export const openReadModelSealing: OpenReadModelSealingFunction = async ({
 }) => ({
   keys: {
     ...sealingKeySource({ keys, eventStore }),
-    keptAsMuch: async () => {
-      const declaration = await acceptedDeclaration.get();
-      return (from, into) => keepsAsMuch({ declaration, categories, from, into });
-    },
+    keptAsMuch: fieldMovesTold({ acceptedDeclaration, categories }).keptAsMuch,
   },
   indexer: layouts.some(({ indexed }) => indexed) ? indexerOf(databaseKey) : null,
   redactions: async (eventId) => {

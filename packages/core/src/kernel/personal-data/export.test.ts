@@ -262,6 +262,7 @@ const setup = async (from: Registry = registry) => {
   });
   const written = await memory().createStorage();
   const storage: AppStorage = appStorage({
+    categories: buildPersonalCategories({ module: undefined, retention: null }),
     // The kinds of event the store held when the app started, one whose module it no longer has.
     stored: storedTypesOf([
       { aggregateType: "customer", type: "CustomerMoved", schemaVersion: 1, opened: false },

@@ -112,6 +112,7 @@ import { createAccessLog } from "./personal-data/access.ts";
 import type { AppliedAgain, ApplyAgainOptions } from "./personal-data/applied-again.ts";
 import { walkAgain } from "./personal-data/backfill.ts";
 import { openDatabaseKey } from "./personal-data/blind-index.ts";
+import { buildPersonalCategories } from "./personal-data/categories.ts";
 import {
   type PersonalDataChangesPreview,
   previewChanges,
@@ -1390,6 +1391,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       storage: writtenRaw,
       aggregates,
       processes: processDefinitions,
+      categories: buildPersonalCategories({
+        module: registry.personalData,
+        retention: config.runtime.personalData.retention,
+        laws: config.runtime.personalData.laws,
+      }),
       stored,
       wrapping,
       fenced,

@@ -66,6 +66,18 @@ export interface CreateSqlTableArgs {
   readonly kept?: Readonly<Record<string, string>>;
 }
 
+export interface UpsertClauseFunction {
+  (columns: readonly ColumnDefinition[]): string;
+}
+
+// What an `INSERT` does on a row already there, to leave it as the one given.
+export const upsertClause: UpsertClauseFunction = (columns) => {
+  const updates = columns
+    .filter((column) => !column.primaryKey)
+    .map((column) => `${quoteIdentifier(column.name)} = excluded.${quoteIdentifier(column.name)}`);
+  return updates.length === 0 ? "DO NOTHING" : `DO UPDATE SET ${updates.join(", ")}`;
+};
+
 export interface CreateSqlTableFunction {
   <Row extends object>(args: CreateSqlTableArgs): Table<Row>;
 }
@@ -109,15 +121,6 @@ export const createSqlTable: CreateSqlTableFunction = <Row extends object>({
       encodeRow(row),
     );
 
-  const upsertClause = (): string => {
-    const updates = columns
-      .filter((column) => !column.primaryKey)
-      .map(
-        (column) => `${quoteIdentifier(column.name)} = excluded.${quoteIdentifier(column.name)}`,
-      );
-    return updates.length === 0 ? "DO NOTHING" : `DO UPDATE SET ${updates.join(", ")}`;
-  };
-
   const select = async (args: {
     readonly where?: Where<Row>;
     readonly orderBy?: { readonly field: keyof Row & string; readonly direction: "asc" | "desc" };
@@ -140,7 +143,7 @@ export const createSqlTable: CreateSqlTableFunction = <Row extends object>({
   };
 
   return {
-    upsert: (row) => insert(row, upsertClause()),
+    upsert: (row) => insert(row, upsertClause(columns)),
     insert: (row) => insert(row, "DO NOTHING"),
     update: async (where, patch) => {
       const entries = Object.entries(patch).filter(([, value]) => value !== undefined);

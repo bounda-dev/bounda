@@ -6,6 +6,7 @@ import { fieldBuilder as f } from "../../modules/view.ts";
 import type { Adapter, DropReadModelArgs, ReadModelRebuild } from "../adapter.ts";
 import { rebuildFencing } from "../rebuild-fencing.ts";
 import type { Checkpoint } from "../storage/checkpoint-store.ts";
+import type { Table } from "../storage/table.ts";
 import { pendingEvent } from "./fixtures.ts";
 import type { AdapterContractArgs } from "./read-model-transaction.contract.ts";
 import { type ContractRow, contractFields } from "./table.contract.ts";
@@ -120,6 +121,67 @@ export const readModelRebuildContract: ReadModelRebuildContractFunction = ({
         { subscriber: SUBSCRIBER, position: 2 },
       ]);
       await after.close();
+    });
+
+    it("answers and leaves, for the writes and reads of one transaction, what the live table does", async () => {
+      const fields: FieldsRecord = {
+        orderId: f.string().primaryKey(),
+        status: f.string().index().optional(),
+        total: f.number(),
+        placedAt: f.date().optional(),
+        paid: f.boolean().optional(),
+        tags: f.json().optional(),
+      };
+      interface MixedRow {
+        readonly orderId: string;
+        readonly status?: string;
+        readonly total: number;
+        readonly placedAt?: Date;
+        readonly paid?: boolean;
+        readonly tags?: unknown;
+      }
+      const placedAt = new Date("2027-01-01T10:20:30.456Z");
+      const mixed = async (table: Table<MixedRow>): Promise<readonly unknown[]> => {
+        const answers: unknown[] = [];
+        for (const orderId of ["1", "2", "3", "4"]) {
+          await table.upsert({ orderId, total: 1.5, placedAt, paid: false, tags: { b: 1, a: [] } });
+        }
+        await table.update({ orderId: "1" }, { status: "paid", paid: true });
+        answers.push(await table.findOne({ orderId: "1" }));
+        await table.update({ orderId: "1" }, { total: 2 });
+        await table.update({ orderId: "2" }, { total: 3, tags: ["x"], placedAt: new Date(0) });
+        await table.update({ orderId: "3" }, { total: 4, status: "it's \\ \u{1f600}" });
+        await table.delete({ orderId: "4" });
+        await table.insert({ orderId: "4", total: 5 });
+        await table.insert({ orderId: "1", total: 6 });
+        await table.insert({ orderId: "5", total: 7 });
+        await table.update({ orderId: "6" }, { total: 8 });
+        answers.push(await table.findMany({ where: { total: { gt: 2 } }, ...byId }));
+        await table.update({ orderId: "5" }, { paid: true });
+        await table.update({ status: "paid" }, { status: "sent" });
+        answers.push(await table.count({ status: "sent" }));
+        await table.delete({ orderId: "3" });
+        answers.push(await table.findOne({ orderId: "3" }), await table.findMany(byId));
+        return answers;
+      };
+      const model = await openLive<MixedRow>(fields);
+      const { table } = model;
+      const expected = await mixed(table);
+      const rebuild = await open<MixedRow>(fields);
+      expect(await rebuild.transact((transaction) => mixed(transaction.table))).toEqual(expected);
+      expect(await rebuild.table.findMany(byId)).toEqual(await table.findMany(byId));
+      // Rows of an earlier transaction, which the writes change without reading them.
+      const changed = async (target: Table<MixedRow>): Promise<void> => {
+        await target.update({ orderId: "1" }, { paid: false, tags: { z: null } });
+        await target.update({ orderId: "2" }, { paid: true, tags: [1] });
+        await target.update({ orderId: "4" }, { status: "late", placedAt });
+        await target.delete({ orderId: "5" });
+      };
+      await changed(table);
+      await rebuild.transact((transaction) => changed(transaction.table));
+      expect(await rebuild.table.findMany(byId)).toEqual(await table.findMany(byId));
+      await rebuild.abort();
+      await model.close();
     });
 
     it("shows the rebuilt rows through the live table when the fields did not change", async () => {

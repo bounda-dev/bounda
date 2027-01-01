@@ -21,6 +21,7 @@ import { type SqlExecutor, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
   acceptedDeclarationStoreContract,
   accessLogContract,
+  type ContractRow,
   checkpointStoreContract,
   contractFields,
   copiedValuesContract,
@@ -1197,6 +1198,59 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
     expect(statements).toBe(3);
     expect(await store.load({ ...stream, fromVersion: 4 })).toEqual({ events: [], version: 3 });
     expect(statements).toBe(4);
+  });
+
+  it.each([
+    ["awaited", async (sql: Sql, statement: string) => await sql.unsafe(statement)],
+    ["chained", (sql: Sql, statement: string) => sql.unsafe(statement).then((rows) => rows)],
+    ["run at once", (sql: Sql, statement: string) => sql.unsafe(statement).execute()],
+  ])(
+    "lets the app's own SQL, %s, see what its batch of a rebuild wrote before",
+    async (_, send) => {
+      const adapter = fresh();
+      const rebuild = await adapter.rebuildReadModel<ContractRow>({
+        name: "orderSummary",
+        fields: contractFields,
+        logger: silentLogger,
+        progress: "rebuild:orderSummary:1",
+      });
+      const shadow = `t${run}_${prefixes}_rm_order_summary__rebuild`;
+      const order = { orderId: "1", customerId: "c-1", status: "placed", total: 1 };
+      await rebuild.transact(async ({ table, client }) => {
+        await table.upsert({ ...order, orderId: "0" });
+        await table.update({ orderId: "0" }, { total: 5 });
+        await table.update({ orderId: "9" }, { total: 5 });
+        await table.upsert(order);
+        const raw = client.raw as Sql;
+        expect(
+          await send(raw, `UPDATE "${shadow}" SET "total" = "total" + 1 RETURNING "total"`),
+        ).toHaveLength(2);
+        await table.update({ orderId: "1" }, { status: "paid" });
+        expect(await send(raw, `SELECT "status" FROM "${shadow}" WHERE "total" = 2`)).toEqual([
+          { status: "paid" },
+        ]);
+      });
+      expect(await rebuild.table.findOne({ orderId: "0" })).toMatchObject({ total: 6 });
+      await rebuild.abort();
+    },
+  );
+
+  it("answers a read made with a write after it, neither awaited, as the rows were before", async () => {
+    const adapter = fresh();
+    const model = await openReadModel(adapter, "orderSummary", contractFields);
+    const order = { orderId: "1", customerId: "c-1", status: "placed", total: 1 };
+    await model.table.upsert(order);
+    await model.transact({
+      subscriber: "projection:orderSummary",
+      wait: true,
+      work: async ({ table }) => {
+        const [before] = await Promise.all([
+          table.findOne({ orderId: "1" }),
+          table.upsert({ ...order, total: 2 }),
+        ]);
+        expect(before).toEqual(order);
+      },
+    });
   });
 
   it("keeps every table in the configured schema", async () => {

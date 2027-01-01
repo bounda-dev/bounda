@@ -4,7 +4,9 @@ import type { StoredTypes } from "../aggregate/stored-types.ts";
 import { type GuardedEventStore, withUpcasting } from "../aggregate/upcasting.ts";
 import { sealedSnapshots } from "../personal-data/at-rest.ts";
 import type { DatabaseSealer } from "../personal-data/blind-index.ts";
+import type { PersonalCategories } from "../personal-data/categories.ts";
 import { withPersonalData } from "../personal-data/event-store.ts";
+import { fieldMovesTold } from "../personal-data/field-moves-told.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 
@@ -12,6 +14,7 @@ export interface AppStorageArgs {
   readonly storage: Storage;
   readonly aggregates: AggregatesRuntime;
   readonly processes: Pick<ProcessesRuntime, "byName">;
+  readonly categories: PersonalCategories;
   /**
    * The kinds of event the store's catalogue held when the app started.
    */
@@ -59,6 +62,7 @@ export const appStorage: AppStorageFunction = ({
   storage,
   aggregates,
   processes,
+  categories,
   stored,
   wrapping,
   fenced = false,
@@ -84,6 +88,7 @@ export const appStorage: AppStorageFunction = ({
         aggregates,
         processes,
         keys: personalKeys,
+        moves: fieldMovesTold({ acceptedDeclaration: storage.acceptedDeclaration, categories }),
         fenced,
       }),
       aggregates,
@@ -114,6 +119,10 @@ export const appStorage: AppStorageFunction = ({
               aggregates,
               processes,
               keys,
+              moves: fieldMovesTold({
+                acceptedDeclaration: transaction.acceptedDeclaration,
+                categories,
+              }),
             }),
             aggregates,
             stored,

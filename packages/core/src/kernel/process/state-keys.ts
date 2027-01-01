@@ -77,6 +77,9 @@ export interface StateKeysArgs {
   readonly marks: PersonalMarks;
   readonly keys: PersonalKeys;
   readonly eventStore: Pick<EventStore, "loadMany">;
+  readonly keptAsMuch: SealingKeySource["keptAsMuch"];
+  // Whether what the state's field holds in the category waits there for the operator.
+  readonly waits: (field: string, category: string) => Promise<boolean>;
   // The key new data goes under, created if the person has none.
   readonly inForce: (person: string, category: string) => Promise<PersonalKey>;
   // Told each kept key a field goes under, and each of a category it was copied from, for the append
@@ -103,24 +106,26 @@ export const stateKeys: StateKeysFunction = ({
   marks,
   keys,
   eventStore,
+  keptAsMuch,
+  waits,
   inForce,
   onHeld,
 }) => {
   const { carrier, event } = decisions.get(state) ?? { carrier: null, event: null };
-  const source: SealingKeySource = {
-    ...sealingKeySource({ keys, eventStore }),
-    // A field on its way to the category counts as of it already, as in `carriedFor`.
-    keptAsMuch: async () => () => true,
-  };
+  const source: SealingKeySource = { ...sealingKeySource({ keys, eventStore }), keptAsMuch };
   const ring = createSealingKeyRing({ keys: source, fetching: true });
-  // What a field on its way to the category holds is of it already, but for what stays kept.
-  const carriedFor = (person: string, category: string): readonly OpenedField[] =>
-    readsIn(carrier, person).map((read) =>
-      !read.key.retained &&
-      marks.fields.includes(read.field) &&
-      fieldCategory(marks, read.field) === category
-        ? { ...read, category }
-        : read,
+  // What a field on its way to the category holds is of it already, but for what stays kept, or may
+  // wait where it is as the category keeps less.
+  const carriedFor = (person: string, category: string): Promise<readonly OpenedField[]> =>
+    Promise.all(
+      readsIn(carrier, person).map(async (read) =>
+        !read.key.retained &&
+        marks.fields.includes(read.field) &&
+        fieldCategory(marks, read.field) === category &&
+        (await ring.keptAsMuch(read.category, category))
+          ? { ...read, category }
+          : read,
+      ),
     );
   const held = (person: string, key: PersonalKey): void =>
     onHeld({
@@ -171,7 +176,7 @@ export const stateKeys: StateKeysFunction = ({
   ): Promise<readonly CopySource[] | null> => {
     const value = (state as Readonly<Record<string, unknown>>)[field];
     const text = sameValueText(value);
-    const carried = carriedFor(person, category);
+    const carried = await carriedFor(person, category);
     const left = carried.find(
       (one) =>
         one.field === field && one.category === category && sameValueText(one.value) === text,
@@ -191,11 +196,43 @@ export const stateKeys: StateKeysFunction = ({
       }),
     );
   };
+  // The value a field of the event or the state holds on its way to the category, where the state's
+  // field waits too: it goes where that value is still, and the backfill moves both. None where it
+  // is given in the category as well.
+  const waitingFor = async (
+    person: string,
+    category: string,
+    field: string,
+  ): Promise<OpenedField | undefined> => {
+    const text = sameValueText((state as Readonly<Record<string, unknown>>)[field]);
+    const same = [
+      ...readsIn(carrier, person).map((one) => ({
+        ...one,
+        declared: marks.fields.includes(one.field) ? fieldCategory(marks, one.field) : null,
+      })),
+      ...readsIn(event, person),
+    ].filter((one) => one.declared === category && sameValueText(one.value) === text);
+    const [first] = same;
+    if (first === undefined || same.some((one) => one.category !== first.category))
+      return undefined;
+    if (first.category === category || same.some(({ key }) => key.retained)) return undefined;
+    return (await waits(field, first.category)) ? first : undefined;
+  };
   const underKey = async (
     person: string,
     category: string,
     field: string,
   ): Promise<SealedUnder | null> => {
+    const waiting = await waitingFor(person, category, field);
+    if (waiting !== undefined) {
+      const { fingerprint } = waiting.key;
+      const now = await heldNow(person, [{ person, category: waiting.category, fingerprint }]);
+      if (now === null) return null;
+      // As it was read: one a forgetting kept as the step ran has the append refused.
+      for (const { key } of now) onHeld({ person, fingerprint: heldFingerprint(key) });
+      if (now.some(({ key }) => key.retained)) return null;
+      return { key: await inForce(person, waiting.category), category: waiting.category };
+    }
     const carried = readsIn(carrier, person);
     const theirs = readsIn(event, person);
     const given = theirs.filter(({ key }) => key.retained);
@@ -254,7 +291,7 @@ export const stateKeys: StateKeysFunction = ({
   return async (person, category, field) => {
     const under = await underKey(person, category, field);
     if (under === null) return null;
-    const sources = under.sources ?? (await sourcesFor(person, category, field));
+    const sources = under.sources ?? (await sourcesFor(person, under.category, field));
     if (sources === null) return null;
     for (const { key } of sources) held(person, key);
     const value = (state as Readonly<Record<string, unknown>>)[field];

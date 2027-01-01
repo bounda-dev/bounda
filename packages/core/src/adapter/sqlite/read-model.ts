@@ -1,8 +1,14 @@
 import { ConfigurationError, RebuildSupersededError } from "../../contracts/errors.ts";
 import type { Logger } from "../../contracts/logger.ts";
 import type { FieldsRecord } from "../../modules/view.ts";
-import type { DropReadModelArgs, ReadModelRebuild, ReadModelStorage } from "../index.ts";
+import type {
+  DropReadModelArgs,
+  ReadModelRebuild,
+  ReadModelStorage,
+  ReadModelTransaction,
+} from "../index.ts";
 import { rebuildFencing } from "../rebuild-fencing.ts";
+import { withBatchedTable } from "../sql/batched-table.ts";
 import { createSqlCheckpointStore } from "../sql/checkpoint-store.ts";
 import {
   runInOrder,
@@ -343,35 +349,33 @@ export const rebuildSqliteReadModel: RebuildSqliteReadModelFunction = async <
       raw,
     }),
     checkpointStore: checkpointsIn(db),
-    transact: (work) =>
+    transact: <T>(work: (transaction: ReadModelTransaction<Row>) => Promise<T>) =>
       db.write(async (tx) => {
         await fenced(tx);
-        return work({
-          table: shadowTable(tx),
-          client: createSqlReadClient<Row, unknown>({
-            readModel: name,
-            fields,
-            dialect: sqliteDialect,
-            executor: tx,
-            raw: tx.raw,
-          }),
-          checkpointStore: checkpointsIn(tx),
-          restrictedPersons: createSqlRestrictedPersonsStore({
-            db: tx,
-            table: restrictedPersons,
-            positions: restrictedPositions,
-            dialect: sqliteDialect,
-          }),
-          unsettled: (args) =>
-            selectUnsettled({
-              ...args,
-              readModel: name,
-              table: shadow,
-              fields,
-              dialect: sqliteDialect,
-              executor: tx,
-            }) as Promise<readonly Row[]>,
-        });
+        return withBatchedTable<Row, T>(
+          { readModel: name, table: shadow, fields, dialect: sqliteDialect, tx },
+          ({ table: batched, client, executor }) =>
+            work({
+              table: batched,
+              client,
+              checkpointStore: checkpointsIn(tx),
+              restrictedPersons: createSqlRestrictedPersonsStore({
+                db: tx,
+                table: restrictedPersons,
+                positions: restrictedPositions,
+                dialect: sqliteDialect,
+              }),
+              unsettled: (args) =>
+                selectUnsettled({
+                  ...args,
+                  readModel: name,
+                  table: shadow,
+                  fields,
+                  dialect: sqliteDialect,
+                  executor,
+                }) as Promise<readonly Row[]>,
+            }),
+        );
       }),
     commit: async ({ subscriber, position, marks = {} }) => {
       try {

@@ -634,6 +634,14 @@ export interface AcceptedRuleFunction {
   (declaration: AcceptedDeclaration | null, category: string): AcceptedCategory | undefined;
 }
 
+export interface WaitsInFunction {
+  (declaration: AcceptedDeclaration | null, id: string, category: string): boolean;
+}
+
+// Whether the move of the field out of the category waits for its operator.
+export const waitsIn: WaitsInFunction = (declaration, id, category) =>
+  acceptedFieldOf(declaration, id)?.categories.slice(0, -1).includes(category) ?? false;
+
 export interface FieldAcceptedAtFunction {
   (declaration: AcceptedDeclaration | null, id: string, category: string): string | null;
 }
