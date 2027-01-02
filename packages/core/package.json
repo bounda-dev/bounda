@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/core",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Event sourcing and CQRS framework for TypeScript: aggregates, commands, events, policies, processes and read models on one database",
   "keywords": [
     "bounda",

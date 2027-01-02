@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/react-router",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Event sourcing and CQRS backend for React Router in framework mode: the integration of Bounda, a framework for TypeScript",
   "keywords": [
     "bounda",

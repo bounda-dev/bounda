@@ -1,5 +1,83 @@
 # @bounda-dev/cloudflare
 
+## 0.10.0
+
+### Patch Changes
+
+- 02cd140: **Marking a read model's column `.personal()` in a later deploy no longer leaves what it held of someone you then forget.** When a projection had copied one person's name into another person's row while the column was `.notPersonal()`, forgetting them left the copy there until you ran `bounda rebuild`. Now the app rebuilds that read model by itself, and refuses its queries and exports with `READ_MODEL_RESTORING` until it is done. The rest of the app serves.
+  
+  - **How long it takes**: as long as projecting its events. A small read model is back within a read or two. When the same deploy marks a field of an event, the rebuild waits until the events written before are sealed.
+  - **In a rolling deploy**, the read model is rebuilt again for what the previous code projects into it meanwhile.
+  - **Upgrade first, mark later**: an earlier version of Bounda does not say what it projects without the mark. Mark the column in a deploy after the one that upgrades, or stop the previous code before it.
+  - **Nothing is rebuilt** when the column is new or held no value, or when the read model projects no event of your app.
+  - **A copy from before the mark**, restored under the app or before a start, gets the same.
+  - **If you already marked a column later** with an earlier version, nothing is rebuilt for you: that database no longer tells. Run `bounda rebuild <read-model>` for it once.
+- 7f730d4: **A backup taken with 0.8.0 or earlier no longer shows someone you forgot, inside another person's row.** When a projection writes into one person's row what it read of another, such as the name of whoever referred them, a read model says whom the value came from since 0.9.0. A backup from before lacks that, so restoring it showed the name of a forgotten person in that row until you ran `bounda rebuild`. Now the app rebuilds those read models by itself, and refuses reads of them with `READ_MODEL_RESTORING` until each is done.
+  
+  - **Upgrading straight from 0.8.0 or earlier** does the same once, with every read model that has personal fields besides the person's id. A small one is rebuilt within its first read or two. A large one refuses reads until it is done, which takes as long as projecting its events: upgrade when that is acceptable. As for any upgrade, stop every instance of the previous version first.
+  - **A frozen tenant** is not rebuilt until it is unfrozen, and its reads and exports are refused with `TENANT_FROZEN` until then: upgrade before you freeze one.
+  - **On Cloudflare**, a read refused this way arms the object's alarm, which goes on with the rebuild.
+  - **If you already run 0.9.0**, nothing is rebuilt for you: that database no longer tells which rows are from before. If you upgraded it from an earlier version and never rebuilt its read models, run `bounda rebuild <read-model>` for each. A backup you took of it between the upgrade and that rebuild needs it too after a restore.
+  - **If you wrote your own adapter**, its `createReadModel` sets the checkpoint `unsourcedMark(name)`, from `@bounda-dev/core/adapter`, to 1 in the transaction that adds a `<field>__from` to a table that already had the `<field>__key`. `restoreContract` checks it. Its `rebuildReadModel` starts afresh when the shadow a paused rebuild left has other fields, which `readModelRebuildContract` checks.
+- c4097a7: `@bounda-dev/core/host` holds what a package that ties Bounda to a web framework needs, whatever the framework:
+  
+  - `createHostedApps`, the apps a process serves its requests from, one for all or one per tenant. With `takeover: false`, a call serves the apps an earlier one under the same key runs instead of stopping them: for a framework that evaluates a module more than once per process.
+  - `tenantOfRequest` and `actorOfRequest`, which tenant a request reaches and who makes it, and `actAs`, the client it is served with, acting as who the host names. A request whose tenant or actor cannot be named is recorded in the host log and refused.
+  - `keyedClient`, whose commands carry a request's idempotency key, and `refusalOf`, the HTTP status that answers each refusal.
+  - `personalDataExportResponse` and `tenantExportResponse`.
+  - `nextWake`, when to run an app again on a host with no background loop, from what `runUntilIdle`, `nextDueAt` and the app's lag report, and `wakeLagOf`, which reads that lag.
+  
+  `@bounda-dev/react-router` and `@bounda-dev/cloudflare` now stand on it, and export and do what they did, but for one error: when `tenant` gives something that is no name, such as a whole session, it says its type and no longer quotes it.
+- b919028: **Marking an event's field `personal()` in a later deploy no longer leaves the copies a read model made of it in other people's rows.** When a projection had copied one person's name into another person's row while the event's field was not marked, forgetting them left the copy there until you ran `bounda rebuild`. Now the app rebuilds that read model by itself, once the events written before the mark are sealed.
+  
+  - **It goes on serving meanwhile.** Only if someone is forgotten before the rebuild is done are its queries and exports refused, with `READ_MODEL_RESTORING`, until it is.
+  - **In a rolling deploy**, what the previous code writes gets the same once that code has stopped.
+  - **Nothing is rebuilt** when the events named their person already and only gave their values to that person's rows.
+  - **Upgrade first, mark later**: an earlier version of Bounda leaves no word of what it sealed, projected or forgot. Mark the field in a deploy after the one that upgrades, or stop the previous code before it.
+  - **If you already marked an event's field later** with an earlier version, nothing is rebuilt for you: that database does not tell. Run `bounda rebuild <read-model>` once for each read model that copies from it.
+- Updated dependencies [3a1c4e8]
+- Updated dependencies [02cd140]
+- Updated dependencies [2f5a200]
+- Updated dependencies [7f730d4]
+- Updated dependencies [66114a4]
+- Updated dependencies [e60f6bf]
+- Updated dependencies [9c62697]
+- Updated dependencies [8be6074]
+- Updated dependencies [cb7061f]
+- Updated dependencies [587d066]
+- Updated dependencies [c4097a7]
+- Updated dependencies [516ea6b]
+- Updated dependencies [4876ad9]
+- Updated dependencies [724e6c4]
+- Updated dependencies [fb7f873]
+- Updated dependencies [b919028]
+- Updated dependencies [096796b]
+- Updated dependencies [6f44582]
+- Updated dependencies [92ead6e]
+- Updated dependencies [08fcf26]
+- Updated dependencies [1c70999]
+- Updated dependencies [031512a]
+- Updated dependencies [ae051da]
+- Updated dependencies [94169f3]
+- Updated dependencies [9df6697]
+- Updated dependencies [4a38ea5]
+- Updated dependencies [505fd0e]
+- Updated dependencies [4b16552]
+- Updated dependencies [b159a18]
+- Updated dependencies [a16d6fe]
+- Updated dependencies [21f2446]
+- Updated dependencies [6805802]
+- Updated dependencies [82cac43]
+- Updated dependencies [cb1007a]
+- Updated dependencies [28203b0]
+- Updated dependencies [25c0004]
+- Updated dependencies [ef743b3]
+- Updated dependencies [2cf0a39]
+- Updated dependencies [89664a1]
+- Updated dependencies [e39d778]
+- Updated dependencies [1a00afe]
+  - @bounda-dev/core@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes
