@@ -15,5 +15,6 @@ What may ask something of you:
 - If several tenants already share a database, the first to start keeps it. Bounda cannot tell their data apart.
 - `bounda --tenant` on a project with one configuration and no keys takes only the tenant an app has served, or the one in `BOUNDA_TENANT`.
 - A read model with a database of its own is not checked: make that database a function of the tenant too.
+- If you wrote your own adapter, `bind` of its `TenancyStore` replaces the row it holds when that one is of the same tenant and its `store` is empty, as an app without keys leaves it. `tenancyContract` checks it.
 
 The log also says why an encrypted SQLite file of another tenant does not open, where it only named the error.
