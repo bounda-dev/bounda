@@ -99,14 +99,21 @@ const ADAPTERS = [
 ] as const;
 
 describe.each(ADAPTERS)("what was decided on a state redacted since, on %s", (_, adapter) => {
-  const start = async ({ runtime = {} }: { readonly runtime?: object } = {}) => {
+  // `again` redacts as each run goes on, not only as the first does.
+  const start = async ({
+    runtime = {},
+    again = false,
+  }: {
+    readonly runtime?: object;
+    readonly again?: boolean;
+  } = {}) => {
     const seen: (string | null)[] = [];
     let redact: (() => Promise<unknown>) | null = null;
     const app = await createApp({
       registry: registryOf(async (state) => {
         seen.push(state.address);
         const now = redact;
-        redact = null;
+        if (!again) redact = null;
         await now?.();
       }),
       config: {
@@ -122,10 +129,13 @@ describe.each(ADAPTERS)("what was decided on a state redacted since, on %s", (_,
       "order" | "ask" | "copy",
       (payload: object, options?: object) => Promise<{ readonly eventIds: readonly string[] }>
     >;
-    const { eventIds } = await commands.order({ customerId: "c-1" });
+    const eventIds: string[] = [];
+    for (let order = 0; order < (again ? 6 : 1); order += 1) {
+      eventIds.push(...(await commands.order({ customerId: "c-1" })).eventIds);
+    }
     redact = () =>
       app.redact("c-1", {
-        events: eventIds.map((id) => ({
+        events: eventIds.splice(-1).map((id) => ({
           id,
           type: "Ordered",
           aggregateType: "customer",
@@ -147,6 +157,18 @@ describe.each(ADAPTERS)("what was decided on a state redacted since, on %s", (_,
     await commands.copy({ customerId: "c-1" });
     expect(seen).toEqual(["the address", null]);
     expect(await copies()).toEqual([{ address: null }]);
+  });
+
+  it("fails a command redactions overtake again and again, once its retries end", async () => {
+    const { commands, seen, copies } = await start({
+      runtime: { commands: { concurrencyRetries: 2 } },
+      again: true,
+    });
+    await expect(commands.copy({ customerId: "c-1" })).rejects.toThrow(
+      "Data of person c-1 was redacted since it was read",
+    );
+    expect(seen).toHaveLength(3);
+    expect(await copies()).toEqual([]);
   });
 
   it("is not stored by a command with an idempotency key", async () => {

@@ -627,7 +627,8 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         );
         return storedDispatch(aggregate, command.aggregateId, appended);
       } catch (error) {
-        if (error instanceof RedactedSinceReadError && redactions > 0) {
+        if (error instanceof RedactedSinceReadError) {
+          if (redactions === 0) throw error;
           redactions -= 1;
           attempt -= 1;
           logger.debug("command retried after what it read was redacted", { type: command.type });
