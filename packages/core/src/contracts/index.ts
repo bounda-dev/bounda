@@ -53,6 +53,7 @@ export {
   NotFoundError,
   ProcessingRestrictedError,
   ReadModelRestoringError,
+  ReadOnlyError,
   RebuildSupersededError,
   type Rejection,
   RestoreUnreconciledError,

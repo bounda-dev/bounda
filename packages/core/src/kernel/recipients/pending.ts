@@ -103,6 +103,21 @@ export const recordedPendingRecipients: RecordedPendingRecipientsFunction = (key
   remove: (ids) => keys.removePendingRecipients(ids),
 });
 
+export interface PendingRecipientsToReadFunction {
+  (recorded: PendingRecipients): PendingRecipients;
+}
+
+// What an app that only reads goes by: those of the record, and its own start's, kept by no other.
+export const pendingRecipientsToRead: PendingRecipientsToReadFunction = (recorded) => {
+  const own = localPendingRecipients();
+  return {
+    held: () => [...recorded.held(), ...own.held()],
+    refresh: () => recorded.refresh(),
+    add: (declaration) => own.add(declaration),
+    remove: (ids) => own.remove(ids),
+  };
+};
+
 // The inbox ledger's handler under which each declaration is claimed, by its id, as it is written.
 export const RECIPIENT_DECLARATION_HANDLER = "bounda:recipient-declaration";
 

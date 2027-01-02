@@ -20,5 +20,9 @@ export default defineConfig({
     ...base,
     ephemeralKeys: undefined,
     createStorage: () => storeOf(process.env.ONE_STORE ?? "").createStorage(),
+    readOnly: () => ({
+      ...storeOf(process.env.ONE_STORE ?? "").readOnly(),
+      ephemeralKeys: undefined,
+    }),
   },
 });

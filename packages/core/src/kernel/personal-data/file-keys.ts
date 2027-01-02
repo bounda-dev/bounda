@@ -41,11 +41,18 @@ export interface OpenFileKeysArgs {
    * The databases whose files are encrypted, by the names their adapters' `encryptedFile` give.
    */
   readonly databases: readonly string[];
+  /**
+   * Whether the record is only read: a database it holds no key for is given one no file is under,
+   * kept nowhere, so its file is tried under the tenant's other keys and in the clear.
+   */
+  readonly readOnly?: boolean;
 }
 
 export interface OpenFileKeysFunction {
   (args: OpenFileKeysArgs): Promise<FileKeys>;
 }
+
+const NO_RECORD: TenantKeyRecord = { store: "", keys: [], forgotten: null };
 
 const filesOf = (record: TenantKeyRecord, database: string): readonly StoredFileKey[] =>
   (record.forgotten?.files ?? record.files ?? []).filter((file) => file.database === database);
@@ -61,6 +68,7 @@ export const openFileKeys: OpenFileKeysFunction = async ({
   tenant,
   clock,
   databases,
+  readOnly = false,
 }) => {
   // A new key for each of `databases`, wrapped under the version `under`.
   const keysFor = (
@@ -86,6 +94,7 @@ export const openFileKeys: OpenFileKeysFunction = async ({
       const read = await store.get(tenant);
       const at = clock.now();
       if (read === null) {
+        if (readOnly) return { record: NO_RECORD, owned: databases };
         const version = await generateTenantVersion(master, at);
         const fresh: TenantKeyRecord = {
           store: newKid(),
@@ -100,7 +109,9 @@ export const openFileKeys: OpenFileKeysFunction = async ({
       const [version] = read.keys;
       // A forgotten tenant holds no version: its files are given no key.
       const held = databases.filter((database) => !missing.includes(database));
-      if (missing.length === 0 || version === undefined) return { record: read, owned: held };
+      if (readOnly || missing.length === 0 || version === undefined) {
+        return { record: read, owned: held };
+      }
       if (read.frozenAt !== undefined) throw new TenantFrozenError(tenant, read.frozenAt);
       const under = await openStoredTenantKey({ stored: version, master, tenant });
       const { revision, ...current } = read;
@@ -136,6 +147,12 @@ export const openFileKeys: OpenFileKeysFunction = async ({
   // The record as the store holds it now: a rotation since the start puts another key in force.
   const latest = async (): Promise<TenantKeyRecord> => (await store.get(tenant)) ?? read;
 
+  let unused: Promise<FileKey> | undefined;
+  const unusedKey = async (): Promise<FileKey> => ({
+    id: newKid(),
+    key: await fileKeyText(await newFileKey()),
+  });
+
   return {
     owned: new Set(owned),
     forDatabase: (database) => ({
@@ -149,6 +166,10 @@ export const openFileKeys: OpenFileKeysFunction = async ({
             : [...filesOf(now, database), ...(now.forgotten.files ?? [])];
         if (stored === undefined) {
           if (now.forgotten !== null) return null;
+          if (readOnly) {
+            unused ??= unusedKey();
+            return unused;
+          }
           throw runtimeText(
             new ConfigurationError(
               `Tenant ${tenant}'s record holds no key for the file of its database ${database}`,

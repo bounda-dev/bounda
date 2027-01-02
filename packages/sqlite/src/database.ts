@@ -4,7 +4,7 @@ import {
   type SqliteConnection,
   switchToWal,
 } from "@bounda-dev/core/adapter/sqlite";
-import type { Client, InValue, ResultSet, Transaction } from "@libsql/client";
+import type { Client, InStatement, InValue, ResultSet, Transaction } from "@libsql/client";
 import { SETTLE_WAL } from "./settle.ts";
 
 export interface CreateSqliteDatabaseOptions {
@@ -20,6 +20,11 @@ export interface CreateSqliteDatabaseOptions {
    * client must already have its busy timeout.
    */
   readonly wal: boolean;
+  /**
+   * Has the engine refuse every write, whatever statement asks for it: a local database through
+   * its connection's `query_only`, a server by running each statement in a read transaction.
+   */
+  readonly reads?: boolean;
 }
 
 export interface LibsqlConnection extends SqliteConnection<Client> {
@@ -48,7 +53,7 @@ const toRows = (result: ResultSet): readonly Record<string, unknown>[] =>
     Object.fromEntries(result.columns.map((column, index) => [column, row[index] ?? null])),
   );
 
-const executorOf = (target: Client | Transaction): SqlExecutor => ({
+const executorOf = (target: Pick<Client | Transaction, "execute">): SqlExecutor => ({
   run: async (sql, params) => {
     await target.execute({ sql, args: params as InValue[] });
   },
@@ -72,7 +77,10 @@ const isBusy = (error: unknown): boolean =>
 
 const QUEUED_METHODS: ReadonlySet<PropertyKey> = new Set(["execute", "batch", "executeMultiple"]);
 
-export const createSqliteDatabase: CreateSqliteDatabaseFunction = (client, { local, wal }) => {
+export const createSqliteDatabase: CreateSqliteDatabaseFunction = (
+  client,
+  { local, wal, reads = false },
+) => {
   const serially = createSerialQueue();
   const running = new Set<Promise<unknown>>();
   const tracked = <T>(work: Promise<T>): Promise<T> => {
@@ -85,6 +93,9 @@ export const createSqliteDatabase: CreateSqliteDatabaseFunction = (client, { loc
   };
   let ready: Promise<void> | undefined;
   const prepared = <T>(task: () => Promise<T>): Promise<T> => {
+    if (ready === undefined && local && reads) {
+      ready = client.execute("PRAGMA query_only = 1").then(() => undefined);
+    }
     if (ready === undefined && wal) {
       const switching = switchToWal({ execute: (sql) => client.execute(sql), isBusy });
       ready = switching;
@@ -110,7 +121,22 @@ export const createSqliteDatabase: CreateSqliteDatabaseFunction = (client, { loc
   };
   const outside = <T>(task: () => Promise<T>): Promise<T> =>
     tracked(prepared(() => (local ? serially(() => recovering(task)) : task())));
-  const direct = executorOf(client);
+  const direct = executorOf(
+    reads && !local
+      ? {
+          // A libSQL server takes a write in a transaction asked for only to read. One never
+          // committed is what keeps nothing of it.
+          execute: async (statement: InStatement) => {
+            const transaction = await client.transaction("read");
+            try {
+              return await transaction.execute(statement);
+            } finally {
+              transaction.close();
+            }
+          },
+        }
+      : client,
+  );
   const raw = local
     ? new Proxy(client, {
         get: (target, property) => {

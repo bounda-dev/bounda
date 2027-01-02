@@ -10,6 +10,7 @@ import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { readOnlyConfig } from "../app/read-only.ts";
 import { lawsGiven } from "../laws/declared.ts";
 import type { Law } from "../laws/law.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -32,6 +33,8 @@ export interface OpenEncryptedFilesArgs {
   // Whether the start moved the tenant's record out of the former stores already, as
   // `moveFormerTenantKey` does: they are not read again.
   readonly formersRead?: boolean;
+  // Whether nothing is written: neither a key for a database without one, nor a file.
+  readonly readOnly?: boolean;
 }
 
 export interface EncryptedFiles {
@@ -107,6 +110,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   clock,
   logger,
   formersRead = false,
+  readOnly = false,
 }) => {
   const adapters = [
     ...new Set([config.storage, ...Object.values(config.readModels ?? {})].filter(encrypting)),
@@ -118,7 +122,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   try {
     if (!formersRead) await refuseFormerRecord(store, config, laws, env, tenant);
     const databases = [...new Set(adapters.map(({ encryptedFile }) => encryptedFile.database))];
-    const keys = await openFileKeys({ store, master, tenant, clock, databases });
+    const keys = await openFileKeys({ store, master, tenant, clock, databases, readOnly });
     const opened = new Map<AdapterDefinition, Adapter>();
     // One at a time: two adapters over the same file must not encrypt it at once.
     for (const adapter of adapters) {
@@ -183,6 +187,11 @@ export interface WithEncryptedFilesArgs<T> {
    */
   readonly logger?: Logger;
   /**
+   * Whether every store is opened only to be read, the files as they are, as `createAppReader`
+   * opens them: `work` can then write to none. Defaults to `false`.
+   */
+  readonly readOnly?: boolean;
+  /**
    * Runs on the configuration whose adapters open their files under the tenant's keys.
    */
   readonly work: (config: Config) => Promise<T>;
@@ -203,13 +212,15 @@ export interface WithEncryptedFilesUnderFunction {
 }
 
 export const withEncryptedFilesUnder: WithEncryptedFilesUnderFunction = async ({
-  config,
+  config: writable,
   laws,
   env,
   tenant: named,
   logger = silentLogger,
+  readOnly = false,
   work,
 }) => {
+  const config = readOnly ? readOnlyConfig(writable) : writable;
   const tenant = tenantIdOf(named);
   const resolved = resolveConfig(config, laws, tenant);
   if (!isAdapter(resolved.storage)) return work(config);
@@ -230,6 +241,7 @@ export const withEncryptedFilesUnder: WithEncryptedFilesUnderFunction = async ({
     env,
     clock: systemClock,
     logger,
+    readOnly,
   });
   try {
     return await work(files.config);

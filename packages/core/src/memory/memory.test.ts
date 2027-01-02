@@ -4,6 +4,7 @@ import { testKeyedPerson, testPersonalKey } from "../adapter/testing/fixtures.ts
 import {
   acceptedDeclarationStoreContract,
   accessLogContract,
+  appReaderContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -85,6 +86,7 @@ describe("memory adapter", () => {
   inspectionContract({ create: async () => memory() });
   subscriberFailureStoreContract({ create: storage });
   acceptedDeclarationStoreContract({ create: storage });
+  appReaderContract({ create: async () => memory(), readsUnstarted: true });
   deadLetterRetentionContract({ create: async () => memory() });
   accessLogContract({ create: async () => memory() });
   withinTransactionContract({ create: async () => memory() });

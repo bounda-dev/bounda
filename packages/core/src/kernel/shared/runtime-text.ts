@@ -7,7 +7,9 @@ import {
   ForgetLedgerUnavailableError,
   ForgetLedgerUnreconciledError,
   ProcessingRestrictedError,
+  ReadOnlyError,
   RebuildSupersededError,
+  RestoreUnreconciledError,
   TenantForgottenError,
 } from "../../contracts/errors.ts";
 import { thrownValue } from "./retry.ts";
@@ -26,7 +28,9 @@ const COMPOSED: readonly (abstract new (...args: never[]) => Error)[] = [
   ForgetLedgerUnreconciledError,
   HandlerTimeoutError,
   ProcessingRestrictedError,
+  ReadOnlyError,
   RebuildSupersededError,
+  RestoreUnreconciledError,
   TenantForgottenError,
 ];
 

@@ -5,6 +5,7 @@ import { ConfigurationError } from "../../contracts/errors.ts";
 import type { AppEnv } from "../../register/index.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
 import type { CryptoKeyWrapper, KeyWrapperDefinition } from "./key-wrapper.ts";
+import { tenancyInMemory, tenantKeysInMemory } from "./keys-to-read.ts";
 import { openTenantKeyStore, type TenantKeySource } from "./tenant-key-source.ts";
 import { openTenantKeys, type TenantKeys } from "./tenant-keys.ts";
 import { createPersonalKeyWrapping, type PersonalKeyWrapping } from "./wrapped-keys.ts";
@@ -79,6 +80,10 @@ export interface OpenKeyHierarchyArgs {
    * Whether the storage's database is the record's own, as `openEncryptedFiles` says.
    */
   readonly claims?: boolean;
+  /**
+   * Whether the keys no app has made yet are made in memory, and written to no store.
+   */
+  readonly readOnly?: boolean;
   readonly tenant: string;
   /**
    * Whether the registry marks a field personal, anywhere, or a set of marks the store recorded
@@ -106,6 +111,7 @@ export const openKeyHierarchy: OpenKeyHierarchyFunction = async ({
   opened,
   store: given = null,
   claims = false,
+  readOnly = false,
   tenant,
   personal,
   env,
@@ -139,8 +145,8 @@ export const openKeyHierarchy: OpenKeyHierarchyFunction = async ({
   try {
     const keys = await openTenantKeys({
       tenant,
-      store,
-      tenancy: opened.tenancy,
+      store: readOnly ? tenantKeysInMemory(store) : store,
+      tenancy: readOnly ? tenancyInMemory(opened.tenancy) : opened.tenancy,
       master,
       clock,
       ephemeral,

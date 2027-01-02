@@ -1261,7 +1261,7 @@ describe("bounda forgotten and bounda forget", () => {
     const booted = await cli(["dead-letters", "list", ...down], fixture);
     expect(booted.code).toBe(EXIT_FAILURE);
     expect(booted.stderr).toContain(
-      "error: The forget ledger could not be read, and the app does not start until it is reconciled with it",
+      "error: The forget ledger could not be read, and nothing that may tell of a person is handed out until it is",
     );
   });
 
@@ -1279,7 +1279,7 @@ describe("bounda forgotten and bounda forget", () => {
       "export const registry = { aggregates: {}, readModels: {} };\n",
     );
     const adapter = (open: string) =>
-      `import { writeFileSync } from "node:fs";\nexport default { storage: { kind: "bounda-adapter", name: "broken", options: {}, createReadModel: async () => undefined, rebuildReadModel: async () => undefined, ${open} } };\n`;
+      `import { writeFileSync } from "node:fs";\nexport default { storage: { kind: "bounda-adapter", name: "broken", options: {}, createReadModel: async () => undefined, rebuildReadModel: async () => undefined, readOnly() { return this; }, ${open} } };\n`;
     await writeFile(
       join(root, "down.config.ts"),
       adapter(`createStorage: async () => { throw new Error("database is down"); }`),
@@ -2130,6 +2130,55 @@ describe("bounda forget-ledger prune", () => {
   });
 });
 
+describe("a command that only looks", () => {
+  it("writes nothing in the app's stores, run with code that is not deployed", async () => {
+    const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
+    const tenant = `looked-at-${Date.now()}`;
+    const deployed = await loadProject<typeof fixtureRegistry>({
+      root: fixture,
+      configPath: "tenants.config.ts",
+      tenant,
+      logger: silentLogger,
+    });
+    const storage = deployed.config.storage as Adapter;
+    const app = await createApp({ ...deployed, logger: silentLogger });
+    await app.commands.join({ memberId: "m-1", name: "Ana" });
+    await app.runUntilIdle();
+    await app.stop();
+    const before = await storage.inspect();
+    const newer = ["--config", "tenants.config.ts", "--registry", ".bounda/failing-registry.ts"];
+    const ran: unknown[] = [];
+    for (const command of [
+      ["status"],
+      ["dead-letters", "list"],
+      ["reproduce", "nope"],
+      ["recipients"],
+      ["recipients", "m-1"],
+      ["personal-data", "export", "m-1"],
+      ["personal-data", "changes"],
+      ["samples", "capture", "--output", "no-such-folder/samples.json"],
+      ["forgotten", "--since", "0"],
+    ]) {
+      const { code, stderr } = await cli([...command, ...newer, "--tenant", tenant], fixture);
+      ran.push([command.join(" "), code]);
+      expect(await storage.inspect(), `${command.join(" ")}\n${stderr}`).toEqual(before);
+    }
+    await cli(["export-tenant", tenant, ...newer], fixture);
+    expect(await storage.inspect()).toEqual(before);
+    expect(ran).toEqual([
+      ["status", EXIT_OK],
+      ["dead-letters list", EXIT_OK],
+      ["reproduce nope", EXIT_FAILURE],
+      ["recipients", EXIT_OK],
+      ["recipients m-1", EXIT_OK],
+      ["personal-data export m-1", EXIT_OK],
+      ["personal-data changes", EXIT_OK],
+      ["samples capture --output no-such-folder/samples.json", EXIT_FAILURE],
+      ["forgotten --since 0", EXIT_OK],
+    ]);
+  });
+});
+
 describe("bounda status", () => {
   const fixture = resolve(import.meta.dirname, "fixtures/rebuild-project");
   const failing = ["--registry", ".bounda/failing-registry.ts"];
@@ -2274,6 +2323,13 @@ describe("bounda status", () => {
     expect(recipients.code).toBe(EXIT_FAILURE);
     expect(recipients.stdout).toBe("");
     expect(besidesLogs(recipients.stderr)).toBe("error: could not read recipients; see the logs\n");
+  });
+
+  it("prints the rest while the forget ledger is down, and exits 2", async () => {
+    const result = await cli(["status", "--config", "ledger-down.config.ts"], fixture);
+    expect(result.code).toBe(EXIT_FAILURE);
+    expect(result.stdout).toMatch(/^restores found while running: \d+$/m);
+    expect(besidesLogs(result.stderr)).toBe("error: could not read forgetLedger; see the logs\n");
   });
 
   it("prints the status without the failures' text it could not open, and exits 2", async () => {
@@ -3347,6 +3403,7 @@ describe("bounda samples capture", () => {
       tenant,
       logger: silentLogger,
     });
+    await (await createApp({ ...project, logger: silentLogger })).stop();
     const storage = await (project.config.storage as Adapter).createStorage();
     for (const [index, payload] of payloads.entries()) {
       await storage.eventStore.append({
@@ -3814,9 +3871,11 @@ export default { storage: adapter };
     );
     try {
       const config = ["--config", "encrypted.config.ts"];
-      const migrated = await cli(["migrate", ...config, "--tenant", "acme"], fixture);
-      expect(besidesLogs(migrated.stderr)).toBe("");
-      expect(migrated.code).toBe(EXIT_OK);
+      for (const tenant of ["acme", "globex"]) {
+        const migrated = await cli(["migrate", ...config, "--tenant", tenant], fixture);
+        expect(besidesLogs(migrated.stderr)).toBe("");
+        expect(migrated.code).toBe(EXIT_OK);
+      }
       const listed = await cli(
         ["forgotten", "--since", "0", ...config, "--tenant", "globex"],
         fixture,
@@ -3843,6 +3902,7 @@ export default { storage: adapter };
       });
       expect(Reflect.get(globalThis, "encryptedOpenedFor")).toEqual([
         "acme",
+        "globex",
         "globex",
         "initech",
         "initech",

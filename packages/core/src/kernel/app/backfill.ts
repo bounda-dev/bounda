@@ -29,6 +29,8 @@ export interface TakeBackfillLeaseArgs {
   readonly walked: string | null;
   // Told what a failed start has to close, before what it opened earlier.
   readonly closing: (close: () => Promise<void>) => void;
+  // Whether the app only reads, which walks nothing.
+  readonly readOnly: boolean;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -44,6 +46,7 @@ export const takeBackfillLease: TakeBackfillLeaseFunction = async ({
   opened: adapted,
   walked,
   closing,
+  readOnly,
   clock,
   logger,
 }) => {
@@ -51,7 +54,7 @@ export const takeBackfillLease: TakeBackfillLeaseFunction = async ({
     walked === null
       ? null
       : createBackfillLease({ storage: adapted, marks: walked, clock, logger });
-  if (backfillLease !== null && (await adapted.fence.read()).state === "open") {
+  if (!readOnly && backfillLease !== null && (await adapted.fence.read()).state === "open") {
     // A take that lost its race, as to a walk of other marks removing the lease as stale, takes
     // it again: the start goes on once it holds it, or another instance of these marks does.
     for (;;) {

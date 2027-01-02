@@ -17,6 +17,7 @@ const database = memory();
 
 const encrypted = (tenant: string): Adapter => ({
   ...memory(),
+  readOnly: () => encrypted(tenant),
   encryptedFile: {
     database: "app.db",
     open: async ({ keys: access }) => {

@@ -293,7 +293,7 @@ jobs:
         run: pnpm --filter @bounda-dev/core test
       - name: sqlite
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: pnpm --filter @bounda-dev/sqlite exec vitest run --exclude src/libsql-server.test.ts --reporter=verbose
+        run: pnpm --filter @bounda-dev/sqlite exec vitest run --exclude "src/libsql-server*.test.ts" --reporter=verbose
       - name: cli
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: pnpm --filter @bounda-dev/cli test

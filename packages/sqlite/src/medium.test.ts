@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeConnectionsLeftOpen } from "./close-once.ts";
 
 const opened = vi.hoisted(() => ({
-  settings: [] as { local: boolean; wal: boolean }[],
+  settings: [] as { local: boolean; wal: boolean; reads?: boolean }[],
   closeOnce: 0,
 }));
 
@@ -55,10 +55,12 @@ describe("sqlite's medium", () => {
     await file.schemaVersions();
     const memory = sqlite({ memory: true });
     await memory.schemaVersions();
-    expect(opened.closeOnce).toBe(2);
+    await file.readOnly().schemaVersions();
+    expect(opened.closeOnce).toBe(3);
     expect(opened.settings).toEqual([
-      { local: true, wal: true },
-      { local: true, wal: false },
+      { local: true, wal: true, reads: false },
+      { local: true, wal: false, reads: false },
+      { local: true, wal: false, reads: true },
     ]);
   });
 
@@ -66,6 +68,6 @@ describe("sqlite's medium", () => {
     const remote = sqlite({ url: "http://127.0.0.1:9" });
     await remote.schemaVersions().catch(() => undefined);
     expect(opened.closeOnce).toBe(0);
-    expect(opened.settings).toEqual([{ local: false, wal: false }]);
+    expect(opened.settings).toEqual([{ local: false, wal: false, reads: false }]);
   });
 });

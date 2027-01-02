@@ -88,7 +88,8 @@ describe("a tenant named to the CLI over one configuration for every tenant", ()
     const refused = await cli("status", "--tenant", "default");
     expect(refused.stderr).toContain("No app has served tenant default from this database");
     expect((await cli("status", "--tenant", "acme")).code).toBe(EXIT_OK);
-    await expect(started("globex")).rejects.toThrow("This database belongs to tenant acme");
+    // Only looked at: the first app to start on it is still the one it belongs to.
+    expect(await started("globex")).toBe("globex");
   });
 
   it("is served unseen where a mistyped name takes no database over: a function of the tenant, keys, or memory", async () => {

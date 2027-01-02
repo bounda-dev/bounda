@@ -224,7 +224,7 @@ it.
 | Any other command | It is served: a running app goes on |
 | The start | It waits for the reconciliation however long it takes, since the `timeout` bounds each call alone. A ledger it cannot read fails it with [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled), the ledger's error as its `cause`. Start again to try again |
 | A round, while the app runs | It is tried again after 30 seconds, then twice as long after each failure, up to an hour |
-| A CLI command that starts the app | It needs the ledger too. [`bounda forgotten`](/reference/cli/forget-ledger/#bounda-forgotten) does not: it reads the event store without starting the app |
+| A CLI command that starts the app | It needs the ledger too. [`bounda forgotten`](/reference/cli/forget-ledger/#bounda-forgotten) does not: it reads the event store without starting the app. One that [only looks](/reference/cli/shared/#commands-that-only-look) needs it to hand out personal data, and not for `bounda status` |
 
 **Alert on it.** While the last round failed, or a restore found under the running app is not
 reconciled yet, `getLag()` says `forgetLedger: { reconciled: false }`. An app without a ledger, one

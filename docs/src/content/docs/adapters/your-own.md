@@ -38,6 +38,7 @@ deadLetterStoreContract({ create: openStorage });
 | Read models | `tableContract`, `viewContract`, `readModelTransactionContract`, `readModelRebuildContract`, `restrictedReadsContract`, `restrictedSqlContract`, `keptValuesContract` |
 | What uses the whole adapter: exports, the access log, retention and inspection | `personalDataExportContract`, `tenantExportContract`, `accessLogContract`, `deadLetterRetentionContract`, `subscriberFailureRetentionContract`, `inspectionContract` |
 | A tenant key store and a forget ledger, if it has them | `tenantKeyStoreContract`, `forgetLedgerContract` |
+| That an app opened only to be read writes nothing | `appReaderContract` |
 | A restored backup | `restoreContract` ([how to run it](/guides/after-a-restore/#for-adapter-authors)) |
 | That the app, inside a transaction, reaches the database through it alone | `withinTransactionContract` |
 
@@ -47,6 +48,23 @@ Every write of every store is refused behind the [tenant's fence](/personal-data
 `append` is. Below, "a fenced write" is one of these.
 
 A transaction's stores stage their writes with the rest of the transaction: all of them land, or none.
+
+## Opened only to be read
+
+`Adapter.readOnly()` gives an adapter over the same database that writes nothing. It is what
+[`createAppReader`](/guides/opening-to-read/) opens, and so the CLI's commands that only look.
+
+- It creates and migrates no table. Opening a database without them, or with older ones, throws
+  `ConfigurationError`.
+- Every write of its stores rejects with `ReadOnlyError`, `transact` included. Have the engine refuse them
+  too if it can, as a read-only transaction does.
+- A read model whose table lacks a field the code declares opens, and only reading its rows is refused.
+  So does one in a database without Bounda's tables: its checkpoints read as never set.
+- An adapter made from another by spreading it, `{ ...postgresql(), createStorage }`, keeps the original's
+  `readOnly`, so give it one of its own.
+
+Over SQL, `readOnlyDatabase`, `checkSchemasCurrent`, `readModelToRead` and `rowsAsDeclared` in `@bounda-dev/core/adapter/sql`
+do each part. `createSqliteAdapter` has it already.
 
 ## Event types
 

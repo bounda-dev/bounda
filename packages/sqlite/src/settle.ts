@@ -32,9 +32,13 @@ interface HeldFile {
   readonly opens: FileInUse["opens"];
 }
 
+export interface PathOfFunction {
+  (url: string): string;
+}
+
 // The file libSQL opens for a URL, whose path it decodes. Resolved now: the process may change its
 // working directory before it exits. SQLite drops the slash a URL puts before a Windows drive.
-const pathOf = (url: string): string => {
+export const pathOf: PathOfFunction = (url) => {
   const path = decodeURIComponent(
     url.replace(/^file:(?:\/\/[^/?#]*)?/, "").replace(/[?#].*$/s, ""),
   );
