@@ -31,8 +31,8 @@ One record per refusal:
 | `tenant-forgotten` | The app, on every host | The tenant was [forgotten](/personal-data/forgetting-a-tenant/) |
 | `tenant-frozen` | The app, on every host | The tenant is [frozen](/personal-data/freezing-a-tenant/), and the call writes |
 
-The Worker of `createWorker` takes both functions, and so does the host for [React
-Router](/guides/react-router/). [A host of your own](#a-host-of-your-own) records what it refuses with
+The Worker of `createWorker` takes both functions, and so do the hosts for [React
+Router](/guides/react-router/) and [Next.js](/guides/nextjs/). [A host of your own](#a-host-of-your-own) records what it refuses with
 the same reasons.
 
 What the log does not see is in [Limitations](/reference/limitations/#the-host-log).
@@ -57,6 +57,7 @@ A record holds ids and names alone. It never holds the path, the body, a header 
 | The Durable Object | `commands.<name>` or `queries.<name>`; `null` when it refuses the actor |
 | The app | The client's operation: `exportPersonalData`, `deadLetters.list`, `commands.<name>` or `queries.<name>` |
 | The host for React Router | The route's pattern, such as `/orders/:orderId`, never the path |
+| The host for Next.js | The client's operation, such as `commands.placeOrder` |
 
 ### When the actor is missing
 

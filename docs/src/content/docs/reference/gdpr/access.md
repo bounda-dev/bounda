@@ -106,9 +106,9 @@ The export is a JSON document. Pick the way out that fits:
   a part at a time, with a page of records at most in memory, however much of it was redacted.
   `personalDataExportJson` writes the parts as the same document, as a stream of bytes: the body of
   a response or of a file.
-- **With `@bounda-dev/react-router`**, a route answers
-  [`personalDataExportResponse`](/guides/react-router/#exporting-a-persons-data), which no cache
-  keeps.
+- **With `@bounda-dev/react-router` or `@bounda-dev/nextjs`**, a route answers
+  `personalDataExportResponse`, in [React Router](/guides/react-router/#exporting-a-persons-data) and in
+  [Next.js](/guides/nextjs/#exporting-a-persons-data), which no cache keeps.
 - **The CLI.** [`bounda personal-data export`](/reference/cli/person/#bounda-personal-data-export)
   with `--output <file>` writes a file readable by its owner alone.
 

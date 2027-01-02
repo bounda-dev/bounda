@@ -68,8 +68,8 @@ To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) f
 `@bounda-dev/postgresql` in place of `@bounda-dev/sqlite` and [this
 configuration](/guides/history-and-erasure/#the-database-and-two-small-stores), and write an `OrderPlaced`
 like that one and [the command](/guides/commands/) that stores it. Only the orders need to go through it.
-In Next.js everything but the route is the same, and [this is how to connect
-it](/guides/history-and-erasure/#in-nextjs).
+In Next.js everything but the route is the same: [connect it](/guides/nextjs/#set-it-up), and drop the
+`app/` of the paths below.
 
 ## Paid, cancelled, or owed a refund
 
@@ -362,9 +362,9 @@ it("leaves a paid order alone", async () => {
 
 - **It needs a process that stays up**, such as `npm start` in a container. On serverless functions
   nothing runs between requests, so something has to wake it: [a timer of your
-  platform](/guides/deployment/#roles). [On Cloudflare](/adapters/cloudflare/#how-it-runs) that is built
-  in.
-- **It does not start before the first request.** With React Router, Bounda starts when the first page is
+  platform](/guides/deployment/#roles). [On Cloudflare](/adapters/cloudflare/#how-it-runs), and with
+  [Next.js on Vercel](/guides/nextjs-hosting/#on-vercel), that is built in.
+- **With React Router, it does not start before the first request.** Bounda starts when the first page is
   asked for, so after a deploy at night nothing is cancelled until someone comes in. Point your
   platform's health check at a page of the app, or run [a worker of its
   own](/guides/react-router-hosting/#development-and-production-on-node).

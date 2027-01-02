@@ -210,7 +210,7 @@ copy it could not check.
 ## In your app
 
 Nothing above depends on the script. An app in [React Router](/guides/react-router/) or
-[Next.js](/guides/history-and-erasure/#in-nextjs) starts the same way and does the same on a restored
+[Next.js](/guides/nextjs/) starts the same way and does the same on a restored
 database. In your code, `app.forget(customerId)` is what `bounda forget` runs; [what deleting
 reaches](/guides/history-and-erasure/#what-deleting-reaches) says what goes and what stays. Whoever asked
 you to [stop using their data](/personal-data/restricting/) since the backup is restricted again too.

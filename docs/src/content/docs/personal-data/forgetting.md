@@ -103,7 +103,8 @@ whose text `app.deadLetters` opens for as long as the person is not forgotten. O
 reach: keep it to development. What your server throws outside the app is logged by your server, and
 many frameworks log every message and stack: log it through
 [`errorFields`](/guides/serving-requests/#a-whole-host), which follows the same rule, or, with React
-Router, through [Bounda's `handleError`](/guides/react-router-hosting/#logging-errors).
+Router, through [Bounda's `handleError`](/guides/react-router-hosting/#logging-errors). With Next.js, [what
+Bounda throws](/guides/nextjs-hosting/#what-reaches-the-logs) reaches the log without its message.
 
 What `forget` does not reach is text your code writes elsewhere and data left unmarked: your logs
 keep whatever you wrote to them, an event's payload written in the clear, with the data in a field

@@ -28,8 +28,8 @@ registers them: a file's folder and name say what it is.
 To add Bounda to an app you have, [set it up](/guides/react-router/#set-it-up) first, with
 `@bounda-dev/postgresql` in place of `@bounda-dev/sqlite` and [this
 configuration](/guides/history-and-erasure/#the-database-and-two-small-stores). Only what has to be
-audited needs to go through it. In Next.js everything but the routes is the same, and [this is how to
-connect it](/guides/history-and-erasure/#in-nextjs).
+audited needs to go through it. In Next.js everything but the routes is the same: [connect
+it](/guides/nextjs/#set-it-up), and drop the `app/` of the paths below.
 
 ## What changed, and why
 

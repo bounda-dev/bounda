@@ -79,7 +79,8 @@ await app.commands.placeOrder(payload, typeof key === "string" ? { idempotencyKe
 
 [Serving requests](/guides/serving-requests/) has the rest of that server. The
 [React Router](/guides/react-router/#retrying-a-request-safely) integration reads the header and the
-field by itself.
+field by itself; the [Next.js](/guides/nextjs/#retrying-a-request-safely) one reads the header, and a Server
+Action passes the field.
 
 ### From a form
 

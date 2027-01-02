@@ -104,6 +104,8 @@ statuses but for these:
   with. See [the Cloudflare adapter](/adapters/cloudflare/).
 - **`failure()`** leaves what it rethrows to the route's `ErrorBoundary`. See [errors from the
   domain](/guides/react-router/#errors-from-the-domain).
+- **`failure()` of `@bounda-dev/nextjs`** takes and rethrows the same, without a status, which a Server
+  Action does not answer. See [its errors](/guides/nextjs/#errors-from-the-domain).
 
 ## Running a command
 

@@ -127,7 +127,9 @@ logger.error("request failed", { path, ...errorFields({ error }) });
 
 Check what your framework logs by itself when a request fails: many log every message and stack, in
 production too. `@bounda-dev/react-router` brings a `handleError` that logs by the same rule
-([logging errors](/guides/react-router-hosting/#logging-errors)).
+([logging errors](/guides/react-router-hosting/#logging-errors)). Next.js takes no such handler, so
+`@bounda-dev/nextjs` leaves the message out of the error itself ([what reaches the
+logs](/guides/nextjs-hosting/#what-reaches-the-logs)).
 
 [`runtime.telemetry.errorText: "include"`](/reference/configuration/runtime/#telemetryerrortext) adds the message
 and the stack everywhere: `errorMessage` and `errorStack` in log lines, `exception.message` and

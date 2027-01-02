@@ -57,7 +57,7 @@ server, so what was pending when it stopped goes on without a visit.
 
 What a call to `bounda` throws unexpectedly reaches the production log without its message, which
 may quote personal data. What your own code throws in a page or an action, Next.js logs whole. The
-[package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs) has the details;
+[Next.js guide](https://docs.bounda.dev/guides/nextjs/) has the details;
 the [project layout guide](https://docs.bounda.dev/guides/project-layout/) covers every kind of
 module, and writes `domain/` and `read/` as `app/domain/` and `app/read/`.
 
@@ -97,6 +97,6 @@ Then import the repository on Vercel, or run `vercel --prod`. The first request 
 uploads. If you build on your computer with `vercel build`, move them away first: the build packs
 them into the functions.
 
-The [package's README](https://github.com/bounda-dev/bounda/tree/main/packages/nextjs#on-vercel)
-says what else to know there.
+The [Next.js guide](https://docs.bounda.dev/guides/nextjs-hosting/#on-vercel) says what else to know
+there.
 {{/postgresql}}
