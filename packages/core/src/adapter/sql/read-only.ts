@@ -48,6 +48,21 @@ export const checkSchemasCurrent: CheckSchemasCurrentFunction = (versions) => {
   }
 };
 
+export interface ReadModelToReadFunction {
+  (db: SqlDatabase, versions: readonly SchemaVersion[]): SqlDatabase;
+}
+
+/**
+ * The database of a read model opened only to be read. One no app has created Bounda's tables in, as
+ * that of a read model not deployed yet, reads as empty: its rows are refused as not as declared,
+ * and the rest of the app opens.
+ */
+export const readModelToRead: ReadModelToReadFunction = (db, versions) => {
+  if (versions.every(({ version }) => version === 0)) return { ...db, all: async () => [] };
+  checkSchemasCurrent(versions);
+  return db;
+};
+
 export interface NotAsDeclaredFunction {
   (readModel: string): ConfigurationError;
 }
@@ -80,14 +95,20 @@ export interface RowsAsDeclaredFunction {
 export const rowsAsDeclared: RowsAsDeclaredFunction = ({ readModel, db, statements }) => {
   let declared: Promise<void> | undefined;
   const check = async (): Promise<void> => {
-    const pending = await statements().catch(() => null);
+    const pending = await statements().catch((error: unknown) => {
+      if (error instanceof ConfigurationError) return null;
+      throw error;
+    });
     if (pending?.length === 0) return;
     throw notAsDeclared(readModel);
   };
   return {
     ...db,
     all: async (sql, params) => {
-      declared ??= check();
+      declared ??= check().catch((error: unknown) => {
+        declared = undefined;
+        throw error;
+      });
       await declared;
       return db.all(sql, params);
     },

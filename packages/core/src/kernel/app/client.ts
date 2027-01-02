@@ -57,7 +57,7 @@ import type { Exports } from "./exports.ts";
 import type { ForgettingRecord } from "./forgetting-record.ts";
 import type { Lag } from "./lag.ts";
 import type { Lifecycle } from "./lifecycle.ts";
-import type { RestoreVouch } from "./restore-settlement.ts";
+import type { ReadCheck, RestoreVouch } from "./restore-settlement.ts";
 import type { TenantLiveness } from "./tenant-liveness.ts";
 import type { TenantOperations } from "./tenant-operations.ts";
 
@@ -87,6 +87,9 @@ export interface CreateClientArgs {
   readonly pendingDeclarations: PendingRecipients;
   readonly acceptance: Pick<DeclarationAcceptance, "changes" | "accept">;
   readonly previewChanges: () => Promise<PersonalDataChangesPreview>;
+  // Of an app that only reads, which may be on a copy restored: run before whom a person's data went
+  // to is read, and the check it resolves to after.
+  readonly vouchRecipients: (() => Promise<ReadCheck>) | undefined;
   readonly exportsAs: (actor: string | undefined) => Exports;
   readonly tenantOperations: Omit<TenantOperations, "named">;
   readonly forgettingRecord: Pick<ForgettingRecord, "recordOwn">;
@@ -137,6 +140,7 @@ export const createClient: CreateClientFunction = <R extends Registry>({
   pendingDeclarations,
   acceptance,
   previewChanges,
+  vouchRecipients,
   exportsAs,
   tenantOperations: {
     forget: forgetThisTenant,
@@ -285,13 +289,16 @@ export const createClient: CreateClientFunction = <R extends Registry>({
             return recorded(record, async () => {
               // Another instance's start may have declared some since this one read them.
               await pendingDeclarations.refresh();
-              listed = await listRecipientsOf({
+              const check = await vouchRecipients?.();
+              const found = await listRecipientsOf({
                 storage,
                 recipients,
                 categories: personalCategories,
                 personId,
               });
-              return listed;
+              await check?.();
+              listed = found;
+              return found;
             });
           },
         }),

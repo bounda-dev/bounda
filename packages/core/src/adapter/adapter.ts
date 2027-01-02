@@ -350,8 +350,8 @@ export interface Adapter<Name extends string = string, Options = unknown>
    * and the engine itself refuses a write where it can. A store whose tables are missing or behind
    * this version of Bounda rejects with `ConfigurationError`, one past it with
    * `StorageSchemaTooNewError`; any write, with `ReadOnlyError`. A read model's table may have
-   * other fields than the ones asked for, as code not deployed yet declares: opening it does not
-   * fail, reading its rows does.
+   * other fields than the ones asked for, as code not deployed yet declares, or its database none of
+   * Bounda's tables: opening it does not fail, reading its rows does.
    */
   readOnly(): Adapter<Name, Options>;
   /**

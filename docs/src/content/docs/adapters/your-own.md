@@ -59,10 +59,11 @@ A transaction's stores stage their writes with the rest of the transaction: all 
 - Every write of its stores rejects with `ReadOnlyError`, `transact` included. Have the engine refuse them
   too if it can, as a read-only transaction does.
 - A read model whose table lacks a field the code declares opens, and only reading its rows is refused.
+  So does one in a database without Bounda's tables: its checkpoints read as never set.
 - An adapter made from another by spreading it, `{ ...postgresql(), createStorage }`, keeps the original's
   `readOnly`, so give it one of its own.
 
-Over SQL, `readOnlyDatabase`, `checkSchemasCurrent` and `rowsAsDeclared` in `@bounda-dev/core/adapter/sql`
+Over SQL, `readOnlyDatabase`, `checkSchemasCurrent`, `readModelToRead` and `rowsAsDeclared` in `@bounda-dev/core/adapter/sql`
 do each part. `createSqliteAdapter` has it already.
 
 ## Event types

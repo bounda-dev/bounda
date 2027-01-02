@@ -218,7 +218,12 @@ export type {
   RowsAsDeclaredArgs,
   RowsAsDeclaredFunction,
 } from "./read-only.ts";
-export { checkSchemasCurrent, readOnlyDatabase, rowsAsDeclared } from "./read-only.ts";
+export {
+  checkSchemasCurrent,
+  readModelToRead,
+  readOnlyDatabase,
+  rowsAsDeclared,
+} from "./read-only.ts";
 export type {
   CreateSqlRecipientStoreArgs,
   CreateSqlRecipientStoreFunction,

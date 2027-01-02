@@ -240,24 +240,17 @@ export const prepareFile: PrepareFileFunction = async ({ path, keys, logger, ten
 };
 
 export interface OpenFileToReadFunction {
-  (
-    args: Pick<PrepareFileArgs, "path" | "keys">,
-  ): Promise<Exclude<PreparedFile, { readonly gone: true }>>;
+  (args: Omit<PrepareFileArgs, "logger">): Promise<PreparedFile | { readonly missing: true }>;
 }
 
 /**
  * The file as `prepareFile` opens it, but left as it is: under the key it is under, whichever of
- * the tenant's that is.
+ * the tenant's that is. `missing` when there is none, which opening one would create.
  */
-export const openFileToRead: OpenFileToReadFunction = async ({ path, keys }) => {
+export const openFileToRead: OpenFileToReadFunction = async ({ path, keys, tenancy }) => {
   const inForce = await keys.current();
-  if (inForce === null) {
-    throw runtimeText(
-      new ConfigurationError(
-        `The database file ${path} opens no more: its tenant was forgotten, and its keys with it`,
-      ),
-    );
-  }
+  if (inForce === null) return { gone: true };
+  if (!existsSync(path)) return { missing: true };
   // Opened, its journal would be played back: what a start that encrypts it does.
   if (markOf(path) !== null) {
     throw runtimeText(
@@ -268,7 +261,14 @@ export const openFileToRead: OpenFileToReadFunction = async ({ path, keys }) => 
   }
   for (const candidate of inKeyOrder(path, [inForce, ...(await keys.previous()), null])) {
     const client = await openedUnder(path, candidate?.key ?? null);
-    if (client !== null) return { under: candidate, inForce, client };
+    if (client === null) continue;
+    try {
+      if (candidate !== inForce) await refuseAnotherTenant(client, tenancy, keys.tenant);
+      return { under: candidate, inForce, client };
+    } catch (error) {
+      client.close();
+      throw error;
+    }
   }
   throw noKeyOpens(path);
 };

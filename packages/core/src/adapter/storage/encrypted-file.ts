@@ -62,6 +62,7 @@ export interface EncryptedFile {
    * another key of the tenant's, is encrypted under it first, and that confirmed, once no other
    * connection has it open; until then it opens as it is, and `logger` is told. Without a key in
    * force, the adapter is over a database in memory: the file no longer opens.
+   * On an adapter `readOnly` gave, the file opens as it is and nothing is encrypted.
    */
   open(args: OpenEncryptedFileArgs): Promise<Adapter>;
 }

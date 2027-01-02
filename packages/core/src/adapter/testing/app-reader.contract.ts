@@ -10,6 +10,7 @@ import type { StoredEvent } from "../../contracts/event.ts";
 import { createApp } from "../../kernel/app.ts";
 import { type AppReader, createAppReader } from "../../kernel/app-reader.ts";
 import { masterKey } from "../../kernel/personal-data/master-key.ts";
+import { unreadableParts } from "../../kernel/status.ts";
 import type { CommandPayloadArgs, EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { FieldsArgs } from "../../modules/view.ts";
@@ -240,6 +241,24 @@ export const appReaderContract: AppReaderContractFunction = ({
         await (await start(stores)).runUntilIdle();
       },
     );
+
+    it("opens with a read model whose own database no app created yet, refusing its rows alone", async () => {
+      const stores = await deployed();
+      const own = await create();
+      const { registry, config, ...opening } = openingOf(stores, DEPLOYED);
+      const moved = { ...config, readModels: { notes: own } };
+      const reader = kept(
+        (await createAppReader({ ...opening, registry, config: moved })) as unknown as AppReader,
+      );
+      expect(await reader.deadLetters.count()).toBe(1);
+      expect(unreadableParts(await reader.status())).toEqual([]);
+      if (readsUnstarted) await reader.exportPersonalData(MEMBER);
+      else {
+        await expect(reader.exportPersonalData(MEMBER)).rejects.toThrow(/Read model "notes"/);
+      }
+      await reader.stop();
+      expect((await own.inspect()).filter(({ rows }) => rows.length > 0)).toEqual([]);
+    });
 
     it("creates no table in a database no app started on", async () => {
       const stores = await fresh();

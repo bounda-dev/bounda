@@ -33,6 +33,8 @@ export interface OpenEncryptedFilesArgs {
   // Whether the start moved the tenant's record out of the former stores already, as
   // `moveFormerTenantKey` does: they are not read again.
   readonly formersRead?: boolean;
+  // Whether nothing is written: neither a key for a database without one, nor a file.
+  readonly readOnly?: boolean;
 }
 
 export interface EncryptedFiles {
@@ -108,6 +110,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   clock,
   logger,
   formersRead = false,
+  readOnly = false,
 }) => {
   const adapters = [
     ...new Set([config.storage, ...Object.values(config.readModels ?? {})].filter(encrypting)),
@@ -119,7 +122,7 @@ export const openEncryptedFiles: OpenEncryptedFilesFunction = async ({
   try {
     if (!formersRead) await refuseFormerRecord(store, config, laws, env, tenant);
     const databases = [...new Set(adapters.map(({ encryptedFile }) => encryptedFile.database))];
-    const keys = await openFileKeys({ store, master, tenant, clock, databases });
+    const keys = await openFileKeys({ store, master, tenant, clock, databases, readOnly });
     const opened = new Map<AdapterDefinition, Adapter>();
     // One at a time: two adapters over the same file must not encrypt it at once.
     for (const adapter of adapters) {
@@ -238,6 +241,7 @@ export const withEncryptedFilesUnder: WithEncryptedFilesUnderFunction = async ({
     env,
     clock: systemClock,
     logger,
+    readOnly,
   });
   try {
     return await work(files.config);

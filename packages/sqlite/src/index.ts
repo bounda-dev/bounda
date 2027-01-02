@@ -22,7 +22,7 @@ import { openLibsqlCopy } from "./copy.ts";
 import { createSqliteDatabase, type LibsqlConnection } from "./database.ts";
 import { fileEncryptionOf, openFileToRead, prepareFile } from "./encryption.ts";
 import { resolveSqliteOptions, type SqliteOptions } from "./options.ts";
-import { settleAtExit } from "./settle.ts";
+import { pathOf, settleAtExit } from "./settle.ts";
 
 /**
  * The adapter `sqlite(...)` returns: what `bounda.config.ts` holds under `storage` or
@@ -69,17 +69,23 @@ const libsqlAdapter = (
   if (medium !== "remote") closeConnectionsOnce();
   let connection: Connection | null = null;
 
+  // The path of the file `options` name, while there is none there.
+  const missing = (): string | null => {
+    const path = medium === "file" ? pathOf(url) : null;
+    return path === null || existsSync(path) ? null : path;
+  };
   const open = (): Connection => {
     if (connection === null) {
-      if (reads) refuseMissing(options);
-      else if ("path" in options) mkdirSync(dirname(options.path), { recursive: true });
+      if (!reads && "path" in options) mkdirSync(dirname(options.path), { recursive: true });
+      // Opening a file that is not there creates it: one to be read is read as an empty database.
+      const unmade = reads && missing() !== null;
       const client =
         handed ??
         createClient({
-          url,
+          url: unmade ? ":memory:" : url,
           ...(authToken === undefined ? {} : { authToken }),
           ...(medium === "file" ? { timeout: SQLITE_BUSY_TIMEOUT_MS } : {}),
-          ...(opens.key === undefined ? {} : { encryptionKey: opens.key }),
+          ...(opens.key === undefined || unmade ? {} : { encryptionKey: opens.key }),
         });
       handed = null;
       const opened = createSqliteDatabase(client, {
@@ -87,7 +93,8 @@ const libsqlAdapter = (
         wal: medium === "file" && !reads,
         reads,
       });
-      const forgetExit = medium === "file" ? settleAtExit({ client, url, opens }) : () => undefined;
+      const forgetExit =
+        medium === "file" && !reads ? settleAtExit({ client, url, opens }) : () => undefined;
       connection = { ...opened, client, forgetExit, uses: 0 };
     }
     connection.uses += 1;
@@ -119,6 +126,15 @@ const libsqlAdapter = (
     },
     release,
     reads,
+    refuseMissing: () => {
+      const path = missing();
+      if (path === null) return;
+      throw runtimeText(
+        new ConfigurationError(
+          `There is no database file at ${path}, and it was to be opened only to be read, which creates none: check that the configuration names the file the app uses, and start the app there first if it never ran`,
+        ),
+      );
+    },
     // A database in memory is this adapter's alone: it is read through its own connection.
     ...(medium === "memory"
       ? {}
@@ -175,15 +191,12 @@ const libsqlAdapter = (
 // The name the tenant's record keeps a file's keys under: its path as given, with `/`.
 const databaseOf = (path: string): string => path.replaceAll("\\", "/");
 
-// SQLite would create the file to open it.
-const refuseMissing = (options: SqliteOptions): void => {
-  if (!("path" in options) || existsSync(options.path)) return;
-  throw runtimeText(
-    new ConfigurationError(
-      `There is no database file at ${options.path}, and it was to be opened only to be read, which creates none: check that the configuration names the file the app uses, and start the app there first if it never ran`,
-    ),
-  );
-};
+const tenancyOf = ({ tablePrefix = DEFAULT_TABLE_PREFIX }: SqliteOptions): string =>
+  quoteIdentifier(storageTableNameFor({ prefix: tablePrefix, table: "tenancy" }));
+
+// A tenant whose file keys are gone: the file opens no more, and the app runs on nothing.
+const overNothing = ({ tablePrefix }: SqliteOptions): SqliteAdapter =>
+  libsqlAdapter({ memory: true, ...(tablePrefix === undefined ? {} : { tablePrefix }) }, undefined);
 
 const encryptedFileAt = (
   options: SqliteOptions & { readonly path: string },
@@ -192,37 +205,20 @@ const encryptedFileAt = (
   database: databaseOf(options.path),
   open: async ({ keys, logger }) => {
     if (reads) {
-      refuseMissing(options);
-      const { under, inForce, client } = await openFileToRead({ path: options.path, keys });
-      return libsqlAdapter(
-        options,
-        under?.key,
-        { path: options.path, keys, under, inForce, client },
-        true,
-      );
+      const { path } = options;
+      const file = await openFileToRead({ path, keys, tenancy: tenancyOf(options) });
+      if ("gone" in file) return overNothing(options);
+      if ("missing" in file) return libsqlAdapter(options, undefined, null, true);
+      return libsqlAdapter(options, file.under?.key, { path, keys, ...file }, true);
     }
     mkdirSync(dirname(options.path), { recursive: true });
     const prepared = await prepareFile({
       path: options.path,
       keys,
       logger,
-      tenancy: quoteIdentifier(
-        storageTableNameFor({
-          prefix: options.tablePrefix ?? DEFAULT_TABLE_PREFIX,
-          table: "tenancy",
-        }),
-      ),
+      tenancy: tenancyOf(options),
     });
-    // The tenant's file keys are gone: the file opens no more, and the app runs on nothing.
-    if ("gone" in prepared) {
-      return libsqlAdapter(
-        {
-          memory: true,
-          ...(options.tablePrefix === undefined ? {} : { tablePrefix: options.tablePrefix }),
-        },
-        undefined,
-      );
-    }
+    if ("gone" in prepared) return overNothing(options);
     return libsqlAdapter(options, prepared.under?.key, {
       path: options.path,
       keys,

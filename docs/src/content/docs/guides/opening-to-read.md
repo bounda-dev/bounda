@@ -55,9 +55,9 @@ reads it.
 - **A database without Bounda's tables, or with them in an older version than yours.** It creates and
   migrates nothing, so it opens with [`INVALID_CONFIGURATION`](/reference/errors/#invalid_configuration).
   Start the app there first, or use the version of Bounda that is deployed.
-- **The rows of a read model whose table does not have the fields your code declares.** The rest
-  opens. An export of a person, when such a read model holds personal data, needs the code that is
-  deployed.
+- **The rows of a read model whose table does not have the fields your code declares**, or that no
+  app created yet. The rest opens. An export of a person, when such a read model holds personal data,
+  needs the code that is deployed.
 - **Personal data of a copy just restored**, until the app starts on it. The copy may bring back someone
   forgotten since, and only the app forgets them again. Until then those reads fail with
   [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), and `status()` answers.

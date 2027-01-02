@@ -37,7 +37,7 @@ import {
   tableNameFor,
 } from "../sql/index.ts";
 import { readSchemaVersions, schemaMigrationsTableFor } from "../sql/migrations.ts";
-import { checkSchemasCurrent, rowsAsDeclared } from "../sql/read-only.ts";
+import { readModelToRead, rowsAsDeclared } from "../sql/read-only.ts";
 import {
   createSqlRestrictedPersonsStore,
   createSqlRestrictedReads,
@@ -108,7 +108,7 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
   Row extends object,
   Raw = unknown,
 >({
-  db,
+  db: given,
   raw,
   isBusy,
   tablePrefix,
@@ -123,7 +123,6 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
   const { restrictedPersons, restrictedPositions, tenantFence } = storageTablesFor(tablePrefix);
   const columns = columnsOf({ readModel: name, fields, dialect: sqliteDialect });
   const fence = createSqlTenantFence({ table: tenantFence, dialect: sqliteDialect });
-  const guarded = fence.guard(db);
   const plan = async (executor: SqlExecutor) => {
     const existing = await existingColumns(executor, table);
     return {
@@ -140,16 +139,19 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
     restrictedPositions,
     tenantFence,
   });
-  if (reads) {
-    checkSchemasCurrent(
-      await readSchemaVersions({
-        db,
-        table: schemaMigrationsTableFor(tablePrefix),
-        scopes: [scope],
-        isMissingTable: isMissingSqliteTable,
-      }),
-    );
-  } else await migrateSqlite({ db, isBusy, prefix: tablePrefix, scopes: [scope] });
+  if (!reads) await migrateSqlite({ db: given, isBusy, prefix: tablePrefix, scopes: [scope] });
+  const db = reads
+    ? readModelToRead(
+        given,
+        await readSchemaVersions({
+          db: given,
+          table: schemaMigrationsTableFor(tablePrefix),
+          scopes: [scope],
+          isMissingTable: isMissingSqliteTable,
+        }),
+      )
+    : given;
+  const guarded = fence.guard(db);
   // A change runs in a write transaction that reads the table again, so another process changing
   // it at the same time is waited for, not undone or repeated.
   if (!reads && (await plan(db)).statements.length > 0) {

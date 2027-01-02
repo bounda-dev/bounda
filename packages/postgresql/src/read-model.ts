@@ -8,7 +8,6 @@ import {
   unsourcedMark,
 } from "@bounda-dev/core/adapter";
 import {
-  checkSchemasCurrent,
   columnsOf,
   createSqlCheckpointStore,
   createSqlReadClient,
@@ -25,6 +24,7 @@ import {
   lacksSources,
   postgresqlDialect,
   quoteIdentifier,
+  readModelToRead,
   rebuildTablesFor,
   rowsAsDeclared,
   runInOrder,
@@ -128,7 +128,7 @@ export interface OpenPostgresqlReadModelFunction {
  * transaction however it ends, so a crashed process never leaves it behind.
  */
 export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <Row extends object>({
-  db,
+  db: given,
   sql,
   schema,
   tablePrefix,
@@ -148,7 +148,6 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
     dialect: postgresqlDialect,
     lock: fenceLock,
   });
-  const guarded = fence.guard(db);
   const restrictedPersons = restrictedPersonsTableOf(tablePrefix);
   const restrictedPositions = restrictedPositionsTableOf(tablePrefix);
   const columns = columnsOf({ readModel: name, fields, dialect: postgresqlDialect });
@@ -170,9 +169,14 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
       tenantFence,
     }),
   ];
-  if (reads) {
-    checkSchemasCurrent(await readPostgresqlSchemaVersions({ db, prefix: tablePrefix, scopes }));
-  } else await migratePostgresql({ db, schema, prefix: tablePrefix, scopes });
+  if (!reads) await migratePostgresql({ db: given, schema, prefix: tablePrefix, scopes });
+  const db = reads
+    ? readModelToRead(
+        given,
+        await readPostgresqlSchemaVersions({ db: given, prefix: tablePrefix, scopes }),
+      )
+    : given;
+  const guarded = fence.guard(db);
   if (!reads && (await plan(db)).statements.length > 0) {
     await inSchema({
       db,

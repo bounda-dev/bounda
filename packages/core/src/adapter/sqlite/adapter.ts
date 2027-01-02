@@ -102,6 +102,10 @@ export interface CreateSqliteAdapterArgs<Name extends string, Options, Raw> {
    */
   readonly reads?: boolean;
   /**
+   * With `reads`, throws when there is no database to read, for what says where it was looked for.
+   */
+  readonly refuseMissing?: () => void;
+  /**
    * What `Adapter.readOnly` returns, for an engine that can be told to refuse writes too. Left
    * out, it is this adapter over the same connection with `reads`.
    */
@@ -182,6 +186,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
       await migrateSqlite({ db, isBusy, prefix: tablePrefix, scopes: wanted });
       return;
     }
+    args.refuseMissing?.();
     const held = await versionsOn(db);
     checkSchemasCurrent(held.filter(({ scope }) => wanted.some((one) => one.scope === scope)));
   };

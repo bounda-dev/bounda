@@ -9,7 +9,6 @@ import type { CommandRejection, DispatchResult, StoredDispatch } from "../contra
 import {
   ConfigurationError,
   ForgetLedgerUnavailableError,
-  RestoreUnreconciledError,
   TenantForgottenError,
 } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
@@ -39,6 +38,7 @@ import { createBackfill, takeBackfillLease } from "./app/backfill.ts";
 import { createClient } from "./app/client.ts";
 import { createCommands } from "./app/commands.ts";
 import { createDeadLetterHandling } from "./app/dead-letters.ts";
+import { createDeclarationToRead } from "./app/declaration-to-read.ts";
 import { checkDeclaredPersonalData } from "./app/declared-personal-data.ts";
 import { createDueTimes } from "./app/due.ts";
 import { createExports } from "./app/exports.ts";
@@ -72,7 +72,7 @@ import {
   type RestoreSettlement,
   type RestoreVouch,
 } from "./app/restore-settlement.ts";
-import { createRestoredCopyCheck } from "./app/restored-copy.ts";
+import { createRestoredCopy } from "./app/restored-copy.ts";
 import { createRetention } from "./app/retention.ts";
 import { reconcileAtStart } from "./app/start-reconciliation.ts";
 import { subscribersOf } from "./app/subscribers.ts";
@@ -137,6 +137,7 @@ import type {
 import { createForgetIntentions } from "./personal-data/intention.ts";
 import { keySourcesOf, openKeyHierarchy } from "./personal-data/key-hierarchy.ts";
 import { buildKeyWrapper } from "./personal-data/key-wrapper.ts";
+import { indexKeysInMemory } from "./personal-data/keys-to-read.ts";
 import { keepRestoreFound } from "./personal-data/landing.ts";
 import {
   declaresPersonalData,
@@ -1113,6 +1114,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // Read before the storage opens: its file, and the read models', open under the tenant's keys.
     const files = await openEncryptedFiles({
       formersRead: !readOnly,
+      readOnly,
       config: rawConfig,
       laws,
       master,
@@ -1356,6 +1358,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       opened: adapted,
       store: files.store,
       claims: files.claims,
+      readOnly,
       tenant: tenantId,
       personal: marksPersonal,
       env,
@@ -1385,16 +1388,23 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     });
     // The fence each read model's database holds, once they are built.
     const readModelFences: Pick<Storage, "fence">[] = [];
+    const frozenInRecord = async (): Promise<string | null> => {
+      if (hierarchy === null) return null;
+      await hierarchy.tenantKeys.refresh();
+      return hierarchy.tenantKeys.frozenAt();
+    };
+    // An app that only reads raises no fence a copy restored brought back open: it asks the record.
+    const frozenSince = async (): Promise<string | null> => {
+      const fence = await adapted.fence.read();
+      if (fence.state === "frozen") return fence.since;
+      return readOnly && fence.state === "open" ? frozenInRecord() : null;
+    };
     const freezeKeeper = createFreezeKeeper({
       tenant: tenantId,
       storage: adapted,
       readModels: () => readModelFences,
       ledger: forgetLedger?.store ?? null,
-      record: async () => {
-        if (hierarchy === null) return null;
-        await hierarchy.tenantKeys.refresh();
-        return hierarchy.tenantKeys.frozenAt();
-      },
+      record: frozenInRecord,
       clock,
       logger,
     });
@@ -1416,7 +1426,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const databaseKey =
       hierarchy === null || hierarchy.tenantKeys.forgotten() !== null
         ? null
-        : await openDatabaseKey({ store: written.indexKeys, wrapping, clock });
+        : await openDatabaseKey({
+            store: readOnly ? indexKeysInMemory(written.indexKeys) : written.indexKeys,
+            wrapping,
+            clock,
+          });
     const storage = appStorage({
       storage: writtenRaw,
       aggregates,
@@ -1490,6 +1504,17 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    const declarationToRead = createDeclarationToRead({
+      storage: adapted,
+      categories: personalCategories,
+      ledger: forgetLedger?.store ?? null,
+      ...(formerLedgers === null ? {} : { formers: () => formerLedgers.opened() }),
+      newKeys,
+      clock,
+      logger,
+    });
+    const changesWaiting = async () =>
+      readOnly ? (await declarationToRead()).changes() : accepting.changes();
     // Before the reconciliation, which forgets again by what was accepted.
     if (fenceAtStart !== "forgotten" && !tenantForgotten()) {
       await thaw.unlessFrozen(() => accepting.settle());
@@ -1996,22 +2021,31 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       await declaring.restored();
     };
     // Of an app that only reads, which settles nothing it finds: it refuses to hand it out.
-    const copyStands = createRestoredCopyCheck({
+    const copy = createRestoredCopy({
       storage: written,
       restores,
       ledger:
         forgetLedger === null
           ? null
           : { ledger: forgetLedger.store, landing: forgetLedger.landing },
-      formers: async () => (await formerLedgers?.opened()) ?? { ledgers: [], failure: null },
-      addressOf: currentAddress(recipients),
+      formers: formerLedgers === null ? null : () => formerLedgers.opened(),
+      rules: {
+        categories: personalCategories,
+        aggregates,
+        processes: processDefinitions,
+        fingerprint: (marked) =>
+          walkFingerprint({ aggregates: marked, processes: processDefinitions }),
+        batchSize: config.runtime.dispatcher.batchSize,
+        addressOf: currentAddress(recipients),
+      },
+      clock,
     });
     const vouchToRead = async (names: readonly string[]): Promise<ReadCheck> => {
       const marks = await settledScrubs.marks(names);
       const check = async (): Promise<void> => {
         for (const name of names) await readModelDatabases.vouch(name, { fresh: true });
         await settledScrubs.vouch(names, marks);
-        await copyStands();
+        await copy.check();
       };
       await check();
       return check;
@@ -2180,19 +2214,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    const standing = readOnly
-      ? {
-          reconciled: () =>
-            copyStands().then(
-              () => true,
-              (error: unknown) => {
-                if (error instanceof RestoreUnreconciledError) return false;
-                throw error;
-              },
-            ),
-          frozen: async () => (await adapted.fence.read()).state === "frozen",
-        }
-      : null;
+    const standing = readOnly ? { ledger: copy.standing, frozen: frozenSince } : null;
     const lag = createLag({
       dispatcher,
       worker,
@@ -2239,7 +2261,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       readAppStatus({
         config,
         logger,
-        lag: async () => ({ ...(await lag.standings()), ...lag.known() }),
+        lag: async () => ({ ...(await lag.standings()), ...(await lag.known()) }),
         backfill: backfill === undefined ? undefined : () => backfill.status(),
         failures: written.subscriberFailures,
         failureUnderCurrentName: failureNames,
@@ -2250,13 +2272,13 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             : {
                 status: async () => ({
                   ...(await reconciliation.status()),
-                  reconciled: await standing.reconciled(),
+                  ...(await standing.ledger()),
                 }),
               },
         rotation,
         tenant: hierarchy === null ? undefined : () => hierarchy.tenantKeys.status(),
         retention,
-        personalDataChanges: accepting.changes,
+        personalDataChanges: changesWaiting,
         letterRetention,
         failureRetention,
         // A record that does not answer is the tenant's status to report: the declarations are
@@ -2266,9 +2288,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
           return recipientStatuses({ storage: written, recipients, laws: personalCategories.laws });
         },
         frozenTenant: async () => {
-          const fence = await adapted.fence.read();
-          if (fence.state !== "frozen") return null;
-          return { frozenAt: fence.since, whole: (await whollyFrozen(fencedStores)) !== null };
+          const since = await frozenSince();
+          if (since === null) return null;
+          return { frozenAt: since, whole: (await whollyFrozen(fencedStores)) !== null };
         },
       });
     await reconcileAtStart({
@@ -2392,11 +2414,21 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       categories: personalCategories,
       recipients,
       pendingDeclarations,
-      acceptance: accepting,
-      previewChanges: () =>
-        previewChanges({
-          storage: written,
-          acceptance: accepting,
+      acceptance: { changes: changesWaiting, accept: accepting.accept },
+      vouchRecipients: readOnly ? () => restoring.vouch.before() : undefined,
+      previewChanges: async () => {
+        const { acceptedDeclaration, changes } = readOnly
+          ? await declarationToRead()
+          : { acceptedDeclaration: written.acceptedDeclaration, changes: accepting.changes };
+        return previewChanges({
+          storage: {
+            acceptedDeclaration,
+            persons: written.persons,
+            personalKeys: written.personalKeys,
+            recipients: written.recipients,
+            eventStore: written.eventStore,
+          },
+          acceptance: { changes },
           categories: personalCategories,
           recipients,
           clock,
@@ -2405,7 +2437,8 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             return Math.max(0, head - (await dispatcher.positionOf(RETENTION_SUBSCRIBER)));
           },
           batchSize: config.runtime.dispatcher.batchSize,
-        }),
+        });
+      },
       exportsAs: createExports({
         storage,
         opened: adapted,

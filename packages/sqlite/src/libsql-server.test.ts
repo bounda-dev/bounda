@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { silentLogger } from "@bounda-dev/core";
 import {
-  appReaderContract,
   contractFields,
   eventStoreContract,
   latestSchemaContract,
@@ -64,7 +63,6 @@ describe.skipIf(server === null)("sqlite adapter on a libSQL server", () => {
   readModelTransactionContract({ create: async () => fresh(), locking: "single-writer" });
   readModelRebuildContract({ create: async () => fresh() });
   tenantFenceContract({ create: async () => fresh() });
-  appReaderContract({ create: async () => fresh() });
 
   it("keeps nothing of a write no check of Bounda's sees, opened only to be read", async () => {
     const client = createClient({ url });

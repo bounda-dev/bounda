@@ -1,67 +1,102 @@
-import type { Storage } from "../../adapter/adapter.ts";
-import type {
-  ForgetLedgerEntry,
-  LandedForgetLedgerEntry,
-} from "../../adapter/storage/forget-ledger.ts";
-import type { RecipientAddress } from "../../adapter/storage/recipient-store.ts";
+import type { ForgetLedger, LandedForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
+import { ledgerEntryAheadOf } from "../../adapter/storage/forget-ledger-fields.ts";
+import type { Clock } from "../../contracts/clock.ts";
 import { RestoreUnreconciledError } from "../../contracts/errors.ts";
-import { BOUNDA_AGGREGATE } from "../../modules/bounda-events.ts";
 import { appliedEntryOf } from "../personal-data/applied-record.ts";
 import { FORGET_LEDGER_RESTORED } from "../personal-data/landing.ts";
 import {
+  type AppliedStorage,
+  appliesNow,
+  heldEntry,
+  type ReconciliationRules,
+} from "../personal-data/ledger-prune.ts";
+import {
+  FORGET_LEDGER_GRACE_MS,
   FORGET_LEDGER_PAGE,
+  type ForgetLedgerReconciliationStatus,
   type FormerLedger,
   type FormerLedgersOpened,
   landedReadFrom,
 } from "../personal-data/reconciliation.ts";
-import { blockedRowOf } from "../personal-data/redaction-parts.ts";
-import { isWithdrawal } from "../personal-data/redaction-withdrawal.ts";
+import { blockedIntentionOf } from "../personal-data/redaction-parts.ts";
+import { waitingIntentionOf } from "../personal-data/redaction-waits.ts";
 import { fromLedger } from "../personal-data/sources-to-read.ts";
-import { disclosureHeld } from "../recipients/again.ts";
 import type { RestoreStand } from "../shared/restores.ts";
 
-export interface CreateRestoredCopyCheckArgs {
-  readonly storage: Pick<Storage, "checkpointStore" | "eventStore" | "recipients">;
+export interface CreateRestoredCopyArgs {
+  readonly storage: AppliedStorage;
   readonly restores: RestoreStand;
-  // The ledger in force; without one, nothing says whom a copy brought back.
+  // The ledger in force, `null` for a configuration that names former stores alone.
   readonly ledger: FormerLedger | null;
-  readonly formers: () => Promise<FormerLedgersOpened>;
-  // The name a recipient recorded under a former one goes by now.
-  readonly addressOf: <Address extends RecipientAddress>(address: Address) => Address;
+  // `null` where it names none. Without one nor the other, nothing says whom a copy brought back.
+  readonly formers: (() => Promise<FormerLedgersOpened>) | null;
+  readonly rules: ReconciliationRules;
+  readonly clock: Pick<Clock, "now">;
 }
 
-export interface CreateRestoredCopyCheckFunction {
-  (args: CreateRestoredCopyCheckArgs): () => Promise<void>;
+export interface RestoredCopy {
+  // What the app asks before it hands out anything of a person, and after it read it: rejects while
+  // the database is a copy restored whose reconciliation with the forget ledger no app has done.
+  check(): Promise<void>;
+  // What `status` says of it, where an app tells its own last reconciliation.
+  standing(): Promise<Pick<ForgetLedgerReconciliationStatus, "reconciled" | "waiting" | "blocked">>;
 }
 
-// What an app that only reads asks before it hands out anything of a person, and after it read it:
-// rejects while the database is a copy restored whose reconciliation with the forget ledger, which
-// writes, no app has done yet.
-export const createRestoredCopyCheck: CreateRestoredCopyCheckFunction = ({
-  storage: { checkpointStore, eventStore, recipients },
+export interface CreateRestoredCopyFunction {
+  (args: CreateRestoredCopyArgs): RestoredCopy;
+}
+
+// What the next reconciliation would do of an entry: apply it, leave it for other code, or leave
+// what it can never apply.
+type Left = "lacking" | "waiting" | "blocked";
+
+// Whether the database is a copy restored, for an app that only reads: it cannot reconcile, which
+// writes, so it tells what a reconciliation would find.
+export const createRestoredCopy: CreateRestoredCopyFunction = ({
+  storage,
   restores,
   ledger,
   formers,
-  addressOf,
+  rules,
+  clock,
 }) => {
-  const held = async ({ personId, eventId, disclosure }: ForgetLedgerEntry): Promise<boolean> =>
-    disclosure === undefined
-      ? (await eventStore.readOne({
-          aggregateType: BOUNDA_AGGREGATE,
-          aggregateId: personId,
-          eventId,
-        })) !== null
-      : disclosureHeld(await recipients.disclosures(personId), disclosure, addressOf);
-  // A committed entry the database lacks. An intention is one an app may be committing now, and a
-  // redaction left for what blocks it is said to be so by the app that left it.
-  const lacks = async (entry: LandedForgetLedgerEntry): Promise<boolean> => {
-    if (entry.committed === false || isWithdrawal(entry)) return false;
-    const applied = appliedEntryOf(entry);
-    return (
-      !(await held(applied)) && (await checkpointStore.get(blockedRowOf(applied.eventId))) === 0
+  const { checkpointStore } = storage;
+  // The redactions an app left, as the rows it keeps of each say.
+  const leftByApp = async (): Promise<ReadonlyMap<string, Left>> =>
+    new Map(
+      (await checkpointStore.list()).flatMap(({ subscriber }): [string, Left][] => {
+        const waiting = waitingIntentionOf(subscriber);
+        if (waiting !== null) return [[waiting.eventId, "waiting"]];
+        const blocked = blockedIntentionOf(subscriber);
+        return blocked === null ? [] : [[blocked, "blocked"]];
+      }),
     );
+  // An intention still young is one an app may be committing now.
+  const leftOf = async (
+    listed: LandedForgetLedgerEntry,
+    store: Pick<ForgetLedger, "read">,
+    rows: ReadonlyMap<string, Left>,
+  ): Promise<Left | null> => {
+    const now = clock.now();
+    const young = Date.parse(listed.forgottenAt) + FORGET_LEDGER_GRACE_MS > now.getTime();
+    if (listed.committed === false && young) return null;
+    const entry = appliedEntryOf(listed);
+    if (await heldEntry(storage, entry, rules.addressOf)) return null;
+    const left = rows.get(entry.eventId);
+    if (left !== undefined) return left;
+    const ahead =
+      ledgerEntryAheadOf(entry) !== null ||
+      (entry.categories ?? []).some((name) => rules.categories.ahead(name));
+    if (ahead) return "waiting";
+    return (await appliesNow(storage, entry, rules, now, store)) ? "lacking" : null;
   };
-  const lacksAny = async ({ ledger: store, landing }: FormerLedger): Promise<boolean> => {
+  async function* leftIn(
+    { ledger: store, landing }: FormerLedger,
+    rows: ReadonlyMap<string, Left>,
+  ): AsyncGenerator<{ readonly eventId: string; readonly left: Left }> {
+    const reads: Pick<ForgetLedger, "read"> = {
+      read: (args) => fromLedger(() => store.read(args)),
+    };
     const row = await fromLedger(() => landing.row());
     let after = landedReadFrom(row === null ? 0 : await checkpointStore.get(row));
     for (;;) {
@@ -71,28 +106,50 @@ export const createRestoredCopyCheck: CreateRestoredCopyCheckFunction = ({
           limit: FORGET_LEDGER_PAGE,
         }),
       );
-      for (const entry of page) if (await lacks(entry)) return true;
+      for (const entry of page) {
+        const left = await leftOf(entry, reads, rows);
+        if (left !== null) yield { eventId: appliedEntryOf(entry).eventId, left };
+      }
       const last = page[FORGET_LEDGER_PAGE - 1];
-      if (last === undefined) return false;
+      if (last === undefined) return;
       after = { landed: last.landed, eventId: last.eventId };
     }
-  };
-  const stands = async (): Promise<boolean> => {
-    if ((await checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0) return false;
-    if (!(await restores.stands())) return false;
-    const ledgers = await fromLedger(async () => {
-      const opened = await formers();
-      if (opened.failure !== null) throw opened.failure.error;
-      return opened.ledgers;
-    });
-    for (const each of ledger === null ? ledgers : [ledger, ...ledgers]) {
-      if (await lacksAny(each)) return false;
-    }
-    return true;
-  };
-  return async () => {
-    if (ledger !== null && !(await stands())) {
-      throw new RestoreUnreconciledError(undefined, { reads: true });
-    }
+  }
+  // Whether a restore is yet to be reconciled, as the database itself says.
+  const restored = async (): Promise<boolean> =>
+    (await checkpointStore.get(FORGET_LEDGER_RESTORED)) > 0 || !(await restores.stands());
+  async function* leftInEvery(): AsyncGenerator<{ readonly eventId: string; readonly left: Left }> {
+    const opened =
+      formers === null
+        ? []
+        : await fromLedger(async () => {
+            const { ledgers, failure } = await formers();
+            if (failure !== null) throw failure.error;
+            return ledgers;
+          });
+    const rows = await leftByApp();
+    for (const each of ledger === null ? opened : [ledger, ...opened]) yield* leftIn(each, rows);
+  }
+  const refusal = () => new RestoreUnreconciledError(undefined, { reads: true });
+  return {
+    check: async () => {
+      if (ledger === null && formers === null) return;
+      if (await restored()) throw refusal();
+      for await (const { left } of leftInEvery()) if (left === "lacking") throw refusal();
+    },
+    standing: async () => {
+      if (await restored()) return { reconciled: false, waiting: null, blocked: null };
+      const found: Record<Left, Set<string>> = {
+        lacking: new Set(),
+        waiting: new Set(),
+        blocked: new Set(),
+      };
+      for await (const { eventId, left } of leftInEvery()) found[left].add(eventId);
+      return {
+        reconciled: found.lacking.size === 0,
+        waiting: found.waiting.size,
+        blocked: found.blocked.size,
+      };
+    },
   };
 };
