@@ -23,6 +23,13 @@ import { FORGET_LEDGER_GRACE_MS, FORGET_LEDGER_PAGE } from "./personal-data/reco
 import { blockedRowOf } from "./personal-data/redaction-parts.ts";
 import { waitsRowOf } from "./personal-data/redaction-waits.ts";
 import { defineTenantKeyStore } from "./personal-data/tenant-key-source.ts";
+import {
+  RESTORE_COUNT_MARK,
+  RESTORE_DECLARING,
+  RESTORE_MARK,
+  RESTORE_UNCLAIMED,
+  RESTORES_FOUND,
+} from "./shared/restores.ts";
 import { unreadableParts } from "./status.ts";
 import { under } from "./test-support.ts";
 
@@ -259,6 +266,30 @@ describe("an app opened only to be read, by what its stores keep of a restore", 
       waiting: null,
       blocked: null,
     });
+  });
+
+  it.each([
+    ["restored in place, and not counted by an app yet", [RESTORE_UNCLAIMED]],
+    ["whose restore was declared, and not handled yet", [RESTORE_DECLARING]],
+  ])("hands out nothing of a database %s", async (_, rows) => {
+    const on = await ordered();
+    for (const row of [RESTORES_FOUND, ...rows]) await rowIn(on, row, 1);
+    await expect((await read(on)).exportPersonalData(ADA)).rejects.toBeInstanceOf(
+      RestoreUnreconciledError,
+    );
+  });
+
+  it.each([
+    ["changes", RESTORE_MARK],
+    ["restores", RESTORE_COUNT_MARK],
+  ])("hands out nothing where the ledger knows of %s the database lacks", async (_, mark) => {
+    const on = await ordered();
+    const store = await on.ledger.createForgetLedger({ tenant: "default" });
+    await store.raiseMark(mark, { value: 1_000, raisedAt: START.toISOString() });
+    await store.close?.();
+    await expect((await read(on)).exportPersonalData(ADA)).rejects.toBeInstanceOf(
+      RestoreUnreconciledError,
+    );
   });
 
   it("reads on for a redaction an app left waiting for the previous code to stop", async () => {
