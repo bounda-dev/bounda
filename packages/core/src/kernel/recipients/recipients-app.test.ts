@@ -2016,7 +2016,7 @@ describe("recipients of personal data", () => {
     expect(await notified("PersonalDataForgotten")).toEqual([]);
   });
 
-  it("reads the head of the stream before a load that opens personal data only in an app where a port of an aggregate or a read model tells a recipient", async () => {
+  it("reads the head of the stream with each read that opens personal data only in an app where a port of an aggregate or a read model tells a recipient", async () => {
     // The heads of the stream read while a command loads c-1's state.
     const headsRead = async (registry: Registry): Promise<number> => {
       const adapter = memory();
@@ -2059,10 +2059,11 @@ describe("recipients of personal data", () => {
       ({ ...registry, readModels: { customers: unshared } }) as Registry;
     const aggregateOnly = withoutReadModelRecipients(registryWith({ told: [] }));
     const none = withoutReadModelRecipients(registryWith({ told: [], mailer: null, crm: null }));
-    // Each reads it once more, to check that the database was not restored since the load.
-    expect(await headsRead(registryWith({ told: [] }))).toBeGreaterThan(1);
-    expect(await headsRead(aggregateOnly)).toBeGreaterThan(1);
-    expect(await headsRead(none)).toBe(1);
+    // Each reads it twice more: before the state, to check that none of it was redacted since, and
+    // after it, to check that the database was not restored.
+    expect(await headsRead(registryWith({ told: [] }))).toBeGreaterThan(2);
+    expect(await headsRead(aggregateOnly)).toBeGreaterThan(2);
+    expect(await headsRead(none)).toBe(2);
   });
 
   it("presumes no recipient holds what existed when the database went back, the ledger holding what was disclosed", async () => {

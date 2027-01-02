@@ -7,6 +7,7 @@ import type { DatabaseSealer } from "../personal-data/blind-index.ts";
 import type { PersonalCategories } from "../personal-data/categories.ts";
 import { withPersonalData } from "../personal-data/event-store.ts";
 import { fieldMovesTold } from "../personal-data/field-moves-told.ts";
+import { refusingRedacted } from "../personal-data/redacted-states.ts";
 import type { PersonalKeys, PersonalKeyWrapping } from "../personal-data/wrapped-keys.ts";
 import type { ProcessesRuntime } from "../process/build-processes.ts";
 
@@ -69,6 +70,7 @@ export const appStorage: AppStorageFunction = ({
   atRest = null,
 }) => {
   const personalKeys = wrapping.over(storage.personalKeys);
+  const refusing = refusingRedacted(storage);
   const sealed = <Stores extends Pick<Storage, "snapshotStore">>(
     stores: Stores,
   ): Pick<Storage, "snapshotStore"> => ({
@@ -79,12 +81,12 @@ export const appStorage: AppStorageFunction = ({
   });
   return {
     ...storage,
-    ...sealed(storage),
+    ...sealed(refusing),
     personalKeys,
     atRest,
     eventStore: withUpcasting({
       eventStore: withPersonalData({
-        eventStore: storage.eventStore,
+        eventStore: refusing.eventStore,
         aggregates,
         processes,
         keys: personalKeys,
@@ -102,6 +104,8 @@ export const appStorage: AppStorageFunction = ({
       const result = await storage.transact((transaction) => {
         removed.length = 0;
         const over = wrapping.over(transaction.personalKeys);
+        const { eventStore, snapshotStore } = transaction;
+        const refusing = refusingRedacted({ eventStore, snapshotStore });
         const keys = {
           ...over,
           remove: (person: string, fingerprint: string) => {
@@ -111,11 +115,11 @@ export const appStorage: AppStorageFunction = ({
         };
         return work({
           ...transaction,
-          ...sealed(transaction),
+          ...sealed(refusing),
           personalKeys: keys,
           eventStore: withUpcasting({
             eventStore: withPersonalData({
-              eventStore: transaction.eventStore,
+              eventStore: refusing.eventStore,
               aggregates,
               processes,
               keys,

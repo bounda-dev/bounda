@@ -10,6 +10,12 @@ import type {
 } from "../aggregate/runtime.ts";
 import { serializeFold } from "../aggregate/snapshot-codec.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
+import {
+  decidedOn,
+  headBefore,
+  RedactedSinceReadError,
+  stateReadOf,
+} from "../personal-data/redacted-states.ts";
 import { errorDetails } from "../shared/retry.ts";
 import { ATTRIBUTES, SPAN_EVENTS } from "../telemetry.ts";
 
@@ -95,6 +101,7 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
 
   const snapshot = async (aggregateId: string, noteWritten: NoteWrittenFunction): Promise<void> => {
     const stream = { aggregateType: aggregate.name, aggregateId };
+    const head = await headBefore({ aggregate, eventStore });
     const { folded, version, persons } = await loader.load({ aggregate, aggregateId, eventStore });
     let state: string;
     try {
@@ -109,7 +116,14 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
       logger.error("aggregate state cannot be snapshotted", { ...stream, version, error });
       return;
     }
-    await snapshotStore.put({ ...stream, version, fingerprint, state, persons });
+    const taken = { ...stream, version, fingerprint, state, persons };
+    try {
+      await snapshotStore.put(decidedOn(taken, stateReadOf(head, persons)));
+    } catch (error) {
+      // The redaction removed the snapshots of before it, which this one would bring back.
+      if (error instanceof RedactedSinceReadError) return snapshot(aggregateId, noteWritten);
+      throw error;
+    }
     noteWritten(aggregateId, version);
     logger.debug("snapshot written", { ...stream, version });
   };

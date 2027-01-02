@@ -54,6 +54,14 @@ import { createEarlierAnswers, type EarlierAnswers } from "../personal-data/earl
 import { hidingRetained } from "../personal-data/event-store.ts";
 import type { MovedValue } from "../personal-data/moved-values.ts";
 import { personOfCommand } from "../personal-data/persons.ts";
+import {
+  decidedOn,
+  headBefore,
+  RedactedSinceReadError,
+  refuseRedactedStates,
+  type StateRead,
+  stateReadOf,
+} from "../personal-data/redacted-states.ts";
 import { refuseRestricted, refuseRestrictedRead } from "../personal-data/refusal.ts";
 import { readReturned } from "../personal-data/returned.ts";
 import type { PersonalKeys } from "../personal-data/wrapped-keys.ts";
@@ -470,15 +478,19 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
 }) => {
   // Only streams written before `begin` existed land here, so the set stays small.
   const warnedOpenings = new Set<string>();
-  // Whose personal data a rejection's state held, whose keys its answer is sealed under too.
-  const rejectedPersons = new WeakMap<DomainError, readonly KeyedPerson[]>();
+  // Whose personal data a rejection's state held, whose keys its answer is sealed under too, and
+  // when it was read.
+  const rejectedOn = new WeakMap<
+    DomainError,
+    { readonly persons: readonly KeyedPerson[]; readonly read: StateRead | null }
+  >();
   const execute = async (
     aggregate: AggregateRuntime,
     runtime: CommandRuntime,
     command: Command,
     store: EventStore,
     signals: readonly AbortSignal[],
-    onLoad: (loaded: LoadedAggregate) => void,
+    onLoad: (loaded: LoadedAggregate, read: StateRead | null) => void,
     onReturned: (read: readonly KeyedPerson[]) => void,
     touches: readonly string[],
     letThrough: Set<string>,
@@ -489,15 +501,19 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     const basis = command.metadata.restrictionBasis;
     const attempts = config.runtime.commands.concurrencyRetries + 1;
     const { timeoutMs } = config.forAggregate(aggregate.name).commands;
+    // Once at least, whatever the retries: given up as it was read, it never runs on what is left.
+    let redactions = Math.max(attempts - 1, 1);
     for (let attempt = 1; ; attempt += 1) {
       const stands = reading();
+      const head = await headBefore({ aggregate, eventStore: store });
       // What a forgetting kept reads as `null` to a command that names no basis for it.
       const loaded = await loader.load({
         aggregate,
         aggregateId: command.aggregateId,
         eventStore: basis === undefined ? hidingRetained(store) : store,
       });
-      onLoad(loaded);
+      const read = stateReadOf(head, loaded.persons);
+      onLoad(loaded, read);
       const { folded, version, persons } = loaded;
       const opened = [...persons, ...carried];
       // Before the handler, which may hand what it read to a port: the store checks again as the
@@ -578,7 +594,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
       for (const signal of signals) signal.throwIfAborted();
       if (produced instanceof DomainError) {
         if (!issued.has(produced)) throw new ForeignRejectionError(command, produced);
-        rejectedPersons.set(produced, [...persons, ...returned]);
+        rejectedOn.set(produced, { persons: [...persons, ...returned], read });
         return produced;
       }
       const events = toPendingEvents(
@@ -594,18 +610,30 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         return storedDispatch(aggregate, command.aggregateId, { version, events: [] });
       }
       try {
-        const appended = await store.append({
-          aggregateType: aggregate.name,
-          aggregateId: command.aggregateId,
-          expectedVersion: version,
-          events,
-          persons: [...persons, ...returned],
-          touches,
-          moved,
-          ...(basis === undefined ? {} : { basis }),
-        });
+        const appended = await store.append(
+          decidedOn(
+            {
+              aggregateType: aggregate.name,
+              aggregateId: command.aggregateId,
+              expectedVersion: version,
+              events,
+              persons: [...persons, ...returned],
+              touches,
+              moved,
+              ...(basis === undefined ? {} : { basis }),
+            },
+            read,
+          ),
+        );
         return storedDispatch(aggregate, command.aggregateId, appended);
       } catch (error) {
+        if (error instanceof RedactedSinceReadError) {
+          if (redactions === 0) throw error;
+          redactions -= 1;
+          attempt -= 1;
+          logger.debug("command retried after what it read was redacted", { type: command.type });
+          continue;
+        }
         if (!(error instanceof ConcurrencyError) || attempt >= attempts) throw error;
         logger.debug("command retried after concurrency conflict", { type: command.type, attempt });
       }
@@ -769,7 +797,7 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     };
 
     const personsOf = (answer: DispatchResult | DomainError): readonly KeyedPerson[] =>
-      answer instanceof DomainError ? (rejectedPersons.get(answer) ?? []) : [];
+      answer instanceof DomainError ? (rejectedOn.get(answer)?.persons ?? []) : [];
 
     const outcomeOf = (answer: DispatchResult | DomainError): DispatchOutcome =>
       answer instanceof DomainError
@@ -786,9 +814,10 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     // beside it loses on the key and stores nothing.
     // The last load, retries included; set on the span only once the dispatch is not a replay.
     let lastLoad: LoadedAggregate | undefined;
-    const onLoad = (loaded: LoadedAggregate): void => {
+    const onLoad = (loaded: LoadedAggregate, read: StateRead | null): void => {
       lastLoad = loaded;
       within?.read(loaded.persons);
+      if (read !== null) within?.decidedOn(read);
     };
     // The restricted persons `basis` let the command read, recorded however it settles.
     const letThrough = new Set<string>();
@@ -882,16 +911,30 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         },
       };
       const answer = await run(recording);
-      if (!recorded)
-        await storage.idempotencyStore.put(
-          await recordOf(
-            idempotency,
-            outcomeOf(answer),
-            storage.personalKeys,
-            storage.atRest,
-            personsOf(answer),
-          ),
+      if (!recorded) {
+        const record = await recordOf(
+          idempotency,
+          outcomeOf(answer),
+          storage.personalKeys,
+          storage.atRest,
+          personsOf(answer),
         );
+        const read = answer instanceof DomainError ? rejectedOn.get(answer)?.read : null;
+        if (!read) {
+          await storage.idempotencyStore.put(record);
+          return answer;
+        }
+        try {
+          await storage.transact(async (transaction) => {
+            await refuseRedactedStates({ eventStore: transaction.eventStore, states: [read] });
+            await transaction.idempotencyStore.put(record);
+          });
+        } catch (error) {
+          // The rejection may quote what was redacted: answered again, on what is left.
+          if (error instanceof RedactedSinceReadError) return perform();
+          throw error;
+        }
+      }
       return answer;
     };
 
