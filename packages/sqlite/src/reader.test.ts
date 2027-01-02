@@ -141,11 +141,11 @@ describe("a libSQL file opened only to be read", () => {
     const directory = await ran({}, (app) => app.forgetTenant("default"));
     const told = { recipientsTold: true, forgetLedgerCleared: true, fileKeysDestroyed: true };
     expect((await (await read(directory)).status()).forgottenTenant).toEqual(told);
-    for (const file of ["app.db", "app.db-wal", "app.db-shm"]) {
-      rmSync(join(directory, file), { force: true });
-    }
-    expect((await (await read(directory)).status()).forgottenTenant).toEqual(told);
-    expect(existsSync(join(directory, "app.db"))).toBe(false);
+    // Another path, since Windows deletes no file a connection still waiting to be collected holds.
+    const path = join(directory, "deleted.db");
+    const reader = await read(directory, { storage: { path } });
+    expect((await reader.status()).forgottenTenant).toEqual(told);
+    expect(existsSync(path)).toBe(false);
   });
 
   it.each([

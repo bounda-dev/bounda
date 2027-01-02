@@ -81,7 +81,9 @@ describe("sqlite adapter on files, opened only to be read", () => {
     directory = await mkdtemp(join(tmpdir(), "bounda-reader-"));
   });
   afterAll(async () => {
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
+      if (process.platform !== "win32" || error.code !== "EBUSY") throw error;
+    });
   });
   const fresh = async (): Promise<SqliteAdapter> => {
     files += 1;
