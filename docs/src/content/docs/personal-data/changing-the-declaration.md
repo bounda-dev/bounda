@@ -160,11 +160,14 @@ a dead letter holds, and those an event in an older shape holds under a name an
 [upcast](/guides/changing-events/) changes, too. A value an upcast makes several fields of goes to
 the category that keeps it most of those the forgetting, or the retention that ended, does not
 reach, so what one of them is kept for outlives the others, for consent as for law: with `contact`
-forgotten, the field marked in `offers` lives on there. The value may still be lost with one field
-though another keeps it, if you forget the person, or move a field again, before the worker has
-sealed each apart: accept what waits first, give the worker a few minutes, and go on once
-[`bounda status`](/reference/cli/operations/#bounda-status) says the backfill is `caught up`. What the law keeps where the value is stays
-there, kept, when none of its fields goes to a category that keeps it as much. The fields the
+forgotten, the field marked in `offers` lives on there. A category counts there only while it keeps
+the value: not once its days are over, nor the one of a public task after an objection. The value
+may still be lost with one field though another keeps it, if the app stops before the reseal of
+[the tenant's key](/personal-data/rotating-keys/) is `complete` and is back only once the days of
+the field the value is stored under are over. Before you forget someone, accept what waits and go
+on once [`bounda status`](/reference/cli/operations/#bounda-status) says the backfill is
+`caught up`: each field is then sealed on its own. What the law keeps where the value is stays there, kept,
+when none of its fields goes to a category that keeps it as much. The fields the
 forgetting does reach read as forgotten once the worker seals each in its own category, and one
 whose move waits for you waits on. While any of them waits, the event keeps the whole value there,
 so a field that was forgotten, or whose own retention ended, can still be read until you accept the

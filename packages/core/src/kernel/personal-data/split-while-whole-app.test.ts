@@ -3,6 +3,7 @@ import type { Adapter } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import { memory } from "../../memory/index.ts";
 import {
+  type Category,
   cleanups,
   deployment,
   type Held,
@@ -364,6 +365,149 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     await live.pass(TICK);
     await live.pass(366);
     expect(await ordersOf(adapter)).toEqual([["archive", "invoices"]]);
+  });
+
+  it.each([
+    ["before the worker got to its event", { address: "census", billing: "receipts" }, false],
+    ["while the first waits", { address: "contact", billing: "receipts" }, true],
+  ] as const)(
+    "outlives an objection that ends the public task of the first, %s",
+    async (_when, fields, waits) => {
+      const { adapter, deploy } = await opened({ address: "census" }, {}, "900d");
+      const live = await deploy(both(fields));
+      if (waits) await live.pass(TICK);
+      await live.app.forget("c-1", { objection: true });
+      await live.pass(TICK);
+      if (waits) await live.app.acceptPersonalDataChanges();
+      await live.pass(TICK);
+      expect(await reads(live)).toEqual({ address: null, billing: "the address" });
+      expect(await ordersOf(adapter)).toEqual([["gone", "receipts, kept"]]);
+      await live.pass(400);
+      expect(await ordersOf(adapter)).toEqual([["gone", "gone"]]);
+    },
+  );
+
+  it.each([
+    ["of the category the first waits in", ["receipts"], "invoices"],
+    ["of the whole person", [], "invoices, kept"],
+  ] as const)(
+    "outlives a forgetting %s, asked once the days of that one ended with no process running",
+    async (_what, asked, after) => {
+      const { adapter, deploy, stopped } = setup();
+      const before = await deploy(adapter, { fields: { address: "receipts" } });
+      await before.order();
+      await before.pass(TICK);
+      await before.app.stop();
+      const live = await deploy(adapter, split({ address: "offers", billing: "invoices" }));
+      await live.pass(TICK);
+      stopped(366);
+      await live.forget("c-1", ...asked);
+      await live.pass(TICK);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(TICK);
+      // One whose key is gone is sealed anew as nothing, which no category tells.
+      expect(await reads(live)).toEqual({ address: null, billing: "the address" });
+      expect(await ordersOf(adapter)).toEqual([["gone", after]]);
+    },
+  );
+
+  it.each<
+    readonly [
+      how: string,
+      first: Shape["fields"][string],
+      meanwhile: readonly Category[],
+      forgotten: readonly Category[] | null,
+    ]
+  >([
+    ["", "contact", [], null],
+    [", through another", "contact", ["offers"], null],
+    [", through another, and a forgetting of that one's", "contact", ["offers"], ["contact"]],
+    [" and a forgetting of its own", "contact", [], ["invoices"]],
+    [" and a forgetting of the person", "contact", [], []],
+    [" and a forgetting of the person, idle for as long", "default", [], []],
+  ])(
+    "outlives the days of the first, which a later deploy moves to its own category once they are over%s",
+    async (_how, first, meanwhile, forgotten) => {
+      const { adapter, deploy, stopped } = setup();
+      // Idle for as long, the app forgets all of the person it keeps in no category.
+      const more = first === "default" ? ({ appRetention: "30d" } as const) : {};
+      const before = await deploy(adapter, {
+        fields: { address: first, email: "archive" },
+        ...more,
+      });
+      // Its code runs on beside what is deployed since, so no event is rewritten meanwhile. It would
+      // forget one idle for as long by itself, knowing nothing of the other field.
+      const beside = first !== "default";
+      if (beside) before.app.start();
+      await before.order();
+      await before.pass(TICK);
+      if (!beside) await before.app.stop();
+      let live = await deploy(
+        adapter,
+        split({ address: first as Category, email: "contact", billing: "invoices" }, more),
+      );
+      await live.pass(TICK);
+      for (const address of meanwhile) {
+        live = await deploy(
+          adapter,
+          split({ address, email: "contact", billing: "invoices" }, more),
+        );
+        await live.pass(TICK);
+      }
+      if (!beside) await live.app.stop();
+      stopped(32);
+      const next = await deploy(
+        adapter,
+        split({ address: "invoices", email: "contact", billing: "invoices" }, more),
+      );
+      await next.app.acceptPersonalDataChanges();
+      if (forgotten !== null) await next.forget("c-1", ...forgotten);
+      await next.pass(TICK);
+      await before.app.stop();
+      await next.pass(TICK);
+      expect(await reads(next)).toMatchObject({ address: null, billing: "the address" });
+    },
+  );
+
+  it("ends for that one alone in each of the person's events, and takes no other value of them along", async () => {
+    const { adapter, deploy, stopped } = setup();
+    const before = await deploy(adapter, { fields: { address: "contact", email: "invoices" } });
+    before.app.start();
+    await before.order();
+    await before.order();
+    await before.pass(TICK);
+    const live = await deploy(
+      adapter,
+      split({ address: "contact", email: "contact", billing: "invoices" }),
+    );
+    await live.pass(TICK);
+    stopped(32);
+    const next = await deploy(adapter, {
+      fields: { address: "invoices", email: "contact", billing: "invoices", home: "archive" },
+      upcast: [repeated, (payload) => ({ ...payload, home: payload.email })],
+    });
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    await before.app.stop();
+    await next.pass(TICK);
+    const { events } = await next.app.exportPersonalData("c-1");
+    const orders = events.filter(({ type }) => type === "Ordered").map(({ data }) => data);
+    const left = { address: null, billing: "the address", home: "the email" };
+    expect(orders).toEqual([expect.objectContaining(left), expect.objectContaining(left)]);
+  });
+
+  it("outlives where the first went with it, once a forgetting ended that one and the next reaches it", async () => {
+    const { deploy } = await opened({ address: "contact", email: "archive" });
+    const live = await deploy(split({ address: "contact", email: "contact", billing: "offers" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "contact");
+    await live.app.stop();
+    const next = await deploy(split({ address: "archive", email: "contact", billing: "archive" }));
+    await next.forget("c-1", "offers");
+    await next.pass(TICK);
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ address: null, billing: "the address" });
   });
 
   it("outlives a forgetting of a category the first moved to before the split", async () => {

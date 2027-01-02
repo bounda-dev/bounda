@@ -392,7 +392,17 @@ const isTakenOver = (
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner, record, started) =>
-  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs, leftInClear }) => {
+  async ({
+    field,
+    category,
+    from,
+    split,
+    sealedIn = [],
+    stored,
+    heldAs = stored ?? [],
+    namedAs,
+    leftInClear,
+  }) => {
     const others = heldAs.filter((name) => name !== field);
     const of = owner();
     const declaration = await declarationOf(transaction);
@@ -409,7 +419,9 @@ export const sealedBeforeIn: SealedBeforeInFunction =
           };
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
-    const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
+    const own = of === null ? undefined : acceptedFieldOf(declaration, `${of}:${field}`);
+    const went = own === undefined ? [] : placesOf(own);
+    const told = own?.fromLedger === true;
     if (from.length === 0) {
       const accepted = into === undefined ? undefined : acceptedFieldOf(declaration, into);
       const clear =
@@ -477,7 +489,9 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
-      ...(was === undefined ? {} : { was }),
+      ...(was === undefined
+        ? {}
+        : { was, sealedIn, wentAt: went.map(({ acceptedAt }) => acceptedAt) }),
     };
   };
 

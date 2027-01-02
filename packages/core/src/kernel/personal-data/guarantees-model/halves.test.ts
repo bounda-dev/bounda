@@ -84,6 +84,10 @@ const PINNED: readonly { readonly name: string; readonly history: HalfHistory }[
     history: history("invoices", to("receipts", "census"), forget(null, true), accept),
   },
   {
+    name: "nor where the first was of a public task, which an objection ends",
+    history: history("census", to("contact", "receipts"), forget(null, true), accept),
+  },
+  {
     name: "nor where the new half goes on for less",
     history: history(
       "invoices",
