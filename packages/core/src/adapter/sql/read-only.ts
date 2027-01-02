@@ -55,7 +55,8 @@ export interface ReadModelToReadFunction {
 /**
  * The database of a read model opened only to be read. One no app has created Bounda's tables in, as
  * that of a read model not deployed yet, reads as empty: its rows are refused as not as declared,
- * and the rest of the app opens.
+ * and the rest of the app opens. Judged once, as it opens: an app that creates them later is seen by
+ * what opens after it.
  */
 export const readModelToRead: ReadModelToReadFunction = (db, versions) => {
   if (versions.every(({ version }) => version === 0)) return { ...db, all: async () => [] };

@@ -313,9 +313,9 @@ export class RestoreUnreconciledError extends BoundaError {
   constructor(cause?: unknown, { reads = false }: { readonly reads?: boolean } = {}) {
     super(
       "RESTORE_UNRECONCILED",
-      `The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is${
-        reads ? ", which the app does when it starts on it. Start it, then read again" : ""
-      }`,
+      reads
+        ? "The database lacks something the forget ledger holds: it was restored from an earlier copy, or a forgetting did not finish. Nothing read from it is handed out until the app reconciles the two, which it does as it starts, and again while it runs. Start it, then read again"
+        : "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is",
       cause === undefined ? undefined : { cause },
     );
   }

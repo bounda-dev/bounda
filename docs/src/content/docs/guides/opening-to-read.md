@@ -60,10 +60,14 @@ reads it.
   needs the code that is deployed.
 - **Personal data of a copy just restored**, until the app starts on it. The copy may bring back someone
   forgotten since, and only the app forgets them again. Until then those reads fail with
-  [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), and `status()` answers.
+  [`RESTORE_UNRECONCILED`](/reference/errors/#restore_unreconciled), and `status()` answers. The same
+  goes for a forgetting that a process stopped halfway.
 - **Personal data while the [forget ledger](/personal-data/forget-ledger/) is down**, with
   [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled): only the ledger says
   whether the database is such a copy. `status()` answers, and says it could not read the ledger.
+
+A reader goes by the tables it found as it opened. One you keep open, as a dashboard does, is opened
+again after each deploy.
 
 On Cloudflare only the tenant's object opens its storage, so there is no reader: make these calls from
 a [Worker](/reference/cli/shared/#on-cloudflare).

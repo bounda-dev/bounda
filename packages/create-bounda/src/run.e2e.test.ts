@@ -376,28 +376,36 @@ const forgetsAgainAfterRestore = async ({
   const cli = join(project, "node_modules/@bounda-dev/cli/dist/cli.js");
   const bounda = (...args: readonly string[]) =>
     run(process.execPath, [cli, ...args], { cwd: project, env });
-  const note = "Leave it with the porter";
-  await run(
-    process.execPath,
-    [
-      "--input-type=module",
-      "--eval",
-      `import { boot } from "@bounda-dev/core/node";
+  const started = (body: string) =>
+    run(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `import { boot } from "@bounda-dev/core/node";
 const app = await boot({ signals: false });
-await app.commands.placeOrder({ orderId: crypto.randomUUID(), customerId: "grace", total: 7, deliveryNote: ${JSON.stringify(note)} });
-await app.runUntilIdle();
+${body}
 await app.stop();`,
-    ],
-    { cwd: project, env },
+      ],
+      { cwd: project, env },
+    );
+  const note = "Leave it with the porter";
+  await started(
+    `await app.commands.placeOrder({ orderId: crypto.randomUUID(), customerId: "grace", total: 7, deliveryNote: ${JSON.stringify(note)} });
+await app.runUntilIdle();`,
   );
   expect((await bounda("personal-data", "export", "grace")).stdout).toContain(note);
   await backUp();
   expect((await bounda("forget", "grace")).stdout).toContain("forgot grace");
   await restore();
   expect((await bounda("forgotten", "--since", "0")).stdout).not.toContain('"grace"');
-  const exported = await bounda("personal-data", "export", "grace");
-  expect(exported.stderr).toContain("committed again forgettings the database did not hold");
-  expect(exported.stdout).not.toContain(note);
+  // A command that only looks hands nothing out of the copy, and the app's next start forgets again.
+  await expect(bounda("personal-data", "export", "grace")).rejects.toThrow(/Start it, then read/);
+  const start = await started("await app.runUntilIdle();");
+  expect(start.stdout + start.stderr).toContain(
+    "committed again forgettings the database did not hold",
+  );
+  expect((await bounda("personal-data", "export", "grace")).stdout).not.toContain(note);
   expect((await bounda("forgotten", "--since", "0")).stdout).toContain('"personId":"grace"');
 };
 

@@ -1,4 +1,11 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -115,6 +122,19 @@ describe("a libSQL file opened only to be read", () => {
     await expect(read(directory, { tenant: "default" })).rejects.toThrow(
       /belongs to tenant other, and the app serves default/,
     );
+  });
+
+  it("is refused while its encryption is halfway, which only a start of the app finishes", async () => {
+    const directory = await ran();
+    writeFileSync(join(directory, "app.db.bounda-encrypting"), "{}");
+    await expect(read(directory)).rejects.toThrow(/start the app, which finishes it/);
+  });
+
+  it("is refused when none of the tenant's keys opens it", async () => {
+    const directory = await ran();
+    writeFileSync(join(directory, "app.db"), "not a database".repeat(512));
+    await expect(read(directory)).rejects.toThrow(/app\.db/);
+    expect(readFileSync(join(directory, "app.db"), "utf8")).toMatch(/^not a database/);
   });
 
   it("says a forgotten tenant's may be deleted once its keys are destroyed, deleted or not", async () => {

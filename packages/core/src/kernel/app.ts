@@ -1397,7 +1397,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const frozenSince = async (): Promise<string | null> => {
       const fence = await adapted.fence.read();
       if (fence.state === "frozen") return fence.since;
-      return readOnly && fence.state === "open" ? frozenInRecord() : null;
+      if (!readOnly || fence.state !== "open") return null;
+      return frozenInRecord().catch((error: unknown) => {
+        logger.error("the tenant key record could not be read for the tenant's freeze", { error });
+        return null;
+      });
     };
     const freezeKeeper = createFreezeKeeper({
       tenant: tenantId,

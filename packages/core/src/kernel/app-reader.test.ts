@@ -412,6 +412,23 @@ describe("the tenant of an app opened only to be read", () => {
     expect((await reader.getLag()).frozen).toBe(true);
   });
 
+  it("answers its lag while the record of its keys cannot be read", async () => {
+    const on = await ordered();
+    const down = { now: false };
+    const reader = await read(on, DEPLOYED, LATER, {
+      tenantKeys: defineTenantKeyStore(async () => {
+        const store = await on.keys.createTenantKeyStore();
+        const get: typeof store.get = async (tenant) => {
+          if (down.now) throw new Error("keys down");
+          return store.get(tenant);
+        };
+        return { ...store, get };
+      }),
+    });
+    down.now = true;
+    expect(await reader.getLag()).toMatchObject({ frozen: false, lastPosition: 1 });
+  });
+
   it("is given no key, and bound to no database, where no app started with keys yet", async () => {
     const plain: Registry = stamped({ aggregates: {}, readModels: {} } as unknown as Registry);
     // On a file: no keys a database in memory brings.

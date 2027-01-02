@@ -367,8 +367,10 @@ A read succeeds once the ledger is reconciled and the read models projected what
 a command, once the ledger is reconciled.
 `cause` is the ledger's error, when it could not be read.
 
-A [reader](/guides/opening-to-read/), and so a CLI command that only looks, does not reconcile: on a copy
-the app has not started on yet it fails with this until the app starts.
+A [reader](/guides/opening-to-read/), and so a CLI command that only looks, does not reconcile. It fails
+with this on a copy the app has not started on yet, and when a process stopped halfway through a
+forgetting, until the app reconciles: as it starts, or within
+[`reconcileEvery`](/reference/configuration/personal-data/#forgetledgerreconcileevery) while it runs.
 
 ### `READ_MODEL_RESTORING`
 
