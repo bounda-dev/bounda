@@ -392,7 +392,17 @@ const isTakenOver = (
 // its event, command or process share, as `eventOwner` gives it.
 export const sealedBeforeIn: SealedBeforeInFunction =
   (transaction, owner, record, started) =>
-  async ({ field, category, from, split, stored, heldAs = stored ?? [], namedAs, leftInClear }) => {
+  async ({
+    field,
+    category,
+    from,
+    split,
+    sealedIn = [],
+    stored,
+    heldAs = stored ?? [],
+    namedAs,
+    leftInClear,
+  }) => {
     const others = heldAs.filter((name) => name !== field);
     const of = owner();
     const declaration = await declarationOf(transaction);
@@ -479,7 +489,9 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
-      ...(was === undefined ? {} : { was, wentAt: went.map(({ acceptedAt }) => acceptedAt) }),
+      ...(was === undefined
+        ? {}
+        : { was, sealedIn, wentAt: went.map(({ acceptedAt }) => acceptedAt) }),
     };
   };
 

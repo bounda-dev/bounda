@@ -1617,7 +1617,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               }
             : followed;
         if (followed !== null && apart) keys.noteInstead(chosen.key.fingerprint);
-        if (!there && over.length > 0) keys.noteEndedIn(chosen.key.fingerprint, under);
+        if (!there && over.length > 0) keys.noteEndedIn(chosen.key.fingerprint, under, record.id);
         // What ended for the field that takes it whole may go on for another it gives: the walk, which
         // judges each, takes them apart from where it is.
         if (

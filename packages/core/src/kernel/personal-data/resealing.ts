@@ -324,9 +324,11 @@ export interface SealedBefore {
       }
     | undefined;
   /**
-   * Beside `was`, when the database accepted each move of the field.
+   * Beside `was`, when the database accepted each move of the field, and the categories the value
+   * itself has been sealed in.
    */
   readonly wentAt?: readonly string[];
+  readonly sealedIn?: readonly string[];
 }
 
 /**
@@ -396,11 +398,11 @@ export interface ResealKeys {
    */
   noteInstead(fingerprint: string): void;
   /**
-   * Notes on `fingerprint` too what moves ended of the values chosen for so far that were under
-   * `from`: what gives another field as well goes on for that one alone under it, and nothing else
-   * tells the walk that takes them apart.
+   * Notes on `fingerprint` too what moves ended so far of the record's values that were under `from`:
+   * what gives another field as well goes on for that one alone under it, and nothing else tells the
+   * walk that takes them apart.
    */
-  noteEndedIn(fingerprint: string, from: string): void;
+  noteEndedIn(fingerprint: string, from: string, record: string): void;
 }
 
 export interface CreateResealKeysArgs {
@@ -797,24 +799,21 @@ export const createResealKeys: CreateResealKeysFunction = ({
   };
 
   // Whether a move of its own ended it before it was put under one of the keys for another field it
-  // gives. What was its own there the key names too.
+  // gives: the same move may have ended another value of the record, which was never where this was.
   const isEndedWithin = (
     held: readonly HeldPersonalKey[],
-    { record, into, wentAt = [] }: SealedBefore,
-  ): boolean => {
-    if (record === undefined || into === undefined) return false;
-    const names = [into.field, ...(into.formerly ?? [])];
-    return held.some(
-      ({ category, endedMoves = [], origins = [] }) =>
-        !origins.some(({ field }) => names.includes(field)) &&
-        endedMoves.some(
-          (move) =>
-            move.category !== category &&
-            wentAt.includes(move.acceptedAt) &&
-            move.records.includes(record),
-        ),
+    { record, wentAt = [], sealedIn = [] }: SealedBefore,
+  ): boolean =>
+    record !== undefined &&
+    held.some(({ category, endedMoves = [] }) =>
+      endedMoves.some(
+        (move) =>
+          move.category !== category &&
+          sealedIn.includes(move.category) &&
+          wentAt.includes(move.acceptedAt) &&
+          move.records.includes(record),
+      ),
     );
-  };
 
   const taken = (person: string, category: string, record: string, acceptedAt: string): string =>
     JSON.stringify([person, category, record, acceptedAt]);
@@ -1213,8 +1212,10 @@ export const createResealKeys: CreateResealKeysFunction = ({
     noteInstead: (fingerprint) => {
       if (last !== undefined) last.key = fingerprint;
     },
-    noteEndedIn: (fingerprint, from) => {
-      for (const one of ended) if (one.key.key.fingerprint === from) one.within = fingerprint;
+    noteEndedIn: (fingerprint, from, record) => {
+      for (const one of ended) {
+        if (one.record === record && one.key.key.fingerprint === from) one.within = fingerprint;
+      }
     },
     event: async (person, category, position, before, was) => {
       const chosen = await eventKey(person, category, position, before, was);
