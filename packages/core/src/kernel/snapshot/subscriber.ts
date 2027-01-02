@@ -1,3 +1,4 @@
+import type { Storage } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { SnapshotStore } from "../../adapter/storage/snapshot-store.ts";
 import { SnapshotError } from "../../contracts/errors.ts";
@@ -10,6 +11,12 @@ import type {
 } from "../aggregate/runtime.ts";
 import { serializeFold } from "../aggregate/snapshot-codec.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
+import {
+  headBefore,
+  RedactedSinceReadError,
+  refuseRedactedStates,
+  stateReadOf,
+} from "../personal-data/redacted-states.ts";
 import { errorDetails } from "../shared/retry.ts";
 import { ATTRIBUTES, SPAN_EVENTS } from "../telemetry.ts";
 
@@ -59,6 +66,7 @@ export interface CreateSnapshotSubscriberArgs {
   readonly aggregate: SnapshottedAggregate;
   readonly eventStore: EventStore;
   readonly snapshotStore: SnapshotStore;
+  readonly transact: Storage["transact"];
   readonly loader: AggregateLoader;
   readonly logger: Logger;
   /**
@@ -87,6 +95,7 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
   aggregate,
   eventStore,
   snapshotStore,
+  transact,
   loader,
   logger,
   strict,
@@ -95,6 +104,7 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
 
   const snapshot = async (aggregateId: string, noteWritten: NoteWrittenFunction): Promise<void> => {
     const stream = { aggregateType: aggregate.name, aggregateId };
+    const head = await headBefore({ aggregate, eventStore });
     const { folded, version, persons } = await loader.load({ aggregate, aggregateId, eventStore });
     let state: string;
     try {
@@ -109,7 +119,21 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
       logger.error("aggregate state cannot be snapshotted", { ...stream, version, error });
       return;
     }
-    await snapshotStore.put({ ...stream, version, fingerprint, state, persons });
+    const read = stateReadOf(head, persons);
+    const taken = { ...stream, version, fingerprint, state, persons };
+    if (read === null) await snapshotStore.put(taken);
+    else {
+      try {
+        await transact(async (transaction) => {
+          await refuseRedactedStates({ eventStore: transaction.eventStore, states: [read] });
+          await transaction.snapshotStore.put(taken);
+        });
+      } catch (error) {
+        // The redaction removed the snapshots of before it, which this one would bring back.
+        if (error instanceof RedactedSinceReadError) return snapshot(aggregateId, noteWritten);
+        throw error;
+      }
+    }
     noteWritten(aggregateId, version);
     logger.debug("snapshot written", { ...stream, version });
   };

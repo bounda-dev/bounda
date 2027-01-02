@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { markUnread } from "../aggregate/unread.ts";
-import { RedactedSinceReadError, refuseRedactedSince } from "./redacted-since.ts";
+import { refuseRedactedSince } from "./redacted-since.ts";
+import { RedactedSinceReadError } from "./redacted-states.ts";
 
 const held = (redacted: boolean): StoredEvent => ({
   id: "e-1",

@@ -1,8 +1,11 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Storage } from "../../adapter/adapter.ts";
 import { pendingEvent } from "../../adapter/testing/fixtures.ts";
 import { resolveConfig } from "../../config/schema.ts";
 import { SnapshotError } from "../../contracts/errors.ts";
 import { memory } from "../../memory/index.ts";
+import { BOUNDA_AGGREGATE, PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
+import type { EventPayloadArgs } from "../../modules/payload.ts";
 import type { Registry } from "../../modules/registry.ts";
 import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "../aggregate/load-aggregate.ts";
@@ -27,23 +30,47 @@ const registry: Registry = {
       processes: {},
       literals: {},
     },
+    signer: {
+      stateFingerprint: "sign",
+      events: {
+        signed: {
+          payload: ({ z, personal }: EventPayloadArgs) =>
+            z.object({ name: personal(z.string()).nullable() }),
+          evolve: ({ event }: { event: { payload: object } }) => event.payload,
+        },
+      },
+      commands: {},
+      policies: {},
+      processes: {},
+      literals: {},
+    },
   },
   readModels: {},
 };
 
 interface SetUpArgs {
-  readonly aggregate?: "order" | "ticker";
+  readonly aggregate?: "order" | "ticker" | "signer";
   readonly strict?: boolean;
+  // Runs once a state was folded, before its snapshot is written.
+  readonly loaded?: (storage: Storage) => Promise<void>;
 }
 
-const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = {}) => {
+const setUp = async ({
+  aggregate: name = "order",
+  strict = false,
+  loaded = async () => undefined,
+}: SetUpArgs = {}) => {
   const adapter = memory();
   const config = resolveConfig(
     {
       storage: adapter,
       ports: { order: { notifier: "silent" } },
       runtime: {
-        overrides: { order: { snapshot: { every: 2 } }, ticker: { snapshot: { every: 1 } } },
+        overrides: {
+          order: { snapshot: { every: 2 } },
+          ticker: { snapshot: { every: 1 } },
+          signer: { snapshot: { every: 1 } },
+        },
       },
     },
     [gdpr],
@@ -60,11 +87,24 @@ const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = 
     get: vi.fn(storage.snapshotStore.get),
     put: vi.fn(storage.snapshotStore.put),
   };
+  const loader = createAggregateLoader({
+    storedMarks: NO_STORED_MARKS,
+    snapshotStore,
+    logger,
+    strict,
+  });
   const subscriber = createSnapshotSubscriber({
     aggregate,
     eventStore: storage.eventStore,
     snapshotStore,
-    loader: createAggregateLoader({ storedMarks: NO_STORED_MARKS, snapshotStore, logger, strict }),
+    transact: storage.transact,
+    loader: {
+      load: async (args) => {
+        const folded = await loader.load(args);
+        await loaded(storage);
+        return folded;
+      },
+    },
     logger,
     ...(strict ? { strict: { onError: (error: SnapshotError) => errors.push(error) } } : {}),
   });
@@ -93,6 +133,32 @@ const setUp = async ({ aggregate: name = "order", strict = false }: SetUpArgs = 
 };
 
 describe("createSnapshotSubscriber", () => {
+  it("writes none of a value redacted once its state was folded, but what is left", async () => {
+    let redactions = 0;
+    const { append, deliver, stored, snapshotStore } = await setUp({
+      aggregate: "signer",
+      loaded: async ({ eventStore }) => {
+        if (redactions > 0) return;
+        redactions += 1;
+        await eventStore.reseal([{ position: 1, payload: { name: null }, person: "c-1" }]);
+        const redaction = { aggregateType: BOUNDA_AGGREGATE, aggregateId: "c-1", version: 1 };
+        await eventStore.append({
+          ...redaction,
+          expectedVersion: 0,
+          events: [pendingEvent({ ...redaction, type: PERSONAL_DATA_REDACTED_EVENT })],
+        });
+      },
+    });
+    await append("signer", "c-1", [1, "Signed", { name: "Ana" }]);
+    await deliver();
+    expect(redactions).toBe(1);
+    expect(deserializeFold((await stored("c-1"))?.state ?? "").state).toEqual({ name: null });
+    expect(snapshotStore.put).toHaveBeenCalledTimes(1);
+    await append("signer", "c-2", [1, "Signed", { name: "Bo" }]);
+    await deliver(2);
+    expect(deserializeFold((await stored("c-2"))?.state ?? "").state).toEqual({ name: "Bo" });
+  });
+
   it("writes a snapshot of a stream that gathered `every` events, at the head it finds", async () => {
     const { subscriber, snapshotStore, append, deliver, stored, entries } = await setUp();
     expect(subscriber).toMatchObject({ name: "snapshot:order", kind: "snapshot" });

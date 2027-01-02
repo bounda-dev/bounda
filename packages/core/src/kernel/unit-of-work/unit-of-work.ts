@@ -7,7 +7,12 @@ import type { KeyedPerson } from "../../adapter/storage/personal-key-store.ts";
 import { ConcurrencyError, ProcessingRestrictedError } from "../../contracts/errors.ts";
 import type { StoredEvent } from "../../contracts/event.ts";
 import { noteReads, refuseForgottenSince } from "../personal-data/reads.ts";
-import { RedactedSinceReadError, refuseRedactedSince } from "../personal-data/redacted-since.ts";
+import { refuseRedactedSince } from "../personal-data/redacted-since.ts";
+import {
+  RedactedSinceReadError,
+  refuseRedactedStates,
+  type StateRead,
+} from "../personal-data/redacted-states.ts";
 import { metNewerCode } from "../shared/newer-code.ts";
 import { asError } from "../shared/retry.ts";
 
@@ -26,6 +31,7 @@ export type UnitStores = Pick<
   | "read"
   | "reads"
   | "given"
+  | "decidedOn"
   | "standing"
 >;
 
@@ -84,6 +90,12 @@ export interface UnitOfWork
    */
   given(events: readonly GivenEvent[]): void;
   /**
+   * Records the state a command of the work decides on: a commit that stores events, commands for
+   * later or answers is refused, as on a stream that moved, once data of someone it holds was
+   * redacted since.
+   */
+  decidedOn(state: StateRead): void;
+  /**
    * Refuses a run about to give a handler what the work read, which may be long after it was read:
    * throws `ChangedBeforeRunError`, on which `commitAttempt` runs the work again, once one of the
    * persons it read was forgotten since, or a field of an event `given` names was redacted.
@@ -117,6 +129,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
   const committed: (() => unknown)[] = [];
   const read: KeyedPerson[] = [];
   const given: GivenEvent[] = [];
+  const states: StateRead[] = [];
   // Whether it stores what its run decided besides events: a command for later, or an answer.
   let keeps = false;
   const keeping =
@@ -159,6 +172,7 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
             of: batches[0],
           });
           await refuseRedactedSince({ eventStore, given });
+          await refuseRedactedStates({ eventStore, states });
         };
         // Before a step tells the forget ledger what a run about to be refused asked for.
         if (beforeCommit.length > 0) await standing(storage);
@@ -193,6 +207,9 @@ export const createUnitOfWork: CreateUnitOfWorkFunction = ({ storage }) => {
     },
     given: (events) => {
       given.push(...events);
+    },
+    decidedOn: (state) => {
+      states.push(state);
     },
     standing: async () => {
       try {

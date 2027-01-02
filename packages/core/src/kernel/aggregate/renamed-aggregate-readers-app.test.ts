@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Adapter } from "../../adapter/adapter.ts";
+import type { Adapter, Storage } from "../../adapter/adapter.ts";
 import { createNodeSqliteAdapter } from "../../adapter/sqlite/node-sqlite.ts";
 import type { ForgetLedgerEntry } from "../../adapter/storage/forget-ledger.ts";
 import type { Table } from "../../adapter/storage/table.ts";
@@ -279,15 +279,19 @@ const snapshotting = (adapter: Adapter): Adapter => ({
   ...adapter,
   createStorage: async () => {
     const storage = await adapter.createStorage();
-    return {
-      ...storage,
+    const failable = <Stores extends Pick<Storage, "snapshotStore">>(stores: Stores): Stores => ({
+      ...stores,
       snapshotStore: {
-        ...storage.snapshotStore,
+        ...stores.snapshotStore,
         put: (snapshot) =>
           failing.snapshots
             ? Promise.reject(new Error("the snapshots are down"))
-            : storage.snapshotStore.put(snapshot),
+            : stores.snapshotStore.put(snapshot),
       },
+    });
+    return {
+      ...failable(storage),
+      transact: (work) => storage.transact((transaction) => work(failable(transaction))),
     };
   },
 });
