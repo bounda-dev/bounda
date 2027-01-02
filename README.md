@@ -142,7 +142,7 @@ declaration. `state` comes from the order's events, `events` offers only this ag
 |---|---|
 | **Database** | [PostgreSQL](https://docs.bounda.dev/adapters/postgresql/) · [SQLite and libSQL](https://docs.bounda.dev/adapters/sqlite/) · [Cloudflare Durable Objects](https://docs.bounda.dev/adapters/cloudflare/), one per tenant |
 | **Runtime** | Node.js · [Bun](https://docs.bounda.dev/guides/deployment/#on-bun) · Cloudflare Workers |
-| **Web** | [React Router](https://docs.bounda.dev/guides/react-router/), with its own integration · [Next.js](https://docs.bounda.dev/guides/history-and-erasure/#in-nextjs), connected by hand · [any server](https://docs.bounda.dev/guides/serving-requests/) |
+| **Web** | [React Router](https://docs.bounda.dev/guides/react-router/) and [Next.js](https://docs.bounda.dev/guides/nextjs/), each with its own integration · [any server](https://docs.bounda.dev/guides/serving-requests/) |
 | **Observability** | [OpenTelemetry](https://docs.bounda.dev/reference/observability/) spans and metrics |
 | **Coding agents** | The docs of the version you installed ship inside `@bounda-dev/core`, and a new project's `AGENTS.md` points there |
 

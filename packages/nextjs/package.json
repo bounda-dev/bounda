@@ -1,7 +1,6 @@
 {
   "name": "@bounda-dev/nextjs",
   "version": "0.0.0",
-  "private": true,
   "description": "Event sourcing and CQRS backend for Next.js: the integration of Bounda, a framework for TypeScript",
   "keywords": [
     "bounda",

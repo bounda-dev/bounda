@@ -6,6 +6,7 @@ export type Database = "sqlite" | "postgresql" | "durable-object";
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
 
 const RUNTIMES: readonly Runtime[] = ["node", "cloudflare"];
+export const FRAMEWORKS: readonly Framework[] = ["none", "react-router", "nextjs"];
 // `durable-object` is never chosen: it comes with the `cloudflare` runtime, whose store is the
 // Durable Object's own SQLite.
 const DATABASES: readonly Database[] = ["sqlite", "postgresql"];
@@ -15,20 +16,6 @@ const DEFAULT_DIRECTORY: string = "bounda-app";
 // Gates the `cloudflare` runtime in the prompt: a runtime whose package is not on npm yet stays
 // out, so nobody picks an option whose install fails.
 export const OFFER_CLOUDFLARE: boolean = true;
-
-// Gates the `nextjs` framework, in the prompt and in the flag: `@bounda-dev/nextjs` is not on npm
-// yet, so a project on it does not install.
-export const OFFER_NEXTJS: boolean = false;
-
-export interface FrameworksOfferedFunction {
-  (offerNextjs: boolean): readonly Framework[];
-}
-
-export const frameworksOffered: FrameworksOfferedFunction = (offerNextjs) => [
-  "none",
-  "react-router",
-  ...(offerNextjs ? (["nextjs"] as const) : []),
-];
 
 export interface RawOptions {
   readonly directory?: string;
@@ -89,7 +76,6 @@ export interface ResolveOptionsArgs {
   readonly userAgent: string | undefined;
   // `null` from a prompt means the user cancelled.
   readonly prompts: Prompts | null;
-  readonly offerNextjs?: boolean;
 }
 
 export interface ResolveOptionsFunction {
@@ -102,23 +88,16 @@ const oneOf =
     values.some((candidate) => candidate === value);
 
 const isRuntime = oneOf(RUNTIMES);
+const isFramework = oneOf(FRAMEWORKS);
 const isDatabase = oneOf(DATABASES);
 const isPackageManager = oneOf(PACKAGE_MANAGERS);
 
-export const resolveOptions: ResolveOptionsFunction = async ({
-  raw,
-  cwd,
-  userAgent,
-  prompts,
-  offerNextjs = OFFER_NEXTJS,
-}) => {
-  const frameworks = frameworksOffered(offerNextjs);
-  const isFramework = oneOf(frameworks);
+export const resolveOptions: ResolveOptionsFunction = async ({ raw, cwd, userAgent, prompts }) => {
   if (raw.runtime !== undefined && !isRuntime(raw.runtime)) {
     throw new Error(`--runtime must be one of ${RUNTIMES.join(", ")}; got "${raw.runtime}"`);
   }
   if (raw.framework !== undefined && !isFramework(raw.framework)) {
-    throw new Error(`--framework must be one of ${frameworks.join(", ")}; got "${raw.framework}"`);
+    throw new Error(`--framework must be one of ${FRAMEWORKS.join(", ")}; got "${raw.framework}"`);
   }
   if (raw.database !== undefined && !isDatabase(raw.database)) {
     throw new Error(`--database must be one of ${DATABASES.join(", ")}; got "${raw.database}"`);
@@ -184,7 +163,7 @@ export const resolveOptions: ResolveOptionsFunction = async ({
           hint: runtime === "node" ? "a script that boots the app" : "a JSON API in the Worker",
         },
         { value: "react-router" as const, label: "React Router", hint: "framework mode, Vite" },
-        ...(offerNextjs && runtime === "node"
+        ...(runtime === "node"
           ? [{ value: "nextjs" as const, label: "Next.js", hint: "App Router" }]
           : []),
       ]);

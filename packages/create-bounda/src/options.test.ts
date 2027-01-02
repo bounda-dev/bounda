@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   detectPackageManager,
   OFFER_CLOUDFLARE,
-  OFFER_NEXTJS,
   type Prompts,
   projectNameOf,
   type RawOptions,
@@ -75,13 +74,8 @@ describe("projectNameOf", () => {
 
 describe("resolveOptions", () => {
   const cwd = "/work";
-  const resolveWith = (
-    raw: Partial<RawOptions>,
-    prompts: Prompts | null = null,
-    offer: { readonly offerNextjs?: boolean } = {},
-  ) =>
+  const resolveWith = (raw: Partial<RawOptions>, prompts: Prompts | null = null) =>
     resolveOptions({
-      ...offer,
       raw: { install: true, git: true, yes: false, ...raw },
       cwd,
       userAgent: undefined,
@@ -168,6 +162,7 @@ describe("resolveOptions", () => {
       "Which framework?": [
         { value: "none", label: "None", hint: "a script that boots the app" },
         { value: "react-router", label: "React Router", hint: "framework mode, Vite" },
+        { value: "nextjs", label: "Next.js", hint: "App Router" },
       ],
       "Which database?": [
         { value: "sqlite", label: "SQLite", hint: "a file, no server; also Turso" },
@@ -218,17 +213,9 @@ describe("resolveOptions", () => {
     expect(prompts.asked).toEqual(["Which framework?"]);
   });
 
-  it("keeps Next.js out of the prompt and the flag while its package is not on npm", async () => {
-    expect(OFFER_NEXTJS).toBe(false);
-    await expect(resolveWith({ framework: "nextjs", yes: true })).rejects.toThrow(
-      '--framework must be one of none, react-router; got "nextjs"',
-    );
-  });
-
-  it("offers Next.js on Node, the only place it runs, once it is offered", async () => {
-    const offer = { offerNextjs: true };
+  it("offers Next.js on Node, the only place it runs", async () => {
     const onNode = answers({ runtime: "node", framework: "nextjs", database: "sqlite" });
-    expect(await resolveWith({ directory: "web" }, onNode, offer)).toMatchObject({
+    expect(await resolveWith({ directory: "web" }, onNode)).toMatchObject({
       runtime: "node",
       framework: "nextjs",
       database: "sqlite",
@@ -240,7 +227,7 @@ describe("resolveOptions", () => {
     });
 
     const onCloudflare = answers({ runtime: "cloudflare", framework: "none" });
-    await resolveWith({ directory: "web" }, onCloudflare, offer);
+    await resolveWith({ directory: "web" }, onCloudflare);
     expect(onCloudflare.offered["Which framework?"]?.map(({ value }) => value)).toEqual([
       "none",
       "react-router",
@@ -248,18 +235,17 @@ describe("resolveOptions", () => {
 
     // Named in the flag, it answers where the app runs.
     const named = answers({ database: "postgresql" });
-    expect(
-      await resolveWith({ directory: "web", framework: "nextjs" }, named, offer),
-    ).toMatchObject({ runtime: "node", framework: "nextjs", database: "postgresql" });
+    expect(await resolveWith({ directory: "web", framework: "nextjs" }, named)).toMatchObject({
+      runtime: "node",
+      framework: "nextjs",
+      database: "postgresql",
+    });
     expect(named.asked).toEqual(["Which database?"]);
 
     await expect(
-      resolveWith({ runtime: "cloudflare", framework: "nextjs", yes: true }, null, offer),
+      resolveWith({ runtime: "cloudflare", framework: "nextjs", yes: true }),
     ).rejects.toThrow(
       "--framework nextjs does not apply to --runtime cloudflare: Bounda runs with Next.js on Node",
-    );
-    await expect(resolveWith({ framework: "next", yes: true }, null, offer)).rejects.toThrow(
-      '--framework must be one of none, react-router, nextjs; got "next"',
     );
   });
 
@@ -309,7 +295,7 @@ describe("resolveOptions", () => {
       '--runtime must be one of node, cloudflare; got "deno"',
     );
     await expect(resolveWith({ framework: "next", yes: true })).rejects.toThrow(
-      '--framework must be one of none, react-router; got "next"',
+      '--framework must be one of none, react-router, nextjs; got "next"',
     );
     await expect(resolveWith({ database: "mongo", yes: true })).rejects.toThrow(
       '--database must be one of sqlite, postgresql; got "mongo"',

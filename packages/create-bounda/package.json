@@ -1,7 +1,7 @@
 {
   "name": "create-bounda",
   "version": "0.9.0",
-  "description": "Create a TypeScript app with event sourcing and CQRS on Bounda, with or without React Router, on Node or Cloudflare",
+  "description": "Create a TypeScript app with event sourcing and CQRS on Bounda, with or without React Router or Next.js, on Node or Cloudflare",
   "keywords": [
     "bounda",
     "event-sourcing",
@@ -12,6 +12,7 @@
     "starter",
     "template",
     "react-router",
+    "nextjs",
     "cloudflare-workers"
   ],
   "license": "Apache-2.0",
@@ -53,7 +54,6 @@
     "yaml": "catalog:"
   },
   "devDependencies": {
-    "@bounda-dev/nextjs": "workspace:*",
     "@bounda-dev/test-containers": "workspace:*",
     "@cloudflare/vite-plugin": "catalog:",
     "@cloudflare/vitest-plugin": "catalog:",

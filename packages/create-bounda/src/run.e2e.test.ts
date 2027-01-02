@@ -147,7 +147,6 @@ const installedNextApp = async (database: "sqlite" | "postgresql"): Promise<stri
     stderr: { write: (text: string) => process.stderr.write(text) },
     templateRoot,
     prompts: null,
-    offerNextjs: true,
   });
   expect(code).toBe(0);
   const project = join(cwd, "web");
