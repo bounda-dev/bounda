@@ -1010,7 +1010,11 @@ const placedIn = async (
     for (const { value, into } of at === undefined ? [] : given) {
       if (into !== most?.into && sparing(value, into) && keeps?.(into) !== true) parted?.add(into);
     }
-    const there = given.filter(({ into }) => into === most?.into);
+    // Asked for now, by one that lasts: what ended for another that goes there says nothing of it.
+    const first = asked === undefined ? lasting : [];
+    const there = [...first, ...given.filter((one) => !first.includes(one))].filter(
+      ({ into }) => into === most?.into,
+    );
     const beside = given.filter((one) => leaves(one) && !one.own && one.into !== most?.into);
     return there
       .filter((one) => one.ended === "taken" || leaves(one))
@@ -1529,22 +1533,28 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         return was === undefined ? {} : { was };
       };
       // Of those that go to one category, the first whose days were not over as its field went there:
-      // the value goes by it, and what ended for another alone is not lost for this one.
-      const goesFor = async (value: PlacedValue, key: HeldPersonalKey): Promise<PlacedValue> => {
+      // the value goes by it, and ends for those before it alone.
+      const goesFor = async (
+        value: PlacedValue,
+        key: HeldPersonalKey,
+      ): Promise<{ readonly value: PlacedValue; readonly over: readonly PlacedValue[] }> => {
         const { along = [] } = value;
-        if (again !== undefined || along.length === 0) return value;
         const into = categoryOf(value.value);
-        for (const one of [value, ...along]) {
-          if (!(await endedOnItsWay(record, { ...one, into }, key, record.timestamp))) return one;
+        const over: PlacedValue[] = [];
+        for (const one of again === undefined && along.length > 0 ? [value, ...along] : []) {
+          if (!(await endedOnItsWay(record, { ...one, into }, key, record.timestamp))) {
+            return { value: one, over };
+          }
+          over.push(one);
         }
-        return value;
+        return { value, over: [] };
       };
       for (const first of placed.values.filter(reached)) {
         const under = first.value.$personal.key;
         const key = byFingerprint.get(under);
         // One no key opens any more is nobody's data: no move waits for it.
         if (key === undefined) continue;
-        const value = await goesFor(first, key);
+        const { value, over } = await goesFor(first, key);
         const { field, stored, into, own, ended } = value;
         const { beside = [] } = first;
         if (then !== undefined && !own && ended === undefined)
@@ -1573,6 +1583,10 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         const opened = await open(value.value, record.places(stored));
         if (opened === null) continue;
         const from = [under];
+        // Chosen for first, for what ended each to be noted.
+        for (const one of there ? [] : over) {
+          await keyFor(keys, into, await before({ field: one.field, category: into, from }));
+        }
         const followed =
           there || taken
             ? null
@@ -1603,6 +1617,7 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
               }
             : followed;
         if (followed !== null && apart) keys.noteInstead(chosen.key.fingerprint);
+        if (!there && over.length > 0) keys.noteEndedIn(chosen.key.fingerprint, under);
         // What ended for the field that takes it whole may go on for another it gives: the walk, which
         // judges each, takes them apart from where it is.
         if (

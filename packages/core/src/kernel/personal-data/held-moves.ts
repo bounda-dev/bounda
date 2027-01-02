@@ -409,7 +409,9 @@ export const sealedBeforeIn: SealedBeforeInFunction =
           };
     const rule = acceptedOf(declaration, category);
     const was = of === null || split === undefined ? undefined : wasIn(declaration, of, split);
-    const told = of !== null && acceptedFieldOf(declaration, `${of}:${field}`)?.fromLedger === true;
+    const own = of === null ? undefined : acceptedFieldOf(declaration, `${of}:${field}`);
+    const went = own === undefined ? [] : placesOf(own);
+    const told = own?.fromLedger === true;
     if (from.length === 0) {
       const accepted = into === undefined ? undefined : acceptedFieldOf(declaration, into);
       const clear =
@@ -477,7 +479,7 @@ export const sealedBeforeIn: SealedBeforeInFunction =
       ...(told ? { fromLedger: true } : {}),
       ...(rule === undefined ? {} : { rule }),
       ruleOf: rulesOver(declaration),
-      ...(was === undefined ? {} : { was }),
+      ...(was === undefined ? {} : { was, wentAt: went.map(({ acceptedAt }) => acceptedAt) }),
     };
   };
 

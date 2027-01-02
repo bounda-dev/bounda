@@ -431,7 +431,21 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     await next.pass(TICK);
     await before.app.stop();
     await next.pass(TICK);
-    expect(await reads(next)).toMatchObject({ billing: "the address" });
+    expect(await reads(next)).toMatchObject({ address: null, billing: "the address" });
+  });
+
+  it("outlives where the first went with it, once a forgetting ended that one and the next reaches it", async () => {
+    const { deploy } = await opened({ address: "contact", email: "archive" });
+    const live = await deploy(split({ address: "contact", email: "contact", billing: "offers" }));
+    await live.pass(TICK);
+    await live.forget("c-1", "contact");
+    await live.app.stop();
+    const next = await deploy(split({ address: "archive", email: "contact", billing: "archive" }));
+    await next.forget("c-1", "offers");
+    await next.pass(TICK);
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ address: null, billing: "the address" });
   });
 
   it("outlives a forgetting of a category the first moved to before the split", async () => {

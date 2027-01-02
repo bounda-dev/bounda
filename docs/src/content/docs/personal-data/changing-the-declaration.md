@@ -164,8 +164,10 @@ forgotten, the field marked in `offers` lives on there. A category counts there 
 the value: not once its days are over, nor the one of a public task after an objection. The value
 may still be lost with one field though another keeps it, if the app stops before the reseal of
 [the tenant's key](/personal-data/rotating-keys/) is `complete` and is back only once the days of
-the field the value is stored under are over. What the law keeps where the value is stays there,
-kept, when none of its fields goes to a category that keeps it as much. The fields the
+the field the value is stored under are over. Before you forget someone, accept what waits and go
+on once [`bounda status`](/reference/cli/operations/#bounda-status) says the backfill is
+`caught up`: each field is then sealed on its own. What the law keeps where the value is stays there, kept,
+when none of its fields goes to a category that keeps it as much. The fields the
 forgetting does reach read as forgotten once the worker seals each in its own category, and one
 whose move waits for you waits on. While any of them waits, the event keeps the whole value there,
 so a field that was forgotten, or whose own retention ended, can still be read until you accept the
