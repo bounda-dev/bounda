@@ -128,12 +128,13 @@ None starts the background work. What each needs to be up:
 
 ## Commands that only look
 
-They write nothing in the app's stores, so you can run them on production from a branch whose code is not
-deployed yet: the deployed app starts again as if they had not run. They open it with
+They write nothing in the app's stores. Run from a branch whose code is not deployed yet, they leave the
+deployed app to start again as if they had not run. They open it with
 [`bootReader()`](/guides/opening-to-read/), which says [what it refuses](/guides/opening-to-read/#what-it-refuses).
 
 Every other command that opens the app starts it, and a start with newer code may keep the deployed one
-[from starting](/guides/what-a-start-refuses/): run those with the code that is deployed.
+[from starting](/guides/what-a-start-refuses/): run those with the code and the
+environment of the deployed app, since a handler they run calls the services your environment names.
 
 ## The forget ledger
 

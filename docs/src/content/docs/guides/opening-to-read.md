@@ -1,11 +1,11 @@
 ---
 title: Opening an app only to read it
-description: Look at an app's status, dead letters and data from beside it, with the code deployed or newer code, and write nothing in its stores.
+description: Look at an app's status, dead letters and data from beside it, and write nothing in its stores.
 ---
 
 `bootReader()` opens an app's stores only to be read. It is for what looks at an app and does not run
-it: an operator's script, a dashboard, a check of code you have not deployed yet against the data it
-will meet.
+it, such as an operator's script or a dashboard. Look with the code that is deployed where you can: if
+yours is newer, nothing breaks, but some of what you ask may be refused.
 
 ```ts
 import { bootReader } from "@bounda-dev/core/node";
