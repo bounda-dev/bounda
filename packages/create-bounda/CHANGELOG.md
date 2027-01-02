@@ -1,5 +1,18 @@
 # create-bounda
 
+## 0.10.0
+
+### Patch Changes
+
+- c03798c: **Your project keeps the TypeScript it has, from 5.9 on.** `bounda generate` infers the state of an aggregate with TypeScript 7.0, which you had to install, and with 7.1 it said that TypeScript 7 was missing and left the state untyped. `@bounda-dev/cli` now brings its own 7.0, about 30 MB in development, so any version in the project works. From a project on TypeScript 5 it also reads `baseUrl` and the installed `@types` as that version does. If you installed `typescript` only for Bounda, you can remove it, unless you run `tsc` yourself. If you override the version of `typescript` for every package, let `@bounda-dev/cli` keep its own.
+- 967407a: **A new Cloudflare project installs with pnpm.** `pnpm create bounda my-app --runtime cloudflare`, with or without React Router, ended in "install failed", and so did every `pnpm install` after it, because pnpm 11 and later stop at an install script nobody allowed. The project now brings a `pnpm-workspace.yaml` that allows the two that Wrangler needs, `esbuild` and `workerd`, and no other. In a project you already have, `pnpm approve-builds` writes the same. When a pnpm workspace of yours includes the project, the file is not written, since pnpm reads only the one at the root: run `pnpm approve-builds` there.
+- cdb329b: A new React Router project gets a `favicon.ico` that browsers can read: `create-bounda` copied it as text, which broke it.
+- d67c00b: **A new project's tests run with yarn 1.** `yarn test` died with `Cannot find package 'vite'` in a project without React Router: Vitest needs `vite` beside it, which yarn 1 does not install unless the project lists it. Now it does.
+  
+  A new Cloudflare project also lists `@types/node`, so with pnpm `generate` no longer asks you to install it.
+- d20127a: **A new PostgreSQL project starts by following its README.** It needs three databases, and nothing said so: `npm start` asked for `DATABASE_URL`, then failed with `database "app_keys" does not exist`. The project now brings a `compose.yaml` that starts a server with the three, and `.env` holds their addresses, so `docker compose up --wait` before the first start is all it takes. The README and the next steps `create-bounda` prints say so, and the README also says what to do on a server of your own.
+- 7742f39: **`tsconfig.json` needs nothing for Bounda.** The generated files needed `.bounda/**/*` in its `include` and, unless your own code imports with `.ts`, `allowImportingTsExtensions`. Now each `+types` file leads TypeScript to them, so a project that includes `app/` has the types as it is, one from `create-next-app` too. You can remove both lines, unless your own imports end in `.ts`, or the project is `composite`, which has to include `.bounda/**/*`. If `tsc` writes the JavaScript you run, keep `rewriteRelativeImportExtensions`.
+
 ## 0.9.0
 
 ### Patch Changes

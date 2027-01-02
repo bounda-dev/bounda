@@ -1,5 +1,95 @@
 # @bounda-dev/postgresql
 
+## 0.10.0
+
+### Minor Changes
+
+- 7f730d4: **A backup taken with 0.8.0 or earlier no longer shows someone you forgot, inside another person's row.** When a projection writes into one person's row what it read of another, such as the name of whoever referred them, a read model says whom the value came from since 0.9.0. A backup from before lacks that, so restoring it showed the name of a forgotten person in that row until you ran `bounda rebuild`. Now the app rebuilds those read models by itself, and refuses reads of them with `READ_MODEL_RESTORING` until each is done.
+  
+  - **Upgrading straight from 0.8.0 or earlier** does the same once, with every read model that has personal fields besides the person's id. A small one is rebuilt within its first read or two. A large one refuses reads until it is done, which takes as long as projecting its events: upgrade when that is acceptable. As for any upgrade, stop every instance of the previous version first.
+  - **A frozen tenant** is not rebuilt until it is unfrozen, and its reads and exports are refused with `TENANT_FROZEN` until then: upgrade before you freeze one.
+  - **On Cloudflare**, a read refused this way arms the object's alarm, which goes on with the rebuild.
+  - **If you already run 0.9.0**, nothing is rebuilt for you: that database no longer tells which rows are from before. If you upgraded it from an earlier version and never rebuilt its read models, run `bounda rebuild <read-model>` for each. A backup you took of it between the upgrade and that rebuild needs it too after a restore.
+  - **If you wrote your own adapter**, its `createReadModel` sets the checkpoint `unsourcedMark(name)`, from `@bounda-dev/core/adapter`, to 1 in the transaction that adds a `<field>__from` to a table that already had the `<field>__key`. `restoreContract` checks it. Its `rebuildReadModel` starts afresh when the shadow a paused rebuild left has other fields, which `readModelRebuildContract` checks.
+- 82cac43: **A restored backup no longer brings back data that had changed place before it was forgotten.** You mark `address` as personal, or move it from one category to another, and later someone asks to be forgotten: the database destroys their address. If you then restored a backup from before the change, the address was still there in the clear, or under the key of its earlier category, and the forget ledger named neither. The copy kept it and gave it in `exportPersonalData`. Now it destroys it as it starts, or keeps it when the law made the database keep it.
+  
+  The same goes for someone forgotten before you marked anything as personal, when you mark it after that and restore a backup from before.
+  
+  - Each personal key remembers where the values it seals were before: the fingerprints of their earlier keys, and whether they were in the clear. The ledger's entry of a forgetting copies that in a new field, `origins`, which holds names of your code and fingerprints, never a value. `bounda migrate` adds a column to each.
+  - **A ledger of your own has to keep `origins`**, as [the entries of the ledger](https://docs.bounda.dev/personal-data/ledger-entries/) says, and `keyOriginsOf` reads it back.
+  - **An adapter of your own has a new method to write**, `noteOrigins` on its `PersonalKeyStore`. `personalKeyStoreContract` tests it.
+  
+  What was forgotten before this version has no `origins`: a copy restored from before such a change judges it as it did.
+- 695b033: **`postgresql({ schema })` keeps its tables in that schema on Neon too.** Neon ignores the way the adapter asked for it, so the tables went to `public`, and tenants told apart by `schema` shared them. The adapter now asks in a way Neon takes, checks where it landed before it reads or writes anything, and refuses to start with a `ConfigurationError` when a server or a connection pooler puts it in another schema.
+  
+  If your app names a `schema` on Neon, its tables are in `public` today, and this version starts with new, empty ones in the schema you name. If only one tenant used them, move them there before you upgrade, or remove `schema` to stay in `public`. An app that names no `schema` and chooses one in the `url`, or in its role, may be refused as well: name that schema in `schema`, and it finds its tables.
+  
+  Stop every instance before you change `schema`: it also names the lock that keeps the events in order, so two instances that disagree on it could make a read model miss one.
+
+### Patch Changes
+
+- 02cd140: **Marking a read model's column `.personal()` in a later deploy no longer leaves what it held of someone you then forget.** When a projection had copied one person's name into another person's row while the column was `.notPersonal()`, forgetting them left the copy there until you ran `bounda rebuild`. Now the app rebuilds that read model by itself, and refuses its queries and exports with `READ_MODEL_RESTORING` until it is done. The rest of the app serves.
+  
+  - **How long it takes**: as long as projecting its events. A small read model is back within a read or two. When the same deploy marks a field of an event, the rebuild waits until the events written before are sealed.
+  - **In a rolling deploy**, the read model is rebuilt again for what the previous code projects into it meanwhile.
+  - **Upgrade first, mark later**: an earlier version of Bounda does not say what it projects without the mark. Mark the column in a deploy after the one that upgrades, or stop the previous code before it.
+  - **Nothing is rebuilt** when the column is new or held no value, or when the read model projects no event of your app.
+  - **A copy from before the mark**, restored under the app or before a start, gets the same.
+  - **If you already marked a column later** with an earlier version, nothing is rebuilt for you: that database no longer tells. Run `bounda rebuild <read-model>` for it once.
+- b919028: **Marking an event's field `personal()` in a later deploy no longer leaves the copies a read model made of it in other people's rows.** When a projection had copied one person's name into another person's row while the event's field was not marked, forgetting them left the copy there until you ran `bounda rebuild`. Now the app rebuilds that read model by itself, once the events written before the mark are sealed.
+  
+  - **It goes on serving meanwhile.** Only if someone is forgotten before the rebuild is done are its queries and exports refused, with `READ_MODEL_RESTORING`, until it is.
+  - **In a rolling deploy**, what the previous code writes gets the same once that code has stopped.
+  - **Nothing is rebuilt** when the events named their person already and only gave their values to that person's rows.
+  - **Upgrade first, mark later**: an earlier version of Bounda leaves no word of what it sealed, projected or forgot. Mark the field in a deploy after the one that upgrades, or stop the previous code before it.
+  - **If you already marked an event's field later** with an earlier version, nothing is rebuilt for you: that database does not tell. Run `bounda rebuild <read-model>` once for each read model that copies from it.
+- 4b16552: **A rebuild reads only the events its read model uses.** The database leaves out those of the types none of its projections takes, so a read model of few events in a long history is ready many times sooner. The `events` a rebuild answers with, and `bounda rebuild` prints, no longer counts them; `position` is where it was.
+  
+  If you wrote an adapter, `readAll` may now receive `skip`, the kinds of event to leave out and the position to stop at. It is a hint: a store that ignores it stays right.
+- b159a18: **A new read model is ready sooner.** A rebuild, `bounda rebuild` or the one your app starts by itself, no longer sends your database a statement for each row your projections write: it writes what a batch of events changed together, and reads a row your projections keep updating once a batch. With a read model of one row an order, on PostgreSQL, it takes less than half as long. Your projections do not change, `client.raw` included.
+- Updated dependencies [3a1c4e8]
+- Updated dependencies [02cd140]
+- Updated dependencies [2f5a200]
+- Updated dependencies [7f730d4]
+- Updated dependencies [66114a4]
+- Updated dependencies [e60f6bf]
+- Updated dependencies [9c62697]
+- Updated dependencies [8be6074]
+- Updated dependencies [cb7061f]
+- Updated dependencies [587d066]
+- Updated dependencies [c4097a7]
+- Updated dependencies [516ea6b]
+- Updated dependencies [4876ad9]
+- Updated dependencies [724e6c4]
+- Updated dependencies [fb7f873]
+- Updated dependencies [b919028]
+- Updated dependencies [096796b]
+- Updated dependencies [6f44582]
+- Updated dependencies [92ead6e]
+- Updated dependencies [08fcf26]
+- Updated dependencies [1c70999]
+- Updated dependencies [031512a]
+- Updated dependencies [ae051da]
+- Updated dependencies [94169f3]
+- Updated dependencies [9df6697]
+- Updated dependencies [4a38ea5]
+- Updated dependencies [505fd0e]
+- Updated dependencies [4b16552]
+- Updated dependencies [b159a18]
+- Updated dependencies [a16d6fe]
+- Updated dependencies [21f2446]
+- Updated dependencies [6805802]
+- Updated dependencies [82cac43]
+- Updated dependencies [cb1007a]
+- Updated dependencies [28203b0]
+- Updated dependencies [25c0004]
+- Updated dependencies [ef743b3]
+- Updated dependencies [2cf0a39]
+- Updated dependencies [89664a1]
+- Updated dependencies [e39d778]
+- Updated dependencies [1a00afe]
+  - @bounda-dev/core@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes

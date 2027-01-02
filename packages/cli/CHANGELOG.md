@@ -1,5 +1,83 @@
 # @bounda-dev/cli
 
+## 0.10.0
+
+### Minor Changes
+
+- c03798c: **Your project keeps the TypeScript it has, from 5.9 on.** `bounda generate` infers the state of an aggregate with TypeScript 7.0, which you had to install, and with 7.1 it said that TypeScript 7 was missing and left the state untyped. `@bounda-dev/cli` now brings its own 7.0, about 30 MB in development, so any version in the project works. From a project on TypeScript 5 it also reads `baseUrl` and the installed `@types` as that version does. If you installed `typescript` only for Bounda, you can remove it, unless you run `tsc` yourself. If you override the version of `typescript` for every package, let `@bounda-dev/cli` keep its own.
+- fba4d6f: **`domain/` and `read/` can live at the project root.** `bounda generate --app-dir .` reads them there, for a web framework that takes `app/` for its routes. The generator cleans only those two directories, wherever they are, and at the root `--watch` watches only them, so neither enters `node_modules`.
+  
+  `@bounda-dev/cli` also exports `watch`, which does what `--watch` does for a host whose development server regenerates by itself: it does not keep that process running, and `onStart` says when each run begins. Runs of `generate` and `watch` on the same project take turns within a process.
+- 94169f3: **Two tenants no longer share a database without you knowing.** The database of the events now keeps the name of its tenant in every project, not only in those that declare personal data, and an app of another tenant refuses to start on it. Before, a project that named a `tenant` per request with one configuration for all of them gave every tenant the same database, and each read what the others wrote.
+  
+  What may ask something of you:
+  
+  - If you name a tenant in code, with `boot({ tenant })` or the `tenant` of `boundaMiddleware`, `bounda.config.ts` has to be a function of the tenant: `defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) }))`. With one configuration, `boot` fails, and so does each request on Node, saying so. If your app serves one tenant, leave `tenant` out and name it in `BOUNDA_TENANT`.
+  - If you call `createBounda` from `@bounda-dev/react-router` with a `boot` of your own, pass on what it receives: `boot: (args) => boot({ ...args, registry })`. A `boot` that drops the tenant served everyone from the `default` tenant's app, and the docs showed one.
+  - A tenant that already has a database keeps its name: under another, its database is refused.
+  - If several tenants already share a database, the first to start keeps it. Bounda cannot tell their data apart.
+  - `bounda --tenant` on a project with one configuration and no keys takes only the tenant an app has served, or the one in `BOUNDA_TENANT`.
+  - A read model with a database of its own is not checked: make that database a function of the tenant too.
+  - If you wrote your own adapter, `bind` of its `TenancyStore` replaces the row it holds when that one is of the same tenant and its `store` is empty, as an app without keys leaves it. `tenancyContract` checks it.
+  
+  The log also says why an encrypted SQLite file of another tenant does not open, where it only named the error.
+- 82cac43: **A restored backup no longer brings back data that had changed place before it was forgotten.** You mark `address` as personal, or move it from one category to another, and later someone asks to be forgotten: the database destroys their address. If you then restored a backup from before the change, the address was still there in the clear, or under the key of its earlier category, and the forget ledger named neither. The copy kept it and gave it in `exportPersonalData`. Now it destroys it as it starts, or keeps it when the law made the database keep it.
+  
+  The same goes for someone forgotten before you marked anything as personal, when you mark it after that and restore a backup from before.
+  
+  - Each personal key remembers where the values it seals were before: the fingerprints of their earlier keys, and whether they were in the clear. The ledger's entry of a forgetting copies that in a new field, `origins`, which holds names of your code and fingerprints, never a value. `bounda migrate` adds a column to each.
+  - **A ledger of your own has to keep `origins`**, as [the entries of the ledger](https://docs.bounda.dev/personal-data/ledger-entries/) says, and `keyOriginsOf` reads it back.
+  - **An adapter of your own has a new method to write**, `noteOrigins` on its `PersonalKeyStore`. `personalKeyStoreContract` tests it.
+  
+  What was forgotten before this version has no `origins`: a copy restored from before such a change judges it as it did.
+- 7742f39: **`tsconfig.json` needs nothing for Bounda.** The generated files needed `.bounda/**/*` in its `include` and, unless your own code imports with `.ts`, `allowImportingTsExtensions`. Now each `+types` file leads TypeScript to them, so a project that includes `app/` has the types as it is, one from `create-next-app` too. You can remove both lines, unless your own imports end in `.ts`, or the project is `composite`, which has to include `.bounda/**/*`. If `tsc` writes the JavaScript you run, keep `rewriteRelativeImportExtensions`.
+
+### Patch Changes
+
+- e49fc11: The files `bounda generate` writes turn ESLint and Biome off for themselves, so `eslint .` passes in a project from `create-next-app` without editing its configuration.
+- Updated dependencies [3a1c4e8]
+- Updated dependencies [02cd140]
+- Updated dependencies [2f5a200]
+- Updated dependencies [7f730d4]
+- Updated dependencies [66114a4]
+- Updated dependencies [e60f6bf]
+- Updated dependencies [9c62697]
+- Updated dependencies [8be6074]
+- Updated dependencies [cb7061f]
+- Updated dependencies [587d066]
+- Updated dependencies [c4097a7]
+- Updated dependencies [516ea6b]
+- Updated dependencies [4876ad9]
+- Updated dependencies [724e6c4]
+- Updated dependencies [fb7f873]
+- Updated dependencies [b919028]
+- Updated dependencies [096796b]
+- Updated dependencies [6f44582]
+- Updated dependencies [92ead6e]
+- Updated dependencies [08fcf26]
+- Updated dependencies [1c70999]
+- Updated dependencies [031512a]
+- Updated dependencies [ae051da]
+- Updated dependencies [94169f3]
+- Updated dependencies [9df6697]
+- Updated dependencies [4a38ea5]
+- Updated dependencies [505fd0e]
+- Updated dependencies [4b16552]
+- Updated dependencies [b159a18]
+- Updated dependencies [a16d6fe]
+- Updated dependencies [21f2446]
+- Updated dependencies [6805802]
+- Updated dependencies [82cac43]
+- Updated dependencies [cb1007a]
+- Updated dependencies [28203b0]
+- Updated dependencies [25c0004]
+- Updated dependencies [ef743b3]
+- Updated dependencies [2cf0a39]
+- Updated dependencies [89664a1]
+- Updated dependencies [e39d778]
+- Updated dependencies [1a00afe]
+  - @bounda-dev/core@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes

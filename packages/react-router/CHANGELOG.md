@@ -1,5 +1,84 @@
 # @bounda-dev/react-router
 
+## 0.10.0
+
+### Minor Changes
+
+- 94169f3: **Two tenants no longer share a database without you knowing.** The database of the events now keeps the name of its tenant in every project, not only in those that declare personal data, and an app of another tenant refuses to start on it. Before, a project that named a `tenant` per request with one configuration for all of them gave every tenant the same database, and each read what the others wrote.
+  
+  What may ask something of you:
+  
+  - If you name a tenant in code, with `boot({ tenant })` or the `tenant` of `boundaMiddleware`, `bounda.config.ts` has to be a function of the tenant: `defineConfig(({ tenant }) => ({ storage: sqlite({ path: `./data/${tenant}.db` }) }))`. With one configuration, `boot` fails, and so does each request on Node, saying so. If your app serves one tenant, leave `tenant` out and name it in `BOUNDA_TENANT`.
+  - If you call `createBounda` from `@bounda-dev/react-router` with a `boot` of your own, pass on what it receives: `boot: (args) => boot({ ...args, registry })`. A `boot` that drops the tenant served everyone from the `default` tenant's app, and the docs showed one.
+  - A tenant that already has a database keeps its name: under another, its database is refused.
+  - If several tenants already share a database, the first to start keeps it. Bounda cannot tell their data apart.
+  - `bounda --tenant` on a project with one configuration and no keys takes only the tenant an app has served, or the one in `BOUNDA_TENANT`.
+  - A read model with a database of its own is not checked: make that database a function of the tenant too.
+  - If you wrote your own adapter, `bind` of its `TenancyStore` replaces the row it holds when that one is of the same tenant and its `store` is empty, as an app without keys leaves it. `tenancyContract` checks it.
+  
+  The log also says why an encrypted SQLite file of another tenant does not open, where it only named the error.
+
+### Patch Changes
+
+- c4097a7: `@bounda-dev/core/host` holds what a package that ties Bounda to a web framework needs, whatever the framework:
+  
+  - `createHostedApps`, the apps a process serves its requests from, one for all or one per tenant. With `takeover: false`, a call serves the apps an earlier one under the same key runs instead of stopping them: for a framework that evaluates a module more than once per process.
+  - `tenantOfRequest` and `actorOfRequest`, which tenant a request reaches and who makes it, and `actAs`, the client it is served with, acting as who the host names. A request whose tenant or actor cannot be named is recorded in the host log and refused.
+  - `keyedClient`, whose commands carry a request's idempotency key, and `refusalOf`, the HTTP status that answers each refusal.
+  - `personalDataExportResponse` and `tenantExportResponse`.
+  - `nextWake`, when to run an app again on a host with no background loop, from what `runUntilIdle`, `nextDueAt` and the app's lag report, and `wakeLagOf`, which reads that lag.
+  
+  `@bounda-dev/react-router` and `@bounda-dev/cloudflare` now stand on it, and export and do what they did, but for one error: when `tenant` gives something that is no name, such as a whole session, it says its type and no longer quotes it.
+- fdfe14f: **A project that serves several tenants runs under `react-router dev`.** When `bounda.config.ts` exported a function of the tenant, the dev server lost everything the function returned, the storage first, so every request failed. Each tenant now gets its own configuration there, as in a build.
+- Updated dependencies [3a1c4e8]
+- Updated dependencies [c03798c]
+- Updated dependencies [02cd140]
+- Updated dependencies [2f5a200]
+- Updated dependencies [7f730d4]
+- Updated dependencies [66114a4]
+- Updated dependencies [e60f6bf]
+- Updated dependencies [9c62697]
+- Updated dependencies [8be6074]
+- Updated dependencies [cb7061f]
+- Updated dependencies [587d066]
+- Updated dependencies [c4097a7]
+- Updated dependencies [516ea6b]
+- Updated dependencies [4876ad9]
+- Updated dependencies [724e6c4]
+- Updated dependencies [fba4d6f]
+- Updated dependencies [fb7f873]
+- Updated dependencies [b919028]
+- Updated dependencies [096796b]
+- Updated dependencies [6f44582]
+- Updated dependencies [92ead6e]
+- Updated dependencies [08fcf26]
+- Updated dependencies [1c70999]
+- Updated dependencies [e49fc11]
+- Updated dependencies [031512a]
+- Updated dependencies [ae051da]
+- Updated dependencies [94169f3]
+- Updated dependencies [9df6697]
+- Updated dependencies [4a38ea5]
+- Updated dependencies [505fd0e]
+- Updated dependencies [4b16552]
+- Updated dependencies [b159a18]
+- Updated dependencies [a16d6fe]
+- Updated dependencies [21f2446]
+- Updated dependencies [6805802]
+- Updated dependencies [82cac43]
+- Updated dependencies [cb1007a]
+- Updated dependencies [28203b0]
+- Updated dependencies [25c0004]
+- Updated dependencies [ef743b3]
+- Updated dependencies [2cf0a39]
+- Updated dependencies [7742f39]
+- Updated dependencies [89664a1]
+- Updated dependencies [e39d778]
+- Updated dependencies [1a00afe]
+  - @bounda-dev/core@0.10.0
+  - @bounda-dev/cli@0.10.0
+  - @bounda-dev/cloudflare@0.10.0
+
 ## 0.9.0
 
 ### Patch Changes

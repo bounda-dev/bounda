@@ -1,6 +1,6 @@
 {
   "name": "@bounda-dev/sqlite",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "SQLite and libSQL event store and read models for Bounda, the event sourcing and CQRS framework for TypeScript",
   "keywords": [
     "bounda",
