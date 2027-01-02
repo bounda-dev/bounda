@@ -9,6 +9,7 @@ import type {
 } from "../adapter/adapter.ts";
 import { type AppDataLocationOptions, placementOf } from "../adapter/adapter-definition.ts";
 import { rebuildFencing } from "../adapter/rebuild-fencing.ts";
+import { refusing } from "../adapter/refusing.ts";
 import { sqliteDialect } from "../adapter/sql/dialect.ts";
 import { DEFAULT_TABLE_PREFIX, tableNameFor } from "../adapter/sql/identifiers.ts";
 import {
@@ -16,6 +17,7 @@ import {
   evolveTableStatements,
   rebuildTablesFor,
 } from "../adapter/sql/read-model-schema.ts";
+import { notAsDeclared } from "../adapter/sql/read-only.ts";
 import type { CheckpointStore } from "../adapter/storage/checkpoint-store.ts";
 import type { ResealedEvent } from "../adapter/storage/event-store.ts";
 import { type InspectedTable, opaqueColumnsOf } from "../adapter/storage/inspection.ts";
@@ -32,6 +34,12 @@ import type { Table } from "../adapter/storage/table.ts";
 import { RebuildSupersededError } from "../contracts/errors.ts";
 import type { Logger } from "../contracts/logger.ts";
 import { createEphemeralKeys } from "../kernel/personal-data/ephemeral-keys.ts";
+import {
+  keysDefinitionToRead,
+  keysToRead,
+  ledgerDefinitionToRead,
+  ledgerToRead,
+} from "../kernel/personal-data/sources-to-read.ts";
 import type { FieldsRecord } from "../modules/view.ts";
 import { createMemoryAcceptedDeclarationStore } from "./accepted-declaration-store.ts";
 import { createMemoryCheckpointStore } from "./checkpoint-store.ts";
@@ -45,6 +53,7 @@ import { createMemoryIndexKeyStore } from "./index-key-store.ts";
 import { byKey, entriesRows, storageTable } from "./inspection.ts";
 import { createKeptPersonStore } from "./person-store.ts";
 import { createKeptPersonalKeyStore } from "./personal-key-store.ts";
+import { memoryReadModelToRead, memoryStorageToRead } from "./read-only.ts";
 import { createKeptRecipientStore } from "./recipient-store.ts";
 import { createMemoryRestrictedPersons } from "./restricted-persons.ts";
 import { createKeptScheduler } from "./scheduler.ts";
@@ -217,6 +226,22 @@ export const memory: MemoryFunction = (options = {}) => {
     }
   };
 
+  // What would bring `existing` to `fields`; throws when only a rebuild would.
+  const changesTo = (name: string, fields: FieldsRecord, existing: LiveTable): readonly string[] =>
+    evolveTableStatements({
+      readModel: name,
+      table: tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel: name }),
+      columns: columnsOf({ readModel: name, fields, dialect: sqliteDialect }),
+      existing: existing.current.columns,
+    });
+  const isAsDeclared = (name: string, fields: FieldsRecord, existing: LiveTable): boolean => {
+    try {
+      return changesTo(name, fields, existing).length === 0;
+    } catch {
+      return false;
+    }
+  };
+
   // Brings a live table to `fields` as the SQLite adapter does, refusing what needs a rebuild.
   const live = async (name: string, fields: FieldsRecord, logger: Logger): Promise<LiveTable> => {
     const existing = tables.get(name);
@@ -226,14 +251,7 @@ export const memory: MemoryFunction = (options = {}) => {
       return created;
     }
     const table = tableNameFor({ prefix: DEFAULT_TABLE_PREFIX, readModel: name });
-    const columns = columnsOf({ readModel: name, fields, dialect: sqliteDialect });
-    const changes = (): readonly string[] =>
-      evolveTableStatements({
-        readModel: name,
-        table,
-        columns,
-        existing: existing.current.columns,
-      });
+    const changes = (): readonly string[] => changesTo(name, fields, existing);
     if (changes().length === 0) return existing;
     while (existing.writing > 0) {
       await new Promise<void>((resume) => existing.idle.push(resume));
@@ -247,7 +265,68 @@ export const memory: MemoryFunction = (options = {}) => {
     return existing;
   };
 
-  return {
+  const openReadModel = <Row extends object>(
+    name: string,
+    target: LiveTable,
+    fields: FieldsRecord,
+  ): ReadModelStorage<Row> => {
+    const table = through<Row>(target);
+    const client = createMemoryReadClient({ name, table });
+    const guarded = fence.guard(table, FENCED_WRITES.table);
+    return {
+      table: guarded,
+      client: createMemoryReadClient({ name, table: guarded }),
+      restricted: restrictedReads<Row>(name, target, fields),
+      checkpointStore,
+      fence: fence.store,
+      transact: async ({ subscriber, wait, work, forgotten = false }) => {
+        const release = await locks.acquire(subscriber, wait);
+        if (release === undefined) return { acquired: false };
+        try {
+          return {
+            acquired: true,
+            value: await fence.write(
+              () =>
+                writing(target, () =>
+                  inTransaction(target.current, (store) =>
+                    work({
+                      table,
+                      client,
+                      checkpointStore: store,
+                      restrictedPersons: restrictedPersons.store,
+                      unsettled: (args) =>
+                        target.current.unsettled(args) as Promise<readonly Row[]>,
+                    }),
+                  ),
+                ),
+              forgotten ? "forgotten" : undefined,
+            ),
+          };
+        } finally {
+          release();
+        }
+      },
+      close: async () => {},
+    };
+  };
+
+  // A table as an app that only reads finds it: never created nor changed, and its rows refused
+  // while it is not as `fields` declare.
+  const liveToRead = (name: string, fields: FieldsRecord): LiveTable => {
+    const existing = tables.get(name);
+    return {
+      writing: 0,
+      idle: [],
+      get current() {
+        if (existing === undefined || !isAsDeclared(name, fields, existing)) {
+          throw notAsDeclared(name);
+        }
+        return existing.current;
+      },
+    };
+  };
+
+  const adapter: MemoryAdapter = {
     kind: "bounda-adapter",
     name: "memory",
     options,
@@ -467,47 +546,8 @@ export const memory: MemoryFunction = (options = {}) => {
       name,
       fields,
       logger,
-    }: CreateReadModelArgs): Promise<ReadModelStorage<Row>> => {
-      const target = await live(name, fields, logger);
-      const table = through<Row>(target);
-      const client = createMemoryReadClient({ name, table });
-      const guarded = fence.guard(table, FENCED_WRITES.table);
-      return {
-        table: guarded,
-        client: createMemoryReadClient({ name, table: guarded }),
-        restricted: restrictedReads<Row>(name, target, fields),
-        checkpointStore,
-        fence: fence.store,
-        transact: async ({ subscriber, wait, work, forgotten = false }) => {
-          const release = await locks.acquire(subscriber, wait);
-          if (release === undefined) return { acquired: false };
-          try {
-            return {
-              acquired: true,
-              value: await fence.write(
-                () =>
-                  writing(target, () =>
-                    inTransaction(target.current, (store) =>
-                      work({
-                        table,
-                        client,
-                        checkpointStore: store,
-                        restrictedPersons: restrictedPersons.store,
-                        unsettled: (args) =>
-                          target.current.unsettled(args) as Promise<readonly Row[]>,
-                      }),
-                    ),
-                  ),
-                forgotten ? "forgotten" : undefined,
-              ),
-            };
-          } finally {
-            release();
-          }
-        },
-        close: async () => {},
-      };
-    },
+    }: CreateReadModelArgs): Promise<ReadModelStorage<Row>> =>
+      openReadModel<Row>(name, await live(name, fields, logger), fields),
     rebuildReadModel: async <Row extends object>({
       name,
       fields,
@@ -659,5 +699,37 @@ export const memory: MemoryFunction = (options = {}) => {
       ...[...tables.entries()].map(([name, { current }]) => readModelTable(name, current)),
       ...[...shadows.entries()].map(([name, shadow]) => readModelTable(name, shadow, true)),
     ],
+    readOnly: () => {
+      // What no app used reads as an app just started on another: in memory, a process that only
+      // looks finds nothing else.
+      const empty = storage === null && tables.size === 0 ? memory(options) : null;
+      const refused = refusing(adapter, ["rebuildReadModel", "dropReadModel"], "The database");
+      const read: MemoryAdapter = {
+        ...adapter,
+        ephemeralKeys: empty?.ephemeralKeys ?? {
+          ...ephemeral,
+          tenantKeys: keysDefinitionToRead(ephemeral.tenantKeys),
+        },
+        ephemeralForgetLedger:
+          empty?.ephemeralForgetLedger ?? ledgerDefinitionToRead(adapter.ephemeralForgetLedger),
+        rebuildReadModel: refused.rebuildReadModel,
+        dropReadModel: refused.dropReadModel,
+        createForgetLedger: async (args) => ledgerToRead(await adapter.createForgetLedger(args)),
+        createTenantKeyStore: async () => keysToRead(tenantKeys),
+        readOnly: () => read,
+        createStorage: async () =>
+          storage === null
+            ? (empty ?? memory(options)).createStorage()
+            : memoryStorageToRead(storage),
+        createReadModel: async <Row extends object>(args: CreateReadModelArgs) =>
+          empty === null
+            ? memoryReadModelToRead(
+                openReadModel<Row>(args.name, liveToRead(args.name, args.fields), args.fields),
+              )
+            : empty.createReadModel<Row>(args),
+      };
+      return read;
+    },
   };
+  return adapter;
 };

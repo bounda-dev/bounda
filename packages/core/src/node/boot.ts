@@ -8,7 +8,8 @@ import type { Clock } from "../contracts/clock.ts";
 import { ConfigurationError } from "../contracts/errors.ts";
 import type { IdGenerator } from "../contracts/ids.ts";
 import type { Logger } from "../contracts/logger.ts";
-import { type BoundaApp, createApp } from "../kernel/app.ts";
+import { type BoundaApp, type CreateAppArgs, createApp } from "../kernel/app.ts";
+import { type AppReader, createAppReader } from "../kernel/app-reader.ts";
 import { withErrorText } from "../kernel/shared/error-text.ts";
 import { guardedLogger } from "../kernel/shared/guarded-logger.ts";
 import { runtimeText } from "../kernel/shared/runtime-text.ts";
@@ -271,6 +272,61 @@ const ONE_CONFIGURATION = [
   "If the app serves a single tenant, name none and set BOUNDA_TENANT",
 ].join(" ");
 
+interface AppArgsOfFunction {
+  <R extends Registry>(
+    args: Omit<BootArgs<R>, "signals" | "witness">,
+    logger: Logger,
+  ): Promise<CreateAppArgs<R>>;
+}
+
+// What an app of the project is created from, or a reader of it; `logger` tells of the loading.
+const appArgsOf: AppArgsOfFunction = async <R extends Registry>(
+  {
+    configPath = "bounda.config.ts",
+    importConfig,
+    errorText,
+    ids,
+    clock,
+    tenant,
+    logger: appLogger,
+    ...loading
+  }: Omit<BootArgs<R>, "signals" | "witness">,
+  logger: Logger,
+): Promise<CreateAppArgs<R>> => {
+  const project = await loadProject<R>({
+    ...loading,
+    configPath,
+    ...(importConfig === undefined ? {} : { importConfig }),
+    ...(tenant === undefined ? {} : { tenant }),
+    logger,
+  });
+
+  // Named by whoever calls, for each request maybe: the first name to come would get the database.
+  if (
+    tenant !== undefined &&
+    loading.config === undefined &&
+    typeof project.projectConfig !== "function"
+  ) {
+    throw runtimeText(
+      new ConfigurationError(
+        `Tenant ${tenant} was named, and ${importConfig === undefined ? configPath : "bounda.config.ts"} ${ONE_CONFIGURATION}`,
+      ),
+    );
+  }
+
+  return {
+    registry: project.registry,
+    // `process.env` is read once `.env` is loaded, which may set `BOUNDA_ERROR_TEXT`.
+    config: withErrorText({ config: project.config, forced: errorText, env: process.env }),
+    env: process.env,
+    ...(appLogger === undefined ? {} : { logger: appLogger }),
+    ...(ids === undefined ? {} : { ids }),
+    ...(clock === undefined ? {} : { clock }),
+    ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
+    project: { config: project.projectConfig, tenants: project.tenants },
+  } as CreateAppArgs<R>;
+};
+
 /**
  * Boots a Bounda app in Node: loads `.env`, imports the configuration and the generated registry,
  * creates the app, for the tenant `tenant` or `BOUNDA_TENANT` names, with `process.env` as the
@@ -281,60 +337,19 @@ const ONE_CONFIGURATION = [
  * `tenant` when the configuration module exports no function of the tenant.
  */
 export const boot: BootFunction = async <R extends Registry = AppRegistry>({
-  root = process.cwd(),
-  configPath = "bounda.config.ts",
-  registryPath = ".bounda/registry.ts",
-  config,
-  tenants,
-  importConfig,
-  registry,
-  loadEnv = true,
   signals = true,
   logger: rawLogger = createConsoleLogger(),
-  errorText,
-  ids,
-  clock,
-  tenant,
   witness,
+  ...args
 }: BootArgs<R> = {}): Promise<BoundaApp<R>> => {
   // What boot logs itself carries no error; the app logs under the rule its configuration sets.
   const logger = guardedLogger(
     witness === undefined ? rawLogger : witness.logger(rawLogger),
     "omit",
   );
-  const project = await loadProject<R>({
-    root,
-    configPath,
-    registryPath,
-    ...(config === undefined ? {} : { config }),
-    ...(tenants === undefined ? {} : { tenants }),
-    ...(importConfig === undefined ? {} : { importConfig }),
-    ...(registry === undefined ? {} : { registry }),
-    loadEnv,
-    logger,
-    ...(tenant === undefined ? {} : { tenant }),
-  });
-
-  // Named by whoever calls, for each request maybe: the first name to come would get the database.
-  if (tenant !== undefined && config === undefined && typeof project.projectConfig !== "function") {
-    throw runtimeText(
-      new ConfigurationError(
-        `Tenant ${tenant} was named, and ${importConfig === undefined ? configPath : "bounda.config.ts"} ${ONE_CONFIGURATION}`,
-      ),
-    );
-  }
-
   const app = await createApp<R>({
-    registry: project.registry,
-    // `process.env` is read once `.env` is loaded, which may set `BOUNDA_ERROR_TEXT`.
-    config: withErrorText({ config: project.config, forced: errorText, env: process.env }),
-    logger: rawLogger,
-    env: process.env,
-    ...(ids === undefined ? {} : { ids }),
-    ...(clock === undefined ? {} : { clock }),
-    ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
+    ...(await appArgsOf<R>({ ...args, logger: rawLogger }, logger)),
     ...(witness === undefined ? {} : { witness }),
-    project: { config: project.projectConfig, tenants: project.tenants },
   });
 
   if (!signals) return app;
@@ -353,3 +368,25 @@ export const boot: BootFunction = async <R extends Registry = AppRegistry>({
   witness?.watch(booted, app);
   return booted;
 };
+
+/**
+ * What `bootReader` loads and how, as `boot` does.
+ */
+export type BootReaderArgs<R extends Registry = AppRegistry> = Omit<
+  BootArgs<R>,
+  "signals" | "witness"
+>;
+
+export interface BootReaderFunction {
+  <R extends Registry = AppRegistry>(args?: BootReaderArgs<R>): Promise<AppReader<R>>;
+}
+
+/**
+ * Loads the project as `boot` does and opens its stores only to be read, as `createAppReader`
+ * says: for a tool that looks at the app from beside it, on code deployed or not.
+ */
+export const bootReader: BootReaderFunction = async <R extends Registry = AppRegistry>({
+  logger = createConsoleLogger(),
+  ...args
+}: BootReaderArgs<R> = {}): Promise<AppReader<R>> =>
+  createAppReader<R>(await appArgsOf<R>({ ...args, logger }, guardedLogger(logger, "omit")));

@@ -53,7 +53,9 @@ import {
 } from "@bounda-dev/core/adapter";
 import type { Config, ErrorText, ProjectConfig } from "@bounda-dev/core/config";
 import {
+  type BootReaderArgs,
   boot,
+  bootReader,
   createConsoleLogger,
   type LoadedProject,
   loadPrivacyLaws,
@@ -331,6 +333,7 @@ interface ListDeadLettersOptions extends ActingOptions {
 }
 
 type App = Awaited<ReturnType<typeof boot>>;
+type Reader = Awaited<ReturnType<typeof bootReader>>;
 
 // Whether an app of the tenant `--tenant` names may start. With one configuration for every tenant,
 // the start would give the database of an app that names none to whatever name the command line
@@ -338,6 +341,7 @@ type App = Awaited<ReturnType<typeof boot>>;
 const mayServe = async (
   { config: { storage, runtime }, projectConfig }: LoadedProject,
   named: string | undefined,
+  reads: boolean,
 ): Promise<boolean> => {
   if (
     named === undefined ||
@@ -349,7 +353,7 @@ const mayServe = async (
   ) {
     return true;
   }
-  const opened = await storage.createStorage();
+  const opened = await (reads ? storage.readOnly() : storage).createStorage();
   try {
     return (await opened.tenancy.get()) !== null;
   } finally {
@@ -357,21 +361,28 @@ const mayServe = async (
   }
 };
 
-const withApp = async <T>(
+interface HowOpened<Opened> {
+  readonly open: (args: BootReaderArgs) => Promise<Opened>;
+  // Whether it opens the project's stores only to read them.
+  readonly reads: boolean;
+}
+
+const withOpened = async <Opened extends Pick<App, "stop">, T>(
+  { open, reads }: HowOpened<Opened>,
   options: ProjectOptions,
   cwd: string,
   stderr: Output,
-  work: (app: App, errorText: ErrorText) => Promise<T>,
+  work: (app: Opened, errorText: ErrorText) => Promise<T>,
   refusal: string = REACH_THROUGH_A_WORKER,
 ): Promise<T | typeof EXIT_FAILURE> => {
   const logger = logTo(stderr);
   const project = await loadOutsideItsHost(options, cwd, logger, stderr, { refusal });
   if (project === undefined) return EXIT_FAILURE;
   const errorText = resolveErrorText(errorTextArgs(options, project.config));
-  let app: App | undefined;
+  let app: Opened | undefined;
   try {
     let { tenant } = project;
-    if (!(await mayServe(project, options.tenant))) {
+    if (!(await mayServe(project, options.tenant, reads))) {
       if (tenant !== DEFAULT_TENANT || process.env.BOUNDA_TENANT?.trim()) {
         line(
           stderr,
@@ -382,7 +393,7 @@ const withApp = async <T>(
       // The tenant of an app that names none, served without giving it the database.
       tenant = undefined;
     }
-    app = await boot({
+    app = await open({
       root: rootOf(options, cwd),
       // The whole project, so forgetting a tenant reaches every tenant key store it can name.
       config: project.projectConfig,
@@ -390,7 +401,6 @@ const withApp = async <T>(
       ...(options.errorText ? { errorText: "include" as const } : {}),
       registry: project.registry,
       loadEnv: false,
-      signals: false,
       logger,
       ...(tenant === undefined ? {} : { tenant }),
     });
@@ -402,8 +412,27 @@ const withApp = async <T>(
   }
 };
 
-const actingAs = (app: App, { actor }: ActingOptions) =>
-  actor === undefined ? app : app.as(actor);
+type WithOpened<Opened> = <T>(
+  options: ProjectOptions,
+  cwd: string,
+  stderr: Output,
+  work: (app: Opened, errorText: ErrorText) => Promise<T>,
+  refusal?: string,
+) => Promise<T | typeof EXIT_FAILURE>;
+
+// The app, started: what it writes as it starts is this command's to write too.
+const withApp: WithOpened<App> = (...args) =>
+  withOpened({ open: (given) => boot({ ...given, signals: false }), reads: false }, ...args);
+
+// For a command that only looks, and writes nothing: run with code not deployed yet, it would leave
+// what the deployed app refuses to start on.
+const withReader: WithOpened<Reader> = (...args) =>
+  withOpened({ open: bootReader, reads: true }, ...args);
+
+const actingAs = <Acting>(
+  app: Acting & { as(actor: string): Acting },
+  { actor }: ActingOptions,
+): Acting => (actor === undefined ? app : app.as(actor));
 
 const parseActor = (value: string): string => {
   try {
@@ -445,7 +474,7 @@ const runListDeadLetters = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
+  withReader(options, cwd, stderr, async (app) => {
     const letters = await actingAs(app, options).deadLetters.list(listFilters(options));
     if (options.json) {
       line(stdout, JSON.stringify(letters, null, 2));
@@ -515,8 +544,8 @@ const runExport = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
-    let streamed: Awaited<ReturnType<App["streamPersonalData"]>>;
+  withReader(options, cwd, stderr, async (app) => {
+    let streamed: Awaited<ReturnType<Reader["streamPersonalData"]>>;
     try {
       streamed = await actingAs(app, options).streamPersonalData(personId, {
         includeWithheld: options.includeWithheld,
@@ -569,6 +598,7 @@ const runForgotten = async (
       config: project.config,
       registry: project.registry,
       env: process.env,
+      readOnly: true,
       ...(project.tenant === undefined ? {} : { tenant: project.tenant }),
       work: async (config) => {
         const definition: AdapterDefinition = config.storage;
@@ -797,7 +827,7 @@ const runStatus = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
+  withReader(options, cwd, stderr, async (app) => {
     const status = await app.status();
     let opened: readonly SubscriberFailure[] | undefined;
     let unopened = false;
@@ -852,7 +882,7 @@ const runRecipients = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(options, cwd, stderr, async (app) => {
+  withReader(options, cwd, stderr, async (app) => {
     if (personId !== undefined) {
       line(stdout, JSON.stringify(await actingAs(app, options).recipientsOf(personId), null, 2));
       return EXIT_OK;
@@ -1020,7 +1050,7 @@ const runExportTenant = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp({ ...options, tenant: options.tenant ?? tenant }, cwd, stderr, async (app) => {
+  withReader({ ...options, tenant: options.tenant ?? tenant }, cwd, stderr, async (app) => {
     const parts = await actingAs(app, options).exportTenant(tenant);
     // The export ends with its counts, or rejects.
     let last: TenantExportPart | undefined;
@@ -1083,7 +1113,7 @@ const runCaptureSamples = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(
+  withReader(
     options,
     cwd,
     stderr,
@@ -1211,7 +1241,7 @@ const runReproduce = (
   stdout: Output,
   stderr: Output,
 ): Promise<number> =>
-  withApp(
+  withReader(
     options,
     cwd,
     stderr,
@@ -1325,15 +1355,18 @@ interface PersonalDataChangesOptions extends ActingOptions {
 
 // What one tenant's database has waiting, or accepted just now.
 const printChanges = async (
-  app: App,
+  { tenant }: Pick<Reader, "tenant">,
+  {
+    changes,
+    behind,
+  }: {
+    readonly changes: Parameters<typeof formatPersonalDataChanges>[0];
+    readonly behind: number;
+  },
   options: PersonalDataChangesOptions,
   stdout: Output,
 ): Promise<number> => {
-  const client = actingAs(app, options);
-  const { changes, behind } = options.apply
-    ? { changes: await client.acceptPersonalDataChanges(), behind: 0 }
-    : await client.previewPersonalDataChanges();
-  const at = options.allTenants ? `${app.tenant}: ` : "";
+  const at = options.allTenants ? `${tenant}: ` : "";
   if (changes.length === 0) {
     line(stdout, `${at}nothing waits: the database accepted the personal data declared`);
     return EXIT_OK;
@@ -1362,10 +1395,22 @@ const runPersonalDataChanges = async (
   stdout: Output,
   stderr: Output,
 ): Promise<number> => {
-  const one = (tenant: string | undefined) =>
-    withApp(tenant === undefined ? options : { ...options, tenant }, cwd, stderr, (app) =>
-      printChanges(app, options, stdout),
-    );
+  const one = (tenant: string | undefined) => {
+    const named = tenant === undefined ? options : { ...options, tenant };
+    return options.apply
+      ? withApp(named, cwd, stderr, async (app) => {
+          const changes = await actingAs(app, options).acceptPersonalDataChanges();
+          return printChanges(app, { changes, behind: 0 }, options, stdout);
+        })
+      : withReader(named, cwd, stderr, async (app) =>
+          printChanges(
+            app,
+            await actingAs(app, options).previewPersonalDataChanges(),
+            options,
+            stdout,
+          ),
+        );
+  };
   if (!options.allTenants) return one(undefined);
   const project = await loadOutsideItsHost(options, cwd, logTo(stderr), stderr);
   if (project === undefined) return EXIT_FAILURE;

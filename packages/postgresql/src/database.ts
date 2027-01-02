@@ -5,8 +5,16 @@ export interface PostgresqlDatabase extends SqlExecutor {
   write<T>(work: (tx: SqlTransaction) => Promise<T>): Promise<T>;
 }
 
+export interface CreatePostgresqlDatabaseOptions {
+  /**
+   * Has the server refuse every write, whatever statement asks for it: each runs in a read only
+   * transaction of its own, which a connection pooler keeps, as it may not keep a setting.
+   */
+  readonly reads?: boolean;
+}
+
 export interface CreatePostgresqlDatabaseFunction {
-  (sql: Sql): PostgresqlDatabase;
+  (sql: Sql, options?: CreatePostgresqlDatabaseOptions): PostgresqlDatabase;
 }
 
 const executorOf = (target: Sql | TransactionSql): SqlExecutor => ({
@@ -41,8 +49,19 @@ const groupedWithoutParameters = (statements: readonly SqlFragment[]): readonly 
  * JSON goes through `postgresqlDialect.encode`, which keeps the driver from typing it as anything
  * but `jsonb`.
  */
-export const createPostgresqlDatabase: CreatePostgresqlDatabaseFunction = (sql) => ({
+export const createPostgresqlDatabase: CreatePostgresqlDatabaseFunction = (
+  sql,
+  { reads = false } = {},
+) => ({
   ...executorOf(sql),
+  ...(reads
+    ? {
+        all: (statement, params) =>
+          sql.begin("read only", (tx) => executorOf(tx).all(statement, params)) as Promise<
+            readonly Record<string, unknown>[]
+          >,
+      }
+    : {}),
   write: (work) =>
     sql.begin((tx) =>
       work({

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigurationError, RebuildSupersededError } from "../../contracts/errors.ts";
 import { silentLogger } from "../../contracts/logger.ts";
 import { type FieldsRecord, fieldBuilder as f } from "../../modules/view.ts";
+import type { Adapter } from "../adapter.ts";
 import type { SqlDatabase } from "../sql/database.ts";
 import { tableNameFor } from "../sql/identifiers.ts";
 import type { SqlFragment } from "../sql/query-builder.ts";
@@ -23,6 +24,7 @@ import {
 import {
   acceptedDeclarationStoreContract,
   accessLogContract,
+  appReaderContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -178,6 +180,19 @@ describe("the SQLite stores on node:sqlite", () => {
   eventStoreContract({ create: storage });
   personalDataExportContract({ create: async () => nodeSqlite().adapter });
   tenantExportContract({ create: async () => nodeSqlite().adapter });
+  let databases = 0;
+  // Each told from the others by its options, as databases in different files are.
+  const apart = (adapter: Adapter, database: number): Adapter => ({
+    ...adapter,
+    options: { database },
+    readOnly: () => apart(adapter.readOnly(), database),
+  });
+  appReaderContract({
+    create: async () => {
+      databases += 1;
+      return apart(nodeSqlite().adapter, databases);
+    },
+  });
   deadLetterRetentionContract({ create: async () => nodeSqlite().adapter });
   subscriberFailureRetentionContract({ create: async () => nodeSqlite().adapter });
   accessLogContract({ create: async () => nodeSqlite().adapter });

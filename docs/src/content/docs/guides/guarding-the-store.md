@@ -11,7 +11,7 @@ fails when today's upcasters and schemas can no longer read one.
 bounda samples capture
 ```
 
-It starts the app as the other commands do, reads the store, and writes `stored-samples.json` under
+It opens the app [only to read it](/guides/opening-to-read/), reads the store, and writes `stored-samples.json` under
 the project's root (`--output` names another file). For each event type, process state and
 scheduled command, at each schema version the store holds, it keeps up to `--per-version` samples
 (5 by default) of distinct shapes. Two samples have the same shape when they have the same keys

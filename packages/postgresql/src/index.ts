@@ -3,10 +3,12 @@ import {
   type CreateReadModelArgs,
   type CreateReadModelRebuildArgs,
   placementOf,
+  type SchemaScopeName,
   type Storage,
   type StorageTransaction,
 } from "@bounda-dev/core/adapter";
 import {
+  checkSchemasCurrent,
   createSqlAcceptedDeclarationStore,
   createSqlCheckpointStore,
   createSqlForgetLedger,
@@ -64,20 +66,15 @@ interface Shared {
   uses: number;
 }
 
-/**
- * PostgreSQL storage through Postgres.js. Storage and read models opened from the same adapter
- * share one pool, closed when the last of them closes. Every table lives in `schema`, which is
- * created on first use. Opening it throws `ConfigurationError` when the server uses another schema,
- * as behind a connection pooler that ignores the one asked for.
- */
-export const postgresql: PostgresqlFunction = (options) => {
+// The adapter over `options`, or, with `reads`, the same database opened only to be read.
+const postgresqlAdapter = (options: PostgresqlOptions, reads: boolean): PostgresqlAdapter => {
   const resolved = resolvePostgresqlOptions(options);
   const { schema, tablePrefix } = resolved;
   const tables = storageTablesFor({ prefix: tablePrefix, schema });
   let shared: Shared | null = null;
 
   const open = (): PostgresqlConnection => {
-    shared ??= { connection: connectPostgresql(resolved), uses: 0 };
+    shared ??= { connection: connectPostgresql(resolved, { reads }), uses: 0 };
     shared.uses += 1;
     return shared.connection;
   };
@@ -118,30 +115,36 @@ export const postgresql: PostgresqlFunction = (options) => {
   const versionsOn = (db: PostgresqlDatabase) =>
     readPostgresqlSchemaVersions({ db, prefix: tablePrefix, scopes: Object.values(scopes) });
 
+  // Brings the tables to this version, or, for an adapter that only reads, refuses them otherwise.
+  const upToDate = async (
+    db: PostgresqlDatabase,
+    names: readonly SchemaScopeName[],
+  ): Promise<void> => {
+    const wanted = names.map((scope) => scopes[scope]);
+    if (!reads) {
+      await migratePostgresql({ db, schema, prefix: tablePrefix, scopes: wanted });
+      return;
+    }
+    checkSchemasCurrent(
+      await readPostgresqlSchemaVersions({ db, prefix: tablePrefix, scopes: wanted }),
+    );
+  };
+
   const adapter: PostgresqlAdapter = {
     kind: "bounda-adapter",
     name: "postgresql",
     options,
     ...placementOf(options),
+    readOnly: () => postgresqlAdapter(options, true),
     schemaVersions: () => briefly(({ db }) => versionsOn(db)),
     migrate: (names) =>
       briefly(async ({ db }) => {
-        await migratePostgresql({
-          db,
-          schema,
-          prefix: tablePrefix,
-          scopes: names.map((scope) => scopes[scope]),
-        });
+        await upToDate(db, names);
         return versionsOn(db);
       }),
     createStorage: () =>
       using(async ({ db, sql }) => {
-        await migratePostgresql({
-          db,
-          schema,
-          prefix: tablePrefix,
-          scopes: [scopes.storage, scopes.checkpoints],
-        });
+        await upToDate(db, ["storage", "checkpoints"]);
         const storesOver = (
           database: PostgresqlDatabase,
           pending?: PendingEventTypes,
@@ -278,6 +281,7 @@ export const postgresql: PostgresqlFunction = (options) => {
           name,
           fields,
           logger,
+          reads,
           close: release,
         });
       }),
@@ -349,13 +353,7 @@ export const postgresql: PostgresqlFunction = (options) => {
         db,
         table: tables.tenantKeys,
         dialect: postgresqlDialect,
-        ensureSchema: () =>
-          migratePostgresql({
-            db,
-            schema,
-            prefix: tablePrefix,
-            scopes: [scopes["tenant-keys"]],
-          }),
+        ensureSchema: () => upToDate(db, ["tenant-keys"]),
         close: release,
         adapter,
       });
@@ -368,13 +366,7 @@ export const postgresql: PostgresqlFunction = (options) => {
         dialect: postgresqlDialect,
         tenant,
         lockKey: tables.forgetLedgerLockKey,
-        ensureSchema: () =>
-          migratePostgresql({
-            db,
-            schema,
-            prefix: tablePrefix,
-            scopes: [scopes["forget-ledger"]],
-          }),
+        ensureSchema: () => upToDate(db, ["forget-ledger"]),
         close: release,
         adapter,
       });
@@ -382,5 +374,13 @@ export const postgresql: PostgresqlFunction = (options) => {
   };
   return adapter;
 };
+
+/**
+ * PostgreSQL storage through Postgres.js. Storage and read models opened from the same adapter
+ * share one pool, closed when the last of them closes. Every table lives in `schema`, which is
+ * created on first use. Opening it throws `ConfigurationError` when the server uses another schema,
+ * as behind a connection pooler that ignores the one asked for.
+ */
+export const postgresql: PostgresqlFunction = (options) => postgresqlAdapter(options, false);
 
 export type { PostgresqlOptions } from "./options.ts";

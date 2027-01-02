@@ -16,6 +16,11 @@ export interface CreateLagArgs {
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly backfill: PersonalDataBackfill | undefined;
   readonly fences: Pick<FenceWatch, "frozen">;
+  // Of an app that only reads, which reconciles nothing and watches no fence: what the stores say.
+  readonly standing: {
+    readonly ledger: () => Promise<{ readonly reconciled: boolean }>;
+    readonly frozen: () => Promise<string | null>;
+  } | null;
   readonly logger: Logger;
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
 }
@@ -25,7 +30,7 @@ export interface Lag {
   // What the dispatcher reads, each subscriber under the name it is handed out by.
   standings(): Promise<DispatcherStandings>;
   // What this instance knows of its own, beside what the dispatcher reads.
-  known(): Pick<AppLag, "waitingDeadlines" | "forgetLedger">;
+  known(): Promise<Pick<AppLag, "waitingDeadlines" | "forgetLedger">>;
   unobserve(): void;
 }
 
@@ -39,6 +44,7 @@ export const createLag: CreateLagFunction = ({
   reconciliation,
   backfill,
   fences,
+  standing,
   logger,
   aggregates,
 }) => {
@@ -65,10 +71,18 @@ export const createLag: CreateLagFunction = ({
     }
   };
   lag.addCallback(observeLag);
-  // What this instance knows of its own, beside what the dispatcher reads.
-  const known = (): Pick<AppLag, "waitingDeadlines" | "forgetLedger"> => ({
+  // A ledger that cannot be read is one not known to be reconciled with.
+  const reconciled = async (own: ForgetLedgerReconciliation): Promise<boolean> =>
+    standing === null
+      ? own.reconciled()
+      : standing.ledger().then(
+          (ledger) => ledger.reconciled,
+          () => false,
+        );
+  const known: Lag["known"] = async () => ({
     waitingDeadlines: worker.waitingDeadlines(),
-    forgetLedger: reconciliation === undefined ? null : { reconciled: reconciliation.reconciled() },
+    forgetLedger:
+      reconciliation === undefined ? null : { reconciled: await reconciled(reconciliation) },
   });
   const backfilled = async (): Promise<AppLag["personalDataBackfill"]> => {
     if (backfill === undefined) return null;
@@ -80,8 +94,13 @@ export const createLag: CreateLagFunction = ({
     }
   };
   const getLag = async (): Promise<AppLag> => {
-    const [current, personalDataBackfill] = await Promise.all([standings(), backfilled()]);
-    return { ...current, ...known(), personalDataBackfill, frozen: fences.frozen() };
+    const [current, own, personalDataBackfill] = await Promise.all([
+      standings(),
+      known(),
+      backfilled(),
+    ]);
+    const frozen = standing === null ? fences.frozen() : (await standing.frozen()) !== null;
+    return { ...current, ...own, personalDataBackfill, frozen };
   };
   return { getLag, standings, known, unobserve: () => lag.removeCallback(observeLag) };
 };

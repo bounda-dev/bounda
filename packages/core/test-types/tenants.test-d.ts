@@ -547,6 +547,8 @@ describe("a database file encrypted under the tenant's keys", () => {
         readonly env: AppEnv;
         readonly tenant?: string;
         readonly logger?: Logger;
+        // Every store opened only to be read, for a tool that writes in none.
+        readonly readOnly?: boolean;
         readonly work: (config: Config) => Promise<number>;
       }>();
     expectTypeOf(withEncryptedFiles<number>).returns.toEqualTypeOf<Promise<number>>();

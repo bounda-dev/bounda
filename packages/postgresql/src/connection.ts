@@ -1,5 +1,5 @@
 import { ConfigurationError } from "@bounda-dev/core";
-import { quoteIdentifier } from "@bounda-dev/core/adapter/sql";
+import { quoteIdentifier, readOnlyDatabase } from "@bounda-dev/core/adapter/sql";
 import postgres, { type Sql } from "postgres";
 import { createPostgresqlDatabase, type PostgresqlDatabase } from "./database.ts";
 import type { ResolvedPostgresqlOptions } from "./options.ts";
@@ -22,7 +22,10 @@ export interface PostgresqlConnection {
 }
 
 export interface ConnectPostgresqlFunction {
-  (options: ResolvedPostgresqlOptions): PostgresqlConnection;
+  (
+    options: ResolvedPostgresqlOptions,
+    opening?: { readonly reads?: boolean },
+  ): PostgresqlConnection;
 }
 
 // How PostgreSQL (feature_not_supported) and what stands before it (protocol_violation) refuse a
@@ -46,14 +49,10 @@ const withoutOptions = (url: string): { readonly url: string; readonly given: st
  * in silence, and every schema would share the tables of the default one. There it is asked for in
  * `options`, second because other proxies refuse a connection that brings them.
  */
-export const connectPostgresql: ConnectPostgresqlFunction = ({
-  url,
-  schema,
-  isSchemaNamed,
-  tablePrefix: _,
-  maxConnections,
-  ...parts
-}) => {
+export const connectPostgresql: ConnectPostgresqlFunction = (
+  { url, schema, isSchemaNamed, tablePrefix: _, maxConnections, ...parts },
+  { reads = false } = {},
+) => {
   // Refuses, before anything connects, a name `search_path` would read as another: one with capitals
   // is folded to lower case, which may be a schema that exists.
   quoteIdentifier(schema);
@@ -121,7 +120,10 @@ export const connectPostgresql: ConnectPostgresqlFunction = ({
   let settled: Promise<PostgresqlPool> | undefined;
   const ready = (): Promise<PostgresqlPool> => {
     settled ??= settle().then(
-      (sql) => ({ sql, db: createPostgresqlDatabase(sql) }),
+      (sql) => {
+        const db = createPostgresqlDatabase(sql, { reads });
+        return { sql, db: reads ? readOnlyDatabase(db) : db };
+      },
       (error: unknown) => {
         settled = undefined;
         throw error;

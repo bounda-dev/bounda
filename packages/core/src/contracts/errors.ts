@@ -285,14 +285,17 @@ export class ConfigurationError extends BoundaError {
 
 /**
  * Thrown by `createApp` when the forget ledger could not be read through: the app does not start,
- * since a person a restored backup brought back could otherwise be read. `cause` is why the ledger
- * failed. Starting again retries.
+ * since a person a restored backup brought back could otherwise be read. Thrown too by what reads
+ * personal data in an app opened only to be read, for the same reason. `cause` is why the ledger
+ * failed. Trying again retries.
  */
 export class ForgetLedgerUnreconciledError extends BoundaError {
-  constructor(cause: unknown) {
+  constructor(cause: unknown, { reads = false }: { readonly reads?: boolean } = {}) {
     super(
       "FORGET_LEDGER_UNRECONCILED",
-      "The forget ledger could not be read, and the app does not start until it is reconciled with it",
+      reads
+        ? "The forget ledger could not be read, and nothing that may tell of a person is handed out until it is: only it says whether the database is a copy restored from before someone was forgotten"
+        : "The forget ledger could not be read, and the app does not start until it is reconciled with it",
       { cause },
     );
   }
@@ -307,10 +310,12 @@ export class ForgetLedgerUnreconciledError extends BoundaError {
  * failed, when it did.
  */
 export class RestoreUnreconciledError extends BoundaError {
-  constructor(cause?: unknown) {
+  constructor(cause?: unknown, { reads = false }: { readonly reads?: boolean } = {}) {
     super(
       "RESTORE_UNRECONCILED",
-      "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is",
+      reads
+        ? "The database lacks something the forget ledger holds: it was restored from an earlier copy, or a forgetting did not finish. Nothing read from it is handed out until the app reconciles the two, which it does as it starts, and again while it runs. Start it, then read again"
+        : "The database was restored from an earlier copy and the forget ledger is not reconciled with it yet: nothing read from it is handed out until it is",
       cause === undefined ? undefined : { cause },
     );
   }
@@ -388,6 +393,19 @@ export class ForgetLedgerTimeoutError extends BoundaError {
     );
     this.operation = operation;
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * Thrown by what would write to a database, a tenant key store or a forget ledger opened only to
+ * be read, as `createAppReader` opens them: nothing was written.
+ */
+export class ReadOnlyError extends BoundaError {
+  constructor(what: string) {
+    super(
+      "READ_ONLY",
+      `${what} was opened only to be read, and this would write to it. What a start writes is for the app to write: start it with this code and configuration, where they are deployed`,
+    );
   }
 }
 

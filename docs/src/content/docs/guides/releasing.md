@@ -44,14 +44,13 @@ open: an app that holds some starts from a new database, with a new tenant key s
 Stop every instance of the previous version before the first one of the new version starts:
 instances already running never read the version again, and their code was written for the tables
 before the migration, so a rolling deploy across a release that migrates would have them write rows
-the new code misreads. One of them that starts after the migration is refused. `bounda status`
-says, by database, at which version each scope of the tables is and which version this release
-migrates it to; `bounda migrate` runs the migrations of every database the configuration names, as
+the new code misreads. One of them that starts after the migration is refused. `bounda status`,
+which migrates nothing, says which tables are behind and at which version, and stops there; `bounda migrate` runs the migrations of every database the configuration names, as
 a step of its own, so a large migration happens while nothing waits on it, and the new instances
 start on tables already migrated:
 
 ```sh
-bounda status            # "storage  storage  1 of 2  (migrations pending: bounda migrate)"
+bounda status            # refused: the "storage" tables are in version 1, and this version reads them in version 2
 # stop the previous version
 bounda migrate
 # start the new one

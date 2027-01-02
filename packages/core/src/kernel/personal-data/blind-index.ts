@@ -2,7 +2,7 @@ import type { CheckpointStore } from "../../adapter/storage/checkpoint-store.ts"
 import type { IndexKeyStore } from "../../adapter/storage/index-key-store.ts";
 import type { StoredPersonalKey } from "../../adapter/storage/personal-key-store.ts";
 import type { Clock } from "../../contracts/clock.ts";
-import { TenantFrozenError } from "../../contracts/errors.ts";
+import { ReadOnlyError, TenantFrozenError } from "../../contracts/errors.ts";
 import type { FieldType } from "../../modules/view.ts";
 import { canonicalJson } from "../shared/value-search.ts";
 import { type AtRestSealer, createAtRestSealer } from "./at-rest.ts";
@@ -214,7 +214,7 @@ const indexWith = async (
   );
 
 const unlessFrozen = (error: unknown): false => {
-  if (error instanceof TenantFrozenError) return false;
+  if (error instanceof TenantFrozenError || error instanceof ReadOnlyError) return false;
   throw error;
 };
 

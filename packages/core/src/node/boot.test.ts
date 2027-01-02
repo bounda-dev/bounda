@@ -17,7 +17,7 @@ import type { CreateArgs } from "../modules/port.ts";
 import type { Registry } from "../modules/registry.ts";
 import { expectForgotten, type NotForgottenError } from "../testing/expect-forgotten.ts";
 import { createWitness } from "../testing/witness.ts";
-import { boot, loadProject } from "./boot.ts";
+import { boot, bootReader, loadProject } from "./boot.ts";
 import { registry } from "./fixtures/project/registry.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "project");
@@ -310,6 +310,37 @@ describe("the tenant", () => {
     });
     expect(await unnamed.status()).toMatchObject({ tenant: { tenant: "globex" } });
     await unnamed.stop();
+  });
+});
+
+describe("bootReader", () => {
+  it("loads the project as boot does, reads what its app left, and has nothing that writes", async () => {
+    const storage = memory();
+    const args = { root, registry, config: { storage }, logger: silentLogger };
+    const app = await boot({ ...args, signals: false });
+    await app.commands.increment({ counterId: "c-1" });
+    await app.stop();
+    const before = await storage.inspect();
+    const listeners = process.listenerCount("SIGTERM");
+    const reader = await bootReader(args);
+    expect(process.env.BOUNDA_TEST_MARKER).toBe("loaded");
+    expect(process.listenerCount("SIGTERM")).toBe(listeners);
+    expect(reader.tenant).toBe("default");
+    expect(await reader.events.read()).toMatchObject([{ type: "Incremented" }]);
+    expect(await reader.getLag()).toMatchObject({ frozen: false });
+    expect(Object.keys(reader)).not.toContain("commands");
+    expect(Object.keys(reader.deadLetters)).toEqual(["list", "get", "count"]);
+    await reader.stop();
+    expect(await storage.inspect()).toEqual(before);
+  });
+
+  it("reads .env and the configuration by itself, refusing what boot refuses", async () => {
+    const reader = await bootReader({ root, registryPath: "registry.ts" });
+    expect(await reader.deadLetters.list()).toEqual([]);
+    await reader.stop();
+    await expect(
+      bootReader({ root, registryPath: "registry.ts", tenant: "acme", logger: silentLogger }),
+    ).rejects.toThrow(ConfigurationError);
   });
 });
 

@@ -24,7 +24,9 @@ import {
   lacksSources,
   postgresqlDialect,
   quoteIdentifier,
+  readModelToRead,
   rebuildTablesFor,
+  rowsAsDeclared,
   runInOrder,
   type SqlExecutor,
   sameColumns,
@@ -38,7 +40,11 @@ import {
 } from "@bounda-dev/core/adapter/sql";
 import type { Sql } from "postgres";
 import type { PostgresqlDatabase } from "./database.ts";
-import { migratePostgresql, postgresqlCheckpointsScope } from "./migrations.ts";
+import {
+  migratePostgresql,
+  postgresqlCheckpointsScope,
+  readPostgresqlSchemaVersions,
+} from "./migrations.ts";
 import { inSchema } from "./schema.ts";
 
 const restrictedPersonsTableOf = (prefix: string): string =>
@@ -104,6 +110,8 @@ export interface OpenPostgresqlReadModelArgs {
   readonly name: string;
   readonly fields: FieldsRecord;
   readonly logger: Logger;
+  // Whether the table is opened as it is, only to be read.
+  readonly reads?: boolean;
   readonly close: () => Promise<void>;
 }
 
@@ -120,7 +128,7 @@ export interface OpenPostgresqlReadModelFunction {
  * transaction however it ends, so a crashed process never leaves it behind.
  */
 export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <Row extends object>({
-  db,
+  db: given,
   sql,
   schema,
   tablePrefix,
@@ -131,6 +139,7 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
   name,
   fields,
   logger,
+  reads = false,
   close,
 }: OpenPostgresqlReadModelArgs): Promise<ReadModelStorage<Row, Sql>> => {
   const table = tableNameFor({ prefix: tablePrefix, readModel: name });
@@ -139,7 +148,6 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
     dialect: postgresqlDialect,
     lock: fenceLock,
   });
-  const guarded = fence.guard(db);
   const restrictedPersons = restrictedPersonsTableOf(tablePrefix);
   const restrictedPositions = restrictedPositionsTableOf(tablePrefix);
   const columns = columnsOf({ readModel: name, fields, dialect: postgresqlDialect });
@@ -153,20 +161,23 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
           : evolveTableStatements({ readModel: name, table, columns, existing }),
     };
   };
-  await migratePostgresql({
-    db,
-    schema,
-    prefix: tablePrefix,
-    scopes: [
-      postgresqlCheckpointsScope({
-        checkpoints,
-        restrictedPersons,
-        restrictedPositions,
-        tenantFence,
-      }),
-    ],
-  });
-  if ((await plan(db)).statements.length > 0) {
+  const scopes = [
+    postgresqlCheckpointsScope({
+      checkpoints,
+      restrictedPersons,
+      restrictedPositions,
+      tenantFence,
+    }),
+  ];
+  if (!reads) await migratePostgresql({ db: given, schema, prefix: tablePrefix, scopes });
+  const db = reads
+    ? readModelToRead(
+        given,
+        await readPostgresqlSchemaVersions({ db: given, prefix: tablePrefix, scopes }),
+      )
+    : given;
+  const guarded = fence.guard(db);
+  if (!reads && (await plan(db)).statements.length > 0) {
     await inSchema({
       db,
       schema,
@@ -193,13 +204,17 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
       },
     });
   }
+  // Its rows, which an adapter that only reads refuses while the table is not as `fields` declare.
+  const rows = reads
+    ? rowsAsDeclared({ readModel: name, db, statements: async () => (await plan(db)).statements })
+    : guarded;
   return {
     table: createSqlTable<Row>({
       readModel: name,
       table,
       fields,
       dialect: postgresqlDialect,
-      executor: guarded,
+      executor: rows,
     }),
     // Reads alone, as a query's raw SQL is: no fence to check, whatever the statement starts with.
     client: createSqlReadClient<Row, Sql>({
@@ -214,7 +229,7 @@ export const openPostgresqlReadModel: OpenPostgresqlReadModelFunction = async <R
       table,
       fields,
       dialect: postgresqlDialect,
-      executor: guarded,
+      executor: rows,
       restrictedPersons,
     }),
     checkpointStore: createSqlCheckpointStore({

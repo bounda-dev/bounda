@@ -224,6 +224,7 @@ export const SECTIONS: readonly DocsSection[] = [
         pages: [
           { slug: "guides/deployment" },
           { slug: "guides/releasing" },
+          { slug: "guides/opening-to-read" },
           { slug: "guides/rebuilding" },
           { slug: "guides/backups", details: [{ slug: "guides/after-a-restore" }] },
         ],

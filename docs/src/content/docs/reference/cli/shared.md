@@ -123,11 +123,22 @@ None starts the background work. What each needs to be up:
 | Files alone | `generate`, `check-tenant-export` |
 | The configuration and the registry | `personal-data inventory` |
 | The databases it works on, without starting the app | `rebuild`, `migrate`, `restore`, `rekey`, `forgotten`, `forget-ledger prune`, `forget-ledger stranded`, `tenant-key rewrap-master`, `tenant-key status`, `tenant-key remove-stale` |
+| The app, [only to read it](#commands-that-only-look) | `status`, `dead-letters list`, `reproduce`, `recipients`, `personal-data export`, `personal-data changes` without `--apply`, `samples capture`, `export-tenant` |
 | The app, as `boot()` does | Every other |
+
+## Commands that only look
+
+They write nothing in the app's stores. Run from a branch whose code is not deployed yet, they leave the
+deployed app to start again as if they had not run. They open it with
+[`bootReader()`](/guides/opening-to-read/), which says [what it refuses](/guides/opening-to-read/#what-it-refuses).
+
+Every other command that opens the app starts it, and a start with newer code may keep the deployed one
+[from starting](/guides/what-a-start-refuses/): run those with the code and the
+environment of the deployed app, since a handler they run calls the services your environment names.
 
 ## The forget ledger
 
-A command that opens the app starts it as any start does. In an app that declares personal data,
+A command that starts the app does it as any start does. In an app that declares personal data,
 that reconciles the [forget ledger](/personal-data/forget-ledger/#what-the-runtime-does-with-it)
 first, so the ledger must be reachable. One that cannot be read fails the command with
 [`FORGET_LEDGER_UNRECONCILED`](/reference/errors/#forget_ledger_unreconciled) before it does anything.

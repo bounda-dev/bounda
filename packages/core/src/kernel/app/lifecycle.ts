@@ -45,8 +45,8 @@ export interface CreateLifecycleArgs {
   readonly forgettingRecord: Pick<ForgettingRecord, "takeOver">;
   readonly wrapping: Pick<PersonalKeyWrapping, "close">;
   readonly copies: CommittedCopies | null;
-  readonly restores: RestoreWatch;
-  readonly readModelDatabases: ReadModelDatabases;
+  readonly restores: Pick<RestoreWatch, "flush">;
+  readonly readModelDatabases: Pick<ReadModelDatabases, "flush">;
   readonly stranded: Pick<StrandedReadModels, "keep">;
   readonly readModels: ReadModelsRuntime;
   readonly storage: Pick<AppStorage, "close">;

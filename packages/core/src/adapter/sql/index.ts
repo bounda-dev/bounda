@@ -212,6 +212,19 @@ export {
   swapTableStatements,
 } from "./read-model-schema.ts";
 export type {
+  CheckSchemasCurrentFunction,
+  NotAsDeclaredFunction,
+  ReadOnlyDatabaseFunction,
+  RowsAsDeclaredArgs,
+  RowsAsDeclaredFunction,
+} from "./read-only.ts";
+export {
+  checkSchemasCurrent,
+  readModelToRead,
+  readOnlyDatabase,
+  rowsAsDeclared,
+} from "./read-only.ts";
+export type {
   CreateSqlRecipientStoreArgs,
   CreateSqlRecipientStoreFunction,
   RecipientTablesStatementsFunction,
