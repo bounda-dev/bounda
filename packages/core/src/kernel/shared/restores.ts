@@ -8,6 +8,7 @@ import type {
 import { isFenceError } from "../../adapter/storage/tenant-fence.ts";
 import type { Clock } from "../../contracts/clock.ts";
 import type { Logger } from "../../contracts/logger.ts";
+import { fromLedger } from "../personal-data/sources-to-read.ts";
 import { eventMark } from "../read-model/stream-marks.ts";
 import { createMutex } from "./mutex.ts";
 
@@ -149,6 +150,15 @@ export interface RestoreWatch {
   saw(event: WatchedEvent): void;
 }
 
+export interface RestoreStand {
+  /**
+   * Whether the database holds at least what the forget ledger's marks say it reached, with no
+   * restore counted in place or declared still to handle. Writes nothing, so a copy restored stays
+   * one until an app that writes handles it. Rejects when the ledger cannot be read.
+   */
+  stands(): Promise<boolean>;
+}
+
 export interface Declared extends Restored {
   /**
    * `false` when the database stood exactly where handling the last restore left it, and nothing
@@ -211,7 +221,7 @@ export interface CreateRestoreWatchArgs {
 }
 
 export interface CreateRestoreWatchFunction {
-  (args: CreateRestoreWatchArgs): RestoreWatch;
+  (args: CreateRestoreWatchArgs): RestoreWatch & RestoreStand;
 }
 
 interface Seen {
@@ -1125,6 +1135,23 @@ export const createRestoreWatch: CreateRestoreWatchFunction = ({
       ]);
       if (marks !== null) await raiseAt(RESTORE_MARK, generation, clock.now().getTime());
       return { generation, position };
+    },
+    stands: async () => {
+      if (marks === null) return true;
+      // Before the database: a mark is raised only once the database holds it.
+      const points = firstOfHighest(await fromLedger(() => marks.readMark(RESTORE_MARK)));
+      const counts = await fromLedger(() => marks.readMark(RESTORE_COUNT_MARK));
+      shown = { first: points, counts };
+      const stored = await read();
+      if ((await checkpoints.get(RESTORE_UNCLAIMED)) === stored.restores && stored.restores > 0) {
+        return false;
+      }
+      const declared = await checkpoints.get(RESTORE_DECLARING);
+      if (declared > 0 && declared >= stored.restores) return false;
+      return (
+        stored.generation >= highestOf(since(points, stored.covered)) &&
+        !countLost(stored, await countedSinceCovered(stored))
+      );
     },
     saw: (event) => {
       if (witness === null || event.position > witness.position) {

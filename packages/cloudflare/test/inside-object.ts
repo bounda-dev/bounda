@@ -8,7 +8,7 @@ const isPort = (value: unknown): value is object =>
 
 // Members that touch no storage and answer at once, as their callers expect: run where they are,
 // and what they hand out wrapped as the adapter's own, as `Storage.forgotten` hands out stores.
-const SYNCHRONOUS: ReadonlySet<PropertyKey> = new Set(["condition", "forgotten"]);
+const SYNCHRONOUS: ReadonlySet<PropertyKey> = new Set(["condition", "forgotten", "readOnly"]);
 
 /**
  * Wraps what an adapter hands out inside a Durable Object so that code outside it can use it: a

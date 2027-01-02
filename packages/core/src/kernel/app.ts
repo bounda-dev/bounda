@@ -9,6 +9,7 @@ import type { CommandRejection, DispatchResult, StoredDispatch } from "../contra
 import {
   ConfigurationError,
   ForgetLedgerUnavailableError,
+  RestoreUnreconciledError,
   TenantForgottenError,
 } from "../contracts/errors.ts";
 import type { StoredEvent } from "../contracts/event.ts";
@@ -55,6 +56,7 @@ import { createLedgerReconciliation } from "./app/ledger-reconciliation.ts";
 import { createLifecycle } from "./app/lifecycle.ts";
 import { createPasses } from "./app/passes.ts";
 import { createReactions } from "./app/reactions.ts";
+import { readOnlyConfig } from "./app/read-only.ts";
 import {
   createPendingWriters,
   createRecipientDeclarations,
@@ -66,9 +68,11 @@ import { createReproductions } from "./app/reproductions.ts";
 import { createRestoreLookout } from "./app/restore-lookout.ts";
 import {
   createRestoreSettlement,
+  type ReadCheck,
   type RestoreSettlement,
   type RestoreVouch,
 } from "./app/restore-settlement.ts";
+import { createRestoredCopyCheck } from "./app/restored-copy.ts";
 import { createRetention } from "./app/retention.ts";
 import { reconcileAtStart } from "./app/start-reconciliation.ts";
 import { subscribersOf } from "./app/subscribers.ts";
@@ -200,6 +204,7 @@ import {
 import {
   localPendingRecipients,
   type PendingRecipients,
+  pendingRecipientsToRead,
   recordedPendingRecipients,
   withPendingDeclarations,
 } from "./recipients/pending.ts";
@@ -225,6 +230,7 @@ import {
   createFenceWatch,
   createFreezeKeeper,
   type FencedStores,
+  type FenceWatch,
   fenceAwareLogger,
   type TenantFrozenResult,
   whollyFrozen,
@@ -994,6 +1000,11 @@ export interface AssembleAppArgs<R extends Registry> {
    */
   readonly searchErrorText?: boolean;
   /**
+   * Given by `createAppReader`: every store is opened only to be read, and what a start writes is
+   * left undone, as on a tenant that never thaws.
+   */
+  readonly readOnly?: boolean;
+  /**
    * Given by `createTestApp`: the forget ledger, in memory, of an app that declares personal data
    * and names none, over an adapter that brings none.
    */
@@ -1010,13 +1021,22 @@ const adapterOf = (config: ResolvedConfig): Adapter => {
   return config.storage;
 };
 
+// The fence an app that only reads goes by: its background work never runs.
+const NEVER_THAWS: FenceWatch = {
+  frozen: () => true,
+  check: async () => undefined,
+  refused: () => undefined,
+};
+
+const NOTHING_TO_FLUSH = { flush: async (): Promise<void> => undefined };
+
 export interface AssembleAppFunction {
   <R extends Registry>(args: AssembleAppArgs<R>): Promise<BoundaApp<R>>;
 }
 
 export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   registry: givenRegistry,
-  config: givenConfig,
+  config: writableConfig,
   logger: givenLogger,
   ids: givenIds,
   clock,
@@ -1028,9 +1048,11 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   onHostRejection,
   witness,
   searchErrorText = true,
+  readOnly = false,
   testForgetLedger,
   project,
 }: AssembleAppArgs<R>): Promise<BoundaApp<R>> => {
+  const givenConfig = readOnly ? readOnlyConfig(writableConfig) : writableConfig;
   const ids = withoutWithdrawalIds(givenIds);
   const tenantId = tenantIdOf(tenant);
   // Attached first, so every store call, log entry and span of the app reaches it.
@@ -1085,10 +1107,12 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
   const opened: (() => Promise<void>)[] = [];
   try {
     // Before anything reads the store in force, which creates the tenant's record when it holds none.
-    await moveFormerTenantKey({ config: unkeyed, laws, env, tenant: tenantId, recordAccess });
+    if (!readOnly) {
+      await moveFormerTenantKey({ config: unkeyed, laws, env, tenant: tenantId, recordAccess });
+    }
     // Read before the storage opens: its file, and the read models', open under the tenant's keys.
     const files = await openEncryptedFiles({
-      formersRead: true,
+      formersRead: !readOnly,
       config: rawConfig,
       laws,
       master,
@@ -1175,6 +1199,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       opened: adapted,
       walked,
       closing,
+      readOnly,
       clock,
       logger,
     });
@@ -1340,7 +1365,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (hierarchy !== null) opened.push(hierarchy.close);
     // An app that names no tenant leaves its database to the first one named, so a project that
     // starts with one tenant can take in more.
-    else if (tenant !== undefined || typeof project?.config === "function") {
+    else if (!readOnly && (tenant !== undefined || typeof project?.config === "function")) {
       await bindUnkeyed({
         tenancy: adapted.tenancy,
         tenant: tenantId,
@@ -1348,7 +1373,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       });
     }
     tenantKeysOpened = hierarchy?.tenantKeys ?? null;
-    if (hierarchy !== null) pendingDeclarations = recordedPendingRecipients(hierarchy.tenantKeys);
+    if (hierarchy !== null) {
+      const recorded = recordedPendingRecipients(hierarchy.tenantKeys);
+      pendingDeclarations = readOnly ? pendingRecipientsToRead(recorded) : recorded;
+    }
     const pendingWriters = createPendingWriters({
       pendingDeclarations,
       opened: adapted,
@@ -1370,12 +1398,14 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
-    await freezeKeeper.keep();
+    if (!readOnly) await freezeKeeper.keep();
     // A tenant frozen when the app starts: what the start writes waits for the freeze to lift, and
-    // the background work with it.
+    // the background work with it. An app that only reads starts as on a tenant that never thaws.
     const fenceAtStart = (await adapted.fence.read()).state;
-    const frozenAtStart = fenceAtStart === "frozen";
-    const fences = createFenceWatch({ storage: adapted, clock, logger, frozen: frozenAtStart });
+    const frozenAtStart = readOnly || fenceAtStart === "frozen";
+    const fences = readOnly
+      ? NEVER_THAWS
+      : createFenceWatch({ storage: adapted, clock, logger, frozen: frozenAtStart });
     fenceRefused = fences.refused;
     const thaw = createThaw({ frozenAtStart, logger });
     const keyed = hierarchy?.wrapping ?? keylessWrapping();
@@ -1412,7 +1442,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     const readModels = await buildReadModels({ registry, config, logger });
     opened.unshift(() => readModels.close());
     readModelFences.push(...Object.values(readModels.byName).map(({ storage: own }) => own));
-    await freezeKeeper.keep();
+    if (!readOnly) await freezeKeeper.keep();
     const strandedReadModels = {
       databases: strandedDatabasesOf({
         readModels: Object.values(readModels.byName),
@@ -1580,7 +1610,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     if (hierarchy !== null) {
       const forgottenAtStart = hierarchy.tenantKeys.forgotten();
       if (forgottenAtStart !== null) {
-        await tenantForgetting.settle(forgottenAtStart);
+        if (!readOnly) await tenantForgetting.settle(forgottenAtStart);
         logger.warn("tenant forgotten: the app serves nothing but the notices to its recipients", {
           tenant: tenantId,
           forgottenAt: forgottenAtStart.at,
@@ -1591,7 +1621,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             role: config.runtime.role,
             runner: tenantForgetting.runnerOf(
               hierarchy,
-              await forgettingRecord.takeOver(hierarchy, clock.now()),
+              readOnly ? null : await forgettingRecord.takeOver(hierarchy, clock.now()),
             ),
             forgotten: forgottenError,
             forgetting: forgottenAtStart,
@@ -1601,8 +1631,10 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
             recordAccess,
             recordRejection,
             close: async () => {
-              await copies?.retry();
-              await restores.flush();
+              if (!readOnly) {
+                await copies?.retry();
+                await restores.flush();
+              }
               try {
                 for (const close of opened) await close();
               } finally {
@@ -1646,6 +1678,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       recordedCategories,
       ledger: recipientLedger,
       tenant: tenantId,
+      readOnly,
       ids,
       clock,
       logger,
@@ -1937,6 +1970,7 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
     // the table the read started on.
     const readVouch: RestoreVouch = {
       before: async (...names) => {
+        if (readOnly) return vouchToRead(names);
         const restored = await restoring.vouch.before(...names);
         await settledScrubs.pass(names);
         if (ledger === null) return restored;
@@ -1961,7 +1995,28 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       // As with whom it was sent to, whom a forgetting applied again tells.
       await declaring.restored();
     };
-    const restoring = createRestoreSettlement({
+    // Of an app that only reads, which settles nothing it finds: it refuses to hand it out.
+    const copyStands = createRestoredCopyCheck({
+      storage: written,
+      restores,
+      ledger:
+        forgetLedger === null
+          ? null
+          : { ledger: forgetLedger.store, landing: forgetLedger.landing },
+      formers: async () => (await formerLedgers?.opened()) ?? { ledgers: [], failure: null },
+      addressOf: currentAddress(recipients),
+    });
+    const vouchToRead = async (names: readonly string[]): Promise<ReadCheck> => {
+      const marks = await settledScrubs.marks(names);
+      const check = async (): Promise<void> => {
+        for (const name of names) await readModelDatabases.vouch(name, { fresh: true });
+        await settledScrubs.vouch(names, marks);
+        await copyStands();
+      };
+      await check();
+      return check;
+    };
+    const settling = createRestoreSettlement({
       restores,
       reconciliation,
       copies,
@@ -1973,6 +2028,9 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       takeIn,
       clock,
     });
+    const restoring: RestoreSettlement = readOnly
+      ? { ...settling, vouch: { ...settling.vouch, before: (...names) => vouchToRead(names) } }
+      : settling;
     settlement = restoring;
     // A pass checks first whether the tenant was forgotten elsewhere, once the check exists.
     let tenantCheck: () => Promise<void> = async () => undefined;
@@ -2122,12 +2180,26 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       clock,
       logger,
     });
+    const standing = readOnly
+      ? {
+          reconciled: () =>
+            copyStands().then(
+              () => true,
+              (error: unknown) => {
+                if (error instanceof RestoreUnreconciledError) return false;
+                throw error;
+              },
+            ),
+          frozen: async () => (await adapted.fence.read()).state === "frozen",
+        }
+      : null;
     const lag = createLag({
       dispatcher,
       worker,
       reconciliation,
       backfill,
       fences,
+      standing,
       logger,
       aggregates,
     });
@@ -2172,7 +2244,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
         failures: written.subscriberFailures,
         failureUnderCurrentName: failureNames,
         restores,
-        reconciliation,
+        reconciliation:
+          standing === null || reconciliation === undefined
+            ? reconciliation
+            : {
+                status: async () => ({
+                  ...(await reconciliation.status()),
+                  reconciled: await standing.reconciled(),
+                }),
+              },
         rotation,
         tenant: hierarchy === null ? undefined : () => hierarchy.tenantKeys.status(),
         retention,
@@ -2242,12 +2322,15 @@ export const assembleApp: AssembleAppFunction = async <R extends Registry>({
       due,
       pendingRetries,
       observers,
-      tenantForgetting,
-      forgettingRecord,
+      // An app that only reads leaves the forgetting it meets for the app to settle and record.
+      tenantForgetting: readOnly
+        ? { ...tenantForgetting, settle: async () => undefined }
+        : tenantForgetting,
+      forgettingRecord: readOnly ? { takeOver: async () => null } : forgettingRecord,
       wrapping,
-      copies,
-      restores,
-      readModelDatabases,
+      copies: readOnly ? null : copies,
+      restores: readOnly ? NOTHING_TO_FLUSH : restores,
+      readModelDatabases: readOnly ? NOTHING_TO_FLUSH : readModelDatabases,
       stranded,
       readModels,
       storage,

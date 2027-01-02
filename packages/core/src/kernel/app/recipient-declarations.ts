@@ -78,6 +78,8 @@ export interface CreateRecipientDeclarationsArgs {
   // What the forget ledger holds of the recipients declared; `null` without one.
   readonly ledger: RecipientLedger | null;
   readonly tenant: string;
+  // Whether the app only reads: what it declares waits in this instance alone, and is never written.
+  readonly readOnly?: boolean;
   readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -114,6 +116,7 @@ export const createRecipientDeclarations: CreateRecipientDeclarationsFunction = 
   recordedCategories,
   ledger,
   tenant: tenantId,
+  readOnly = false,
   ids,
   clock,
   logger,
@@ -172,7 +175,7 @@ export const createRecipientDeclarations: CreateRecipientDeclarationsFunction = 
       // With no tenant key record, the declaration would wait in this instance alone, which no
       // other instance or later start reads: one that changes what the database holds waits for
       // the thaw instead.
-      if (hierarchy === null) {
+      if (hierarchy === null && !readOnly) {
         await refuseUnheldDeclaration({
           tenant: tenantId,
           recipients: adapted.recipients,
@@ -184,7 +187,9 @@ export const createRecipientDeclarations: CreateRecipientDeclarationsFunction = 
         if (!(error instanceof TenantForgottenError)) throw error;
       });
       // A thaw that lowered the fence meanwhile writes no declaration added after it.
-      if ((await adapted.fence.read()).state === "open") await writePending(adapted, true);
+      if (!readOnly && (await adapted.fence.read()).state === "open") {
+        await writePending(adapted, true);
+      }
       settled = ledger === null;
       return written.recipients.declared();
     }

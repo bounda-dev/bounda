@@ -10,6 +10,7 @@ import { type Logger, silentLogger } from "../../contracts/logger.ts";
 import type { PrivacyLaw } from "../../modules/law.ts";
 import type { Registry } from "../../modules/registry.ts";
 import type { AppEnv } from "../../register/index.ts";
+import { readOnlyConfig } from "../app/read-only.ts";
 import { lawsGiven } from "../laws/declared.ts";
 import type { Law } from "../laws/law.ts";
 import { runtimeText } from "../shared/runtime-text.ts";
@@ -183,6 +184,11 @@ export interface WithEncryptedFilesArgs<T> {
    */
   readonly logger?: Logger;
   /**
+   * Whether every store is opened only to be read, the files as they are, as `createAppReader`
+   * opens them: `work` can then write to none. Defaults to `false`.
+   */
+  readonly readOnly?: boolean;
+  /**
    * Runs on the configuration whose adapters open their files under the tenant's keys.
    */
   readonly work: (config: Config) => Promise<T>;
@@ -203,13 +209,15 @@ export interface WithEncryptedFilesUnderFunction {
 }
 
 export const withEncryptedFilesUnder: WithEncryptedFilesUnderFunction = async ({
-  config,
+  config: writable,
   laws,
   env,
   tenant: named,
   logger = silentLogger,
+  readOnly = false,
   work,
 }) => {
+  const config = readOnly ? readOnlyConfig(writable) : writable;
   const tenant = tenantIdOf(named);
   const resolved = resolveConfig(config, laws, tenant);
   if (!isAdapter(resolved.storage)) return work(config);

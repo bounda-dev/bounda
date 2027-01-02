@@ -346,6 +346,15 @@ export interface Adapter<Name extends string = string, Options = unknown>
    */
   createTenantKeyStore(): Promise<TenantKeyStore>;
   /**
+   * The same database, opened only to be read: what it opens creates, migrates and writes nothing,
+   * and the engine itself refuses a write where it can. A store whose tables are missing or behind
+   * this version of Bounda rejects with `ConfigurationError`, one past it with
+   * `StorageSchemaTooNewError`; any write, with `ReadOnlyError`. A read model's table may have
+   * other fields than the ones asked for, as code not deployed yet declares: opening it does not
+   * fail, reading its rows does.
+   */
+  readOnly(): Adapter<Name, Options>;
+  /**
    * Keys that live as long as this adapter's stores, for an app that sets neither
    * `runtime.personalData.keyWrapper` nor `runtime.personalData.tenantKeys`: what `memory()`
    * brings, since nothing it keeps outlives the process. Absent from an adapter whose data does.

@@ -164,12 +164,18 @@ interface Behind {
   readonly at: number;
 }
 
+export interface CheckNotAheadFunction {
+  (version: SchemaVersion): void;
+}
+
+// Throws for a scope past what this version knows.
+export const checkNotAhead: CheckNotAheadFunction = ({ scope, version, latest: supported }) => {
+  if (version > supported) throw new StorageSchemaTooNewError({ scope, version, supported });
+};
+
 const versionOf = (versions: ReadonlyMap<string, number>, schema: SchemaScope): number => {
   const version = versions.get(schema.scope) ?? 0;
-  const supported = schema.migrations.length;
-  if (version > supported) {
-    throw new StorageSchemaTooNewError({ scope: schema.scope, version, supported });
-  }
+  checkNotAhead({ scope: schema.scope, version, latest: schema.migrations.length });
   return version;
 };
 

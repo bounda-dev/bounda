@@ -36,6 +36,8 @@ import {
   swapTableStatements,
   tableNameFor,
 } from "../sql/index.ts";
+import { readSchemaVersions, schemaMigrationsTableFor } from "../sql/migrations.ts";
+import { checkSchemasCurrent, rowsAsDeclared } from "../sql/read-only.ts";
 import {
   createSqlRestrictedPersonsStore,
   createSqlRestrictedReads,
@@ -44,7 +46,7 @@ import type { SqlExecutor } from "../sql/sql-table.ts";
 import { createSqlTenantFence } from "../sql/tenant-fence.ts";
 import { selectUnsettled } from "../sql/unsettled.ts";
 import { unsourcedMark } from "../unsourced-rows.ts";
-import { migrateSqlite, sqliteCheckpointsScope } from "./migrations.ts";
+import { isMissingSqliteTable, migrateSqlite, sqliteCheckpointsScope } from "./migrations.ts";
 import { storageTablesFor } from "./schema.ts";
 
 /**
@@ -91,6 +93,8 @@ export interface OpenSqliteReadModelArgs<Raw = unknown> {
   readonly name: string;
   readonly fields: FieldsRecord;
   readonly logger: Logger;
+  // Whether the table is opened as it is, only to be read.
+  readonly reads?: boolean;
   readonly close: () => Promise<void>;
 }
 
@@ -112,6 +116,7 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
   name,
   fields,
   logger,
+  reads = false,
   close,
 }: OpenSqliteReadModelArgs<Raw>): Promise<ReadModelStorage<Row, Raw>> => {
   const table = tableNameFor({ prefix: tablePrefix, readModel: name });
@@ -129,17 +134,25 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
           : evolveTableStatements({ readModel: name, table, columns, existing }),
     };
   };
-  await migrateSqlite({
-    db,
-    isBusy,
-    prefix: tablePrefix,
-    scopes: [
-      sqliteCheckpointsScope({ checkpoints, restrictedPersons, restrictedPositions, tenantFence }),
-    ],
+  const scope = sqliteCheckpointsScope({
+    checkpoints,
+    restrictedPersons,
+    restrictedPositions,
+    tenantFence,
   });
+  if (reads) {
+    checkSchemasCurrent(
+      await readSchemaVersions({
+        db,
+        table: schemaMigrationsTableFor(tablePrefix),
+        scopes: [scope],
+        isMissingTable: isMissingSqliteTable,
+      }),
+    );
+  } else await migrateSqlite({ db, isBusy, prefix: tablePrefix, scopes: [scope] });
   // A change runs in a write transaction that reads the table again, so another process changing
   // it at the same time is waited for, not undone or repeated.
-  if ((await plan(db)).statements.length > 0) {
+  if (!reads && (await plan(db)).statements.length > 0) {
     await db.write(async (tx) => {
       const { existing, statements } = await plan(tx);
       await runInOrder(
@@ -162,13 +175,17 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
       }
     });
   }
+  // Its rows, which an adapter that only reads refuses while the table is not as `fields` declare.
+  const rows = reads
+    ? rowsAsDeclared({ readModel: name, db, statements: async () => (await plan(db)).statements })
+    : guarded;
   return {
     table: createSqlTable<Row>({
       readModel: name,
       table,
       fields,
       dialect: sqliteDialect,
-      executor: guarded,
+      executor: rows,
     }),
     // Reads alone, as a query's raw SQL is: no fence to check, whatever the statement starts with.
     client: createSqlReadClient<Row, Raw>({
@@ -183,7 +200,7 @@ export const openSqliteReadModel: OpenSqliteReadModelFunction = async <
       table,
       fields,
       dialect: sqliteDialect,
-      executor: guarded,
+      executor: rows,
       restrictedPersons,
     }),
     checkpointStore: createSqlCheckpointStore({

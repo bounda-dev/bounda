@@ -1,12 +1,14 @@
 export type {
   BootArgs,
   BootFunction,
+  BootReaderArgs,
+  BootReaderFunction,
   ImportModuleFunction,
   LoadedProject,
   LoadProjectArgs,
   LoadProjectFunction,
 } from "./boot.ts";
-export { boot, loadProject } from "./boot.ts";
+export { boot, bootReader, loadProject } from "./boot.ts";
 export type {
   CreateConsoleLoggerArgs,
   CreateConsoleLoggerFunction,

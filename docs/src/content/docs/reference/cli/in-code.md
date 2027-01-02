@@ -8,6 +8,8 @@ table says otherwise.
 
 - `app` is a booted app: `boot()` or `boot({ tenant })`, from `@bounda-dev/core/node`.
 - `app.as(actor)` is `--actor`.
+- For a command that [only looks](/reference/cli/shared/#commands-that-only-look), the CLI takes
+  [`bootReader()`](/guides/opening-to-read/) in place of `boot()`, so it writes nothing. The calls are the same.
 
 `bounda forgotten` has no function. `app.events.read()` reads the events it lists, the
 `PersonalDataForgotten` ones.

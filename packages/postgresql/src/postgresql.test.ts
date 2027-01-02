@@ -21,6 +21,7 @@ import { type SqlExecutor, tableNameFor } from "@bounda-dev/core/adapter/sql";
 import {
   acceptedDeclarationStoreContract,
   accessLogContract,
+  appReaderContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -215,6 +216,19 @@ describe.skipIf(testDatabase === null)("postgresql adapter", () => {
   eventStoreContract({ create: openStorage });
   personalDataExportContract({ create: async () => fresh() });
   tenantExportContract({ create: async () => fresh() });
+  appReaderContract({ create: async () => fresh() });
+
+  it("has the server refuse a write no check of Bounda's sees, opened only to be read", async () => {
+    const sql = postgres(url, { max: 1 });
+    try {
+      const { all } = createPostgresqlDatabase(sql, { reads: true });
+      await expect(
+        all("WITH made AS (SELECT lo_create(0) AS id) SELECT id FROM made", []),
+      ).rejects.toThrow(/read-only transaction/);
+    } finally {
+      await sql.end();
+    }
+  });
   deadLetterRetentionContract({ create: async () => fresh() });
   subscriberFailureRetentionContract({ create: async () => fresh() });
   accessLogContract({ create: async () => fresh() });

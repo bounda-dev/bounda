@@ -1,9 +1,11 @@
 import { createEphemeralKeys } from "../../kernel/personal-data/ephemeral-keys.ts";
+import { ephemeralToRead } from "../../kernel/personal-data/sources-to-read.ts";
 import { createMemoryForgetLedgers, defineMemoryForgetLedger } from "../../memory/forget-ledger.ts";
 import type {
   Adapter,
   CreateReadModelArgs,
   CreateReadModelRebuildArgs,
+  SchemaScopeName,
   Storage,
   StorageTransaction,
 } from "../adapter.ts";
@@ -19,6 +21,7 @@ import { inspectSqlTable, quoteName } from "../sql/inspection.ts";
 import { readSchemaVersions, schemaMigrationsTableFor } from "../sql/migrations.ts";
 import { createSqlPersonStore } from "../sql/person-store.ts";
 import { createSqlPersonalKeyStore } from "../sql/personal-key-store.ts";
+import { checkSchemasCurrent, readOnlyDatabase } from "../sql/read-only.ts";
 import { createSqlRecipientStore } from "../sql/recipient-store.ts";
 import { createSqlSubscriberFailureStore } from "../sql/subscriber-failure-store.ts";
 import { createSqlTenancyStore } from "../sql/tenancy-store.ts";
@@ -93,6 +96,16 @@ export interface CreateSqliteAdapterArgs<Name extends string, Options, Raw> {
    * without it.
    */
   readonly openCopy?: (copy: string) => Promise<SqliteCopy>;
+  /**
+   * Whether the adapter only reads, as `Adapter.readOnly` says: it refuses every write before the
+   * connection sees it.
+   */
+  readonly reads?: boolean;
+  /**
+   * What `Adapter.readOnly` returns, for an engine that can be told to refuse writes too. Left
+   * out, it is this adapter over the same connection with `reads`.
+   */
+  readonly readOnly?: () => Adapter<Name, Options>;
 }
 
 export interface CreateSqliteAdapterFunction {
@@ -110,19 +123,26 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
   Name extends string,
   Options,
   Raw = unknown,
->({
-  name,
-  options,
-  placement,
-  tablePrefix,
-  acquire,
-  release,
-  ephemeral = false,
-  discard,
-  encryptedFile,
-  fileEncryption,
-  openCopy,
-}: CreateSqliteAdapterArgs<Name, Options, Raw>): Adapter<Name, Options> => {
+>(
+  args: CreateSqliteAdapterArgs<Name, Options, Raw>,
+): Adapter<Name, Options> => {
+  const {
+    name,
+    options,
+    placement,
+    tablePrefix,
+    release,
+    ephemeral = false,
+    discard,
+    encryptedFile,
+    fileEncryption,
+    openCopy,
+    reads = false,
+  } = args;
+  const acquire = (): SqliteConnection<Raw> => {
+    const connection = args.acquire();
+    return reads ? { ...connection, db: readOnlyDatabase(connection.db) } : connection;
+  };
   /**
    * Opens what `work` builds on an acquired connection, and releases it when `work` throws: the
    * stores whose `close` would release it never reach the caller.
@@ -147,6 +167,24 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
       scopes: Object.values(scopes),
       isMissingTable: isMissingSqliteTable,
     });
+  // Brings the tables to this version, or, for an adapter that only reads, refuses them otherwise.
+  const ready = async (
+    {
+      db,
+      isBusy,
+    }: Pick<SqliteConnection<Raw>, "db"> & {
+      readonly isBusy: SqliteConnection<Raw>["isBusy"] | undefined;
+    },
+    names: readonly SchemaScopeName[],
+  ): Promise<void> => {
+    const wanted = names.map((scope) => scopes[scope]);
+    if (!reads) {
+      await migrateSqlite({ db, isBusy, prefix: tablePrefix, scopes: wanted });
+      return;
+    }
+    const held = await versionsOn(db);
+    checkSchemasCurrent(held.filter(({ scope }) => wanted.some((one) => one.scope === scope)));
+  };
   // A connection for one call, handed back whatever the call does.
   const briefly = async <T>(
     work: (connection: SqliteConnection<Raw>) => Promise<T>,
@@ -166,13 +204,19 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
     : undefined;
   // A database in the process alone is this adapter's, whatever another's options say.
   const ownStore = {};
+  const brings = {
+    ...(ephemeralKeys === undefined ? {} : { ephemeralKeys }),
+    ...(ephemeralForgetLedger === undefined ? {} : { ephemeralForgetLedger }),
+  };
   return {
     kind: "bounda-adapter",
     name,
     options,
     ...placement,
-    ...(ephemeralKeys === undefined ? {} : { ephemeralKeys }),
-    ...(ephemeralForgetLedger === undefined ? {} : { ephemeralForgetLedger }),
+    readOnly:
+      args.readOnly ??
+      (() => ({ ...createSqliteAdapter({ ...args, reads: true }), ...ephemeralToRead(brings) })),
+    ...brings,
     ...(encryptedFile === undefined ? {} : { encryptedFile }),
     ...(fileEncryption === undefined ? {} : { fileEncryption }),
     ...(openCopy === undefined
@@ -197,23 +241,13 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
     schemaVersions: () => briefly(({ db }) => versionsOn(db)),
     migrate: (names) =>
       briefly(async ({ db, isBusy }) => {
-        await migrateSqlite({
-          db,
-          isBusy,
-          prefix: tablePrefix,
-          scopes: names.map((scope) => scopes[scope]),
-        });
+        await ready({ db, isBusy }, names);
         return versionsOn(db);
       }),
     createStorage: () =>
       using(async ({ db, isBusy }) => {
         const tables = storageTablesFor(tablePrefix);
-        await migrateSqlite({
-          db,
-          isBusy,
-          prefix: tablePrefix,
-          scopes: [scopes.storage, scopes.checkpoints],
-        });
+        await ready({ db, isBusy }, ["storage", "checkpoints"]);
         const storesOver = (database: SqlDatabase): StorageTransaction => ({
           eventStore: createSqliteEventStore({
             db: database,
@@ -332,6 +366,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
           name: readModel,
           fields,
           logger,
+          reads,
           close: release,
         }),
       ),
@@ -401,13 +436,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
         db,
         table: tenantKeysTable,
         dialect: sqliteDialect,
-        ensureSchema: () =>
-          migrateSqlite({
-            db,
-            isBusy,
-            prefix: tablePrefix,
-            scopes: [scopes["tenant-keys"]],
-          }),
+        ensureSchema: () => ready({ db, isBusy }, ["tenant-keys"]),
         close: release,
         ...(ephemeral ? { storeId: ownStore } : { adapter: { name, options } }),
       });
@@ -422,13 +451,7 @@ export const createSqliteAdapter: CreateSqliteAdapterFunction = <
         table,
         dialect: sqliteDialect,
         tenant,
-        ensureSchema: () =>
-          migrateSqlite({
-            db,
-            isBusy,
-            prefix: tablePrefix,
-            scopes: [scopes["forget-ledger"]],
-          }),
+        ensureSchema: () => ready({ db, isBusy }, ["forget-ledger"]),
         close: release,
         adapter: { name, options },
       });

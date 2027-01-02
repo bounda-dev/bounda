@@ -88,19 +88,20 @@ describe("a tenant named to the CLI over one configuration for every tenant", ()
     const refused = await cli("status", "--tenant", "default");
     expect(refused.stderr).toContain("No app has served tenant default from this database");
     expect((await cli("status", "--tenant", "acme")).code).toBe(EXIT_OK);
-    await expect(started("globex")).rejects.toThrow("This database belongs to tenant acme");
+    // Only looked at: the first app to start on it is still the one it belongs to.
+    expect(await started("globex")).toBe("globex");
   });
 
   it("is served unseen where a mistyped name takes no database over: a function of the tenant, keys, or memory", async () => {
     vi.stubEnv("ONE_STORE_MASTER", "5hmVukCECFtCyFw3rgVhT/y8hR2OrZBY5JonQlvHN1U=");
-    for (const config of [
-      "one-store-tenants.config.ts",
-      "one-store-keyed.config.ts",
-      "bounda.config.ts",
-    ]) {
+    for (const config of ["one-store-tenants.config.ts", "bounda.config.ts"]) {
       const status = await cliOn(config, "status", "--tenant", "acme");
       expect(status.stderr).not.toContain("error");
       expect(status.code).toBe(EXIT_OK);
     }
+    // Served, and then found without the key a start would have made the tenant.
+    const keyed = await cliOn("one-store-keyed.config.ts", "status", "--tenant", "acme");
+    expect(keyed.stderr).not.toContain("No app has served");
+    expect(keyed.stderr).toContain("error: The tenant key store was opened only to be read");
   });
 });

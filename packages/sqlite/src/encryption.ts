@@ -167,6 +167,22 @@ export interface PrepareFileFunction {
   (args: PrepareFileArgs): Promise<PreparedFile>;
 }
 
+// The keys to try on the file, those its own pages rule out last.
+const inKeyOrder = (
+  path: string,
+  keys: readonly (FileKey | null)[],
+): readonly (FileKey | null)[] => {
+  const ruledOut = keys.filter((key) => readsUnder(path, key?.key ?? null) === false);
+  return [...keys.filter((key) => !ruledOut.includes(key)), ...ruledOut];
+};
+
+const noKeyOpens = (path: string): ConfigurationError =>
+  runtimeText(
+    new ConfigurationError(
+      `The database file ${path} opens under none of its tenant's keys: it is another tenant's, or its keys were destroyed`,
+    ),
+  );
+
 /**
  * The key the file opens under, `null` in the clear, the key in force, and the connection it
  * opened on: under the key in force, which is then confirmed, once the file is encrypted under
@@ -194,12 +210,9 @@ export const prepareFile: PrepareFileFunction = async ({ path, keys, logger, ten
   }
   // The key a cut-short encryption started from first, tried on the file itself, whose journal it
   // rolls back. Then the one in force, then the rest, those the file's own pages rule out last.
-  const inOrder: (FileKey | null)[] = [current, ...others, null];
-  const ruledOut = inOrder.filter(
-    (candidate) => readsUnder(path, candidate?.key ?? null) === false,
-  );
-  const ordered = [...inOrder.filter((candidate) => !ruledOut.includes(candidate)), ...ruledOut];
-  const candidates: (FileKey | null)[] = marked === undefined ? ordered : [marked, ...ordered];
+  const ordered = inKeyOrder(path, [current, ...others, null]);
+  const candidates: readonly (FileKey | null)[] =
+    marked === undefined ? ordered : [marked, ...ordered];
   for (const candidate of candidates) {
     const source = await openedUnder(path, candidate?.key ?? null);
     if (source === null) continue;
@@ -223,11 +236,41 @@ export const prepareFile: PrepareFileFunction = async ({ path, keys, logger, ten
       throw error;
     }
   }
-  throw runtimeText(
-    new ConfigurationError(
-      `The database file ${path} opens under none of its tenant's keys: it is another tenant's, or its keys were destroyed`,
-    ),
-  );
+  throw noKeyOpens(path);
+};
+
+export interface OpenFileToReadFunction {
+  (
+    args: Pick<PrepareFileArgs, "path" | "keys">,
+  ): Promise<Exclude<PreparedFile, { readonly gone: true }>>;
+}
+
+/**
+ * The file as `prepareFile` opens it, but left as it is: under the key it is under, whichever of
+ * the tenant's that is.
+ */
+export const openFileToRead: OpenFileToReadFunction = async ({ path, keys }) => {
+  const inForce = await keys.current();
+  if (inForce === null) {
+    throw runtimeText(
+      new ConfigurationError(
+        `The database file ${path} opens no more: its tenant was forgotten, and its keys with it`,
+      ),
+    );
+  }
+  // Opened, its journal would be played back: what a start that encrypts it does.
+  if (markOf(path) !== null) {
+    throw runtimeText(
+      new ConfigurationError(
+        `The database file ${path} was being encrypted when its app stopped: start the app, which finishes it, before you open the file to read`,
+      ),
+    );
+  }
+  for (const candidate of inKeyOrder(path, [inForce, ...(await keys.previous()), null])) {
+    const client = await openedUnder(path, candidate?.key ?? null);
+    if (client !== null) return { under: candidate, inForce, client };
+  }
+  throw noKeyOpens(path);
 };
 
 export interface FileEncryptionOfArgs {

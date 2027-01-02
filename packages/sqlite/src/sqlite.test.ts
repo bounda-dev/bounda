@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type CommandPayloadArgs,
   ConfigurationError,
+  createApp,
+  createAppReader,
   DEFAULT_TENANT,
   type FieldsArgs,
   fieldBuilder as f,
@@ -18,6 +21,7 @@ import { DEFAULT_TABLE_PREFIX, tableNameFor } from "@bounda-dev/core/adapter/sql
 import {
   acceptedDeclarationStoreContract,
   accessLogContract,
+  appReaderContract,
   checkpointStoreContract,
   contractFields,
   copiedValuesContract,
@@ -54,6 +58,7 @@ import {
   viewContract,
   withinTransactionContract,
 } from "@bounda-dev/core/adapter/testing";
+import { masterKey } from "@bounda-dev/core/config";
 import { createTestApp } from "@bounda-dev/core/testing";
 import { type Client, createClient, type ResultSet } from "@libsql/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -68,6 +73,65 @@ const rowsOf = (result: ResultSet): Record<string, unknown>[] =>
 
 const openStorage = (adapter: SqliteAdapter = sqlite({ memory: true })): Promise<Storage> =>
   adapter.createStorage();
+
+describe("sqlite adapter on files, opened only to be read", () => {
+  let directory = "";
+  let files = 0;
+  beforeAll(async () => {
+    directory = await mkdtemp(join(tmpdir(), "bounda-reader-"));
+  });
+  afterAll(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+  const fresh = async (): Promise<SqliteAdapter> => {
+    files += 1;
+    return sqlite({ path: join(directory, `${files}.db`), encrypt: false });
+  };
+  appReaderContract({ create: fresh });
+
+  it("opens a file under the tenant's keys, and leaves it byte for byte", async () => {
+    const at = (name: string): string => join(directory, name);
+    const opening = {
+      registry: { aggregates: {}, readModels: {} },
+      env: { MASTER: btoa("k".repeat(32)) },
+      config: {
+        storage: sqlite({ path: at("sealed.db") }),
+        runtime: {
+          personalData: {
+            keyWrapper: masterKey({ from: "MASTER" }),
+            tenantKeys: sqlite({ path: at("sealed-keys.db"), encrypt: false }),
+          },
+        },
+      },
+    };
+    await (await createApp(opening)).stop();
+    const before = await readFile(at("sealed.db"));
+    const reader = await createAppReader(opening);
+    expect(await reader.events.read()).toEqual([]);
+    await reader.stop();
+    expect((await readFile(at("sealed.db"))).equals(before)).toBe(true);
+  });
+
+  it("has the engine refuse a write no check of Bounda's sees", async () => {
+    const adapter = await fresh();
+    await (await adapter.createStorage()).close();
+    const client = createClient({ url: `file:${(adapter.options as { path: string }).path}` });
+    const { db } = createSqliteDatabase(client, { local: true, wal: false, reads: true });
+    await expect(
+      db.all(
+        "INSERT INTO bounda_checkpoints (subscriber, position) VALUES ('x', 1) RETURNING position",
+        [],
+      ),
+    ).rejects.toThrow(/readonly/i);
+    client.close();
+  });
+
+  it("creates no file where there is none", async () => {
+    const adapter = await fresh();
+    await expect(adapter.readOnly().createStorage()).rejects.toThrow(/There is no database file/);
+    expect(existsSync((adapter.options as { readonly path: string }).path)).toBe(false);
+  });
+});
 
 describe("sqlite adapter in memory", () => {
   eventStoreContract({ create: openStorage });

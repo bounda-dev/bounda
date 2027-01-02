@@ -1,5 +1,6 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { ConfigurationError } from "@bounda-dev/core";
 import {
   type Adapter,
   type BringsForgetLedger,
@@ -7,6 +8,7 @@ import {
   type FileKey,
   type FileKeyAccess,
   placementOf,
+  runtimeText,
 } from "@bounda-dev/core/adapter";
 import {
   DEFAULT_TABLE_PREFIX,
@@ -18,7 +20,7 @@ import { type Client, createClient } from "@libsql/client";
 import { closeConnectionsOnce } from "./close-once.ts";
 import { openLibsqlCopy } from "./copy.ts";
 import { createSqliteDatabase, type LibsqlConnection } from "./database.ts";
-import { fileEncryptionOf, prepareFile } from "./encryption.ts";
+import { fileEncryptionOf, openFileToRead, prepareFile } from "./encryption.ts";
 import { resolveSqliteOptions, type SqliteOptions } from "./options.ts";
 import { settleAtExit } from "./settle.ts";
 
@@ -59,6 +61,7 @@ const libsqlAdapter = (
   options: SqliteOptions,
   opening: string | undefined,
   keyed: Keyed | null = null,
+  reads = false,
 ): SqliteAdapter => {
   const opens: { key: string | undefined } = { key: opening };
   let handed: Client | null = keyed?.client ?? null;
@@ -68,7 +71,8 @@ const libsqlAdapter = (
 
   const open = (): Connection => {
     if (connection === null) {
-      if ("path" in options) mkdirSync(dirname(options.path), { recursive: true });
+      if (reads) refuseMissing(options);
+      else if ("path" in options) mkdirSync(dirname(options.path), { recursive: true });
       const client =
         handed ??
         createClient({
@@ -80,7 +84,8 @@ const libsqlAdapter = (
       handed = null;
       const opened = createSqliteDatabase(client, {
         local: medium !== "remote",
-        wal: medium === "file",
+        wal: medium === "file" && !reads,
+        reads,
       });
       const forgetExit = medium === "file" ? settleAtExit({ client, url, opens }) : () => undefined;
       connection = { ...opened, client, forgetExit, uses: 0 };
@@ -113,9 +118,14 @@ const libsqlAdapter = (
       return { db, raw };
     },
     release,
+    reads,
+    // A database in memory is this adapter's alone: it is read through its own connection.
+    ...(medium === "memory"
+      ? {}
+      : { readOnly: () => libsqlAdapter(options, opens.key, null, true) }),
     ephemeral: medium === "memory",
     ...("path" in options && options.encrypt !== false && keyed === null
-      ? { encryptedFile: encryptedFileAt(options) }
+      ? { encryptedFile: encryptedFileAt(options, reads) }
       : {}),
     // A copy of a file the tenant's keys encrypt is under the key in force when it was taken.
     ...(medium === "file"
@@ -165,9 +175,32 @@ const libsqlAdapter = (
 // The name the tenant's record keeps a file's keys under: its path as given, with `/`.
 const databaseOf = (path: string): string => path.replaceAll("\\", "/");
 
-const encryptedFileAt = (options: SqliteOptions & { readonly path: string }): EncryptedFile => ({
+// SQLite would create the file to open it.
+const refuseMissing = (options: SqliteOptions): void => {
+  if (!("path" in options) || existsSync(options.path)) return;
+  throw runtimeText(
+    new ConfigurationError(
+      `There is no database file at ${options.path}, and it was to be opened only to be read, which creates none: check that the configuration names the file the app uses, and start the app there first if it never ran`,
+    ),
+  );
+};
+
+const encryptedFileAt = (
+  options: SqliteOptions & { readonly path: string },
+  reads: boolean,
+): EncryptedFile => ({
   database: databaseOf(options.path),
   open: async ({ keys, logger }) => {
+    if (reads) {
+      refuseMissing(options);
+      const { under, inForce, client } = await openFileToRead({ path: options.path, keys });
+      return libsqlAdapter(
+        options,
+        under?.key,
+        { path: options.path, keys, under, inForce, client },
+        true,
+      );
+    }
     mkdirSync(dirname(options.path), { recursive: true });
     const prepared = await prepareFile({
       path: options.path,

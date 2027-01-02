@@ -4,6 +4,7 @@ import { silentLogger } from "@bounda-dev/core";
 import type { Adapter } from "@bounda-dev/core/adapter";
 import {
   acceptedDeclarationStoreContract,
+  appReaderContract,
   type ContractRow,
   checkpointStoreContract,
   contractFields,
@@ -62,7 +63,22 @@ const freshObject = async () => {
   };
 };
 
+let objects = 0;
+// Of an object of its own, which its options tell from the others.
+const adapterOfItsOwn = async (): Promise<Adapter> => {
+  objects += 1;
+  const tablePrefix = `t${objects}_`;
+  const stub = env.BARE.get(env.BARE.newUniqueId());
+  return insideObject(
+    stub,
+    await runInDurableObject(stub, (_instance, state) =>
+      durableObjectAdapter({ storage: state.storage, options: { tablePrefix } }),
+    ),
+  );
+};
+
 describe("the Durable Object adapter", () => {
+  appReaderContract({ create: adapterOfItsOwn });
   eventStoreContract({ create: freshStorage, concurrent: false });
   checkpointStoreContract({ create: async () => (await freshStorage()).checkpointStore });
   inboxLedgerContract({ create: async () => (await freshStorage()).inboxLedger });

@@ -41,7 +41,7 @@ try {
 | [`FOREIGN_REJECTION`](#foreign_rejection) | A handler let through a rejection that is not its own | terminal |
 | [`FORGET_LEDGER_TIMEOUT`](#forget_ledger_timeout) | The forget ledger did not answer in time | the `cause` of others |
 | [`FORGET_LEDGER_UNAVAILABLE`](#forget_ledger_unavailable) | The forget ledger did not take or give what a call needs | retried |
-| [`FORGET_LEDGER_UNRECONCILED`](#forget_ledger_unreconciled) | The app does not start: the ledger could not be read | at the start |
+| [`FORGET_LEDGER_UNRECONCILED`](#forget_ledger_unreconciled) | The app does not start, or a reader hands out no personal data: the ledger could not be read | at the start |
 | [`HANDLER_TIMEOUT`](#handler_timeout) | A handler ran out of time | retried |
 | [`IDEMPOTENCY_KEY_CONFLICT`](#idempotency_key_conflict) | The key was used for something else | terminal |
 | [`IDEMPOTENCY_KEY_TAKEN`](#idempotency_key_taken) | Two dispatches raced for one key | handled by the runtime |
@@ -52,6 +52,7 @@ try {
 | [`REACTION_ABANDONED`](#reaction_abandoned) | The run was abandoned before this call | the run already failed |
 | [`REACTION_FINISHED`](#reaction_finished) | The run was over before this call | the run already ended |
 | [`READ_MODEL_RESTORING`](#read_model_restoring) | The read model is being brought up to date | a read's answer |
+| [`READ_ONLY`](#read_only) | What was opened only to be read was asked to write | only outside the app |
 | [`REBUILD_SUPERSEDED`](#rebuild_superseded) | Another rebuild took over | an operator's answer |
 | [`RESTORE_UNRECONCILED`](#restore_unreconciled) | The database was restored and is not settled yet | a read's or a command's answer; waited out by a handler |
 | [`SCHEDULED_CLAIM_LOST`](#scheduled_claim_lost) | Another instance took the scheduled run over | handled by the runtime |
@@ -254,6 +255,7 @@ message says what to change, and no retry fixes it.
 | The configuration | An unknown key, a value it cannot read, a port with no implementation chosen: [configuration](/reference/configuration/) |
 | The modules and the registry | A module missing an export, a registry [from an older version](/reference/conventions/checks/#a-registry-from-an-older-version), and the rest of what [the start refuses](/reference/conventions/checks/#at-the-start) |
 | The store | Tables that a version before 0.2.0 created |
+| | Opened [only to be read](/guides/opening-to-read/): no tables of Bounda, or older ones than this version reads |
 | | Events this code does not account for, such as a type no module names or a retired type it cannot seal: [what a start refuses](/guides/what-a-start-refuses/) |
 | | A category of personal data it recorded that the app neither declares nor [retires](/personal-data/changing-the-declaration/#retiring-a-category) |
 | The forget ledger | [Below](#a-missing-or-old-forget-ledger) |
@@ -295,6 +297,8 @@ newest this version knows.
 `ForgetLedgerUnreconciledError`. The [forget ledger](/personal-data/forget-ledger/) could not be read
 through. Thrown by `createApp`, and so by `boot` and the CLI: the app does not start, since a person a
 restored backup brought back could be read. Starting again tries again.
+
+A [reader](/guides/opening-to-read/) opens all the same, and what would hand out personal data throws it.
 
 `cause` is the ledger's error.
 
@@ -346,7 +350,7 @@ Carries `operation` and `timeoutMs`.
 
 ## Reading
 
-Both are transient: nothing read is handed out, and the same call succeeds later.
+The first two are transient: nothing read is handed out, and the same call succeeds later.
 
 ### `RESTORE_UNRECONCILED`
 
@@ -363,6 +367,9 @@ A read succeeds once the ledger is reconciled and the read models projected what
 a command, once the ledger is reconciled.
 `cause` is the ledger's error, when it could not be read.
 
+A [reader](/guides/opening-to-read/), and so a CLI command that only looks, does not reconcile: on a copy
+the app has not started on yet it fails with this until the app starts.
+
 ### `READ_MODEL_RESTORING`
 
 `ReadModelRestoringError`. A query or an export of a read model that is not up to date yet. It
@@ -378,6 +385,12 @@ succeeds once the read model caught up or was rebuilt.
 | Changed while it was read, in an app with a forget ledger | The instance found its own database behind or emptied; or any instance projected it on from behind; or another table took the place of its own, a rebuild's or one emptied to be projected again. The read may have read one gone |
 
 Carries `readModel`.
+
+### `READ_ONLY`
+
+`ReadOnlyError`. A store [opened only to be read](/guides/opening-to-read/) was asked to write, and wrote
+nothing. A reader offers nothing that writes, so you meet it only on an adapter's `readOnly()` that you
+use yourself. Start the app to write.
 
 ## Releasing
 

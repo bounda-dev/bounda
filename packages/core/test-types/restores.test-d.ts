@@ -51,7 +51,7 @@ describe("what a read refuses after a restore", () => {
   it("refuses until the ledger is reconciled, with why it is not as an optional cause", () => {
     expectTypeOf<RestoreUnreconciledError>().toExtend<BoundaError>();
     expectTypeOf<ConstructorParameters<typeof RestoreUnreconciledError>>().toEqualTypeOf<
-      [cause?: unknown]
+      [cause?: unknown, options?: { readonly reads?: boolean } | undefined]
     >();
   });
 });

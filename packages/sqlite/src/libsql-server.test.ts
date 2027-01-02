@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { silentLogger } from "@bounda-dev/core";
 import {
+  appReaderContract,
   contractFields,
   eventStoreContract,
   latestSchemaContract,
@@ -63,6 +64,16 @@ describe.skipIf(server === null)("sqlite adapter on a libSQL server", () => {
   readModelTransactionContract({ create: async () => fresh(), locking: "single-writer" });
   readModelRebuildContract({ create: async () => fresh() });
   tenantFenceContract({ create: async () => fresh() });
+  appReaderContract({ create: async () => fresh() });
+
+  it("keeps nothing of a write no check of Bounda's sees, opened only to be read", async () => {
+    const client = createClient({ url });
+    clients.push(client);
+    await client.execute("CREATE TABLE IF NOT EXISTS reads_only (id INTEGER)");
+    const { db } = createSqliteDatabase(client, { local: false, wal: false, reads: true });
+    await db.all("INSERT INTO reads_only VALUES (1) RETURNING id", []);
+    expect(await db.all("SELECT * FROM reads_only", [])).toEqual([]);
+  });
 
   it("creates a new database's tables in a few requests, however many migrations shaped them", async () => {
     const adapter = sqlite({ url: counted, tablePrefix: "requests_" });

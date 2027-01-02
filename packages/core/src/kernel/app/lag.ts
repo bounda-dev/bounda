@@ -16,6 +16,11 @@ export interface CreateLagArgs {
   readonly reconciliation: ForgetLedgerReconciliation | undefined;
   readonly backfill: PersonalDataBackfill | undefined;
   readonly fences: Pick<FenceWatch, "frozen">;
+  // Of an app that only reads, which reconciles nothing and watches no fence: what the stores say.
+  readonly standing: {
+    readonly reconciled: () => Promise<boolean>;
+    readonly frozen: () => Promise<boolean>;
+  } | null;
   readonly logger: Logger;
   readonly aggregates: Pick<AggregatesRuntime, "byName">;
 }
@@ -39,6 +44,7 @@ export const createLag: CreateLagFunction = ({
   reconciliation,
   backfill,
   fences,
+  standing,
   logger,
   aggregates,
 }) => {
@@ -81,7 +87,15 @@ export const createLag: CreateLagFunction = ({
   };
   const getLag = async (): Promise<AppLag> => {
     const [current, personalDataBackfill] = await Promise.all([standings(), backfilled()]);
-    return { ...current, ...known(), personalDataBackfill, frozen: fences.frozen() };
+    const lag = { ...current, ...known(), personalDataBackfill };
+    if (standing === null) return { ...lag, frozen: fences.frozen() };
+    const reconciled =
+      lag.forgetLedger !== null && (await standing.reconciled().catch(() => false));
+    return {
+      ...lag,
+      forgetLedger: lag.forgetLedger === null ? null : { reconciled },
+      frozen: await standing.frozen(),
+    };
   };
   return { getLag, standings, known, unobserve: () => lag.removeCallback(observeLag) };
 };

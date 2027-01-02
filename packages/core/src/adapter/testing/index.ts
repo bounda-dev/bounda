@@ -4,6 +4,8 @@ export type {
   AccessLogContractFunction,
 } from "./access-log.contract.ts";
 export { accessLogContract } from "./access-log.contract.ts";
+export type { AppReaderContractArgs, AppReaderContractFunction } from "./app-reader.contract.ts";
+export { appReaderContract } from "./app-reader.contract.ts";
 export type {
   CheckpointStoreContractArgs,
   CheckpointStoreContractFunction,

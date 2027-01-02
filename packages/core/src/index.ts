@@ -44,6 +44,12 @@ export type {
   TenantKeyVersions,
 } from "./kernel/app.ts";
 export { createApp } from "./kernel/app.ts";
+export type {
+  AppReader,
+  CreateAppReaderArgs,
+  CreateAppReaderFunction,
+} from "./kernel/app-reader.ts";
+export { createAppReader } from "./kernel/app-reader.ts";
 export type { DeadLetters } from "./kernel/dead-letters/dead-letters.ts";
 export type {
   DeadLetterRetentionStanding,
