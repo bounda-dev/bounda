@@ -271,6 +271,8 @@ interface PlacedValue {
   readonly history: AcceptedField;
   // The other fields the value gives that were elsewhere than where it goes.
   readonly beside?: readonly PlacedValue[];
+  // Those that go where it does.
+  readonly along?: readonly PlacedValue[];
 }
 
 interface PlacedRecord {
@@ -954,8 +956,8 @@ const placedIn = async (
       (one) => one.ended === undefined && doneBefore.get(one) !== "forgot",
     );
     const spared = lasting.filter((one) => !sparing(one.value, one.into) && !wasEnded(one));
-    // Of what one applied again reached, only what it kept can have been where it says so.
-    const kept = at === undefined ? [] : lasting.filter(({ into }) => keeps?.(into) === true);
+    // What it reached goes where it keeps it, and of one applied again can only have been there.
+    const kept = lasting.filter(({ into }) => keeps?.(into) === true);
     // None of those it leaves would have taken it from here unasked: it waits here, kept with the rest.
     const { value: stored } = given[0] as PlacedValue;
     const stood = at === undefined && !placing ? categoryOf(stored) : wasIn;
@@ -1013,7 +1015,7 @@ const placedIn = async (
     return there
       .filter((one) => one.ended === "taken" || leaves(one))
       .slice(0, 1)
-      .map((one) => ({ ...one, beside }));
+      .map((one) => ({ ...one, beside, along: there.filter((other) => other !== one) }));
   };
   gives?.push(...[...byStored.values()].flat());
   const values = [...byStored.values()]
@@ -1229,6 +1231,9 @@ interface AskedNow {
   // would only come back as that one ends, and so on for good.
   readonly ends?: ((key: HeldPersonalKey) => boolean) | undefined;
   readonly reason: PersonalDataForgottenReason | undefined;
+  // When the person was last active, now for one never seen so: what an exemption keeps goes once its
+  // days from then are over. Left out where no reason is given.
+  readonly activeAt?: number | undefined;
 }
 
 interface CoveredNowFunction {
@@ -1299,10 +1304,13 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
     const covering = "asked" in by ? by.reached : coveredNow(listed, by.covers);
     const declaration = await transaction.acceptedDeclaration.get();
     const keeping = keepingUnder(declaration, declared.categories);
+    const now = clock.now().getTime();
     const keeps = (category: string): boolean =>
       "asked" in by
         ? by.keeps(category)
-        : by.reason !== undefined && keeping.keeps(category, by.reason);
+        : by.reason !== undefined &&
+          keeping.keeps(category, by.reason) &&
+          keeping.endOf(category, by.activeAt ?? now) > now;
     // Where it is or where it belongs.
     const reached = ({ value, into, ended }: PlacedValue): boolean =>
       again === undefined
@@ -1520,12 +1528,25 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
         });
         return was === undefined ? {} : { was };
       };
-      for (const value of placed.values.filter(reached)) {
-        const { field, stored, into, own, ended, beside = [] } = value;
-        const under = value.value.$personal.key;
+      // Of those that go to one category, the first whose days were not over as its field went there:
+      // the value goes by it, and what ended for another alone is not lost for this one.
+      const goesFor = async (value: PlacedValue, key: HeldPersonalKey): Promise<PlacedValue> => {
+        const { along = [] } = value;
+        if (again !== undefined || along.length === 0) return value;
+        const into = categoryOf(value.value);
+        for (const one of [value, ...along]) {
+          if (!(await endedOnItsWay(record, { ...one, into }, key, record.timestamp))) return one;
+        }
+        return value;
+      };
+      for (const first of placed.values.filter(reached)) {
+        const under = first.value.$personal.key;
         const key = byFingerprint.get(under);
         // One no key opens any more is nobody's data: no move waits for it.
         if (key === undefined) continue;
+        const value = await goesFor(first, key);
+        const { field, stored, into, own, ended } = value;
+        const { beside = [] } = first;
         if (then !== undefined && !own && ended === undefined)
           await tell(record, idOf(value), value, key, then.asked);
         // What else it gives waits for its operator there as well, unless the forgetting destroys it.
@@ -1969,7 +1990,17 @@ export const createValuePlacing: CreateValuePlacingFunction = ({
       // What the walk went past is where its field is.
       // Only the retention asks for keys, and gives no reason.
       const ends = reason === undefined ? await endingNow(person) : undefined;
-      const by = { covers, reason, ends };
+      const active =
+        reason === undefined
+          ? null
+          : await lastActivity({
+              persons: storage.persons,
+              eventStore: storage.eventStore,
+              person,
+              batchSize,
+            });
+      const activeAt = active === null ? undefined : Date.parse(active);
+      const by = { covers, reason, ends, activeAt };
       await eventsOf(person, from, by);
       if (
         (hasMoved(declaration, COMMAND_FIELDS) || marksBeside(declaration, COMMAND_FIELDS)) &&

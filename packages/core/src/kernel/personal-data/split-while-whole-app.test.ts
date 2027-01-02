@@ -366,6 +366,74 @@ describe.each(ADAPTERS)("a field split in two, on %s", (_name, open) => {
     expect(await ordersOf(adapter)).toEqual([["archive", "invoices"]]);
   });
 
+  it.each([
+    ["before the worker got to its event", { address: "census", billing: "receipts" }, false],
+    ["while the first waits", { address: "contact", billing: "receipts" }, true],
+  ] as const)(
+    "outlives an objection that ends the public task of the first, %s",
+    async (_when, fields, waits) => {
+      const { adapter, deploy } = await opened({ address: "census" }, {}, "900d");
+      const live = await deploy(both(fields));
+      if (waits) await live.pass(TICK);
+      await live.app.forget("c-1", { objection: true });
+      await live.pass(TICK);
+      if (waits) await live.app.acceptPersonalDataChanges();
+      await live.pass(TICK);
+      expect(await reads(live)).toEqual({ address: null, billing: "the address" });
+      expect(await ordersOf(adapter)).toEqual([["gone", "receipts, kept"]]);
+      await live.pass(400);
+      expect(await ordersOf(adapter)).toEqual([["gone", "gone"]]);
+    },
+  );
+
+  it.each([
+    ["of the category the first waits in", ["receipts"], "invoices"],
+    ["of the whole person", [], "invoices, kept"],
+  ] as const)(
+    "outlives a forgetting %s, asked once the days of that one ended with no process running",
+    async (_what, asked, after) => {
+      const { adapter, deploy, stopped } = setup();
+      const before = await deploy(adapter, { fields: { address: "receipts" } });
+      await before.order();
+      await before.pass(TICK);
+      await before.app.stop();
+      const live = await deploy(adapter, split({ address: "offers", billing: "invoices" }));
+      await live.pass(TICK);
+      stopped(366);
+      await live.forget("c-1", ...asked);
+      await live.pass(TICK);
+      await live.app.acceptPersonalDataChanges();
+      await live.pass(TICK);
+      // One whose key is gone is sealed anew as nothing, which no category tells.
+      expect(await reads(live)).toEqual({ address: null, billing: "the address" });
+      expect(await ordersOf(adapter)).toEqual([["gone", after]]);
+    },
+  );
+
+  it("outlives the days of the first, which a later deploy moves to its own category once they are over", async () => {
+    const { adapter, deploy, stopped } = setup();
+    const before = await deploy(adapter, { fields: { address: "contact", email: "archive" } });
+    // Its code runs on beside what is deployed since, so no event is rewritten meanwhile.
+    before.app.start();
+    await before.order();
+    await before.pass(TICK);
+    const live = await deploy(
+      adapter,
+      split({ address: "contact", email: "contact", billing: "invoices" }),
+    );
+    await live.pass(TICK);
+    stopped(32);
+    const next = await deploy(
+      adapter,
+      split({ address: "invoices", email: "contact", billing: "invoices" }),
+    );
+    await next.app.acceptPersonalDataChanges();
+    await next.pass(TICK);
+    await before.app.stop();
+    await next.pass(TICK);
+    expect(await reads(next)).toMatchObject({ billing: "the address" });
+  });
+
   it("outlives a forgetting of a category the first moved to before the split", async () => {
     const { adapter, deploy } = await opened({ address: "offers" });
     const moved = await deploy({ fields: { address: "contact" } });
