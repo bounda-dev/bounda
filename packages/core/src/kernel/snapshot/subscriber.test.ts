@@ -11,6 +11,7 @@ import { buildAggregates } from "../aggregate/build-aggregates.ts";
 import { createAggregateLoader } from "../aggregate/load-aggregate.ts";
 import { deserializeFold, serializeFold } from "../aggregate/snapshot-codec.ts";
 import { gdpr } from "../laws/gdpr.ts";
+import { refusingRedacted } from "../personal-data/redacted-states.ts";
 import { NO_STORED_MARKS } from "../personal-data/stored-marks.ts";
 import { ATTRIBUTES, SPAN_EVENTS, tracer } from "../telemetry.ts";
 import { installFakeTelemetry } from "../telemetry-fake.ts";
@@ -82,10 +83,11 @@ const setUp = async ({
   const storage = await adapter.createStorage();
   const { logger, entries } = createRecordingLogger();
   const errors: SnapshotError[] = [];
+  const refusing = refusingRedacted(storage);
   const snapshotStore = {
     ...storage.snapshotStore,
     get: vi.fn(storage.snapshotStore.get),
-    put: vi.fn(storage.snapshotStore.put),
+    put: vi.fn(refusing.snapshotStore.put),
   };
   const loader = createAggregateLoader({
     storedMarks: NO_STORED_MARKS,
@@ -97,7 +99,6 @@ const setUp = async ({
     aggregate,
     eventStore: storage.eventStore,
     snapshotStore,
-    transact: storage.transact,
     loader: {
       load: async (args) => {
         const folded = await loader.load(args);
@@ -153,7 +154,7 @@ describe("createSnapshotSubscriber", () => {
     await deliver();
     expect(redactions).toBe(1);
     expect(deserializeFold((await stored("c-1"))?.state ?? "").state).toEqual({ name: null });
-    expect(snapshotStore.put).toHaveBeenCalledTimes(1);
+    expect(snapshotStore.put).toHaveBeenCalledTimes(2);
     await append("signer", "c-2", [1, "Signed", { name: "Bo" }]);
     await deliver(2);
     expect(deserializeFold((await stored("c-2"))?.state ?? "").state).toEqual({ name: "Bo" });

@@ -98,7 +98,6 @@ export const subscribersOf: SubscribersOfFunction = ({
           aggregate,
           eventStore: storage.eventStore,
           snapshotStore: storage.snapshotStore,
-          transact: storage.transact,
           loader,
           logger,
           ...(test === undefined ? {} : { strict: { onError: test.onSnapshotError } }),

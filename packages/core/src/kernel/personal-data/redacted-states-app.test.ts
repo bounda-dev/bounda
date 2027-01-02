@@ -140,8 +140,10 @@ describe.each(ADAPTERS)("what was decided on a state redacted since, on %s", (_,
     return { app, commands, seen, copies };
   };
 
-  it("is not stored by a command, which runs again on what is left", async () => {
-    const { commands, seen, copies } = await start();
+  it("is not stored by a command, which runs again on what is left, however few retries", async () => {
+    const { commands, seen, copies } = await start({
+      runtime: { commands: { concurrencyRetries: 0 } },
+    });
     await commands.copy({ customerId: "c-1" });
     expect(seen).toEqual(["the address", null]);
     expect(await copies()).toEqual([{ address: null }]);

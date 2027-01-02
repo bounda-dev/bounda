@@ -1,4 +1,3 @@
-import type { Storage } from "../../adapter/adapter.ts";
 import type { EventStore } from "../../adapter/storage/event-store.ts";
 import type { SnapshotStore } from "../../adapter/storage/snapshot-store.ts";
 import { SnapshotError } from "../../contracts/errors.ts";
@@ -12,9 +11,9 @@ import type {
 import { serializeFold } from "../aggregate/snapshot-codec.ts";
 import type { Subscriber } from "../dispatch/delivery.ts";
 import {
+  decidedOn,
   headBefore,
   RedactedSinceReadError,
-  refuseRedactedStates,
   stateReadOf,
 } from "../personal-data/redacted-states.ts";
 import { errorDetails } from "../shared/retry.ts";
@@ -66,7 +65,6 @@ export interface CreateSnapshotSubscriberArgs {
   readonly aggregate: SnapshottedAggregate;
   readonly eventStore: EventStore;
   readonly snapshotStore: SnapshotStore;
-  readonly transact: Storage["transact"];
   readonly loader: AggregateLoader;
   readonly logger: Logger;
   /**
@@ -95,7 +93,6 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
   aggregate,
   eventStore,
   snapshotStore,
-  transact,
   loader,
   logger,
   strict,
@@ -119,20 +116,13 @@ export const createSnapshotSubscriber: CreateSnapshotSubscriberFunction = ({
       logger.error("aggregate state cannot be snapshotted", { ...stream, version, error });
       return;
     }
-    const read = stateReadOf(head, persons);
     const taken = { ...stream, version, fingerprint, state, persons };
-    if (read === null) await snapshotStore.put(taken);
-    else {
-      try {
-        await transact(async (transaction) => {
-          await refuseRedactedStates({ eventStore: transaction.eventStore, states: [read] });
-          await transaction.snapshotStore.put(taken);
-        });
-      } catch (error) {
-        // The redaction removed the snapshots of before it, which this one would bring back.
-        if (error instanceof RedactedSinceReadError) return snapshot(aggregateId, noteWritten);
-        throw error;
-      }
+    try {
+      await snapshotStore.put(decidedOn(taken, stateReadOf(head, persons)));
+    } catch (error) {
+      // The redaction removed the snapshots of before it, which this one would bring back.
+      if (error instanceof RedactedSinceReadError) return snapshot(aggregateId, noteWritten);
+      throw error;
     }
     noteWritten(aggregateId, version);
     logger.debug("snapshot written", { ...stream, version });

@@ -501,6 +501,8 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
     const basis = command.metadata.restrictionBasis;
     const attempts = config.runtime.commands.concurrencyRetries + 1;
     const { timeoutMs } = config.forAggregate(aggregate.name).commands;
+    // Once at least, whatever the retries: given up as it was read, it never runs on what is left.
+    let redactions = Math.max(attempts - 1, 1);
     for (let attempt = 1; ; attempt += 1) {
       const stands = reading();
       const head = await headBefore({ aggregate, eventStore: store });
@@ -625,6 +627,12 @@ export const createCommandPipeline: CreateCommandPipelineFunction = ({
         );
         return storedDispatch(aggregate, command.aggregateId, appended);
       } catch (error) {
+        if (error instanceof RedactedSinceReadError && redactions > 0) {
+          redactions -= 1;
+          attempt -= 1;
+          logger.debug("command retried after what it read was redacted", { type: command.type });
+          continue;
+        }
         if (!(error instanceof ConcurrencyError) || attempt >= attempts) throw error;
         logger.debug("command retried after concurrency conflict", { type: command.type, attempt });
       }

@@ -1,4 +1,5 @@
-import type { AppendArgs, EventStore } from "../../adapter/storage/event-store.ts";
+import type { Storage } from "../../adapter/adapter.ts";
+import type { EventStore } from "../../adapter/storage/event-store.ts";
 import { ConcurrencyError } from "../../contracts/errors.ts";
 import { type StreamIdentity, streamId } from "../../contracts/event.ts";
 import { BOUNDA_AGGREGATE, PERSONAL_DATA_REDACTED_EVENT } from "../../modules/bounda-events.ts";
@@ -70,44 +71,61 @@ export const refuseRedactedStates: RefuseRedactedStatesFunction = async ({
   }
 };
 
-// Enumerable, so a store that spreads the arguments it passes down keeps it.
+// Enumerable, so a store that spreads what it passes down keeps it.
 const DECIDED_ON: unique symbol = Symbol("bounda.decidedOn");
 
 export interface DecidedOnFunction {
-  (args: AppendArgs, state: StateRead | null): AppendArgs;
+  <Written extends object>(written: Written, state: StateRead | null): Written;
 }
 
-// An append refused, as on a stream that moved, once what `state` holds was redacted since.
-export const decidedOn: DecidedOnFunction = (args, state) =>
-  state === null ? args : { ...args, [DECIDED_ON]: state };
+// What an append or a snapshot is given, refused as on a stream that moved once what `state` holds
+// was redacted since.
+export const decidedOn: DecidedOnFunction = (written, state) =>
+  state === null ? written : { ...written, [DECIDED_ON]: state };
+
+type Written = Pick<Storage, "eventStore" | "snapshotStore">;
 
 export interface RefusingRedactedFunction {
-  (args: {
-    readonly eventStore: EventStore;
-    /**
-     * Opens the transaction of an append that has to be checked; left out inside one.
-     */
-    readonly transact?: <Result>(
-      work: (transaction: { readonly eventStore: EventStore }) => Promise<Result>,
-    ) => Promise<Result>;
-  }): EventStore;
+  (
+    stores: Written & {
+      /**
+       * Opens the transaction of a write that has to be checked; left out inside one.
+       */
+      readonly transact?: <Result>(
+        work: (transaction: Written) => Promise<Result>,
+      ) => Promise<Result>;
+    },
+  ): Written;
 }
 
 /**
- * The store with each append `decidedOn` a state checked in the transaction that writes it. Below
- * what seals the events, so no transaction waits for a key.
+ * The stores with each append and each snapshot `decidedOn` a state checked in the transaction that
+ * writes it. Below what seals them, so no transaction waits for a key.
  */
 export const refusingRedacted: RefusingRedactedFunction = ({
   eventStore,
-  transact = (work) => work({ eventStore }),
-}) => ({
-  ...eventStore,
-  append: (args) => {
-    const state: StateRead | undefined = Reflect.get(args, DECIDED_ON);
-    if (state === undefined) return eventStore.append(args);
+  snapshotStore,
+  transact = (work) => work({ eventStore, snapshotStore }),
+}) => {
+  const checked = async <Args extends object, Result>(
+    given: Args & { readonly [DECIDED_ON]?: StateRead },
+    write: (stores: Written, args: Args) => Promise<Result>,
+  ): Promise<Result> => {
+    const state = given[DECIDED_ON];
+    if (state === undefined) return write({ eventStore, snapshotStore }, given);
     return transact(async (transaction) => {
       await refuseRedactedStates({ eventStore: transaction.eventStore, states: [state] });
-      return transaction.eventStore.append(args);
+      return write(transaction, given);
     });
-  },
-});
+  };
+  return {
+    eventStore: {
+      ...eventStore,
+      append: (args) => checked(args, (stores, given) => stores.eventStore.append(given)),
+    },
+    snapshotStore: {
+      ...snapshotStore,
+      put: (snapshot) => checked(snapshot, (stores, given) => stores.snapshotStore.put(given)),
+    },
+  };
+};
